@@ -7,6 +7,7 @@ from collections.abc import AsyncGenerator
 from threading import RLock
 from types import ModuleType
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 from singleton_type import Singleton
 
@@ -474,7 +475,7 @@ class Runtime:
         actor = Principal(kind="agent", subject=descriptor.identity.subject or descriptor.id, provider=AGENT_PRINCIPAL_PROVIDER)
         return (principal or Principal.anonymous()).with_actor(actor)
 
-    async def _admit(self, agent: Agent, session: Session, principal: Principal | None) -> Principal:
+    async def _admit(self, agent: Agent, session: Session, principal: Principal | None, request_id: str | None = None) -> Principal:
         """
         Decides whether the run may happen, then publishes its identity.
 
@@ -487,6 +488,7 @@ class Runtime:
         :param agent: The agent about to run.
         :param session: The session the run uses.
         :param principal: The principal the surface authenticated, or None for an anonymous run.
+        :param request_id: The run's correlation id, published beside the principal.
         :return: The published principal.
         :raises PermissionError: If the principal holds no level on an agent it may see, or the session belongs
             to another principal.
@@ -494,14 +496,14 @@ class Runtime:
         """
         gate = self.access_gate()
         if gate is None:
-            return self._publish(agent, session, principal)
+            return self._publish(agent, session, principal, request_id=request_id)
         acting = self._acting(agent, principal)
         # Decided on the descriptor of the agent in hand, which need not be registered in the current runtime.
         descriptor = agent.descriptor
         level = await gate.authorize_agent_async(acting, descriptor.id, descriptor=descriptor)
         gate.authorize_session(acting, session)
         tool_filter = await gate.tool_filter_async(acting, agent, level=level)
-        return self._publish(agent, session, principal, tool_filter)
+        return self._publish(agent, session, principal, tool_filter, request_id)
 
     @staticmethod
     async def _release_credential(principal: Principal | None) -> None:
@@ -518,7 +520,9 @@ class Runtime:
 
         await asyncio.to_thread(CredentialManager.release_for, principal)
 
-    def _publish(self, agent: Agent, session: Session, principal: Principal | None, tool_filter: ToolFilter | None = None) -> Principal:
+    def _publish(
+        self, agent: Agent, session: Session, principal: Principal | None, tool_filter: ToolFilter | None = None, request_id: str | None = None
+    ) -> Principal:
         """
         Resolves the run's principal, publishes it with the run's tool filter and records the session's owner.
 
@@ -530,10 +534,11 @@ class Runtime:
         :param session: The session the run uses.
         :param principal: The principal the surface authenticated, or None for an anonymous run.
         :param tool_filter: The gate's tool decision for the run, or None when the run is not gated.
+        :param request_id: The run's correlation id, published beside the principal; None mints one.
         :return: The published principal.
         """
         principal = self._acting(agent, principal)
-        session._publish_run(principal, tool_filter)
+        session._publish_run(principal, tool_filter, request_id or uuid4().hex)
         if not principal.is_anonymous:
             # A shared-channel principal is recorded too: its owner binds the session to the
             # platform scope (the gate admits any principal from the same provider and namespace),
@@ -585,7 +590,9 @@ class Runtime:
             f"but never delivered. The paused run is untouched and can be answered again."
         )
 
-    async def run(self, agent: Agent, session: Session, requests: list[AgentRequest], principal: Principal | None = None) -> AgentReply:
+    async def run(
+        self, agent: Agent, session: Session, requests: list[AgentRequest], principal: Principal | None = None, request_id: str | None = None
+    ) -> AgentReply:
         """
         Runs the specified agent with the multi-modal requests.
 
@@ -600,14 +607,17 @@ class Runtime:
         :param principal: The principal the surface authenticated, or None for an anonymous run. Published through
                         Session.get_principal() for the duration of the run, with the agent as its actor, and recorded
                         as the session's owner the first time an authenticated principal runs here.
+        :param request_id: The run's correlation id, published through Session.get_request_id() for the duration
+                        of the run; None mints one.
         :return: The result of the agent's execution.
         :raises PermissionError: If, with an `authorization` block, the principal holds no level on the agent or the
                         session belongs to another principal; or if a resume answers a run paused by another principal.
         :raises AgentNotFoundError: If, with an `authorization` block, the principal may not see the agent.
         """
+        request_id = request_id or uuid4().hex
         async with session:
             try:
-                await self._admit(agent, session, principal)
+                await self._admit(agent, session, principal, request_id)
                 with agent._activate():
                     arrived_with_resume = self._extract_resume(requests) is not None
                     requests_or_reply = await self.run_pre_hooks(agent, session, requests)
@@ -645,7 +655,7 @@ class Runtime:
                 await self._release_credential(principal)
 
     async def stream(
-        self, agent: Agent, session: Session, requests: list[AgentRequest], principal: Principal | None = None
+        self, agent: Agent, session: Session, requests: list[AgentRequest], principal: Principal | None = None, request_id: str | None = None
     ) -> AsyncGenerator[StreamChunk, None]:
         """
         Streams the specified agent response as StreamChunks carrying typed stream events.
@@ -664,15 +674,17 @@ class Runtime:
         :param session: The session to use for the agent.
         :param requests: The multi-modal inputs provided to the agent.
         :param principal: The principal the surface authenticated, or None for an anonymous run (see run()).
+        :param request_id: The run's correlation id, or None to mint one (see run()).
         :return: An async generator of StreamChunk objects. A run the access gate refuses (no level on the
                         agent, an agent the principal may not see, a session that belongs to another principal) is
                         one chunk carrying the refusal with done=True; nothing runs and nothing is stored.
         :raises PermissionError: If a resume answers a run paused by another principal.
         """
+        request_id = request_id or uuid4().hex
         async with session:
             try:
                 try:
-                    await self._admit(agent, session, principal)
+                    await self._admit(agent, session, principal, request_id)
                 except (PermissionError, AgentNotFoundError) as refusal:
                     self._log.warning(f"Stream refused for agent '{agent.name}': {refusal}")
                     yield StreamChunk(error=str(refusal), done=True)

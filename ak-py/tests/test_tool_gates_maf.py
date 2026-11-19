@@ -98,7 +98,7 @@ class _Billing:
 
 def _session(tool_filter: ToolFilter | None) -> Session:
     session = Session("s1")
-    session._publish_run(ALICE, tool_filter)
+    session._publish_run(ALICE, tool_filter, "req-1")
     return session
 
 
@@ -224,7 +224,7 @@ class TestWhatACallAnswers:
         record = PausedRunState.get(session, paused.run_id)
         decisions = [ResumeDecision(id=interruption.id, status="approved") for interruption in paused.interruptions]
 
-        session._publish_run(ALICE, REFUND_DENIED)
+        session._publish_run(ALICE, REFUND_DENIED, "req-1")
         reply = await billing.runner.resume(billing.agent, session, [AgentResumeRequestAny(decisions=decisions)], decisions, record)
 
         assert billing.ran == []

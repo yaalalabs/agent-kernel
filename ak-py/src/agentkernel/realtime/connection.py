@@ -359,18 +359,21 @@ class RealtimeConnection:
         """
         if self._principal_published and principal == self.principal:
             return
+        # shortcut: the request id is republished only with a changed principal, so later inputs on the same
+        # connection keep the earlier id; republish per input if realtime usage needs per-input attribution.
+        request_id = self.request_id or uuid.uuid4().hex
         try:
             tool_filter = self._room_tool_filter(principal)
         except Exception as error:
             self._log.warning(f"Realtime session {self.session_id}: the tool filter could not be decided, so no tool is offered: {error!r}")
             failed = f"{ToolGate.FAILED}: {type(error).__name__}"
             no_tool = ToolFilter(level=AccessLevel.READ, allowed=frozenset(), reasons={name: failed for name in self.agent.get_tool_names()})
-            self.loop.call_soon_threadsafe(self.runtime._publish, self.agent, self.session, principal, no_tool)
+            self.loop.call_soon_threadsafe(self.runtime._publish, self.agent, self.session, principal, no_tool, request_id)
             self._principal_published = False
             return
         self.principal = principal
         self._principal_published = not self._unanswered or self._participant(principal)[1] not in self._unanswered
-        self.loop.call_soon_threadsafe(self.runtime._publish, self.agent, self.session, principal, tool_filter)
+        self.loop.call_soon_threadsafe(self.runtime._publish, self.agent, self.session, principal, tool_filter, request_id)
 
     def _participant(self, principal: Principal | None) -> tuple[Principal, tuple[str, str | None, str]]:
         """The principal a participant's tools are decided for, and the key the call keeps their decision by.
