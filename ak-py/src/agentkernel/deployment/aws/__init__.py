@@ -19,6 +19,7 @@ _LAZY_EXPORTS = {
     "APIGatewayAuthorizer": ".serverless",
     "Lambda": ".serverless",
     "LambdaProtocolHost": ".serverless.core.protocol_host",
+    "LambdaStreamServer": ".serverless.core.stream_server",
     "LambdaWebhookHost": ".serverless.core.webhook_host",
     "ProtocolPaths": ".serverless.core.protocol_paths",
     "ResponseHandler": ".serverless",
@@ -49,6 +50,7 @@ if TYPE_CHECKING:
     from .serverless.core import LambdaSQSConsumer
     from .serverless.core.protocol_host import LambdaProtocolHost
     from .serverless.core.protocol_paths import ProtocolPaths
+    from .serverless.core.stream_server import LambdaStreamServer
     from .serverless.core.webhook_host import LambdaWebhookHost
 
 

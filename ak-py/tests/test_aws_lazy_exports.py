@@ -132,3 +132,16 @@ def test_the_protocol_paths_load_neither_fastapi_nor_the_protocol_host():
     assert "agentkernel.deployment.aws.serverless.core.protocol_host" not in loaded
     assert "fastapi" not in loaded
     assert "starlette" not in loaded
+
+
+def test_touching_the_stream_server_through_aws_resolves_it():
+    loaded = _isolated_import("agentkernel.aws", touch=(("agentkernel.aws", "LambdaStreamServer"),))
+
+    assert "agentkernel.deployment.aws.serverless.core.stream_server" in loaded
+
+
+def test_touching_lambda_does_not_load_the_stream_server_or_uvicorn():
+    loaded = _isolated_import("agentkernel.aws", drop_prefixes=("uvicorn",), touch=(("agentkernel.aws", "Lambda"),))
+
+    assert "agentkernel.deployment.aws.serverless.core.stream_server" not in loaded
+    assert "uvicorn" not in loaded

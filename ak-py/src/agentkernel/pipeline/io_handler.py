@@ -202,7 +202,7 @@ class IOHandler:
     def check_deployment(cls, transport_type: str, config, pod_push: bool = True) -> None:
         """The startup checks every entry point that serves the pipeline runs: topology fail-fasts, then the no-agents warning.
 
-        Public so a host with its own server process (the Lambda protocol host) runs the same checks as ``run``.
+        Public so a host with its own server process (the Lambda protocol host and stream server) runs the same checks as ``run``.
 
         :param transport_type: The resolved queue transport type.
         :param config: The ``AKConfig`` to check.
