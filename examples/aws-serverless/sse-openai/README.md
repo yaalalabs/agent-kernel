@@ -69,6 +69,7 @@ Without an `identity` block every caller would be anonymous.
 ./build.sh
 cd deploy
 ./deploy.sh
+cd ..
 ```
 
 `LambdaStreamServer` is not in a released `agentkernel` yet. Until it is, build the wheel (`ak-py/dist`) and deploy from
@@ -81,20 +82,20 @@ image package, copy the adapter from `public.ecr.aws/awsguru/aws-lambda-adapter:
 ## Try it
 
 ```bash
-curl -N -X POST "$(terraform output -raw agent_invoke_url)" \
+curl -N -X POST "$(terraform -chdir=deploy output -raw agent_invoke_url)" \
   -H "Authorization: Bearer $TF_VAR_demo_auth_token" \
   -H "Content-Type: application/json" \
   -d '{"prompt": "Who won the 1996 cricket world cup?", "agent": "triage", "session_id": "'"$(uuidgen)"'"}'
 ```
 
-`session_id` is required: the queue pipeline keys the reply stream on it. Any client-generated id works.
+`session_id` is required: it names the session and is the FIFO message group that keeps a session's chunks in order. The server generates a `request_id` per request and keys the reply stream on that. Any client-generated id works.
 
 You should see `data: {...}` frames arrive one by one, and the last one carry `"done": true`.
 
 ## Test
 
 ```bash
-AK_TEST_ENDPOINT="$(terraform output -raw agent_invoke_url)" AK_TEST_TOKEN="$TF_VAR_demo_auth_token" \
+AK_TEST_ENDPOINT="$(terraform -chdir=deploy output -raw agent_invoke_url)" AK_TEST_TOKEN="$TF_VAR_demo_auth_token" \
   uv run --no-sync pytest lambda_test.py
 ```
 

@@ -25,6 +25,8 @@ ENV = {"API_BASE_PATH": "api", "API_VERSION": "v1", "AGENT_ENDPOINT": "chat"}
 def _config(mode=ExecutionMode.REST_SYNC, message_type="delta"):
     config = MagicMock()
     config.execution = _ExecutionConfig(mode=mode, message_type=message_type)
+    config.a2a.enabled = False
+    config.mcp.enabled = False
     return config
 
 
@@ -79,6 +81,17 @@ class TestLambdaStreamGuard:
 
         with pytest.raises(AKConfigError, match=name):
             LambdaStreamGuard().check(_config())
+
+    @pytest.mark.parametrize("surface", ["a2a", "mcp"])
+    def test_refuses_a_protocol_surface_that_needs_the_agent_runner(self, surface, env, sqs_transport, deployment_ok):
+        config = _config()
+        getattr(config, surface).enabled = True
+        config.a2a.enabled = surface == "a2a"
+        config.mcp.enabled = surface == "mcp"
+        config.mcp.expose_agents = True
+
+        with pytest.raises(AKConfigError, match="not served by LambdaStreamServer"):
+            LambdaStreamGuard().check(config)
 
     def test_the_mode_error_wins_over_a_later_one(self, sqs_transport, deployment_ok):
         with pytest.raises(AKConfigError, match="SSE"):

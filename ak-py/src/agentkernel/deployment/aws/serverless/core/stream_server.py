@@ -22,11 +22,12 @@ class LambdaStreamGuard:
 
         :param config: The loaded AKConfig
         :return: The chat-path rule built from the environment
-        :raises AKConfigError: Mode, transport, base-path environment, then ``IOHandler.check_deployment``'s
+        :raises AKConfigError: Mode, transport, base-path environment, A2A / agent MCP, then ``IOHandler.check_deployment``'s
         """
         self._check_mode(config)
         self._check_transport()
         paths = self._check_base_path_env()
+        self._check_protocols(config)
         IOHandler.check_deployment("sqs", config, pod_push=False)
         return paths
 
@@ -59,6 +60,12 @@ class LambdaStreamGuard:
                 "The ak-serverless Terraform module sets them on the request-handler Lambda"
             )
         return paths
+
+    @staticmethod
+    def _check_protocols(config: AKConfig) -> None:
+        surfaces = RESTAPI.agent_protocol_surfaces(config)
+        if surfaces:
+            raise AKConfigError(f"{' and '.join(surfaces)} are not served by LambdaStreamServer yet: disable them in config.yaml for SSE on Lambda")
 
 
 class LambdaChatPathMiddleware:

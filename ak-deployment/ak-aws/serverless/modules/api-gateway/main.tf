@@ -132,8 +132,8 @@ resource "aws_api_gateway_integration" "endpoint" {
   uri = var.response_streaming ? (
     "arn:aws:apigateway:${var.region}:lambda:path/2021-11-15/functions/${var.lambda_function_arn}/response-streaming-invocations"
   ) : var.lambda_function_invoke_arn
-  # null keeps the provider's default, so a stack that does not stream plans no change.
-  response_transfer_mode = var.response_streaming ? "STREAM" : null
+  # BUFFERED (the default) resets a stack rolled back from STREAM; omitting the argument would not.
+  response_transfer_mode = var.response_streaming ? "STREAM" : "BUFFERED"
   # 15 minute stream limit; unset, API Gateway cuts the stream at 29 s
   timeout_milliseconds = var.response_streaming ? 900000 : null
 }

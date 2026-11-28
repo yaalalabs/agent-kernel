@@ -427,7 +427,7 @@ shared session backend. See [Human in the Loop](../advanced/human-in-the-loop.md
 | `execution.mode` | `execution.message_type` | Transport | Reply delivery | Queues | Response store | Available on |
 |------------------|-------------------------|-----------|----------------|--------|----------------|--------------|
 | *(unset)* / default | `complete` (default) | HTTP | JSON on the same connection | - | - | Everywhere `RESTAPI`/CLI runs |
-| *(unset)* / `rest_sync` | `delta` | SSE (REST) | Event-level `StreamChunk`s — every frame carries `event`, `delta` only on `text_delta` | - | - | REST API surfaces, and AWS Lambda through `LambdaStreamServer` (queue mode) |
+| *(unset)* / `rest_sync` | `delta` | SSE (REST) | Event-level `StreamChunk`s — every frame except the terminal done frame carries `event`, `delta` only on `text_delta` | - | - | REST API surfaces, and AWS Lambda through `LambdaStreamServer` (queue mode) |
 | `rest_sync` | `complete` | HTTP | JSON on the same connection (server polls store) | Required | Required | AWS Lambda, AWS ECS |
 | `rest_async` | `complete` only | HTTP | Client polls with `request_id` | Required | Required | AWS Lambda, AWS ECS |
 | `async` | `complete` | WebSocket | Single `CHAT_RESPONSE` push | Optional | Not used | AWS Lambda, AWS ECS |

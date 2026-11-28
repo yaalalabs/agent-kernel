@@ -96,7 +96,9 @@ agent framework. At cold start `LambdaStreamServer` checks the mode, the `sqs` t
 a response store that can stream chunks. A failed check is logged in full before the process exits; LWA itself only
 reports a readiness timeout.
 
-**Requests** carry a `session_id`; the reply stream is keyed on it:
+A2A and agent MCP are not served by `LambdaStreamServer` yet; startup refuses them.
+
+**Requests** carry a `session_id`: it names the session and is the FIFO message group that keeps a session's chunks in order. The server generates a `request_id` per request, and the reply stream is keyed on that:
 
 ```bash
 curl -N -X POST "https://<api-id>.execute-api.<region>.amazonaws.com/<stage>/api/v1/chat" \

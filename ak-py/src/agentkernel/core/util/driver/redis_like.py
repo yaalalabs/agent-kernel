@@ -344,12 +344,14 @@ class _RedisLikeDriver(BaseDriver):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return None
-            item = self.client.blpop([key], timeout=self._blocking_slice(remaining))
+            client = self.client
+            item = client.blpop([key], timeout=self._blocking_slice(client, remaining))
             if item is not None:
                 value = item[1]
                 return value.decode() if isinstance(value, (bytes, bytearray)) else value
 
-    def _blocking_slice(self, remaining: float) -> float:
+    @staticmethod
+    def _blocking_slice(client, remaining: float) -> float:
         """
         Seconds one blocking call may wait so the client's socket read cannot time out first.
 
@@ -358,10 +360,11 @@ class _RedisLikeDriver(BaseDriver):
         made that a 5-second default (7.x had none), and ``_connect`` sets it explicitly, so ``blpop``
         waits in slices shorter than it.
 
+        :param client: The client the call will use.
         :param remaining: Seconds left in the caller's wait budget.
         :return: The wait for the next call, above zero.
         """
-        pool = getattr(self.client, "connection_pool", None)
+        pool = getattr(client, "connection_pool", None)
         socket_timeout = (getattr(pool, "connection_kwargs", None) or {}).get("socket_timeout")
         if isinstance(socket_timeout, (int, float)) and socket_timeout > 0:
             remaining = min(remaining, socket_timeout * 0.8)

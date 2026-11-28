@@ -116,7 +116,8 @@ graph TB
   retrieve the result later.
 - **Streaming** — Same enqueue step; the Agent Runner emits response **chunks** to the Output
   Queue instead of one full reply. *As implemented*, chunk delivery on AWS goes out over WebSocket
-  (`STREAM_CHUNK` per chunk), not a chunked HTTP response.
+  (`STREAM_CHUNK` per chunk). On Lambda there is a second path: SSE (`rest_sync` + `delta`) through
+  `LambdaStreamServer`, where chunks are written to the Redis/Valkey response store and streamed back on the same HTTP request.
 - **Async (WebSocket)** — The client sends a WebSocket frame instead of an HTTP request; the
   Request Handler enqueues it exactly like the other modes, and the Response Handler pushes the
   reply back over the open WebSocket connection instead of writing to the response store.
