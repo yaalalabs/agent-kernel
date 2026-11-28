@@ -38,7 +38,7 @@
   `core/router/common.py`, `core/webhook_host.py`.
 - **Steps:**
   1. Add `IOHandler.check_deployment`, and make `run` call it (§1). Match PR #989 exactly. If #989 merges
-     first, rebase onto it and drop this step; if this PR merges first, pulindu-yl drops it from #989.
+     first, rebase onto it and drop this step; if this PR merges first, drop it from #989.
   2. Add `LambdaPaths` (§2).
   3. Make `BaseLambdaRouter._get_base_paths_from_env` and `LambdaWebhookGuard._check_base_path_env`
      delegate to it (§2).

@@ -270,12 +270,12 @@ graph LR
 
 ## Coordination
 
-| Item | Owner | Overlap |
-|---|---|---|
-| PR #989 / #932 | pulindu-yl | Adds `IOHandler.check_deployment`, which the guard reuses, and owns serverless A2A/MCP routing. Merge order decides who adds `check_deployment`; the author of the PR that merges second (pulindu-yl either way) drops the duplicate in that rebase. |
-| PR #1005 / #978 | malithaYL | The same API Gateway `STREAM` feature on ECS. Share the spike result. |
-| #985 | malithaYL | Changes the same `is_websocket` / `else` branch in `akresponsehandler.py:155`. |
-| PR #1002 | lakindu-yl | Adds trace log lines inside both queue-worker files. Only the merge order matters. |
+| Item | Overlap |
+|---|---|
+| PR #989 / #932 | Adds `IOHandler.check_deployment`, which the guard reuses, and owns serverless A2A/MCP routing. Merge order decides who adds `check_deployment`; the PR that merges second drops the duplicate in its rebase. |
+| PR #1005 / #978 | The same API Gateway `STREAM` feature on ECS. Share the spike result. |
+| #985 | Changes the same `is_websocket` / `else` branch in `akresponsehandler.py:155`. |
+| PR #1002 | Adds trace log lines inside both queue-worker files. Only the merge order matters. |
 
 ## As built (review fixes)
 
