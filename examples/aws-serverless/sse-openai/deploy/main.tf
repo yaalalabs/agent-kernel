@@ -1,6 +1,5 @@
 locals {
-  # AWS Lambda Web Adapter layer (x86_64), pinned. It lives in the adapter's own account, per region.
-  # https://github.com/awslabs/aws-lambda-web-adapter#lambda-functions-packaged-as-zip-package-for-aws-managed-runtimes
+  # AWS Lambda Web Adapter layer (x86_64), pinned
   lambda_adapter_layer_arn = "arn:aws:lambda:${var.region}:753240598075:layer:LambdaAdapterLayerX86:30"
 }
 
@@ -26,18 +25,18 @@ module "serverless_agents" {
   # The module creates the Redis cluster; its URL reaches every function that needs it
   create_redis_response_store = true
 
-  # API Gateway configuration. The chat route is POST /api/v1/chat. There is no API Gateway authorizer in SSE
-  # mode: the app authenticates callers through the `identity` block in config.yaml.
+  # API Gateway configuration (no authorizer in SSE mode; see `identity` in config.yaml)
   api_version    = "v1"
   api_base_path  = "api"
   agent_endpoint = "chat"
 
-  # Secret resolution: grants ssm:GetParameter on /ak/<prefix>/* and injects AK_SECRET__PREFIX, so the app
-  # resolves OPENAI_API_KEY from /ak/<prefix>/<key lowercased> (config.yaml `secret:` block)
+  # Custom route served by AppHandler in app_stream_server.py
+  gateway_endpoints = [{ path = "app", method = "GET" }]
+
+  # Resolve secrets such as OPENAI_API_KEY from SSM under /ak/<prefix>/
   ssm_enabled = true
 
-  # Request handler: serves the SSE app through the Lambda Web Adapter. For a zip package the adapter is a layer
-  # and handler_path names the start script.
+  # Request handler configuration (SSE app behind the Lambda Web Adapter)
   request_handler = {
     function_name        = "rqh-func"
     function_description = "Agent Kernel OpenAI SSE Sample Lambda"

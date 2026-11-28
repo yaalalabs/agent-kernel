@@ -9,6 +9,7 @@ from .....core.config import AKConfig
 from .....core.util.factory import AKConfigError
 from .....pipeline.io_handler import IOHandler
 from .....pipeline.request_handler import RequestHandler
+from .....pipeline.thread_runner import ThreadRunner
 from .....pipeline.transport.base import QueueTransportFactory
 from .paths import LambdaPaths
 
@@ -114,4 +115,9 @@ class LambdaStreamServer:
         except AKConfigError:
             cls._log.exception("LambdaStreamServer refused to start; LWA will report a readiness timeout")
             raise
-        uvicorn.Server(uvicorn.Config(app=app, host=config.api.host, port=config.api.port)).run()
+        host, port = config.api.host, config.api.port
+        cls._log.info(f"Agent Kernel SSE server listening on http://{host}:{port}")
+        server = uvicorn.Server(uvicorn.Config(app=app, host=host, port=port))
+        # Lambda stops the sandbox with SIGTERM; uvicorn is on the main thread here, so the shared handlers drain it
+        ThreadRunner.install_shutdown_signal_handlers(cls._log, on_shutdown_signal=lambda: setattr(server, "should_exit", True))
+        server.run()

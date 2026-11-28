@@ -110,6 +110,37 @@ unchanged, so it works only when the app serves that full path: `gateway_endpoin
 }]` reaches `/api/v1/agents`. The A2A (`/a2a/...`) and MCP (`/mcp`) mounts sit outside the gateway prefix and are not
 reachable in this mode.
 
+**Custom routes** differ from the other modes. A `Lambda.register("app")` function is prefix-free there: the router
+adds `/api/v1` for you. In SSE mode you serve a `RESTRequestHandler` at the **full** path instead, and list the same
+`gateway_endpoints` entry in both:
+
+```python
+# Lambda.handler modes (rest_sync, rest_async, async)
+@Lambda.register("app", method="GET")
+def app(event, context):
+    return {"response": "Hello! from AK 'app'"}
+```
+
+```python
+# SSE mode: app_stream_server.py
+class AppHandler(RESTRequestHandler):
+    def get_router(self) -> APIRouter:
+        router = APIRouter()
+
+        @router.get("/api/v1/app")  # the full path
+        def app_route() -> dict[str, str]:
+            return {"response": "Hello! from AK 'app'"}
+
+        return router
+
+
+LambdaStreamServer.run(handlers=[AppHandler()])
+```
+
+```hcl
+gateway_endpoints = [{ path = "app", method = "GET" }] # the same in both
+```
+
 ### Authentication in SSE mode
 
 There is no API Gateway authorizer on the request handler in this mode (`authorization = "NONE"`), as on ECS. The app

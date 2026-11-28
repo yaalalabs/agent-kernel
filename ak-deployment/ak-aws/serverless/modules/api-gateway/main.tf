@@ -134,8 +134,7 @@ resource "aws_api_gateway_integration" "endpoint" {
   ) : var.lambda_function_invoke_arn
   # null keeps the provider's default, so a stack that does not stream plans no change.
   response_transfer_mode = var.response_streaming ? "STREAM" : null
-  # Unset, API Gateway's 29 s default cuts every stream at 29 s. 900000 ms is the 15 minute stream limit;
-  # null keeps the provider default for every other mode.
+  # 15 minute stream limit; unset, API Gateway cuts the stream at 29 s
   timeout_milliseconds = var.response_streaming ? 900000 : null
 }
 
@@ -206,17 +205,20 @@ resource "aws_lambda_permission" "endpoint" {
 resource "aws_api_gateway_deployment" "deployment" {
   rest_api_id = aws_api_gateway_rest_api.rest_api.id
   triggers = {
-    redeployment = sha1(jsonencode(concat([
-      values(aws_api_gateway_resource.main)[*].id,
-      values(aws_api_gateway_resource.sub)[*].id,
-      values(aws_api_gateway_resource.child)[*].id,
-      values(aws_api_gateway_method.endpoint)[*].id,
-      values(aws_api_gateway_integration.endpoint)[*].id,
-      # An in-place integration change keeps its id, so hash the fields streaming changes: without them the
-      # stage keeps the old uri, transfer mode and timeout until something else forces a deployment.
-      [for i in values(aws_api_gateway_integration.endpoint) : [i.uri, i.response_transfer_mode, i.timeout_milliseconds]],
-      [for a in aws_api_gateway_authorizer.lambda_authorizer : [a.identity_source, a.authorizer_result_ttl_in_seconds, a.authorizer_uri]]
-    ], local.proxy_route_triggers)))
+    redeployment = sha1(jsonencode(concat(
+      [
+        values(aws_api_gateway_resource.main)[*].id,
+        values(aws_api_gateway_resource.sub)[*].id,
+        values(aws_api_gateway_resource.child)[*].id,
+        values(aws_api_gateway_method.endpoint)[*].id,
+        values(aws_api_gateway_integration.endpoint)[*].id,
+        [for a in aws_api_gateway_authorizer.lambda_authorizer : [a.identity_source, a.authorizer_result_ttl_in_seconds, a.authorizer_uri]]
+      ],
+      # Streaming only: redeploy the stage when the integration changes in place
+      var.response_streaming ? [[for i in values(aws_api_gateway_integration.endpoint) : [i.uri, i.response_transfer_mode, i.timeout_milliseconds]]] : [],
+      # A2A and MCP routes only: empty without them, so the hash stays as it was
+      local.proxy_route_triggers
+    )))
   }
   lifecycle {
     create_before_destroy = true

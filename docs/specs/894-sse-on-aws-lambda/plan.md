@@ -75,7 +75,7 @@
   `modules/api-gateway/{main,variables}.tf`.
 - **Steps:**
   1. `local.is_sse_mode` and the module wiring (§8a).
-  2. The four `message_type` validations (queue mode, FIFO, store, authorizer) and the description fix (§8b).
+  2. The four SSE validations (queue mode, FIFO, store, authorizer), each on the variable it restricts, and the description fix (§8b).
   3. `response_streaming` on the request-handler module (§8c).
   4. `response_streaming` and `lambda_function_arn` on the api-gateway module (§8d).
 - **Verify:**
@@ -131,3 +131,11 @@
   deployment changes.
 - **Verify:** run the `ak-dev-sync-docs-from-branch`, `ak-dev-sync-skills-from-branch` and
   `ak-dev-sync-changelog-from-branch` flows, and fix what they report.
+
+## As built (review fixes)
+
+Iteration 4: the redeployment trigger hashes the integration fields only when `response_streaming` is true, so the
+`scalable-openai` plan stays empty by construction, and the four validations moved onto their variables. Iteration 2:
+the two `ResponseHandler`s share `ChunkDelivery` (`tests/test_pipeline_chunk_delivery.py`). Iteration 3:
+`LambdaStreamServer.run` logs its address and installs the shutdown handlers. Iteration 5: `sse-openai` gained the
+`GET /api/v1/app` route, its `gateway_endpoints` entry and a test. The adapter port is fixed at 8000.

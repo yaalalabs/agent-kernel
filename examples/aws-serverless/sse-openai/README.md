@@ -21,6 +21,14 @@ Client → API Gateway (STREAM) → Request-handler Lambda (Lambda Web Adapter +
 - **Authentication:** inside the app, through the `identity` block in `config.yaml`. There is no API Gateway
   authorizer in SSE mode.
 
+## Custom routes
+
+`app_stream_server.py` serves one extra route, `GET /api/v1/app`, from a `RESTRequestHandler` passed to
+`LambdaStreamServer.run(handlers=[...])`. The other serverless examples register a function with
+`@Lambda.register("app")` instead. In SSE mode the app rewrites only the chat path, so the handler serves the **full**
+path, and `deploy/main.tf` lists it in `gateway_endpoints = [{ path = "app", method = "GET" }]` so API Gateway
+forwards it.
+
 ## Limits
 
 - A stream lasts up to **15 minutes**, and closes after **5 minutes with no data**.

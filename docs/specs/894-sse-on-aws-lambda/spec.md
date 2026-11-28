@@ -221,7 +221,7 @@ is_sse_mode = var.execution_mode == "rest_sync" && var.message_type == "delta"
 - `module "api_gateway"` gets `response_streaming = local.is_sse_mode` and
   `lambda_function_arn = module.request_handler[0].lambda_function_arn`.
 
-**8b. Root `variables.tf`: four validations on `message_type`** (cross-variable, Terraform ≥ 1.9; the
+**8b. Root `variables.tf`: four SSE validations** (as built, each sits on the variable the user changes: see "As built") (cross-variable, Terraform ≥ 1.9; the
 module needs `>= 1.9.5`, `main.tf:14`)
 
 | Condition | Error message (gist) |
@@ -243,8 +243,8 @@ module needs `>= 1.9.5`, `main.tf:14`)
   | Variable | Value | Why |
   |---|---|---|
   | `AWS_LWA_INVOKE_MODE` | `response_stream` | Streaming mode (research: LWA) |
-  | `AWS_LWA_PORT` | `"8000"` | Port LWA forwards to |
-  | `AK_API__PORT` | `"8000"` | Pins `api.port` to the same value, so `config.yaml` cannot drift from it |
+  | `AWS_LWA_PORT` | `"8000"` | Port LWA forwards to. Fixed, not derived from `api.port` |
+  | `AK_API__PORT` | `"8000"` | Fixed at the same value. It overrides any `api.port` in `config.yaml`, so the two cannot drift |
   | `AWS_LWA_READINESS_CHECK_PATH` | `/health` | `RESTAPI.build_app`'s health route (`api/http.py:63`) |
   | `AWS_LAMBDA_EXEC_WRAPPER` | `/opt/bootstrap` | Zip only (`var.package_type != "Image"`). An image runs LWA as an extension |
 
@@ -306,8 +306,9 @@ Modelled on `examples/aws-serverless/scalable-openai` (queue mode, `S3Zip` reque
 ## Config changes
 
 - **`AKConfig`:** none. `execution.mode`, `execution.message_type`, `execution.queues`,
-  `execution.response_store` and `api.port` already say everything the feature needs.
-- **Terraform root:** no new variable. Four validations on `message_type` (8b).
+  `execution.response_store` and `api.host`/`api.port` already say everything the feature needs (on Lambda the module
+  fixes the port at 8000, see 8c).
+- **Terraform root:** no new variable. Four SSE validations, each on the variable it restricts (8b).
 - **Terraform modules:** two internal inputs, `response_streaming` and `lambda_function_arn`, both
   defaulted, so a caller of the modules that sets neither plans no change.
 - **Existing YAML and `AK_*` env vars:** unaffected. A deployment in SSE mode could not start before
@@ -391,3 +392,27 @@ keeps its name.
 shows no change; a plan of `sse-openai` shows `STREAM` integrations; each of the four 8b validations fails a plan.
 
 **Run:** `cd ak-py && uv run pytest tests/test_lambda_stream_server.py tests/test_akresponsehandler.py tests/test_akagentrunner_stream.py tests/test_lambda_router.py tests/test_lambda_webhook_host.py tests/test_pipeline_io_handler.py tests/test_aws_lazy_exports.py`, then the full `uv run pytest` and `make lint-check-all`.
+
+## As built (review fixes)
+
+- **8c/8d redeployment trigger** (`modules/api-gateway/main.tf`): the `redeployment` list is
+  `concat([resources, methods, integration ids, authorizers], var.response_streaming ? [[for i in integrations : [i.uri, i.response_transfer_mode, i.timeout_milliseconds]]] : [])`.
+  The first list is the one `develop` hashes, so a stack that does not stream hashes the same input and plans no change.
+- **5b `ChunkDelivery`** (`pipeline/chunk_delivery.py`, plain values, static methods):
+  - `store_chunk(request_id, body, get_store)`: `ValueError` without a `request_id` (before `get_store` is called),
+    `AKConfigError` with the shared message when the store cannot stream chunks, else `store.add_chunk`.
+  - `store_error_chunk(store, request_id, error_text, session_id=None)`: adds `{"error", "done": true}` and
+    `session_id` when set.
+  - `pipeline.ResponseHandler._store_chunk` and its AG-UI and delta failure arms, and the serverless
+    `ResponseHandler._store_chunk` and SSE failure arm, call it. The pipeline keeps its `supports_chunk_streaming`
+    warning before the error chunk. One difference: the serverless SSE error chunk used to carry `session_id` even when
+    it was empty (`null`); it now leaves the key out, as the pipeline does.
+- **8b placement:** `execution_mode` (queue mode; not `queue_mode`, which would be a validation cycle with the existing `execution_mode` rule), `queue_config` (FIFO, `try(var.queue_config.fifo_queue, true)`),
+  `create_dynamodb_response_store` (store) and `authorizer` (no authorizer). `message_type` keeps the value check only.
+- **9 example:** `app_stream_server.py` defines `AppHandler`, a `RESTRequestHandler` serving `GET /api/v1/app`
+  (`"Hello! from AK 'app'"`), passed as `LambdaStreamServer.run(handlers=[AppHandler()])`. `deploy/main.tf` adds
+  `gateway_endpoints = [{ path = "app", method = "GET" }]`. `lambda_test.py` calls it. `Lambda.register("app")`
+  (prefix-free) becomes a handler at the full path in SSE mode; the docs show both side by side.
+- **4 `LambdaStreamServer.run`:** logs the listening line and installs `ThreadRunner.install_shutdown_signal_handlers(cls._log,
+  on_shutdown_signal=lambda: setattr(server, "should_exit", True))`. Tests patch uvicorn and the installer.
+- **8c port:** `AWS_LWA_PORT` and `AK_API__PORT` are fixed at `"8000"`, not derived from `api.port`.

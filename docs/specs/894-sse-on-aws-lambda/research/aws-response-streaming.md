@@ -100,3 +100,11 @@ and only `lambda:InvokeFunction` granted.
   redeployed; `aws apigateway create-deployment` fixed it. The module's redeployment trigger hashed only
   integration ids, which do not change when `uri`, `response_transfer_mode` or `timeout_milliseconds`
   change in place. It now hashes those attributes.
+
+## Still unverified: needs a live spike
+
+- **A `REQUEST` Lambda authorizer on a `STREAM` integration.** Nothing in the AWS pages or the spike covers it. The
+  design bans `authorizer` in SSE mode, which follows the existing WebSocket-mode ban, so this does not block the design.
+- **`timeout_milliseconds = 900000` without a quota increase.** The 2026-11-26 spike set it with the account quota at
+  29000 and a 40 s stream completed, but that is one account, one region and 40 s, not the 15-minute ceiling. AWS's own
+  streaming example uses `90000`. Run a stream near 15 minutes in a clean account before relying on the value.

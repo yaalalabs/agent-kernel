@@ -7,9 +7,7 @@ requires-python = ">=3.12"
 dependencies = []
 
 [project.optional-dependencies]
-# Per-Lambda dependency sets. The request handler serves the SSE app (FastAPI, uvicorn) and needs no agent
-# framework; only the agent runner needs the OpenAI Agents SDK. deploy.sh installs each package with
-# `uv export --extra <name>`.
+# Per-Lambda dependency sets (deploy.sh installs each with `uv export --extra <name>`)
 request_handler = [
     "agentkernel[api,aws,redis]>=0.10.2",
 ]

@@ -4,7 +4,7 @@ from typing import Any
 
 from ....core.config import AKConfig
 from ....core.model import StreamChunk
-from ....core.util.factory import AKConfigError
+from ....pipeline.chunk_delivery import ChunkDelivery
 from ....pipeline.envelope import ATTR_STATUS_CODE
 from ....pipeline.integration_delivery import IntegrationDelivery
 from ..core.response_store import ResponseStoreFactory
@@ -135,15 +135,7 @@ class ResponseHandler(LambdaSQSConsumer):
         :raises AKConfigError: When the response store cannot stream chunks
         """
         request_id = SQSHandler.get_message_custom_attributes(record).get("request_id")
-        if not request_id:
-            raise ValueError("request_id is required in queue message attributes")
-        store = cls._get_response_store()
-        if not store.supports_chunk_streaming():
-            raise AKConfigError(
-                "rest_sync + delta (SSE) and AG-UI delivery require a chunk-streaming response store (in_memory, redis, valkey, "
-                "or a BYO store with the capability)"
-            )
-        store.add_chunk(request_id, cls._decode_body(record.get("body")))
+        ChunkDelivery.store_chunk(request_id, cls._decode_body(record.get("body")), cls._get_response_store)
 
     @classmethod
     def process_message(cls, record: dict[str, Any]) -> None:
@@ -260,9 +252,7 @@ class ResponseHandler(LambdaSQSConsumer):
                 # Write one error chunk so the caller's SSE stream ends instead of waiting out its timeout
                 request_id = message_attributes.get("request_id")
                 if request_id:
-                    error_chunk = StreamChunk(error=error_message["error"], done=True).model_dump(exclude_none=True)
-                    error_chunk["session_id"] = session_id
-                    cls._get_response_store().add_chunk(request_id, error_chunk)
+                    ChunkDelivery.store_error_chunk(cls._get_response_store(), request_id, error_message["error"], session_id)
                     cls._log.info(f"Stored permanent failure chunk for request_id: {request_id}")
                 else:
                     cls._log.warning("Cannot store permanent failure chunk: request_id missing in message attributes")

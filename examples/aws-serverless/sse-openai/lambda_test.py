@@ -32,6 +32,14 @@ class SSETestClient:
                         frames.append((time.monotonic() - start, json.loads(line[len("data:") :].strip())))
         return frames
 
+    async def get_app(self) -> dict:
+        """GET the custom `app` route, which sits beside the chat route (…/api/v1/chat -> …/api/v1/app)."""
+        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0)) as client:
+            resp = await client.get(self.url.rsplit("/", 1)[0] + "/app", headers=headers)
+            resp.raise_for_status()
+            return resp.json()
+
 
 @pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def http_client():
@@ -52,3 +60,9 @@ async def test_reply_streams_as_several_frames_before_the_run_ends(http_client):
     assert (
         last_arrival - first_arrival > 0.2
     ), f"all frames arrived together: first {first_arrival:.2f}s, last {last_arrival:.2f}s"
+
+
+@pytest.mark.asyncio
+@pytest.mark.order(2)
+async def test_custom_route_is_served_at_its_full_path(http_client):
+    assert await http_client.get_app() == {"response": "Hello! from AK 'app'"}

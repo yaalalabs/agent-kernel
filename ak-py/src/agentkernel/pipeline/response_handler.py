@@ -6,7 +6,7 @@ import threading
 from ..core.config import AKConfig
 from ..core.model import StreamChunk
 from ..core.util.async_bridge import run_async_sync
-from ..core.util.factory import AKConfigError
+from .chunk_delivery import ChunkDelivery
 from .consumer import ConsumerLoop
 from .envelope import ATTR_AGUI, ATTR_ENDPOINT_URL, ATTR_REALTIME, ATTR_REQUEST_ID, ATTR_STATUS_CODE, ATTR_USER_ID, QueueMessage, QueueName
 from .integration_delivery import IntegrationDelivery
@@ -115,7 +115,7 @@ class ResponseHandler:
                 if request_id:
                     store = self._get_store()
                     if store.supports_chunk_streaming():
-                        store.add_chunk(request_id, StreamChunk(error=error_text, done=True).model_dump(exclude_none=True))
+                        ChunkDelivery.store_error_chunk(store, request_id, error_text)
                     else:
                         self._log.warning("Cannot deliver permanent-failure AG-UI chunk: response store does not support chunk streaming")
                 return
@@ -123,15 +123,15 @@ class ResponseHandler:
             execution = AKConfig.get().execution
 
             if execution.is_delta:
-                error_chunk = StreamChunk(error=error_text, done=True).model_dump(exclude_none=True)
-                if message.group_id:
-                    error_chunk["session_id"] = message.group_id
                 if execution.is_websocket:
+                    error_chunk = StreamChunk(error=error_text, done=True).model_dump(exclude_none=True)
+                    if message.group_id:
+                        error_chunk["session_id"] = message.group_id
                     self._broadcast_error(message, error_chunk, WebSocketHandlerABC.MessageType.STREAM_CHUNK)
                 elif request_id:
                     store = self._get_store()
                     if store.supports_chunk_streaming():
-                        store.add_chunk(request_id, error_chunk)
+                        ChunkDelivery.store_error_chunk(store, request_id, error_text, message.group_id)
                     else:
                         self._log.warning("Cannot deliver permanent-failure stream chunk: response store does not support chunk streaming")
                 return
@@ -255,16 +255,7 @@ class ResponseHandler:
         self._log.info(f"Stored permanent-failure error: request_id={request_id}")
 
     def _store_chunk(self, message: QueueMessage) -> None:
-        request_id = message.attributes.get(ATTR_REQUEST_ID)
-        if not request_id:
-            raise ValueError("request_id is required in queue message attributes")
-        store = self._get_store()
-        if not store.supports_chunk_streaming():
-            raise AKConfigError(
-                "rest_sync + delta (SSE) and AG-UI delivery require a chunk-streaming response store (in_memory, redis, valkey, "
-                "or a BYO store with the capability)"
-            )
-        store.add_chunk(request_id, json.loads(message.body))
+        ChunkDelivery.store_chunk(message.attributes.get(ATTR_REQUEST_ID), json.loads(message.body), self._get_store)
 
     def _broadcast(self, message: QueueMessage, message_type: WebSocketHandlerABC.MessageType) -> None:
         """Push an output message to the user's current WebSocket connections.

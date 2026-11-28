@@ -65,6 +65,10 @@ variable "execution_mode" {
     condition     = var.queue_mode || contains(["rest_sync", "async"], var.execution_mode)
     error_message = "execution_mode must be rest_sync or async when queue_mode is false."
   }
+  validation {
+    condition     = !(var.execution_mode == "rest_sync" && var.message_type == "delta") || var.queue_mode
+    error_message = "execution_mode rest_sync with message_type delta (SSE) needs queue_mode = true."
+  }
 }
 
 variable "message_type" {
@@ -74,22 +78,6 @@ variable "message_type" {
   validation {
     condition     = contains(["complete", "delta"], coalesce(var.message_type, "complete")) # null passes
     error_message = "message_type must be null, 'complete' or 'delta'."
-  }
-  validation {
-    condition     = !(var.execution_mode == "rest_sync" && var.message_type == "delta") || var.queue_mode
-    error_message = "execution_mode rest_sync with message_type delta (SSE) needs queue_mode = true."
-  }
-  validation {
-    condition     = !(var.execution_mode == "rest_sync" && var.message_type == "delta") || try(var.queue_config.fifo_queue, true)
-    error_message = "execution_mode rest_sync with message_type delta (SSE) needs FIFO queues (queue_config.fifo_queue = true) so stream chunks stay in order."
-  }
-  validation {
-    condition     = !(var.execution_mode == "rest_sync" && var.message_type == "delta") || !var.create_dynamodb_response_store
-    error_message = "execution_mode rest_sync with message_type delta (SSE) needs a response store that can stream chunks (Redis or Valkey); DynamoDB cannot."
-  }
-  validation {
-    condition     = !(var.execution_mode == "rest_sync" && var.message_type == "delta") || var.authorizer == null
-    error_message = "execution_mode rest_sync with message_type delta (SSE) is authenticated inside the app through the identity block in config.yaml; remove authorizer."
   }
 }
 
@@ -164,6 +152,10 @@ variable "create_dynamodb_response_store" {
   validation {
     condition     = !(var.create_dynamodb_response_store && var.execution_mode == "async")
     error_message = "create_dynamodb_response_store must be false when execution_mode is 'async'. WebSocket mode pushes responses directly over the connection and do not use a response store."
+  }
+  validation {
+    condition     = !(var.execution_mode == "rest_sync" && var.message_type == "delta") || !var.create_dynamodb_response_store
+    error_message = "execution_mode rest_sync with message_type delta (SSE) needs a response store that can stream chunks (Redis or Valkey); DynamoDB cannot."
   }
 }
 
@@ -372,6 +364,10 @@ variable "authorizer" {
     condition     = !(var.execution_mode == "async" && var.authorizer != null)
     error_message = "'authorizer' cannot be defined in the 'async' (websocket) execution mode."
   }
+  validation {
+    condition     = !(var.execution_mode == "rest_sync" && var.message_type == "delta") || var.authorizer == null
+    error_message = "execution_mode rest_sync with message_type delta (SSE) is authenticated inside the app through the identity block in config.yaml; remove authorizer."
+  }
 }
 
 variable "ws_connection_handler" {
@@ -555,6 +551,10 @@ variable "queue_config" {
   validation {
     condition     = !var.queue_mode || var.queue_config != null
     error_message = "queue_config must NOT be null when queue_mode is true. You may leave it without defining (it will use the default) or define the object's parameters, but it cannot be null."
+  }
+  validation {
+    condition     = !(var.execution_mode == "rest_sync" && var.message_type == "delta") || try(var.queue_config.fifo_queue, true)
+    error_message = "execution_mode rest_sync with message_type delta (SSE) needs FIFO queues (queue_config.fifo_queue = true) so stream chunks stay in order."
   }
 }
 

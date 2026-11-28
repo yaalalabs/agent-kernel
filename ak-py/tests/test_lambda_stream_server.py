@@ -170,7 +170,7 @@ class TestLambdaStreamServer:
         assert "refused to start" in caplog.text
         server.assert_not_called()
 
-    def test_run_serves_the_app_on_the_configured_port(self):
+    def test_run_serves_the_app_on_the_configured_port(self, caplog):
         config = MagicMock()
         config.api.host, config.api.port = "0.0.0.0", 8000
         with (
@@ -178,8 +178,29 @@ class TestLambdaStreamServer:
             patch.object(LambdaStreamServer, "build_app", return_value="app"),
             patch.object(stream_server.uvicorn, "Config") as uv_config,
             patch.object(stream_server.uvicorn, "Server") as server,
+            patch.object(stream_server.ThreadRunner, "install_shutdown_signal_handlers"),
         ):
-            LambdaStreamServer.run()
+            with caplog.at_level(logging.INFO, logger="ak.aws.lambda.stream"):
+                LambdaStreamServer.run()
 
         uv_config.assert_called_once_with(app="app", host="0.0.0.0", port=8000)
         server.return_value.run.assert_called_once()
+        assert "Agent Kernel SSE server listening on http://0.0.0.0:8000" in caplog.text
+
+    def test_run_installs_shutdown_handlers_that_stop_the_server(self):
+        config = MagicMock()
+        config.api.host, config.api.port = "0.0.0.0", 8000
+        with (
+            patch.object(stream_server.AKConfig, "get", return_value=config),
+            patch.object(LambdaStreamServer, "build_app", return_value="app"),
+            patch.object(stream_server.uvicorn, "Config"),
+            patch.object(stream_server.uvicorn, "Server") as server,
+            patch.object(stream_server.ThreadRunner, "install_shutdown_signal_handlers") as install,
+        ):
+            LambdaStreamServer.run()
+
+        install.assert_called_once()
+        assert install.call_args.args == (LambdaStreamServer._log,)
+        server.return_value.should_exit = False
+        install.call_args.kwargs["on_shutdown_signal"]()
+        assert server.return_value.should_exit is True

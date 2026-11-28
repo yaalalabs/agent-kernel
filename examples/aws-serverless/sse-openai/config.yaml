@@ -23,10 +23,7 @@ execution:
       prefix: "ak:sse-openai:response:"
       # url is injected by Terraform (AK_EXECUTION__RESPONSE_STORE__REDIS__URL)
 
-# SSE mode has no API Gateway authorizer: the app authenticates every request itself. Without this
-# block every caller is anonymous. The key names a secret: Terraform passes its value to the request
-# handler as the DEMO_AUTH_TOKEN environment variable (var.demo_auth_token), which the secret capability
-# resolves at startup. Send it as `Authorization: Bearer <value>`.
+# SSE mode has no API Gateway authorizer, so the app authenticates callers (Authorization: Bearer <token>)
 identity:
   provider:
     type: static

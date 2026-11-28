@@ -94,7 +94,7 @@ graph LR
     The function adds no catch-all `{proxy+}` route.
 - 🆕 New class `LambdaStreamServer` (`deployment/aws/serverless/`). One responsibility: start that app
   for LWA.
-  - `run(handlers=None)`: runs `LambdaStreamGuard` (section 2), then serves on `api.port`.
+  - `run(handlers=None)`: runs `LambdaStreamGuard` (section 2), then serves on `api.host:api.port`. The module fixes the port at 8000 (section 6), so on Lambda `api.port` is 8000.
   - It reuses `RESTAPI.build_app` and the pipeline `RequestHandler`. It copies no SSE, queue or
     response-store logic.
   - Exported lazily from `agentkernel.aws`, so `from agentkernel.aws import Lambda` stays FastAPI-free.
@@ -183,7 +183,8 @@ graph LR
   - Each is a variable `validation`, which fails `terraform plan`. A `check` block would only warn.
 - In that mode the module sets the adapter's environment on the request-handler Lambda:
   - `AWS_LWA_INVOKE_MODE=response_stream`
-  - `AWS_LWA_PORT` = `AK_API__PORT` (the app's `api.port`, default 8000)
+  - `AWS_LWA_PORT` and `AK_API__PORT`, both fixed at `8000` by the module. The adapter's port does not follow
+    the app's `api.port`: the environment variable overrides any `api.port` in `config.yaml`, so the two cannot drift
   - `AWS_LWA_READINESS_CHECK_PATH=/health` (`api/http.py:63`)
   - `AWS_LAMBDA_EXEC_WRAPPER=/opt/bootstrap` for zip packages only.
 - **The adapter binary comes from the app's packaging, like every other runtime dependency.**
@@ -275,3 +276,26 @@ graph LR
 | PR #1005 / #978 | malithaYL | The same API Gateway `STREAM` feature on ECS. Share the spike result. |
 | #985 | malithaYL | Changes the same `is_websocket` / `else` branch in `akresponsehandler.py:155`. |
 | PR #1002 | lakindu-yl | Adds trace log lines inside both queue-worker files. Only the merge order matters. |
+
+## As built (review fixes)
+
+Changes made after review. The architecture above is unchanged.
+
+- **Redeployment trigger.** The api-gateway module adds the integration `uri`, transfer mode and timeout to the
+  deployment's `redeployment` hash only when `response_streaming` is true (`concat(..., var.response_streaming ? [[...]] : [])`).
+  For every other stack the hashed list is the one `develop` hashes, so "every other mode plans no change" holds.
+- **Shared chunk helper.** Both `ResponseHandler`s store SSE chunks, and the error chunk of a permanent failure,
+  through `pipeline/chunk_delivery.py::ChunkDelivery`, which works on plain values. The `elif execution.is_sse` arms,
+  the `_store_chunk` methods, the log messages and the error text are unchanged. Not exported from `agentkernel.pipeline`.
+- **Validation placement.** Each SSE rule sits on the variable the user has to change, next to its WebSocket
+  counterpart: `execution_mode` (queue mode), `queue_config` (FIFO), `create_dynamodb_response_store` and `authorizer`. `message_type`
+  keeps only its value check. Wording unchanged. The queue-mode rule is on `execution_mode`, beside its existing
+  `queue_mode` rule, not on `queue_mode`: `execution_mode` already validates against `queue_mode`, and a rule on
+  `queue_mode` that reads `execution_mode` is a validation cycle that `terraform validate` rejects.
+- **Example route.** `sse-openai` serves `GET /api/v1/app` from a `RESTRequestHandler` passed to
+  `LambdaStreamServer.run(handlers=[...])`, with `gateway_endpoints = [{ path = "app", method = "GET" }]`. In SSE mode
+  a custom route is served at its full path, because only the chat path is rewritten.
+- **Server log and signals.** `LambdaStreamServer.run` logs `Agent Kernel SSE server listening on http://host:port` and
+  installs `ThreadRunner.install_shutdown_signal_handlers`, which stops uvicorn, as `WebSocketGateway.run` does.
+- **Adapter port.** The module fixes `AWS_LWA_PORT` and `AK_API__PORT` at `8000`. The adapter port does not follow
+  an `api.port` set in `config.yaml`; the environment variable overrides it.
