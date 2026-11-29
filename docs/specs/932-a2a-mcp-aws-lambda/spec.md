@@ -159,7 +159,7 @@ then, only when A2A or agent MCP runs agents (`RESTAPI.agent_protocol_surfaces()
 |---|---|---|
 | 1 | Transport | `QueueTransportFactory.resolve_type() == "sqs"` (`in_memory` when no `execution.queues` block, so calls would time out) |
 | 2 | Shared topology | `IOHandler.check_deployment("sqs", config)` (the public entry `IOHandler.run` uses: `_validate_topology`, then `_warn_if_no_agents`), the ECS checks: a shared response store, and a warning when the registry knows no agents. Only when A2A or agent MCP runs agents |
-| 3 | Wait budget | `(retry_count - 1) * delay <= 29` (`API_GATEWAY_TIMEOUT_SECONDS`); the first read is immediate (`pipeline/request_handler.py:148-163`) |
+| 3 | Wait budget | `(retry_count - 1) * delay <= 27` (`API_GATEWAY_TIMEOUT_SECONDS` 29 less `REPLY_MARGIN_SECONDS` 2); the first read is immediate (`pipeline/request_handler.py:148-163`) |
 
 Check 2 uses the config model alone; it does not build the store. A missing input queue is #959's check, not repeated.
 

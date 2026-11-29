@@ -363,14 +363,14 @@ def deployment(monkeypatch, static_identity):
     for name, value in DEPLOYMENT.items():
         monkeypatch.setenv(name, value)
     AKConfig._reset()
-    saved_a2a = (A2A._cards, A2A._executors, A2A._built, A2A._client)
+    saved_a2a = (A2A._cards, A2A._descriptors, A2A._executors, A2A._built, A2A._client)
     saved_mcp = (MCP._fastmcp, MCP._built, MCP._executors, MCP._client)
-    A2A._cards, A2A._executors, A2A._built = {}, {}, False
+    A2A._cards, A2A._descriptors, A2A._executors, A2A._built = {}, {}, {}, False
     MCP._fastmcp, MCP._built, MCP._executors = None, False, {}
     _drop_the_host_loop()
     yield
     _drop_the_host_loop()
-    A2A._cards, A2A._executors, A2A._built, A2A._client = saved_a2a
+    A2A._cards, A2A._descriptors, A2A._executors, A2A._built, A2A._client = saved_a2a
     MCP._fastmcp, MCP._built, MCP._executors, MCP._client = saved_mcp
     AKConfig._reset()
 
