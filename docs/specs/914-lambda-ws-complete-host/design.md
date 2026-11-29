@@ -1,0 +1,423 @@
+# #914: AWS Lambda benchmark host (`lambda`, WebSocket complete)
+
+Adds the first real host to `ak-bench`: the deployment folder `benchmarks/app/deploy/lambda-async-complete/`, which
+deploys the benchmark app on AWS Lambda + SQS in queue mode with WebSocket complete delivery; the shared AWS fetcher
+code (`fetchers/aws/`) that reads queue depth, trace lines, worker counts and memory; and the `lambda` entry in the
+host registry. Built on the #912 harness; everything plugs in through the deployment folder script contract, the
+`InfoFetcher` families and `HostRegistry`. **One harness fix is needed, against the issue's "adds no harness change":**
+the WebSocket complete driver must send `"route": "chat"` in each frame, or API Gateway never routes it to the chat
+handler (see Motivation and "Harness fix").
+
+The system design is `docs/specs/786-benchmark-system/design.md` (PR #893): sections "Hosts", "Deployment folders",
+"Scaling", "Resource usage", "Throughput and latency" and "Check on the first runs". This document cites them instead
+of restating them and pins down what the Lambda build needs. Script contract: `benchmarks/app/deploy/README.md`.
+Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/platform-scaling-and-cost.md` and
+`research/resource-usage.md`.
+
+## Motivation
+
+- `HostRegistry._BUILTINS` is empty (`benchmarks/ak_bench/hosts/registry.py:10`) and there are no deployment folders
+  (`benchmarks/app/deploy/README.md:5`), so `ak-bench deploy` has nothing to deploy. #786 builds `lambda` first
+  (#786 Scope, build order).
+- The serverless Terraform module already has what the folder needs, so no `ak-deployment/` change:
+  - queue mode + `execution_mode = "async"` + `message_type` (`ak-deployment/ak-aws/serverless/variables.tf:34,56,70`);
+  - per-function `timeout`, `memory_size`, `layers`, `environment_variables` (`:329-456`), `function_name` is
+    configurable on all four functions (`:332,352,389,425`);
+  - `queue_config`: visibility timeouts (`:466,476`), retention (`:468,478`), `batch_size` 10 and batching window 0
+    (`:503-504`);
+  - outputs: function names (`outputs.tf:1,90,116,239`), queue URLs (`:142,167`), WebSocket URL (`:188`);
+  - the module has `required_providers` (`aws`, `docker`, `main.tf:2-13`) but no `provider` block, so every
+    resource is created through the caller's `aws` provider and the folder's `default_tags` reach every resource.
+- **Blocker: frames without a `route` never reach the chat handler on API Gateway.** The WebSocket API selects the
+  route by `$request.body.route` (`modules/websocket-api-gateway/main.tf:15`); a frame without it goes to `$default`
+  (`:32-36`), whose handler answers "Route ... not found" without enqueuing (`ws_lambda.py:328-338`). The #912 driver
+  sends `{"request_id", "body"}` with no `route` (`benchmarks/ak_bench/load/driver/ws_complete.py:48`). The shared
+  WebSocket handler (ECS / Kubernetes) treats a missing `route` and `route == chat_route` the same way
+  (`pipeline/ws/handler.py:241-242`), so adding `"route": "chat"` works on every host. The module sets
+  `AK_WEBSOCKET_API__CHAT_ROUTE` from `ws_chat_route`, default `chat` (`state.tf:547,637`, `variables.tf:242`).
+- **Blocker: every function imports the agent.** Each entry file does `import agent` (`benchmarks/app/README.md:15-17`).
+  Without both delay variables, `agent.py` builds the real OpenAI agent and resolves `OPENAI_API_KEY`
+  (`benchmarks/app/agent.py:10-19`), which raises when it isn't stored (`secret/manager.py:74-75`). With the delays
+  only on the agent runner (as the issue says), the other three functions would fail at import in a mock run.
+- **The WebSocket URL output has no stage.** `websocket_api_endpoint_url` is the API's `api_endpoint`
+  (`modules/websocket-api-gateway/outputs.tf:3-5`); the stage name is a separate output (`outputs.tf`
+  `websocket_api_stage_name`).
+- AK defaults that the #786 settings change: agent runner timeout 45 s (`variables.tf:391`), visibility timeouts 60 s
+  (`:466,476`).
+- **Gap: the WebSocket connection handler can't read SSM.** `ssm_enabled` grants `/ak/<prefix>/*` read and injects
+  `AK_SECRET__PREFIX` on the request handler, agent runner and response handler only; "the WebSocket connection
+  handler never gets it" (`variables.tf:199`; no SSM policy in `modules/ws-connection-handler/main.tf`). But
+  `$connect` is where the bench token is checked (`deployment/aws/serverless/akwsconnectionhandler.py:10`,
+  `core/router/ws_lambda.py:181`), and `BenchIdentityProvider` refuses to build without its secret
+  (`benchmarks/app/identity.py:19-21`). The folder adds that grant itself.
+- **Gap: name lengths.** The module names IAM roles `<prefix>-<function_name>-lambda-role`
+  (`modules/ws-connection-handler/main.tf:15`, `modules/response-handler/main.tf:65`, ...). IAM role names are at most
+  64 characters ([IAM quotas](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html)). A default
+  deployment id is 38 characters (`20261127T101500Z-lambda-async-complete`, run id format
+  `benchmarks/ak_bench/run/commands.py:65`), so with the default `ws-connection-handler` name the role is 73
+  characters.
+- The queues are FIFO by default (`variables.tf:486`). The WebSocket path uses the session id as the message group
+  (`deployment/aws/serverless/akresponsehandler.py:157`). For a FIFO event source, Lambda's concurrency is capped by
+  the number of message groups, and messages of one group are delivered in order
+  ([SQS scaling](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-scaling.html)). Each client has its own
+  session, so N clients give N groups.
+- The queue transport type is not injected by the module (only queue URLs, `modules/request-handler/main.tf:417,420`,
+  `modules/agent-runner/main.tf:360-361`), and `app/config.yaml` leaves host keys out on purpose
+  (`benchmarks/app/config.yaml:1-2`), so the folder sets it.
+- Lambda Insights layer ARNs differ per region, architecture and version, with no lookup API; AWS publishes them as
+  tables ([x86-64](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Lambda-Insights-extension-versionsx86-64.html)).
+- Logs Insights returns at most 10,000 rows per query by default (100,000 with `limit` and paging); `GetQueryResults`
+  returns at most 10,000 per call; `startTime` / `endTime` are whole seconds and **both are inclusive**, so two
+  sub-ranges that share a boundary second both read it
+  ([StartQuery API](https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_StartQuery.html),
+  [boto3](https://docs.aws.amazon.com/boto3/latest/reference/services/logs/client/start_query.html),
+  [May 2026 limits](https://aws.amazon.com/about-aws/whats-new/2026/05/cloudwatch-logs-query-results/)). A steady
+  1000-client step sends about 100,000 requests (1000 clients × 300 s ÷ 3 s average gap), about 8 trace lines each,
+  so the trace read must split its time range too, not only the resource reads.
+- The example config sets `fetchers.aws.ecs_api` (`benchmarks/ak-bench.example.yaml:25`), and `deploy` refuses a
+  `fetchers.<name>` key that the deployed host doesn't have, so the example can't deploy `lambda` until `ecs` exists.
+
+## Requirements
+
+### Deployment folder `benchmarks/app/deploy/lambda-async-complete/`
+
+- Files: Terraform (`main.tf`, `variables.tf`, `outputs.tf`, `providers.tf`), `deploy.sh`, `destroy.sh`, one entry
+  file per function, and a `README.md` (prerequisites: Terraform, uv, zip, AWS credentials, `AWS_REGION`).
+- Uses the repo's own module, `source = "../../../../ak-deployment/ak-aws/serverless"`, not the published registry
+  module, so a run measures the branch's Terraform.
+- **Script contract** (`app/deploy/README.md`): inputs only from `AK_BENCH_*` and the caller's AWS environment; exit 0
+  = done; `deploy.sh` writes `$AK_BENCH_OUTPUT/deployment.json`.
+- **Terraform state in S3**, like the examples (`examples/aws-serverless/openai/deploy/backend.tf`): `backend "s3"`
+  with the same bucket, region, `use_lockfile` and `encrypt`; the key is per deployment,
+  `benchmarks/lambda-async-complete/<AK_BENCH_DEPLOYMENT_ID>/terraform.tfstate`, passed with
+  `terraform init -backend-config=key=...`. So two deployments never share state, and the state lock stops a
+  `destroy.sh` running on top of a `deploy.sh`.
+- **Per-deployment working files, all under `$AK_BENCH_OUTPUT/lambda/`**, never in the folder, so two deployments of
+  the folder can run at once:
+  - `TF_DATA_DIR`;
+  - the build directory and the zip;
+  - `deploy.tfvars.json`: every Terraform input except the auth secret, written before `terraform apply`.
+  - Providers come from a shared `TF_PLUGIN_CACHE_DIR` (`~/.terraform.d/plugin-cache` unless the caller set one), so
+    each deployment doesn't download the AWS provider into its results folder again.
+- **Providers:** `aws` (region, `default_tags`) and an empty `docker` provider, which the module requires but uses
+  only for image packaging; nothing here needs a Docker daemon (checked on the first run).
+- **Names:** Terraform `prefix` = `AK_BENCH_DEPLOYMENT_ID`. Short function names (`req`, `runner`, `resp`, `wsconn`)
+  keep every role name ≤ 64 characters for the default id (38 + 1 + 6 + 12 = 57).
+  - `deploy.sh` refuses, before Terraform runs, an id longer than the longest one that fits (64 − 19 = 45
+    characters) or with characters outside `[A-Za-z0-9-]`, naming the limit. Can happen only with a long `--run-id`.
+- **Region:** from `AWS_REGION` (else `AWS_DEFAULT_REGION`); `deploy.sh` fails when neither is set. Written to
+  `deploy.tfvars.json`, so `destroy.sh` uses the deploy-time region even if the shell's region changed.
+- **Tag:** provider `default_tags { ak-bench-run-id = AK_BENCH_DEPLOYMENT_ID }`, so every resource Terraform creates
+  carries it (#786 Cost).
+- **Packaging (zip):** one zip for all four functions (same code, different handler).
+  - Dependencies of `benchmarks/app/` plus `agentkernel[aws]`, with `agentkernel` built from the repo's `ak-py/` (not
+    editable), installed for the Lambda runtime (Python 3.12, x86_64 manylinux wheels).
+  - The app files (`agent.py`, `mock_agent.py`, `identity.py`, `config.yaml`) and the folder's entry files:
+    `request_handler.py` (`Lambda.handler`), `agent_runner.py` (`ServerlessAgentRunner.handle`), `response_handler.py`
+    (`ResponseHandler.handle`), `ws_connection_handler.py` (`WebsocketConnectionHandler.handler`), each `import agent`
+    first.
+- **AK configuration set by the folder** (as `AK_*` environment variables on every function; none is a secret):
+  - `execution.queues.type: sqs`;
+  - `secret.provider.type: aws_ssm`; `secret.prefix` comes from the module (`ssm_enabled = true`) on three functions,
+    and from the folder on the connection handler;
+  - everything else from `app/config.yaml`: `session.type: in_memory`, `logging.ak.level: TRACE`, `async` +
+    `complete`, `identity.provider`.
+- **Module settings:** `queue_mode = true`, `execution_mode = "async"`, `message_type = "complete"`;
+  `create_redis_cluster`, `create_valkey_cluster`, `create_dynamodb_memory_table` = `false`; `enable_api_gateway_logs`
+  stays `false`.
+- **Auth signing secret:**
+  - A Terraform `aws_ssm_parameter` `SecureString` at `/ak/<prefix>/ak_bench_auth_secret`, the path AK's SSM provider
+    reads for the key `AK_BENCH_AUTH_SECRET` (`ak-py/src/agentkernel/secret/providers/aws_ssm.py:75`). The value is
+    passed as `TF_VAR_...` from `AK_BENCH_AUTH_SECRET`, never written to `deploy.tfvars.json`.
+  - Read access: `ssm_enabled = true` (request handler, agent runner, response handler), plus an IAM policy the folder
+    attaches to the connection handler's role (`ws_connection_handler_lambda_role_name` output) for
+    `ssm:GetParameter` on `/ak/<prefix>/*`, and `AK_SECRET__PREFIX` in its `environment_variables`.
+  - No function has an `AK_BENCH_AUTH_SECRET` environment variable.
+  - The value is also in the Terraform state (Terraform keeps resource values in state unmasked), which is in the
+    encrypted S3 backend.
+- **Real agent's OpenAI key** (only when `mock_agent` is off): a second Terraform `aws_ssm_parameter` `SecureString`
+  at `/ak/<prefix>/openai_api_key`, the path the app reads `OPENAI_API_KEY` from (same as the examples), created and
+  deleted with the deployment like the auth secret.
+  - The value comes from `OPENAI_API_KEY` in the caller's environment (`TF_VAR_...`, never in `deploy.tfvars.json`);
+    `deploy.sh` fails before Terraform when it is unset. With the mock agent the parameter isn't created.
+  - Why not a fixed SSM prefix such as `ak-bench`: the module sets `AK_SECRET__PREFIX` to its resource `prefix` after
+    the caller's variables (`modules/agent-runner/main.tf:356-357`, the same in the other modules) and grants only
+    `/ak/<prefix>/*`, and the resource prefix must stay per deployment so two deployments don't clash. The auth
+    secret must also stay per deployment.
+  - Read access is the same `/ak/<prefix>/*` grant as the auth secret.
+  - With the real agent the `batch_size × max agent delay` check can't apply (no fixed maximum): ten LLM calls of
+    more than 6 s in one batch time out the agent runner. Recorded, not prevented.
+- **Mock agent:** when both `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` / `MAX_DELAY_S` are set, both go unchanged into the
+  `environment_variables` of **all four functions**, since each imports `agent` and picks mock or real from them (only
+  the agent runner sleeps). When not, none is set and the app runs its real agent everywhere. Deviation from the
+  issue ("on the agent runner"); #786 Mock agent updated 2026-11-27.
+- **Functions:**
+
+  | Tier | Function | Timeout | Memory |
+  |---|---|---|---|
+  | `request_handler` | `<prefix>-req` | 45 s (AK default) | 128 MB (AK default) |
+  | `runner` | `<prefix>-runner` | **60 s** | 512 MB (AK default) |
+  | `response_handler` | `<prefix>-resp` | 45 s (AK default) | 256 MB (AK default) |
+  | not a tier (connection handler) | `<prefix>-wsconn` | 30 s (AK default) | 256 MB (AK default) |
+
+  - Every value set explicitly, so a change of AK's defaults doesn't change the benchmark silently.
+  - **The connection handler is not tracked** (decided 2026-11-27): it is in neither `resources` nor `logs`, so no
+    worker counts, memory or cool-down check for it. All clients connect just before `before`, and with CloudWatch's
+    delay the starting count read at the end of `before` can be that connect burst; the handler is idle in the
+    cool-down, so it would never get back to that count and every step would run to the 45-min maximum. Connecting
+    isn't measured in phase 1 anyway (#786: connect times aren't recorded). Deviation from the issue, which lists
+    `ws_connect` as a tier.
+  - `deploy.sh` refuses `batch_size × max agent delay ≥ 60 s` (10 × `AK_BENCH_MOCK_AGENT_MAX_DELAY_S`), so a
+    `mock_agent.max_delay` of 6 s or more fails the deploy, naming the rule.
+- **Queues and event source mappings:**
+  - input queue visibility timeout **360 s**, output **300 s**;
+  - message retention **300 s** on both, set explicitly;
+  - batch size **10** and batching window **0 s** on both mappings (AK defaults, set explicitly);
+  - FIFO stays on (AK default), recorded in `settings`; no DLQ (AK default).
+- **Lambda Insights** (`host_settings.lambda.lambda_insights`, default `true` when the key is absent):
+  - `true`: the layer ARN for the region (x86_64, one pinned extension version) goes into `layers` of all four
+    functions. The folder holds a region → ARN map copied from AWS's table for that version; a region not in the map
+    fails `deploy.sh` before Terraform, naming the region and the setting to switch it off.
+  - `false`: no layer.
+  - Any other `host_settings.lambda` key fails `deploy.sh`, naming the key and the known ones (`max_cooldown_s` is
+    removed by the harness first). The harness passes the block unchecked, so a typo such as `lambda_insight: false`
+    would otherwise deploy with the layer on.
+  - IAM: none to add (`research/resource-usage.md`, "IAM: nothing to add").
+- **`deployment.json`**, from the Terraform outputs:
+  - `endpoint`: `websocket_api_endpoint_url` + `/` + `websocket_api_stage_name` (the output has no stage);
+  - `resources`: `{"request_handler": {"function": ...}, "runner": {...}, "response_handler": {...}}` (function
+    names from the outputs; no connection handler, see Functions);
+  - `queues`: `{"input": {"url": ...}, "output": {"url": ...}}`;
+  - `logs`: per tier `/aws/lambda/<function name>` (the module outputs no log group names; this is the log group the
+    module creates for each function);
+  - `settings`:
+    - `region`;
+    - `tiers.<tier>`: `worker_size_mb`, `timeout_s`, `min_workers` 0, `max_workers` `null` (no reserved concurrency),
+      and for `runner` / `response_handler` `event_source_mapping: {"mode": "default", "max_concurrency": null}`;
+    - `transport`: `{"type": "sqs", "fifo": true, "batch_size": 10, "batching_window_s": 0, "visibility_timeout_s":
+      {"input": 360, "output": 300}, "retention_s": 300}`;
+    - `session_store`: `{"type": "in_memory"}`;
+    - `resource_usage`: `{"lambda_insights": true|false, "lambda_insights_layer": <ARN>|null}`;
+    - `front_door`: `{"type": "api_gateway_websocket"}`.
+- **`destroy.sh`:**
+  - `terraform init` with the deployment's state key, then `terraform destroy` with `deploy.tfvars.json` and a
+    placeholder secret when `AK_BENCH_AUTH_SECRET` is empty. An empty state (deploy stopped before Terraform created
+    anything) makes the destroy a no-op, so a partial deploy needs no special case.
+  - No `deploy.tfvars.json` (deploy stopped before writing it) → nothing was created, exit 0.
+  - A missing zip (deploy stopped before packaging) is replaced by an empty placeholder, since destroy only needs the
+    file to exist.
+  - Removes the build directory and `TF_DATA_DIR` on success.
+  - Doesn't need `deployment.json`.
+- **Left after teardown (recorded in the README, not removed):** the account-wide `/aws/lambda-insights` log group,
+  which the extension creates and every Lambda Insights function in the account shares. It carries no run tag.
+
+### Shared AWS code (`benchmarks/ak_bench/fetchers/aws/`, reused by #915)
+
+- `boto3` added to `benchmarks/pyproject.toml` `dependencies` with a bounded range (same lower bound as
+  `agentkernel[aws]`).
+- **`common/`**, helpers, not contracts:
+  - `AwsClients`: thread-safe cache of boto3 clients per (service, region), created on first use under a lock (boto3
+    clients are thread-safe, sessions are not). Credentials from the default chain. No client at construction, so
+    `hosts/aws.py` imports offline.
+  - Every fetcher takes the region from `deployment.settings["region"]`, not from the shell, so a later `step` from
+    another shell reads the right region.
+  - `LogsInsights.query(log_groups, query, start, end, align_s=None) -> list[dict]`: `StartQuery`, then
+    `GetQueryResults` until `Complete`; `Failed` / `Cancelled` / `Timeout` raise.
+    - **Exact, half-open ranges:** `StartQuery` gets the range rounded out to whole seconds, and the query itself
+      starts with `filter @timestamp >= <start ms> and @timestamp < <end ms>`, so neighbouring ranges never read the
+      same event twice (both `StartQuery` ends are inclusive). Comparing `@timestamp` to epoch milliseconds is checked
+      on the first run.
+    - **Splits the time range when a query is cut off:** a result with 10,000 rows is retried as
+      `ceil(recordsMatched / 10,000)` equal sub-ranges (from the query's `statistics`), recursing on any part still at
+      the limit. For a `stats` query (rows are aggregates, so `recordsMatched` over-counts) this only splits more than
+      needed; the sub-ranges together scan the same data.
+    - `align_s` (the `bin()` size of a `stats ... bin()` query): split points fall on multiples of it, so one bin is
+      never split into two partial rows (a log stream counted twice, a wrong `avg`). A range that can't be split
+      further (one bin, or one second without `align_s`) still at the limit raises.
+    - Used by all four log-based fetchers, so "splits the time range" is written once.
+  - `MetricData.get(queries, start, end, period_s) -> {id: {period_start: value}}`: `GetMetricData` with paging, all
+    tiers in one call.
+- **`SqsTransportCollector`** (`sqs`, `transport/sqs.py`):
+  - per key of `deployment.queues`: `GetQueueAttributes` `ApproximateNumberOfMessages` → `waiting`,
+    `ApproximateNumberOfMessagesNotVisible` → `in_flight`; one `QueueDepth` at `end` per queue;
+  - `settle_window_s = 60` is set in the host, not in the class.
+- **`CloudWatchLogsTraceCollector`** (`trace/cloudwatch_logs.py`):
+  - one query over every log group in `deployment.logs` for (start, end): `fields @message | filter @message like
+    "- TRACE - ["`;
+  - each `@message` parsed with `TraceLine.parse` (`agentkernel.core`); `None` is skipped; the stage time is the
+    line's own timestamp, not `@timestamp`;
+  - returns `TraceInfo`; a stage seen twice for one request keeps the earliest (a redelivered message).
+- **`CloudWatchMetricScalingInfoFetcher`** (`scaling/cloudwatch_metric.py`):
+  - constructor: `namespace`, `metric`, `dimension`, `period_s` (default 60), `metric_delay_s`; statistic `Maximum`;
+    `name = f"aws.cloudwatch_metric.{metric}"`; `count_types = {"running"}`;
+  - one query per tier in `deployment.resources`, dimension value `resources[tier]["function"]`;
+  - `ts` = the **end** of each period;
+  - `known_until = min(end, now − metric_delay_s)`, floored to a period; `start` moved back to at most
+    `known_until − period_s`, so a short read (step-end check, starting counts) still gets the latest known period;
+  - every period up to `known_until` is returned, a period with no datapoint as 0; newer periods aren't returned;
+  - returns no samples (poll not met) only when no period is old enough; a failed read raises;
+  - `metric_delay_s` (not in `ak-bench.yaml`): the design leaves its default to the first Lambda runs (R2), so the
+    code starts with **120 s** and R2 replaces it. `log_delay_s` of `aws.lambda_log_streams`: the same.
+  - Side effect to know: the after-step read only returns minutes older than `metric_delay_s`, so if
+    `after_step_wait_s` (default 60 s) is shorter, the last minute or so of the cool-down is never stored and the
+    worker-count graph ends early. Lambda runs set `after_step_wait_s ≥ metric_delay_s` (testing checklist; no code).
+- **Run-log on failure, never a fallback value:** every fetcher lets SDK errors raise; `FetcherInvoker` logs them and
+  the columns stay empty (`benchmarks/ak_bench/run/fetcher_invoker.py:19-35`).
+
+### Lambda resource usage fetchers (`fetchers/aws/resources/`), memory only
+
+- **Both:**
+  - one `fetch()` covers every tier in `deployment.resources`;
+  - reduced in the query per log stream × bin (`stats ... by @logStream, bin(<bin_s>)`), never raw invocations;
+  - `bin_s` constructor parameter, default 60 s (≥ 1 min like `aws.lambda_log_streams`, fetchers don't read
+    `step_run.time_window_s`); each sample's `ts` = the bin's end;
+  - `metrics = {(mem_mb, max), (mem_mb, avg), (mem_pct, max), (mem_pct, avg)}`, so the columns exist even when nothing
+    was stored;
+  - time-range splitting through `LogsInsights`;
+  - no CPU: the Lambda CPU columns stay empty.
+- **`LambdaReportMemoryResourceFetcher`** (`aws.lambda_report_memory`, `resources/lambda_report_memory.py`):
+  - per tier, a query on `deployment.logs[tier]`: `filter @type = "REPORT" | stats max(@maxMemoryUsed),
+    avg(@maxMemoryUsed), max(@memorySize) by @logStream, bin(<bin_s>)`;
+  - `mem_mb` = bytes ÷ 1024², `mem_pct` = `@maxMemoryUsed ÷ @memorySize × 100`, each as `max` and `avg`;
+    `worker` = log stream.
+- **`LambdaInsightsResourceFetcher`** (`aws.lambda_insights`, `resources/lambda_insights.py`):
+  - one query on `/aws/lambda-insights` (AWS's fixed log group) for all tiers: `filter function_name in [<functions>]
+    | stats max(used_memory_max), avg(used_memory_max), max(memory_utilization), avg(memory_utilization) by
+    function_name, @logStream, bin(<bin_s>)`; `function_name` → tier through `deployment.resources`;
+  - `used_memory_max` → `mem_mb`, `memory_utilization` → `mem_pct` (as given);
+  - `per_log_stream` constructor parameter (default `true`): `true` → `worker` = log stream; `false` → grouped by
+    `function_name` only, `worker = None`. Set in the host after R4; the fetcher doesn't guess;
+  - events without `function_name` don't match the filter, so the fetcher returns no samples (empty columns) instead
+    of failing; the same when the layer is off (`lambda_insights: false`);
+  - `/aws/lambda-insights` not existing yet (layer off in an account that never used Lambda Insights) is read as no
+    events, not a failure: the only error the fetcher catches (`ResourceNotFoundException` for that log group).
+
+### `LambdaLogStreamsScalingInfoFetcher` (`aws.lambda_log_streams`, `scaling/lambda_log_streams.py`): written, not bound
+
+- Per tier, a query on `deployment.logs[tier]`: `filter @type = "REPORT" | stats count(*) by @logStream,
+  bin(<period_s>)`; the rows per period = one `running` count per tier per period; `ts` = period end; no spans.
+- `period_s` constructor parameter, default 60, refused below 60.
+- Same missing-period and short-read rules as the metric fetcher, with `log_delay_s`.
+- Time-range splitting through `LogsInsights`.
+- In no list of the `lambda` host; a comment in `hosts/aws.py` says how to bind it.
+
+### `lambda` host (`benchmarks/ak_bench/hosts/aws.py`)
+
+- `HOSTS = {"lambda": Host(platform="aws", fetchers=StageFetchers(...))}`, merged into `HostRegistry._BUILTINS`.
+- One object per fetcher, shared by the lists (and later by `ecs`):
+
+  | List | Fetchers, in order |
+  |---|---|
+  | `during_step` | `sqs` |
+  | `cooldown_checks` | `sqs` (`settle_window_s = 60`), `aws.cloudwatch_metric.ConcurrentExecutions` |
+  | `after_step` | trace collector, `aws.cloudwatch_metric.ConcurrentExecutions`, `aws.lambda_insights`, `aws.lambda_report_memory` |
+  | `after_all_steps` | none |
+  | `after_teardown` | none until #916 adds Cost Explorer |
+
+- `aws.lambda_insights` before `aws.lambda_report_memory`, so the resource graph draws it first.
+- `ConcurrentExecutions`: `CloudWatchMetricScalingInfoFetcher("AWS/Lambda", "ConcurrentExecutions", "FunctionName")`.
+- No `poll_interval_s` in the host: `sqs` takes `fetchers.sqs.poll_interval_s` (or the default) from `ak-bench.yaml`.
+- Importing `hosts/aws.py` makes no cloud call and needs no credentials or region.
+
+### Harness fix: the chat route in the client frame
+
+- `load/driver/ws_complete.py` sends `{"route": "chat", "request_id": ..., "body": {...}}`. `chat` is AK's default
+  chat route, which every deployment folder keeps (`ws_chat_route` unset).
+- The driver test and the mock WebSocket server (`tests/mocks/ws_server.py`) check that every frame carries it.
+- No other harness change.
+
+### Tests (cloud-free, `benchmarks/tests/`)
+
+- Every fetcher, with `botocore.stub.Stubber` or a fake client; test files named uniquely
+  (`test_aws_<family>_<source>.py`):
+  - `sqs`: both queues, attribute mapping, `is_settled()` through the family base;
+  - trace: parsing, non-trace lines skipped, several log groups, earliest stage kept;
+  - `ConcurrentExecutions`: period-end `ts`, missing minute → 0 once older than `metric_delay_s`, newer minutes left
+    out, short read moved back, empty lookback → zeros, nothing old enough → no samples;
+  - `aws.lambda_log_streams`: the same missing-period cases with `log_delay_s`;
+  - `aws.lambda_report_memory`: `mem_mb` / `mem_pct` maths, bin-end `ts`, worker = log stream;
+  - `aws.lambda_insights`: per-stream and `per_log_stream=false` grouping, events without `function_name`, no
+    events;
+  - `LogsInsights`: a cut-off result split by `recordsMatched`, split points on `align_s`, the half-open
+    `@timestamp` filter on every sub-query, recursion, the smallest-range limit, failed status raises;
+  - `AwsClients`: one client per (service, region) under concurrent calls.
+- Host: `HostRegistry.get("lambda")` passes `validate()`; the lists hold the names in the table above, in order; no
+  two distinct fetcher objects share a name.
+- `tests/test_registries.py`: the built-in list now includes `lambda` (`:13`, `:19`, `:28` assume none).
+- The deployment folder isn't run in CI. The by-hand check is the acceptance run below.
+
+### Docs, skills, changelog and config
+
+- `benchmarks/ak-bench.example.yaml`: drop `fetchers.aws.ecs_api` (back with #915), so the example deploys `lambda`.
+- **Harness-only wording, written for #912 when no host existed; #914 replaces it** (the first host):
+  - `benchmarks/README.md:7`: "no built-in host yet; ... come with the AWS issues (#917)" → the `lambda` host and
+    its folder (`ecs` comes with #915); plus the harness caller's IAM permissions (`sqs:GetQueueAttributes`,
+    `logs:StartQuery`, `logs:GetQueryResults`, `cloudwatch:GetMetricData`, plus what Terraform needs to deploy).
+  - `benchmarks/README.md:58`: the `deploy --host ecs` example → `--host lambda`.
+  - `benchmarks/app/deploy/README.md:5`: "There are none yet: they come with the host issues" → names
+    `lambda-async-complete/`.
+  - `benchmarks/ak_bench/hosts/registry.py:8` docstring: "ecs / lambda are added by the AWS issues" → "ecs comes with
+    #915". The `(none)` branch of the unknown-host error stays (it is generic).
+  - `changelog.d/912.added.md`: drop "No built-in host ships yet" (#912 is unreleased, not in `CHANGELOG.md`).
+  - `.agents/skills/ak-dev-bench-new-host/SKILL.md:194-196` ("once `_BUILTINS` holds real hosts, update
+    `tests/test_registries.py`") and `:212` ("remove 'no built-in host yet' once the first host lands"): done by
+    #914, so they describe the current tests and point to `lambda` as the reference host.
+- **Other dev skills:**
+  - `ak-dev-bench-new-fetcher/SKILL.md:142-147`: the lock-guarded client cache it asks for now exists; name
+    `fetchers/aws/common/` (`AwsClients`, `LogsInsights`, `MetricData`, `DelayedPeriods`) as the helpers to reuse,
+    and the `FakeClients` + `Stubber` test pattern (`:199`).
+  - `ak-dev-bench-new-client-driver/SKILL.md:118`: the front door's route selection is part of the frame shape (API
+    Gateway routes on `$request.body.route`).
+  - `ak-dev-bench-architecture`: no change (its code map is already generic).
+- **Changelog:** `changelog.d/914.added.md`: `ak-bench`'s first built-in host, `lambda` (AWS Lambda + SQS,
+  WebSocket complete), with its deployment folder and AWS fetchers. No `fixed` fragment for the chat route: the
+  harness is unreleased, so no user ever had the bug.
+- #786 `design.md` and `Scratches/25.Benchmarking-Design` (done 2026-11-27, with both artifacts): the decisions in this
+  document
+  (the chat route in the driver frame, mock delays on every function, short function names and the id length check,
+  the connection handler not tracked, the connection handler's SSM grant, the endpoint's stage, Terraform state in S3,
+  the OpenAI key as a Terraform `SecureString`,
+  the Lambda Insights region map, refused unknown `host_settings` keys, the `LogsInsights` split, `bin_s`,
+  `per_log_stream`, `metric_delay_s`'s starting default and the after-step wait line), and R1-R4 answered after the
+  first run.
+- `Scratches/25.Benchmarking-Design/testing-checklist.md` (done 2026-11-27): Lambda runs set `step_run.after_step_wait_s ≥
+  metric_delay_s` (see `CloudWatchMetricScalingInfoFetcher`).
+- The folder's `README.md` prerequisites also list access to the state bucket, and `OPENAI_API_KEY` in the shell for
+  a real-agent run.
+- `benchmarks/app/README.md` / `app/deploy/README.md`: the mock delay variables go to every component that imports
+  `agent`, not only the agent runner.
+
+### Acceptance
+
+- As in the issue: deploy / `finish`; tag on every resource; secret only in SSM and the tokens accepted; steady and
+  burst steps fill every Lambda column (queue depth both queues, trace stages, `ConcurrentExecutions` per tier,
+  memory from both fetchers; CPU empty); the cool-down check order; `lambda_insights: false` path; cloud-free tests;
+  first real run answers R1-R4.
+
+## Non-goals
+
+- Cost and the Cost Explorer fetcher (#916); ECS and its fetchers (#915).
+- WebSocket delta, `rest_async`; container-image packaging.
+- Any change to the harness (`run/`, `load/`, `results/`, `fetchers/core/`) other than the chat route in the driver
+  frame, or to `ak-deployment/` (the connection handler's SSM grant is added by the folder, not the module).
+- Removing the shared `/aws/lambda-insights` log group.
+- Working around the API Gateway connect quota (500 new connections/s per account and region, burst not adjustable,
+  [quotas](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-execution-service-websocket-limits-table.html))
+  or the Lambda concurrency quota. They show in the 1000 step's results (record and report only).
+
+## Open questions
+
+None. Decided 2026-11-27: the connection handler isn't tracked (see Functions); `metric_delay_s` starts at 120 s
+until R2; FIFO queues; the OpenAI key through Terraform; Terraform state in S3; the module's network as AK deploys it.
+
+## Check on the first runs (added by this issue)
+
+- Zip size: under Lambda's direct-upload and unzipped limits with the real agent's dependencies plus the Lambda
+  Insights layer (not measured yet; fallback: `S3Zip`).
+- Logs Insights split: how many queries a steady 1000 step's trace read needs, and how long it takes; the
+  `@timestamp` millisecond filter works as written.
+- Teardown: nothing tagged with the deployment id is left.
+- The empty `docker` provider needs no Docker daemon.
+- 128 MB request handler (AK default): cold-start time and memory use with the app's imports (shows in
+  `request_handler` memory and the `sent → REQUEST_HANDLER_START` duration).
+- R1-R4 as in #786.

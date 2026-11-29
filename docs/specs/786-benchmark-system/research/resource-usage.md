@@ -203,6 +203,8 @@ The standard `AWS/Lambda` metrics have no CPU or memory metric. Two sources, bot
     examples. So `mem_mb` = memory used, `mem_pct` = memory used ÷ configured memory × 100, each with `stat` `max` /
     `avg`.
   - `worker` = log stream (one per execution environment, as in `aws.lambda_log_streams`).
+  - `<window>` is the fetcher's `bin_s` (constructor parameter, default 60 s, decided 2026-11-27, #914); each
+    sample's `ts` is the bin's end.
 - Free, nothing to switch on.
 - **No CPU.**
 - Caveat: "when invocations share an execution environment, Lambda reports the maximum memory used across all
@@ -227,10 +229,16 @@ The standard `AWS/Lambda` metrics have no CPU or memory metric. Two sources, bot
   - `worker` = the event's log stream, if it's one per execution environment (as in the function's own log group).
     If it isn't, group by `function_name` and record a per-tier value (`worker = None`) instead.
   - Check both on the first Lambda run.
+  - Which of the two is a `per_log_stream` constructor parameter (default `true`), set in the host after that check,
+    never guessed by the fetcher. Same `bin_s` and stats as `aws.lambda_report_memory` (decided 2026-11-27, #914).
+  - Events without `function_name` can't be given a tier, so they give no samples; `/aws/lambda-insights` not
+    existing yet (layer never used in the account) is read as no events, not a failure.
 - **Setup:**
   - Zip functions (our default, `package_type = "LocalZip"`): add the Lambda Insights layer ARN (per region and
     architecture). Our Terraform has a `layers` variable on all four functions (request handler, agent runner,
-    response handler, WebSocket connection handler) and the authorizer, so no Terraform change.
+    response handler, WebSocket connection handler) and the authorizer, so no Terraform change. AWS publishes the
+    ARNs as a table per version, with no lookup API, so the deployment folder holds a region → ARN map for one pinned
+    version; an unlisted region fails the deploy (decided 2026-11-27, #914).
   - Container-image functions (our Terraform also allows `ecr_image_uri`): layers don't apply; the extension is
     installed in the Dockerfile instead. Benchmark runs use zip packages, so not needed now.
   - **IAM: nothing to add.** AWS's policy for it, `CloudWatchLambdaInsightsExecutionRolePolicy`, allows

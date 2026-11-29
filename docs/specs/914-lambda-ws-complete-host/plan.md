@@ -1,0 +1,187 @@
+# #914: AWS Lambda benchmark host (`lambda`, WebSocket complete) — Implementation Plan
+
+Order of work for [spec.md](spec.md) (requirements: [design.md](design.md)). Each iteration leaves
+`cd benchmarks && uv run pytest -q` green. Tests for new code land with the code (cloud-free, stubbed SDK); the
+"Tests" iteration closes the gaps and runs the whole suite. The deployment folder is checked by hand in the
+acceptance run, not in CI.
+
+## Execution order
+
+- Fetcher chain, in order: 2 (`boto3` + `common/`) → 3 (sqs, trace) → 4 (scaling) → 5 (memory) → 6 (`lambda`
+  host).
+- 1 (route fix) and 7 (deployment folder) depend on nothing else and can be done at any point before 8.
+- Then 8 (tests) → 9 (acceptance run, needs 1-7) → 10 (docs, skills, changelog).
+
+## Iteration 1: Chat route in the WebSocket frame
+
+- **Goal:** every frame the driver sends carries `"route": "chat"`; the mock server proves it.
+- **Files:** `benchmarks/ak_bench/load/driver/ws_complete.py`, `benchmarks/tests/mocks/ws_server.py`,
+  `benchmarks/tests/load/test_ws_complete_driver.py`.
+- **Steps:**
+  1. Add `CHAT_ROUTE = "chat"` to the driver and put it in the frame (spec: Consumer changes).
+  2. Mock server: a frame whose `route` isn't `"chat"` gets the `$default` `SYSTEM_RESPONSE`, no `CHAT_QUEUED` or
+     reply, and bumps a `misrouted` counter.
+  3. Driver test (`:34`): expected frame gains the route; new case with a route-less frame asserts the `$default` reply and
+     `misrouted == 1`.
+- **Verify:** `uv run pytest -q tests/load` (all load tests still pass against the stricter mock server).
+
+## Iteration 2: `boto3` and the shared AWS helpers
+
+- **Goal:** `fetchers/aws/common/` exists and is tested; nothing uses it yet.
+- **Files:** `benchmarks/pyproject.toml`, `benchmarks/uv.lock`; new `ak_bench/fetchers/aws/__init__.py`,
+  `common/__init__.py`, `common/session.py`, `common/cloudwatch_logs.py`, `common/cloudwatch_metrics.py`,
+  `common/periods.py`; tests `tests/fetchers/aws/common/test_aws_common_{session,logs_insights,periods}.py`.
+- **Steps:**
+  1. `boto3>=1.41.4,<2.0.0` in `dependencies`, then `uv lock` (spec: Config changes).
+  2. `AwsClients` (spec: `AwsClients`).
+  3. `LogsInsights` + `LogsInsightsLimitError`: one run, half-open `@timestamp` filter, split by
+     `recordsMatched`, split points on `align_s`, recursion, smallest-range error (spec: `LogsInsights`).
+  4. `MetricQuery` / `MetricData` with paging (spec: `MetricData`).
+  5. `DelayedPeriods.window()` / `starts()` (spec: `DelayedPeriods`).
+  6. Tests per the spec's Testing table rows for these three files (`MetricData` is covered through the metric
+     fetcher in iteration 4). New test folders get no `__init__.py`, like the existing ones.
+- **Rule for every fetcher in iterations 3-5:** return an empty result for an empty `resources` / `queues` / `logs`
+  before reading `settings["region"]` (spec: Fetchers), and keep per-call state in locals only.
+- **Verify:** `uv run pytest -q tests/fetchers/aws/common`.
+
+## Iteration 3: Queue depth and trace fetchers
+
+- **Goal:** `sqs` and `aws.cloudwatch_logs` return `QueueInfo` / `TraceInfo` from stubbed clients.
+- **Files:** new `fetchers/aws/transport/{__init__,sqs}.py`, `fetchers/aws/trace/{__init__,cloudwatch_logs}.py`;
+  tests `tests/fetchers/aws/transport/test_aws_transport_sqs.py`,
+  `tests/fetchers/aws/trace/test_aws_trace_cloudwatch_logs.py`.
+- **Steps:**
+  1. `SqsTransportCollector` (spec: `SqsTransportCollector`).
+  2. `CloudWatchLogsTraceCollector`: one query over all log groups, `TraceLine.parse`, line timestamp, earliest stage
+     kept (spec: `CloudWatchLogsTraceCollector`).
+  3. Tests per the Testing table.
+- **Verify:** `uv run pytest -q tests/fetchers/aws/transport tests/fetchers/aws/trace`.
+
+## Iteration 4: Scaling fetchers
+
+- **Goal:** `aws.cloudwatch_metric.ConcurrentExecutions` gives one `running` count per tier per minute;
+  `aws.lambda_log_streams` written (not bound).
+- **Files:** new `fetchers/aws/scaling/{__init__,cloudwatch_metric,lambda_log_streams}.py`; tests
+  `tests/fetchers/aws/scaling/test_aws_scaling_{cloudwatch_metric,lambda_log_streams}.py`.
+- **Steps:**
+  1. `CloudWatchMetricScalingInfoFetcher`: `DelayedPeriods` window, one `MetricData.get` for all tiers, period-end
+     `ts`, missing period → 0, `metric_delay_s = 120`, `_now()` hook (spec: `CloudWatchMetricScalingInfoFetcher`).
+  2. `LambdaLogStreamsScalingInfoFetcher`: `period_s < 60` refused, REPORT `stats ... bin()` with `align_s`
+     (spec: `LambdaLogStreamsScalingInfoFetcher`).
+  3. Tests per the Testing table, plus one case where `GetMetricData` returns a `NextToken`: `MetricData`'s paging
+     has no test row of its own in the spec.
+- **Verify:** `uv run pytest -q tests/fetchers/aws/scaling`.
+
+## Iteration 5: Memory fetchers
+
+- **Goal:** `aws.lambda_report_memory` and `aws.lambda_insights` write the four memory columns; CPU stays empty.
+- **Files:** new `fetchers/aws/resources/{__init__,lambda_report_memory,lambda_insights}.py`; tests
+  `tests/fetchers/aws/resources/test_aws_resources_{lambda_report_memory,lambda_insights}.py`.
+- **Steps:**
+  1. Shared shape: `metrics`, `bin_s`, `align_s=bin_s`, bin-end `ts`, `bin` parsing (spec: Memory fetchers).
+  2. `LambdaReportMemoryResourceFetcher`: per-tier REPORT query, MiB and `%` maths.
+  3. `LambdaInsightsResourceFetcher`: one query on `/aws/lambda-insights`, `per_log_stream`, function → tier, only
+     `ResourceNotFoundException` caught.
+  4. Tests per the Testing table, including `fetch_and_store` writing `resource-usage.csv`.
+- **Verify:** `uv run pytest -q tests/fetchers/aws/resources`.
+
+## Iteration 6: `lambda` host and registry
+
+- **Goal:** `HostRegistry.get("lambda")` returns the validated host; `ak-bench deploy --host lambda` finds it.
+- **Files:** new `ak_bench/hosts/aws.py`; `ak_bench/hosts/registry.py`; `ak-bench.example.yaml`;
+  new `tests/hosts/test_aws_hosts.py`; `tests/test_registries.py`.
+- **Steps:**
+  1. `hosts/aws.py`: one `AwsClients`, one object per fetcher, the five lists in the design's order, the "written,
+     not bound" comment for `aws.lambda_log_streams` (spec: `lambda` host).
+  2. `registry.py`: `_BUILTINS = {**aws.HOSTS}`; docstring "ecs comes with #915".
+  3. Drop `fetchers.aws.ecs_api` from `ak-bench.example.yaml` (`:25-26`). The `aws.ecs_api` names in
+     `tests/test_config.py:116-126` are in the tests' own inline configs, not the example, so they stay.
+  4. `tests/hosts/test_aws_hosts.py` per the Testing table (offline import included).
+  5. `tests/test_registries.py`: `:13-16` expects `built-ins: lambda, mock`; `:19-21` patches `_BUILTINS` to `{}`;
+     `:28` expects `["lambda", "mock"]`.
+- **Verify:** `uv run pytest -q tests/hosts tests/test_registries.py tests/test_config.py` (`test_config.py` loads
+  the example file, `:49`).
+
+## Iteration 7: Deployment folder `benchmarks/app/deploy/lambda-async-complete/`
+
+- **Goal:** `deploy.sh` / `destroy.sh` follow the script contract; the pre-Terraform checks are tested in CI.
+- **Files:** new folder with `deploy_inputs.py`, `deploy.sh`, `destroy.sh`, `providers.tf`, `variables.tf`,
+  `main.tf`, `outputs.tf`, `.terraform.lock.hcl`, the four entry files, `README.md`; new
+  `tests/deploy/test_lambda_deploy_inputs.py`.
+- **Steps:**
+  1. `deploy_inputs.py`: `DeployInputs` with checks 1-6 in spec order, `tfvars()`, `main()`; the Lambda Insights
+     region → ARN map copied from AWS's x86-64 table for one version, version and date in a comment
+     (spec: `deploy_inputs.py`).
+  2. `tests/deploy/test_lambda_deploy_inputs.py` per the Testing table.
+  3. Entry files (spec: Entry files).
+  4. Terraform: `providers.tf` (S3 backend, `default_tags`, empty `docker`), `variables.tf`, `main.tf` (module,
+     `local.tiers`, the two `SecureString`s, the connection handler's SSM policy), `outputs.tf` (`deployment`).
+     Generate `.terraform.lock.hcl` with `terraform providers lock` for the three platforms (spec: Terraform,
+     Working files).
+  5. `deploy.sh` steps 1-7 and `destroy.sh` steps 1-6 (spec: `deploy.sh`, `destroy.sh`).
+  6. Folder `README.md` (spec: Folder `README.md`).
+- **Verify:** `uv run pytest -q tests/deploy`; in the folder, `TF_DATA_DIR=$(mktemp -d) terraform init
+  -backend=false && terraform validate` (downloads providers and registry modules, so it needs network; the temp
+  `TF_DATA_DIR` keeps `.terraform/` out of the folder); `bash -n deploy.sh && bash -n destroy.sh`.
+
+## Iteration 8: Tests
+
+- **Goal:** every row of spec.md's Testing table exists and passes; lint clean.
+- **Files:** any test file from iterations 1-7 still missing a row.
+- **Steps:**
+  1. Walk the spec's Testing table and changed-tests list; add what's missing.
+  2. Check test file names are unique across `tests/` (no `__init__.py` in the test folders).
+- **Verify:** `cd benchmarks && uv run pytest -q && uv run ruff check . && uv run ruff format --check .`
+
+## Iteration 9: Acceptance run (by hand, real AWS)
+
+- **Goal:** the design's Acceptance list holds and the first-run checks are answered.
+- **Steps:**
+  1. Mock-agent run with `step_run.after_step_wait_s ≥ 120`: `ak-bench run --host lambda --steps <small N>`, then a
+     1000 step; check every Lambda column (queue depth both queues, trace stages, `ConcurrentExecutions` per tier,
+     memory from both fetchers; CPU empty) and the cool-down check order in the run log.
+  2. Tag on every resource; auth secret only in SSM; tokens accepted at `$connect`.
+  3. A run with `host_settings.lambda.lambda_insights: false` (no layer, `aws.lambda_insights` empty).
+  4. After `finish`: nothing tagged with the deployment id is left (only `/aws/lambda-insights`).
+  5. Record the first-run checks (design: "Check on the first runs"): zip size, Logs Insights split count and time
+     for the 1000 step, the `@timestamp` ms filter and `bin()` alignment, `docker` provider without a daemon, 128 MB
+     request handler, R1-R4. From R2, replace the 120 s constructor defaults of `metric_delay_s` and `log_delay_s`;
+     from R4, set `per_log_stream` in `hosts/aws.py`. Update the matching tests and re-run iteration 8's verify.
+- **Verify:** results folder holds the CSVs and graphs with the columns above; findings recorded in iteration 10.
+
+## Iteration 10: Sync docs, skills and changelog
+
+Everything in design.md "Docs, skills, changelog and config". Every #914 change to a benchmark doc is also made in
+#786 `design.md` and `Scratches/25.Benchmarking-Design/` in the same turn (both artifacts republished).
+
+- **Harness-only wording from #912, now out of date** (written when no host existed):
+  - `benchmarks/README.md:7`: the "no built-in host yet ... (#917)" status line → the `lambda` host and its folder,
+    `ecs` with #915; add the harness caller's IAM permissions (`sqs:GetQueueAttributes`, `logs:StartQuery`,
+    `logs:GetQueryResults`, `cloudwatch:GetMetricData`, plus what Terraform needs).
+  - `benchmarks/README.md:58`: the `deploy --host ecs` example → `--host lambda`.
+  - `benchmarks/app/deploy/README.md:5`: "There are none yet: they come with the host issues" → names
+    `lambda-async-complete/`.
+  - `benchmarks/ak_bench/hosts/registry.py:8` docstring: already changed in iteration 6.
+  - `changelog.d/912.added.md`: drop "No built-in host ships yet" (#912 is unreleased).
+  - `.agents/skills/ak-dev-bench-new-host/SKILL.md:194-196` and `:212`: the "once `_BUILTINS` holds real hosts" and
+    "once the first host lands" notes are done; describe today's registry tests (`built-ins: lambda, mock`,
+    `_BUILTINS` patched to `{}` for `(none)`) and point to `hosts/aws.py` / `lambda-async-complete/` as the
+    reference host.
+- **Other docs:**
+  - `benchmarks/app/deploy/README.md:30` and `benchmarks/app/README.md:6-10`: the mock delays go unchanged to every
+    component that imports `agent`.
+  - Docs website: no `ak-bench` page (`grep -rl ak-bench docs/src docs/docs` is empty), no change.
+- **Other dev skills** (`.agents/skills/`):
+  - `ak-dev-bench-new-fetcher/SKILL.md:142-147`: name `fetchers/aws/common/` (`AwsClients`, `LogsInsights`,
+    `MetricData`, `DelayedPeriods`) as the helpers to reuse; `:199`: the `FakeClients` + `Stubber` test pattern.
+  - `ak-dev-bench-new-client-driver/SKILL.md:118`: check the front door's route selection with the frame shapes (API
+    Gateway routes on `$request.body.route`).
+  - `ak-dev-bench-architecture`: no change (generic code map). User skills under `ak-py/src/agentkernel/skills/`:
+    none mention `ak-bench`, no change.
+  - Confirm with `ak-dev-sync-docs-from-branch` and `ak-dev-sync-skills-from-branch` before merge.
+- **Design folders:** #786 `design.md` and `Scratches/25.Benchmarking-Design/` get the R1-R4 answers, the first-run
+  findings and the chosen `metric_delay_s` / `per_log_stream` from iteration 9. The #914 decisions are already
+  there (done 2026-11-27).
+- **Changelog** (with `ak-dev-sync-changelog-from-branch`): `changelog.d/914.added.md`, `ak-bench`'s first built-in
+  host `lambda` (behavioural changes 3 and 4). No `fixed` fragment for the chat route (behavioural change 1): the
+  harness is unreleased, so no user had the bug.

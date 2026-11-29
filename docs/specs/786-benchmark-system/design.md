@@ -231,6 +231,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   - **Not traced: work before the handler.** The first stage, `REQUEST_HANDLER_START`, is written when AK's handler
     starts. Authentication (the identity dependency, an API Gateway authorizer) and request parsing run before it, so
     their time is in the client's `sent → REQUEST_HANDLER_START` duration, not in any AK stage (PR #1002 review).
+  - A stage logged twice for one request (a redelivered message) keeps its earliest time (decided 2026-11-27, #914).
   - Percentiles are computed over requests, never per worker first.
 
 ### Scaling
@@ -272,8 +273,8 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
 
 - **`aws.cloudwatch_metric.ConcurrentExecutions`: missing minutes** (decided 2026-11-04, PR #893 review). Lambda sends
   no datapoint in a minute with no invocations (verified, see `research/platform-scaling-and-cost.md`), so the fetcher
-  reads a minute with no datapoint as 0 once it's older than its `metric_delay_s` constructor parameter (default set
-  from the first Lambda runs, R2). Newer minutes without a datapoint aren't returned yet (their data may still be on
+  reads a minute with no datapoint as 0 once it's older than its `metric_delay_s` constructor parameter (starts at
+  120 s, decided 2026-11-27, #914; replaced by the value the first Lambda runs measure, R2). Newer minutes without a datapoint aren't returned yet (their data may still be on
   its way). A read of the latest minutes (step-end check, starting counts) looks back far enough to get the latest
   known minute, so the harness needs no Lambda-specific window. A lookback with no datapoints at all (an idle tier)
   gives 0 for every minute older than `metric_delay_s`; the fetcher returns no value (poll not met) only when the read
@@ -281,6 +282,9 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   apart from an idle minute, so it's read as 0 too: accepted, since the worker check runs only after every request
   has a response or timed out and the queues are empty, and the recorded counts come from the after-step fetch
   (decided 2026-11-05, PR #893 review). Only this AWS fetcher has the parameter; it isn't in `ak-bench.yaml`.
+  - The after-step read also stops at `now − metric_delay_s`, so with `after_step_wait_s` shorter than
+    `metric_delay_s` the last minute or so of the cool-down is never stored. Lambda runs set `after_step_wait_s ≥
+    metric_delay_s` (testing checklist; no code, decided 2026-11-27, #914).
 - **`aws.lambda_log_streams`: counts only** (decided 2026-11-05). One Logs Insights query per function over the
   `REPORT` lines (`stats count(*) by @logStream, bin(<period_s>)`); the fetcher counts the rows of each period and
   returns one `running` count per tier per period (`ts` = the period's end), no worker spans. It counts environments
@@ -344,6 +348,17 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
 - Lambda Insights: the `lambda-*` deployment folders add the layer when on (the `layers` variable exists on every
   function, `ak-aws/serverless/variables.tf:309,328,349`, ...); `host_settings.lambda.lambda_insights: false` switches it off (applied at `deploy`).
 - Lambda Logs Insights queries reduce in the query (per log stream × window), not by fetching raw invocations.
+  - The window is a `bin()` of `bin_s` (constructor parameter, default 60 s, like `aws.lambda_log_streams`' period);
+    each sample's `ts` is the bin's end; both Lambda fetchers record `mem_mb` and `mem_pct` with `stat` `max` and
+    `avg` (decided 2026-11-27, #914).
+  - `aws.lambda_insights` has a `per_log_stream` constructor parameter (default `true`): `worker` = log stream, or
+    per-tier values grouped by `function_name` when R4 shows the stream isn't one per environment. Set in the host,
+    never guessed. Events without `function_name`, and `/aws/lambda-insights` not existing yet, give no samples
+    (empty columns), not a failure.
+- **Logs Insights time-range splitting** (shared helper, every log-based AWS fetcher; decided 2026-11-27, #914): a
+  query cut off at the 10,000-row limit is re-run as `ceil(recordsMatched / 10,000)` sub-ranges, recursively. Each
+  sub-query filters `@timestamp` to a half-open range (both `StartQuery` ends are inclusive) and, for a `stats ...
+  bin()` query, splits on bin boundaries, so no event or bin is counted twice.
 
 ### Cost
 
@@ -627,6 +642,9 @@ flowchart TD
 - `ClientDriver` ABC: connect → send → receive response events → close.
 - Every driver reports the same timing events (sent, first chunk, complete), so every mode has the same columns. For a
   mode with no chunks, first chunk = complete.
+- WebSocket frames carry `"route": "chat"` (AK's default chat route): API Gateway selects the route by
+  `$request.body.route`, and a frame without it goes to `$default`, which doesn't enqueue it. The shared WebSocket
+  handler reads a missing route and `chat` the same way, so one frame works on every host (decided 2026-11-27, #914).
 - Driver factory: built-in short names only, WebSocket complete in phase 1. No bring-your-own: only the AK team runs
   the benchmark, so a new driver is a new built-in (decided 2026-11-23, #912). The mode and the message type are
   config values (`async` + `complete` in phase 1).
@@ -786,6 +804,16 @@ flowchart TD
       before it would become visible again. That's not an exactly-once guarantee (SQS can still deliver a message
       twice). On the input queue, a message still waiting after 5 min is dropped (the client has timed out on it by
       then); the output queue's 5 min starts when the response is sent to it.
+    - The queues stay FIFO (AK's default), recorded in the run metadata (decided 2026-11-27, #914).
+    - **Tiers:** `request_handler`, `runner`, `response_handler`. The WebSocket connection handler is deployed but
+      **not tracked** (no worker counts, memory or cool-down check; decided 2026-11-27, #914): every client connects
+      just before `before`, so with CloudWatch's delay its starting count can be that connect burst, which never
+      comes back in the cool-down, and every step would run to the maximum. Connecting isn't measured in phase 1.
+    - Short function names (`req`, `runner`, `resp`, `wsconn`) keep the module's IAM role names
+      (`<prefix>-<function>-lambda-role`) within 64 characters; `deploy.sh` refuses a deployment id longer than 45
+      characters. The endpoint is the API's URL plus its stage. A `host_settings.lambda` key other than
+      `lambda_insights` (and `max_cooldown_s`) is refused. The Lambda Insights layer comes from a region → ARN map for
+      one pinned version; an unlisted region fails the deploy (decided 2026-11-27, #914).
   - every host: queue mode, WebSocket delivery, `logging.ak.level: TRACE`, the mock agent (or the real agent when `mock_agent` isn't set), session store
     `in_memory` (`session.type`, AK's default; the Terraform `create_redis_cluster`, `create_valkey_cluster` and
     `create_dynamodb_memory_table` stay `false`, their default).
@@ -805,11 +833,17 @@ flowchart TD
   - `deploy.sh` writes `deployment.json`: `endpoint` (URL only), `resources`, `queues`, `logs`, `settings` (the host
     values for `run-metadata.json`);
   - exit code 0 = done; anything else = failed;
-  - Terraform state is kept per deployment id, so two deployments of the same folder never share state.
+  - Terraform state is kept per deployment id, so two deployments of the same folder never share state: an S3 backend
+    like the examples', one state key per deployment id (decided 2026-11-27, #914).
 - **Auth signing secret** (decided 2026-11-23, #912): stored in the cloud's secret store, never as an environment
   variable on the deployed components. AWS: the folder's Terraform creates an SSM Parameter Store `SecureString` and
   gives every component read access; the app reads it through AK's secret capability (`secret.provider.type:
   aws_ssm`).
+  - Lambda: the module's `ssm_enabled` doesn't cover the WebSocket connection handler, which checks the token at
+    `$connect`, so the folder adds its SSM read grant and `AK_SECRET__PREFIX` (decided 2026-11-27, #914).
+- **Real agent's OpenAI key** (decided 2026-11-27, #914): for a real-agent run the folder's Terraform also creates
+  `/ak/<prefix>/openai_api_key` (SSM `SecureString`) from `OPENAI_API_KEY` in the caller's environment. The SSM
+  prefix is the module's resource prefix (the deployment id), so it can't be a fixed shared one.
 - The harness imports no cloud SDK for deploying; it only runs the scripts and reads `deployment.json`.
 
 ### Mock agent
@@ -821,9 +855,12 @@ flowchart TD
     are `mock_agent.min_delay` / `max_delay`, recorded; no defaults; min = max gives a fixed delay), where the LLM
     call would be.
   - **Delay set at deploy** (decided 2026-11-06): `deploy` reads min / max from `ak-bench.yaml` and passes them to
-    `deploy.sh`, which sets them as environment variables on the agent runner (`AK_BENCH_MOCK_AGENT_MIN_DELAY_S`,
-    `AK_BENCH_MOCK_AGENT_MAX_DELAY_S`), through the `agent_runner.environment_variables` input both Terraform modules already have
-    (`ak-aws/serverless/variables.tf:398`, `ak-aws/containerized/variables.tf:387`). The runner reads them once when
+    `deploy.sh`, which sets them as environment variables (`AK_BENCH_MOCK_AGENT_MIN_DELAY_S`,
+    `AK_BENCH_MOCK_AGENT_MAX_DELAY_S`) on **every component that imports the agent**, not only the agent runner
+    (decided 2026-11-27, #914): each entry file imports `agent`, which picks mock or real from these variables, so a
+    component without them would build the real agent and fail without an OpenAI key. Only the agent runner waits.
+    Both Terraform modules take per-component `environment_variables` (e.g. `agent_runner.environment_variables`,
+    `ak-aws/serverless/variables.tf:398`, `ak-aws/containerized/variables.tf:387`). The runner reads them once when
     it's created. Fixed for the deployment: changing them takes a new `deploy`, so they're in `run-metadata.json`,
     not `step-metadata.json`.
   - **Mock or real agent** (decided 2026-11-06): `ak-bench.yaml` has a `mock_agent` block with `min_delay` and
@@ -1051,6 +1088,10 @@ Answered by looking at real data, not by a decision. Each has a fallback already
 - **R7.** Cost: the run tag reaches every billed resource; anything untagged or shared is listed as a fixed
   allocation. Also confirm that Cost Explorer returns the tagged cost of torn-down resources (`post-run` reads it
   after teardown).
+- **R10** (added 2026-11-27, #914). Lambda deployment: the zip stays under Lambda's size limits with the real agent's
+  dependencies and the Lambda Insights layer (fallback `S3Zip`); the Logs Insights `@timestamp` millisecond filter
+  works; the empty `docker` provider needs no Docker daemon; the 128 MB request handler's cold start; how many
+  queries a steady 1000 step's trace read takes; nothing tagged with the deployment id is left after `finish`.
 - **R8.** ~~Sessions: concurrent work on one session across workers.~~ Dropped 2026-11-06: sessions are `in_memory`,
   so each worker has its own copy and no shared store can be overwritten.
 - **R9.** ECS API calls during the cool-down: `aws.ecs_api` is in the `ecs` host's `cooldown_checks` list, so every

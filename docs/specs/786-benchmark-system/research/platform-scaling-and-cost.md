@@ -149,7 +149,7 @@ with history. Live tracking runs from the start of "before" to the end of the co
     the check calls its `fetch()` for the latest minutes, accepting the CloudWatch delay. Lambda sends no datapoint in a
     minute with no invocations (verified, see [Open points](#open-points)), so the fetcher reads a minute with no
     datapoint as 0 once it's older than its `metric_delay_s` constructor parameter (decided 2026-11-04, PR #893
-    review; default set from the first Lambda runs). Newer minutes without a datapoint aren't returned yet (their data
+    review; starts at 120 s, decided 2026-11-27 in #914, replaced by the value the first Lambda runs measure). Newer minutes without a datapoint aren't returned yet (their data
     may still be on its way). A read of the latest minutes looks back far enough to get the latest known minute, so
     the step end is seen about `metric_delay_s` after the workers really scaled in, and the harness needs no
     Lambda-specific window. A lookback with no datapoints at all (an idle tier) gives 0 for every minute older than
@@ -193,8 +193,9 @@ Worker counts are recorded **per tier** and **per scaling info fetcher** (below)
 
 - **ECS:** only the agent runner autoscales (target tracking on `BacklogPerTask`). The REST/IO service runs a fixed
   `desired_count` (default 1) with no autoscaling, so its count is recorded but stays flat.
-- **Lambda:** every function scales on its own: request handler, agent runner, response handler (and the WebSocket
-  connection handler). Each is recorded as its own tier.
+- **Lambda:** every function scales on its own: request handler, agent runner, response handler. Each is recorded as
+  its own tier. The WebSocket connection handler is not tracked (decided 2026-11-27, #914): every client connects just
+  before `before`, so its starting count can be the connect burst, which never comes back in the cool-down.
 
 ### Scaling info fetchers (pluggable)
 
@@ -250,7 +251,7 @@ class, `ScalingInfoFetcher`, so a new way can be added for any host without touc
   tier, tagging each count with its tier name. No per-tier code.
   - ECS: one `aws.ecs_api` call reads the agent runner service and the IO service.
   - Lambda: one `aws.cloudwatch_metric.ConcurrentExecutions` call reads every function (request handler, agent
-    runner, response handler, WebSocket connection handler).
+    runner, response handler; the WebSocket connection handler isn't a tier, #914).
   - Adding or removing a tier is a change to the deployment folder's `resources` only. Fetchers, CSV columns, the end-of-step
     check and the graphs pick it up as is.
   - Turning on autoscaling for a tier that's already listed (e.g. the ECS IO service, which our Terraform doesn't
