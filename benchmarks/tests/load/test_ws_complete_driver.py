@@ -4,6 +4,7 @@ import json
 import pytest
 from agentkernel.core import TraceStage
 from mocks.ws_server import MockWsServer
+from websockets.asyncio.client import connect
 
 from ak_bench.load.driver.ws_complete import WebSocketCompleteDriver
 from ak_bench.load.token import TokenSigner
@@ -31,10 +32,23 @@ async def test_frame_shape_and_complete_reply():
         await driver.send("req1", "sess1", "req1")
         await until(lambda: len(events) == 2)
         await driver.close()
-    assert server.received[0][1] == {"request_id": "req1", "body": {"session_id": "sess1", "prompt": "req1"}}
+    assert server.received[0][1] == {"route": "chat", "request_id": "req1", "body": {"session_id": "sess1", "prompt": "req1"}}
     # CHAT_QUEUED (which carries the request id) is ignored; the reply without request id is matched by its text.
     assert [(e.request_id, e.kind) for e in events] == [("req1", "first_chunk"), ("req1", "complete")]
     assert events[0].mono == events[1].mono
+    assert server.misrouted == 0
+
+
+@pytest.mark.asyncio
+async def test_route_less_frame_gets_default_route_answer():
+    async with MockWsServer(SECRET) as server, connect(f"{server.url}?token={TokenSigner(SECRET).token('bench-1')}") as ws:
+        await ws.send(json.dumps({"request_id": "req1", "body": {"session_id": "sess1", "prompt": "req1"}}))
+        reply = json.loads(await ws.recv())
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(ws.recv(), 0.1)  # no CHAT_QUEUED, no reply
+    assert reply == {"status": "FAILED", "message": "Route 'None' not found", "type": "SYSTEM_RESPONSE"}
+    assert server.misrouted == 1
+    assert server.received == []
 
 
 @pytest.mark.asyncio
