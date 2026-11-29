@@ -65,7 +65,10 @@ class LambdaStreamGuard:
     def _check_protocols(config: AKConfig) -> None:
         surfaces = RESTAPI.agent_protocol_surfaces(config)
         if surfaces:
-            raise AKConfigError(f"{' and '.join(surfaces)} are not served by LambdaStreamServer yet: disable them in config.yaml for SSE on Lambda")
+            raise AKConfigError(
+                f"{' and '.join(surfaces)} are not served by LambdaStreamServer yet: disable them in config.yaml for SSE on Lambda. "
+                "LambdaProtocolHost serves them in the non-streaming REST modes (enable_a2a_server / enable_mcp_server)"
+            )
 
 
 class LambdaChatPathMiddleware:

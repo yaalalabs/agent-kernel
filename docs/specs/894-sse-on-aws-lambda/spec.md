@@ -28,8 +28,7 @@ def check_deployment(cls, transport_type: str, config, pod_push: bool = True) ->
     cls._warn_if_no_agents(config)
 ```
 
-- **Same name, signature and docstring as PR #989** (#932) adds. Whichever PR merges second drops its
-  copy in the rebase.
+- **Added by PR #989** (#932), the base of this PR; this PR reuses it and adds no copy.
 - `IOHandler.run` calls `check_deployment` where it calls the two methods today. No behaviour change.
 - The guard (section 3) calls it with `pod_push=False`. SSE mode is not a WebSocket mode, so the push-token
   branch never runs. Passing `False` states that the host pushes nothing.
@@ -67,6 +66,9 @@ class LambdaPaths:
     and the WebSocket router are untouched.
 - `LambdaWebhookGuard.BASE_PATH_ENV` (`core/webhook_host.py:95`) becomes `LambdaPaths.ENV`. Its
   `_check_base_path_env` uses `LambdaPaths.missing_env()`, and its message is unchanged.
+- #989's `LambdaProtocolGuard` does the same: `BASE_PATH_ENV` becomes `LambdaPaths.ENV`, and
+  `check()` returns the `LambdaPaths`, so `LambdaProtocolHost` reads `base_path` from it, as
+  `LambdaStreamGuard` does.
 - **Not touched:** `WebhookRouteMatcher._base_path_from_env` (`integration/adapter/route_matcher.py:67`).
   `integration/` may not import `deployment/` (architecture rule 6). It derives only the prefix, and it
   runs in the authorizer Lambda.
@@ -297,6 +299,8 @@ Modelled on `examples/aws-serverless/scalable-openai` (queue mode, `S3Zip` reque
 | `IOHandler.run` | Calls `check_deployment`. Same checks, same order |
 | `BaseLambdaRouter._get_base_paths_from_env` | Delegates to `LambdaPaths`. Same return values |
 | `LambdaWebhookGuard._check_base_path_env` | Uses `LambdaPaths.ENV` / `missing_env()`. Same message |
+| `LambdaProtocolGuard` (#989) | `_check_base_path_env` goes through `LambdaPaths`; `check()` returns it. Same message |
+| `enable_a2a_server` / `enable_mcp_server` (#989) | Refused at plan with SSE mode |
 | `ServerlessStreamAgentRunner` | `endpoint_url` required only in WebSocket mode |
 | Serverless `ResponseHandler` | New SSE branch in `process_message` and `on_permanent_failure` |
 | `DefaultEndpointsHandler.get_routes` | New refusal text |
@@ -378,7 +382,7 @@ Modelled on `examples/aws-serverless/scalable-openai` (queue mode, `S3Zip` reque
 
 | File | New cases |
 |---|---|
-| `tests/test_pipeline_io_handler.py` | `check_deployment` calls `_validate_topology` with `pod_push`, then `_warn_if_no_agents`; `run` goes through it |
+| `tests/test_pipeline_io_handler.py` | Unchanged: #989 already covers `check_deployment` |
 | `tests/test_akagentrunner_stream.py` | No `endpoint_url` in `rest_sync` + delta → attributes without it, chunks sent without the attribute; `async` + delta still raises (the existing `test_get_record_attributes_raises_when_endpoint_url_missing` runs under an `async` config) |
 | `tests/test_akresponsehandler.py` | SSE: a chunk record → `add_chunk(request_id, body)`, no `add_message`, no broadcast; missing `request_id` → `ValueError`; a store without chunk streaming → `AKConfigError`; permanent failure → one error chunk; integration records still delivered first |
 | `tests/test_lambda_router.py` | The refusal text names `LambdaStreamServer`; `_get_base_paths_from_env` returns the same values through `LambdaPaths` |

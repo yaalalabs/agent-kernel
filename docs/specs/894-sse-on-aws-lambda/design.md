@@ -112,8 +112,7 @@ graph LR
   - a broker transport with an in-memory or missing response store (`pipeline/io_handler.py:226-235`)
   - SSE on a store that cannot stream chunks (`:238-243`)
   - A2A or agent MCP without a shared store (`:244-255`).
-  - If #894 merges before #989, it adds `check_deployment` with the same name and signature, and
-    whichever merges second rebases onto it.
+  - #894 is stacked on #989, so it reuses #989's `check_deployment` and adds no copy.
 - The refusal in `rest_lambda.py:48-52` stays for an app still on `Lambda.handler`. Its message names
   `LambdaStreamServer` instead of telling the user to switch to WebSocket.
 
@@ -258,7 +257,8 @@ graph LR
 - WebSocket (`async`) mode, which already streams.
 - Streamed A2A or MCP replies (`message:stream`).
 - Serving the A2A and MCP mounts through this function. Their paths sit outside the gateway prefix
-  (section 3). Serverless A2A/MCP routing is #932 (PR #989); whichever merges second aligns with the other.
+  (section 3). Serverless A2A/MCP routing is #932 (PR #989), which this PR is stacked on. `terraform plan` refuses
+  `enable_a2a_server` / `enable_mcp_server` together with SSE mode.
 - A catch-all `{proxy+}` gateway route.
 - Removing repeated text after a runner retry (section 7). It is shared with WebSocket mode and needs its
   own issue.
@@ -272,7 +272,7 @@ graph LR
 
 | Item | Overlap |
 |---|---|
-| PR #989 / #932 | Adds `IOHandler.check_deployment`, which the guard reuses, and owns serverless A2A/MCP routing. Merge order decides who adds `check_deployment`; the PR that merges second drops the duplicate in its rebase. |
+| PR #989 / #932 | The base of this PR. Adds `IOHandler.check_deployment`, which the guard reuses, and owns serverless A2A/MCP routing. Its `LambdaProtocolGuard` reads the base-path variables through `LambdaPaths`. |
 | PR #1005 / #978 | The same API Gateway `STREAM` feature on ECS. Share the spike result. |
 | #985 | Changes the same `is_websocket` / `else` branch in `akresponsehandler.py:155`. |
 | PR #1002 | Adds trace log lines inside both queue-worker files. Only the merge order matters. |

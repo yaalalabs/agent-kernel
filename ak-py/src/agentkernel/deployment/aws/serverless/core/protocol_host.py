@@ -7,7 +7,6 @@ copies until the Lambda host refactor gives the two hosts a shared base class; m
 
 import asyncio
 import logging
-import os
 from collections.abc import Coroutine, Mapping
 from typing import Any, ClassVar
 
@@ -21,6 +20,7 @@ from .....core.util.factory import AKConfigError
 from .....pipeline.io_handler import IOHandler
 from .....pipeline.transport.base import QueueTransportFactory
 from .event_translator import LambdaEventTranslator
+from .paths import LambdaPaths
 from .protocol_paths import ProtocolPaths
 
 
@@ -114,9 +114,9 @@ class LambdaProtocolHost:
         :raises AKConfigError: See LambdaProtocolGuard; or the app could not be built.
         :raises Exception: Whatever the app's startup raised.
         """
-        LambdaProtocolGuard().check()
+        paths = LambdaProtocolGuard().check()
         self._translator = translator or LambdaEventTranslator()
-        self._base_path = f"/{os.environ['API_BASE_PATH']}/{os.environ['API_VERSION']}"
+        self._base_path = paths.base_path
         self._wait_budget_seconds = LambdaProtocolGuard.wait_budget_seconds()
         # An empty list, not None: None builds the direct chat routes, which run agents in this process.
         self._app = RESTAPI.build_app(handlers=[])
@@ -189,27 +189,29 @@ class LambdaProtocolGuard:
     """The cold-start checks LambdaProtocolHost runs (#932): fail at import, not on the first call."""
 
     REST_MODES = (ExecutionMode.REST_SYNC, ExecutionMode.REST_ASYNC)
-    BASE_PATH_ENV = ("API_BASE_PATH", "API_VERSION", "AGENT_ENDPOINT")
+    BASE_PATH_ENV = LambdaPaths.ENV
     # API Gateway stops waiting for a REST integration at 29 seconds; raising it is a quota request.
     API_GATEWAY_TIMEOUT_SECONDS = 29
 
-    def check(self) -> None:
-        """Run the cold-start checks that are specific to Lambda; the topology checks are the ECS ones.
+    def check(self) -> LambdaPaths:
+        """Run the cold-start checks that are specific to Lambda; the topology checks are the ECS ones. Return the paths.
 
         Stateless MCP is checked whenever MCP is on, tool-only MCP included: it has sessions too.
         The queue checks (the sqs transport, the shared topology and the wait budget) apply only when A2A or agent MCP
         runs agents for the caller. An MCP server that serves only the application's own tools enqueues nothing and
         waits for nothing.
 
+        :return: The base-path rule built from the environment
         :raises AKConfigError: The first check that fails, naming the setting and the fix.
         """
         self._check_mode()
-        self._check_base_path_env()
+        paths = self._check_base_path_env()
         self._check_stateless_mcp()
         if RESTAPI.agent_protocol_surfaces():
             self._check_transport()
             self._check_shared_topology()
             self._check_wait_budget()
+        return paths
 
     @staticmethod
     def wait_budget_seconds() -> float:
@@ -248,13 +250,15 @@ class LambdaProtocolGuard:
                 "Set queue_mode = true in the ak-serverless Terraform module and execution.queues.type: sqs in config.yaml"
             )
 
-    def _check_base_path_env(self) -> None:
-        missing = [name for name in self.BASE_PATH_ENV if not os.getenv(name)]
-        if missing:
+    @staticmethod
+    def _check_base_path_env() -> LambdaPaths:
+        paths = LambdaPaths.from_env()
+        if paths is None:
             raise AKConfigError(
-                f"LambdaProtocolHost needs {', '.join(missing)} in the environment: without them it cannot tell the A2A and MCP paths "
-                "from the gateway's prefix. The ak-serverless Terraform module sets them on the request-handler Lambda"
+                f"LambdaProtocolHost needs {', '.join(LambdaPaths.missing_env())} in the environment: without them it cannot tell the "
+                "A2A and MCP paths from the gateway's prefix. The ak-serverless Terraform module sets them on the request-handler Lambda"
             )
+        return paths
 
     def _check_shared_topology(self) -> None:
         """The checks and the no-agents warning ``IOHandler`` runs on ECS: a shared response store, since the Agent Runner

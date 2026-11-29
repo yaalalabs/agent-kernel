@@ -96,7 +96,9 @@ agent framework. At cold start `LambdaStreamServer` checks the mode, the `sqs` t
 a response store that can stream chunks. A failed check is logged in full before the process exits; LWA itself only
 reports a readiness timeout.
 
-A2A and agent MCP are not served by `LambdaStreamServer` yet; startup refuses them.
+A2A and agent MCP are not served by `LambdaStreamServer` yet; startup refuses them, and `terraform plan` refuses
+`enable_a2a_server` or `enable_mcp_server` in this mode. To serve them, use a non-streaming REST mode (see
+[A2A and MCP on Lambda](#a2a-and-mcp-on-lambda)).
 
 **Requests** carry a `session_id`: it names the session and is the FIFO message group that keeps a session's chunks in order. The server generates a `request_id` per request, and the reply stream is keyed on that:
 
@@ -1715,7 +1717,7 @@ module "ak_serverless" {
 }
 ```
 
-Both flags need `queue_mode = true`, which the module checks at plan. A REST mode is checked when the request handler starts: it refuses `async`.
+Both flags need `queue_mode = true` and are refused with SSE (`rest_sync` + `delta`, see [SSE Streaming](#sse-streaming-rest_sync--delta)), which the module checks at plan. A REST mode is checked when the request handler starts: it refuses `async`.
 
 ### Authentication
 

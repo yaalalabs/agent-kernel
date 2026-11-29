@@ -62,6 +62,12 @@ class TestAnAcceptedDeployment:
     def test_every_check_passes(self):
         LambdaProtocolGuard().check()
 
+    def test_it_returns_the_paths_from_the_environment(self):
+        """The host reads its base path from the guard's result, the shared ``LambdaPaths`` rule."""
+        paths = LambdaProtocolGuard().check()
+
+        assert (paths.base_path, paths.chat_path) == ("/api/v1", "/api/v1/agent")
+
     @pytest.mark.parametrize("mode", ["rest_sync", "rest_async"])
     def test_both_rest_modes_pass(self, monkeypatch, mode):
         _set(monkeypatch, AK_EXECUTION__MODE=mode)

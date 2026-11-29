@@ -327,6 +327,11 @@ variable "enable_a2a_server" {
     condition     = !var.enable_a2a_server || alltrue([for ep in var.gateway_endpoints : split("/", trim(trimspace(ep.path), "/"))[0] != "a2a"])
     error_message = "'enable_a2a_server' creates the /a2a routes: remove the gateway_endpoints entries under /a2a, or they would create the same API Gateway resource twice."
   }
+
+  validation {
+    condition     = !var.enable_a2a_server || !(var.execution_mode == "rest_sync" && var.message_type == "delta")
+    error_message = "'enable_a2a_server' is not supported with execution_mode rest_sync + message_type delta (SSE) yet: the SSE request handler runs behind the Lambda Web Adapter and does not serve A2A."
+  }
 }
 
 variable "enable_mcp_server" {
@@ -342,6 +347,11 @@ variable "enable_mcp_server" {
   validation {
     condition     = !var.enable_mcp_server || alltrue([for ep in var.gateway_endpoints : split("/", trim(trimspace(ep.path), "/"))[0] != "mcp"])
     error_message = "'enable_mcp_server' creates the /mcp routes: remove the gateway_endpoints entries under /mcp, or they would create the same API Gateway resource twice."
+  }
+
+  validation {
+    condition     = !var.enable_mcp_server || !(var.execution_mode == "rest_sync" && var.message_type == "delta")
+    error_message = "'enable_mcp_server' is not supported with execution_mode rest_sync + message_type delta (SSE) yet: the SSE request handler runs behind the Lambda Web Adapter and does not serve MCP."
   }
 }
 

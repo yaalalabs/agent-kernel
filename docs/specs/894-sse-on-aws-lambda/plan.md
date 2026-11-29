@@ -37,13 +37,12 @@
 - **Files:** `pipeline/io_handler.py`, `deployment/aws/serverless/core/paths.py` (new),
   `core/router/common.py`, `core/webhook_host.py`.
 - **Steps:**
-  1. Add `IOHandler.check_deployment`, and make `run` call it (§1). Match PR #989 exactly. If #989 merges
-     first, rebase onto it and drop this step; if this PR merges first, drop it from #989.
+  1. Reuse `IOHandler.check_deployment` from PR #989, the base of this PR (§1). No copy here.
   2. Add `LambdaPaths` (§2).
-  3. Make `BaseLambdaRouter._get_base_paths_from_env` and `LambdaWebhookGuard._check_base_path_env`
-     delegate to it (§2).
+  3. Make `BaseLambdaRouter._get_base_paths_from_env`, `LambdaWebhookGuard._check_base_path_env` and
+     #989's `LambdaProtocolGuard._check_base_path_env` delegate to it (§2).
 - **Verify:** `uv run pytest tests/test_pipeline_io_handler.py tests/test_lambda_router.py tests/test_lambda_webhook_host.py`
-  passes unchanged, plus the new `check_deployment` cases.
+  passes unchanged.
 
 ## Iteration 2: Queue workers
 
