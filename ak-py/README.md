@@ -461,6 +461,10 @@ identity:
 - **Field**: `identity.role_mapper.type`, `identity.role_mapper.mapping`, `identity.role_mapper.claims`, `identity.role_mapper.pass_through`
 - **Description**: Optional. `mapping` (default) maps group names to roles, and the string or list values of the claim paths listed in `claims` (default `[]`: groups only, since a user sets many of their own claims), then appends the `pass_through` claim's value as roles; a dotted path selects a `RoleMapper` subclass, which reads settings of its own from `model_extra`. Without a mapper only a `static` entry's own roles exist. A grant of the `authorization` block names a role as `role:<name>`.
 
+- **Field**: `identity.credentials.encryption_key`, `identity.credentials.inbound_ttl`, `identity.credentials.store`, `identity.credentials.exchangers`
+- **Description**: Optional. Keeps the credential of each authenticated request that can start a run (not a `GET`, `HEAD` or `OPTIONS` request), encrypted with AES-GCM under the base64url 32-byte key the secret `encryption_key` names, for at most `inbound_ttl` seconds (default 300), and deletes it when the run ends; a tool gets a token for a downstream audience with `ToolContext.get().credentials.token_for(audience)`. `store.type` is `in_memory` (default; refused on a broker transport, on AWS Lambda with queues or WebSocket routes and on the ECS WebSocket API), `redis`, `valkey`, `dynamodb` or a dotted path, and every store but `in_memory` requires the key. Each exchanger serves one `audience`; only `passthrough` (forwards the inbound token unchanged, development only) ships, or bring a `TokenExchanger` by dotted path. Full reference: [Credentials for downstream calls](https://kernel.yaala.ai/docs/next/advanced/identity-and-access#credentials-for-downstream-calls).
+- **Environment Variable**: `AK_IDENTITY__CREDENTIALS__ENCRYPTION_KEY`, `AK_IDENTITY__CREDENTIALS__STORE__TYPE`, `AK_IDENTITY__CREDENTIALS__INBOUND_TTL`
+
 #### Authorization
 
 The `authorization` block decides which agents each principal may run and see. Without it nothing is
@@ -495,7 +499,7 @@ authorization:
 
 - **Field**: `authorization.static.tools`
 - **Type**: list of `{agent, tiers, allow, deny}`
-- **Description**: The tool policy, one entry per agent. `tiers` maps a tool to the lowest level that is offered it (an unlisted tool is `read`, except the sandbox and schedule tools, `write_kb` and `update_agui_state`, which declare `write`); `allow`, when set, is the only tools the agent offers; `deny` wins over `allow`. The decision is published for each run (`ToolContext.get().access_level`, `Session.get_tool_filter()`) and narrows the tools and skills the catalog and A2A cards list. It does not stop a tool call yet. A policy naming a tool its agent does not have is a startup error
+- **Description**: The tool policy, one entry per agent. `tiers` maps a tool to the lowest level that is offered it (an unlisted tool is `read`, except the sandbox and schedule tools, `write_kb` and `update_agui_state`, which declare `write`); `allow`, when set, is the only tools the agent offers; `deny` wins over `allow`. The decision is published for each run (`ToolContext.get().access_level`, `Session.get_tool_filter()`) and narrows the tools and skills the catalog and A2A cards list. A call to a denied tool is not run on any supported framework (the OpenAI Agents SDK, Pydantic AI, Microsoft Agent Framework, the Claude Agent SDK, Google ADK, CrewAI, LangGraph and smolagents) or realtime call, and is answered with the reason, except on an OpenAI Agents SDK realtime call, which answers `Tool <name> not found`; on the OpenAI Agents SDK, Pydantic AI, the Claude Agent SDK and Microsoft Agent Framework the tool is also hidden from the model; tools the provider runs are logged, not gated. An agent with tools OAK cannot gate does not load under the block: a LangGraph tool not bound through `LangGraphToolBuilder.bind`, a smolagents code agent on a remote executor, and an OpenAI Agents SDK agent with `mcp_servers`, a handoff that does not hold its agent, or an SDK tool that runs in the process (a local `ShellTool`, `LocalShellTool`, `ApplyPatchTool`, `ComputerTool` or `CustomTool`). A policy naming a tool its agent does not have is a startup error
 - **Environment Variable**: `AK_AUTHORIZATION__STATIC__TOOLS` (a JSON list)
 
 What a caller gets with the block: an agent it may not see answers like one that does not exist (a 404 on
@@ -1269,7 +1273,7 @@ registry:
 - **Stateless HTTP**
   - **Field**: `mcp.stateless_http`
   - **Default**: `false`
-  - **Description**: Run MCP in stateless HTTP mode (no `Mcp-Session-Id`)
+  - **Description**: Serve older (2025-11-25) MCP clients statelessly (no `Mcp-Session-Id`); set it when several replicas serve `/mcp`. 2026-07-28 clients are always stateless
   - **Environment Variable**: `AK_MCP__STATELESS_HTTP`
 
 - **Endpoint** (not configurable)

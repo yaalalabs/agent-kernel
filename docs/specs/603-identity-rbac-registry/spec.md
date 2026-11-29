@@ -512,6 +512,64 @@ class RequestAuthenticator:
   entry makes `CredentialBroker` raise `CredentialError` until the client reconnects (design 3.1).
 - `dependency()` returns an `async def identity_dependency(request: Request)` that sets
   `request.state.principal` and `RequestAuthenticator._current` for the request's task.
+- As built (iteration 25, design refinement 24): authenticating keeps nothing. `authenticate_bearer`
+  and `authenticate_token` stay pure; retention is `CredentialManager.retain(principal, credential,
+  connection=False)` (`credential/manager.py`), called by the surfaces that keep a credential: the
+  dependency (every authenticated HTTP request that can start a run, so REST, A2A, AG-UI and the threads;
+  not a `GET`, `HEAD` or `OPTIONS` request, `READ_ONLY_METHODS`, and never a WebSocket handshake, whose
+  run reference the first frame's run would delete), the MCP executor
+  (each tool call, from the token on the access token FastMCP verified, deleted once the reply is in;
+  never the verifier, which FastMCP asks on every HTTP request, initialize and listings included),
+  the pipeline WebSocket gateway and the CLI
+  (both `connection=True`, a `conn:` reference forgotten with `CredentialManager.forget` when the
+  connection or session ends). The constructor is `RequestAuthenticator(provider, credentials:
+  CredentialManager | None = None)`; `from_config(retains=True)` hands it `CredentialManager.get()` when a
+  provider is configured, and `credentials` exposes it. `release(principal)` stays async and delegates to
+  the manager off the loop. The Lambda authorizer retains nothing: its result is cached (150 s by default,
+  keyed on the token), so a reference it minted would be shared by requests whose runs each release it.
+  It builds through `from_config(retains=False)`, so no manager is built there and a store its role
+  cannot reach does not fail it. A request a surface answers without a run releases its credential
+  itself (from the #1023 re-review), through `CredentialManager.release_unclaimed` (off the loop, never
+  raising) or `released_on_error` (an async context manager that releases when its block raises): the
+  pipeline router wraps everything before the message is on the queue (`run_chat`, `_enqueue_and_wait`,
+  the SSE enqueue, `request()`, the thread router's `run_chat`, the queued AG-UI `_run`), so a refusal
+  or a failed send releases and a wait that times out after the send does not; the direct REST and
+  thread routes release once their in-process reply is in (`AgentRESTRequestHandler._reply`) or when
+  the stream never starts (`_stream_reply`); the direct AG-UI `_run` releases when it raises before
+  the stream. A body FastAPI refuses (`422`) is answered before any route code runs, after the
+  dependency retained, so that entry expires within `inbound_ttl`. `bearer_token(header)` is the one bearer parser, public and
+  non-raising; the dependency's raising `_bearer_token` and the Lambda REST router both use it.
+  TTLs as specified: a run's credential until `min(exp, now + inbound_ttl)`, a connection's until `exp`,
+  else `now + inbound_ttl`; an expired token keeps nothing, and a store that cannot be reached is logged
+  (no token) and leaves the request without a credential.
+- As built (iteration 25b, design refinement 25), the AWS adapters and renewal:
+  - The Lambda REST router (`DefaultEndpointsHandler`) retains where a run starts, `_send_to_queue`
+    (REST_SYNC and the REST_ASYNC submit) and the direct `_handle_agent_chat`, from the event's own
+    `Authorization: Bearer` header found whatever its case (`_bearer_token`, which finds it with
+    `RequestAuthenticator.authorization_header`, the authorizer's rule too, so two names that disagree
+    count as none and the authorizer denies them, and parses it with `RequestAuthenticator.bearer_token`);
+    `_parse_body`, which a poll uses too, retains nothing. The direct route releases in a `finally`, so a
+    request refused before its run starts (an unknown agent) keeps nothing. With queues, `get_routes`
+    refuses an `in_memory` store.
+  - The Lambda `$connect` (`ConnectionRoutesHandler`) and the ECS `$connect`
+    (`ECSWebSocketSystemRequestHandler`) retain for the connection, and both refuse a store that is not
+    shared at construction: on ECS a frame can reach another task than the one that took the handshake,
+    as it does under every rolling deploy. A `$connect` whose connection row cannot be written forgets
+    the credential it just kept, since no `$disconnect` would find it. `AWSWebSocketHandler.on_disconnect`, shared by both, reads the
+    stored principal before the row goes and forgets its credential (`CredentialManager.forget_for`).
+  - Renewal is `CredentialManager.renew(principal)`: for a `conn:` reference whose principal carries no
+    `exp`, it extends the stored entry to `inbound_ttl` from now with `CredentialStore.touch`, which
+    extends only an entry still live, so a credential that has expired, or that a disconnect in another
+    process deleted between two frames, is not brought back; it never raises. Because it goes through
+    the store it works on Lambda too, which the design thought could not renew. Called on every frame:
+    the pipeline gateway's `_dispatch`, the Lambda frame's `_connection_principal` and the ECS
+    `build_route_context` (both through `CredentialManager.renew_for`); and by the CLI before each
+    prompt's run.
+  - The serverless runners release in `process_message`'s `finally` (`_ServerlessCredentials.release`).
+  - One check for every place that keeps a credential in one process and reads it in another:
+    `CredentialManager.require_shared_store(config, where)`, which `AgentRunner._validate_credential_store`
+    now calls too. `CredentialStoreFactory.is_shared(store)` decides without building the store: False
+    for `in_memory`, by its short name or its dotted path, and a bring-your-own store's `shared`.
 
 **`IdentityProviderContract`** (`provider/testing.py`, subclassed by every built-in): a valid
 credential yields the expected subject, groups, namespace and claims with `roles == []`; expired,
@@ -557,8 +615,8 @@ path")` so a config written for a later release fails loudly (Q19).
 
 ```python
 class CredentialBroker:
-    def __init__(self, principal: Principal, store: CredentialStore, cipher: CredentialCipher,
-                 exchangers: dict[str, TokenExchanger], agent_id: str): ...
+    def __init__(self, principal: Principal, store: CredentialStore,
+                 exchangers: dict[str, TokenExchanger], agent_id: str): ...  # no cipher: the store encrypts (refinement 23)
     async def token_for(self, audience: str, scopes: Optional[list[str]] = None) -> str: ...
 ```
 
@@ -578,6 +636,93 @@ lands with the first exchange flow (design section 3.1, Q19).
 ciphertext never equals plaintext, wrong key fails to decrypt) and `TokenExchangerContract`
 (issued token shape, `expires_at` in the future, `actor` forwarded) subclassed by `passthrough`
 and a fake exchanger.
+
+- As built (iteration 24, design refinement 23), where the store differs from the text above:
+  - **The store encrypts.** `put`, `get`, `touch`, `delete` and `clear` are concrete on
+    `CredentialStore`: `put` refuses an `expires_at` that has passed (`ValueError`, nothing stored) and
+    seals the value with the store's cipher, the key as associated data; `get` opens it. A backend
+    implements `_write(key, data, expires_at)`, `_read(key)` (None for a missing or expired entry),
+    `_touch(key, expires_at)`, `_remove(key)` and `_clear()` over ciphertext only, so no caller handles
+    ciphertext and the broker (iteration 25) takes no cipher.
+  - **`touch(key, expires_at)`** (added in the #1023 review, for renewal) extends a live entry without
+    reading or rewriting it, in one step that cannot bring back an entry that expired or was deleted:
+    a class-level lock in memory (held by every change, so a touch never writes back an entry another
+    thread replaced), `EXPIRE` on Redis and Valkey (whole seconds rounded up; it sets nothing on a key
+    that is gone) and a conditional `update_item` on DynamoDB (`attribute_exists(credential_key) AND
+    expires_at > :now`). An expiry that has passed is a `ValueError`. `CredentialStoreContract` pins
+    that it extends a live entry and never creates, revives or restores one. The in-memory read drops an
+    expired entry only if it is still the one it looked up, so a renewal between the two stands.
+  - **Shared means encrypted.** `CredentialStore.shared` (a class attribute, `True` by default,
+    `False` on `InMemoryCredentialStore`) decides it in the base constructor: a shared store built
+    without a cipher raises `AKConfigError` naming `identity.credentials.encryption_key`, a
+    bring-your-own store included. The in-memory store without a key keeps values as they came and
+    logs one warning when it is built.
+  - **The cipher** (`CredentialCipher`, `store.py`): `encrypt(plaintext, reference)` and
+    `decrypt(sealed, reference)`; a value under another key, under another reference, changed, or
+    shorter than a nonce and a tag raises `CredentialError` (`identity/errors.py`, added here
+    rather than in iteration 25). `from_config(credentials)` is None without `encryption_key`,
+    reads the secret through `SecretManager`, decodes base64url strictly (padding optional) and
+    raises `AKConfigError` for a missing secret, a malformed key name, a value that is not base64url
+    or one that is not 32 bytes, never quoting the value. The `auth` extra already carries
+    `cryptography`; the cipher imports it under `require_extra("auth", ...)`.
+  - **Redis and Valkey** write the value and its expiry in one command,
+    `_RedisLikeDriver.set_with_expiry(key, value, ttl)` (`SET ... PX`, milliseconds, a non-positive
+    `ttl` refused), new on the shared driver beside `rpush_with_expiry`: `set` followed by
+    `expire_in` could leave a credential without an expiry. The driver has no store-wide TTL.
+  - **DynamoDB** keeps `credential_key`, `value` (binary), `expires_at` (what a read checks, since
+    DynamoDB removes an expired item late) and `expiry_time` (`expires_at` rounded up, for
+    DynamoDB's own TTL). The driver has no store-wide TTL. A read is strongly consistent
+    (`DynamoDBDriver.get(..., consistent=True)`, a parameter new on the shared driver): the process that
+    reads a credential is often not the one that wrote it a moment earlier.
+  - **The factory** builds the cipher first, then the backend from explicit settings (`url`,
+    `prefix`, `table_name`), the registry's shape; a shared type without its block is an
+    `AKConfigError` (`identity.credentials.store.<type> must be set ...`), as the registry's is. A
+    dotted path is built through `CredentialStore.from_config(store_config, cipher)`, whose default
+    passes the cipher alone; a store of your own overrides it to read `model_extra`.
+  - **Exports**: `agentkernel.identity` exports `CredentialError`, `CredentialCipher`,
+    `CredentialStore`, `CredentialStoreFactory` and `InMemoryCredentialStore` lazily; importing the
+    package loads no credential module.
+- As built (iteration 25, design refinement 24), exchange, the broker and the manager:
+  - **`CredentialManager`** (`credential/manager.py`, not in the outline): the process's store and
+    exchangers, built once from `identity.credentials` (`get()` None without the block, `reset()` for
+    tests, `from_config`), so a bad store or exchanger fails when it is first built: at the app build for
+    the processes that mount routes, at the first credential use in a runner. It owns the lifecycle:
+    `retain`, `release` (a run's reference only), `forget` (a `conn:` reference only), `release_for`
+    (the classmethod `Runtime` and the runners call; never raises) and `broker(principal, agent_id)`.
+    A store that fails on delete is logged by the error's type alone (a client's message can quote its
+    connection URL or the reference); the entry expires with its TTL.
+  - **Exchange** (`credential/exchange.py`): `IssuedToken` is a frozen model whose `repr` leaves the
+    token out. `TokenExchanger(config)` keeps its entry's `audience` and `scopes`; a dotted-path
+    exchanger is built with its entry and reads `model_extra`. `PassthroughTokenExchanger(config,
+    inbound_ttl)` reads `exp` from the JWT payload without verifying it and reports `min(exp, now +
+    inbound_ttl)`. `TokenExchanger.cacheable` (a class attribute, True by default) is False on
+    `PassthroughTokenExchanger`: what it issues is the inbound token itself, so caching it would leave a
+    second copy that outlives the run's release. `TokenExchangerFactory.create(config, inbound_ttl)` and `create_all(credentials)`
+    (by audience; two entries for one audience are an `AKConfigError`).
+  - **The broker** takes no cipher (refinement 23). Its order: no store raises "identity.credentials is
+    not configured" (or "credentials are unavailable: <type>" when `for_run` could not build the
+    manager, so reading `ToolContext.credentials` never raises); then a run without `credential_ref`
+    raises "no inbound credential for this run" before the cache is read, so a run started without a
+    credential of its own (a scheduled occurrence) does not borrow one another run cached; then the
+    exchanger for the audience; then the inbound entry, whose absence raises "no inbound credential for
+    this run", so a run whose credential was released (a redelivered message) or expired is served
+    nothing; then the cache, read and written only when the exchanger is `cacheable`. Store calls run off
+    the loop and a store that cannot be reached is a `CredentialError` too. The cache key is a digest of
+    the JSON list `[subject, provider, namespace, agent_id, audience, sorted scopes, sha256 of the inbound
+    credential]`, so it names no one and a later credential of the same user is exchanged afresh (both
+    from the #1023 review).
+  - **`ToolContext.credentials`** is `CredentialBroker.for_run(self.principal, agent.descriptor.id)`.
+  - **Exports**: `agentkernel.identity` also exports `CredentialManager`, `CredentialBroker`,
+    `TokenExchanger`, `IssuedToken`, `PassthroughTokenExchanger` and `TokenExchangerFactory` lazily.
+  - **Release**: `Runtime.run` and `Runtime.stream` call `CredentialManager.release_for` off the loop in
+    their `finally`, after the cache is cleared (also for a run the access gate refuses), and
+    `AgentRunner.process` in its `finally` for every runner subclass and both branches, reading the
+    principal from the body only when it names a `credential_ref`. A queued message delivered again
+    after its run started therefore finds its credential gone. The serverless runner's release moves to
+    iteration 25b with the AWS adapters.
+  - **Topology**: `AgentRunner._validate_credential_store(transport, config)`, called by
+    `AgentRunner.run` and `IOHandler._validate_topology`, refuses an `in_memory` credential store on a
+    broker transport.
 
 ### 6. Registry (`core/registry.py`, `identity/registry/`)
 
@@ -1464,6 +1609,16 @@ is.
   arrived last, so a tool called in reply to one participant can run as another and the session
   owner is recorded from that race. Phase B keeps the behaviour; iteration 23 (tool gates), which
   keys decisions on that principal, settles which identity a multi-participant room runs as.
+  Settled in iteration 23 (design refinement 22): for tools the room runs as all of its
+  speakers. The connection keeps the tool filter of every participant who has spoken and
+  publishes their intersection (`RealtimeConnection._room_tool_filter`): a tool is offered only
+  when every one of them may use it, at the lowest of their levels, and a participant holding no
+  level on the agent leaves the room no tool. A participant the authorizer cannot answer for
+  (it raises) leaves the room no tool, whoever speaks next, until a later input of theirs is
+  answered (review of #1018). The order of speakers changes nothing, so the race
+  decides no tool. The principal a tool reads, and the owner recorded, are still the last
+  speaker's; whether a participant may speak to the agent at all is still asked only of the
+  caller who opened the call.
 - `RealtimeConnectionPool.dispatch(body, request_id, user_id, attributes, chat_service)`
   (`pipeline/realtime_pool.py:520-558`): the connection stores `body.principal` on every input
   (`RealtimeConnection.principal`, None when the input named nobody); on first connect
@@ -1922,6 +2077,14 @@ Shared pieces (`core/`):
   handle, and from the explicit `session` where it does.
 - Every gate is a no-op when `current(session)` is `None`, which is what keeps the native call
   keyword-for-keyword unchanged without an `authorization` block.
+- As built (iteration 21): the one question every hook asks is a third method,
+  `ToolGate.refusal(name, session=None) -> str | None` (the reason, or `None` when the run is
+  not gated or the tool is allowed). It never raises: a failure in reading or asking the filter
+  refuses the tool with `tool gate failed: <type>` (Error handling). `current()` with no session
+  and no `ToolContext` is `None`: a native hook that fires outside a run gates nothing.
+- A filter is over the tools the agent declares, and `allows(name)` is false for a name it never
+  listed. So a gate refuses an undeclared tool wherever it sees one, and what an adapter
+  declares has to be what its gate matches (design refinement 20).
 
 | Adapter | `get_tool_names` source | List time | Call time | `ungated_tool_names` |
 |---|---|---|---|---|
@@ -1935,13 +2098,152 @@ Shared pieces (`core/`):
 | Claude Agent SDK (`framework/claude/claude.py`) | `[t.name for t in agent.agent.tools]` (the `get_a2a_card` source, 1061): the tools the in-process `ak` MCP server serves as `mcp__ak__<name>` | per run, in `_native_options` (454-515): a denied tool is left out of the `allowed_tools` list the runner builds (509) and added to `disallowed_tools`, so the SDK never offers it | the `PreToolUse` matcher the HITL gate installs (512) returns `{"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}` for a denied `mcp__ak__` tool, ahead of the approval branch (`_decision_hook`, 407-451) | `[]` (Claude Code's built-in tools and other `mcp_servers` are neither listed nor gated; documented) |
 | Realtime (`core/realtime/runner.py:124`, both OpenAI and ADK realtime runners) | the agent's `get_tool_names` | none (declared at connect) | inside each framework's native session, which runs its own tools since #845 (8.4); the pool's `_execute_tool_and_reply` no longer exists | n/a |
 
+- As built (iteration 21), where the four adapters differ from the table (design refinement 20):
+  - **OpenAI.** The gate is put on the tools only when an `authorization` block is configured
+    (`OpenAIAgent._gate_tools`, at wrap and again in `attach_tool`), so without the block no
+    native tool object changes. `OpenAIToolGate.install` is idempotent (a tool that carries
+    the `ak_tool_gate` guardrail is left alone) and puts that guardrail first.
+    `OpenAIToolGate.reachable(root)` walks the agents a run can call the tools of: the ones
+    it hands off to (an `Agent` in `handoffs`, or a `handoff(agent)` object through its
+    `_agent_ref`) and the ones it uses as tools (`FunctionTool._agent_instance`), each once.
+    `get_tool_names` declares their tools after the agent's own and the gate is put on them
+    too, because the run's filter stays the first agent's. `ungated_tool_names` names what
+    can be neither declared nor gated, on any reachable agent: an `mcp_servers` entry and a
+    handoff that does not hold its agent (a `Handoff` built by hand, a `realtime_handoff`).
+  - **Pydantic AI.** Call time is `wrap_tool_execute`, which returns the reason as the call's
+    result without running the handler; `ModelRetry` asked the model to try again and spent
+    the tool's retry budget. `get_tool_names` reports the name each toolset serves a tool
+    under (`_served_tools`: `<prefix>_<name>` through a `PrefixedToolset`, the new name
+    through a `RenamedToolset`, unchanged through any other wrapper). The capability is added
+    by `PydanticAIRunner._gated` at all four native calls. On a resume, an approval of a tool
+    the filter denies by then is handed to the SDK as `ToolDenied(reason)`
+    (`_deferred_results`): left as an approval, the call finds its tool gone from the step and
+    the run fails on the tool's retry limit.
+  - **MAF.** As the table has it, added in `_prepare_session` only for a gated run. The
+    middleware sees every function the loop calls, so the functions of an MCP tool, which the
+    agent declares under the tool's own name only, are refused. Not seen: the calls a nested
+    agent makes inside a tool.
+  - **Claude.** As the table has it. In addition a denied tool the application approved by
+    name in its own `allowed_tools` is dropped from the run's list, a tool is added to
+    `disallowed_tools` once, and the hook is installed for a refusal alone (an agent with no
+    approval tool had none). `_native_options` takes the run's `session`.
+- As built (iteration 22), where the two callback-driven adapters differ from the table (design
+  refinement 21):
+  - **ADK.** `GoogleADKToolGate.before_tool` is the callback, put first on every agent a run
+    can reach (`GoogleADKToolGate.install`, from `GoogleADKAgent.__init__`) and only when an
+    `authorization` block is configured. `GoogleADKToolGate.agents(root)` is the one walk the
+    gate and `get_tool_names` share: the root, the agents it uses as tools (`AgentTool.agent`),
+    the nodes of a workflow, one nested in another included, and each level of `sub_agents`.
+    A workflow keeps copies of the agents it is given, so the gate is on the copies. The
+    callback leaves ADK's own two tools alone (`TransferToAgentTool`,
+    `SetModelResponseTool`): no filter lists them and a run could not move without them. A
+    call whose state names no Agent Kernel tool context is not gated; one whose context can
+    no longer be fetched is refused (`tool gate failed: <type>`). `get_tool_names` reports a
+    bare callable under the name of the `FunctionTool` ADK wraps it in (a callable object by
+    its class, a `functools.partial` by the function it wraps in google-adk 2.13, `partial` in
+    2.8). ADK's live flow calls the same callbacks
+    (`flows/llm_flows/functions.py`), so the realtime runner needs no gate of its own once a
+    filter is published for a call (iteration 23).
+  - **CrewAI.** `CrewAIToolGate` registers two hooks, once for the process, from
+    `CrewAIModule.load` and only when the block is configured. `before_tool_call` returns
+    `False` for a refused call. `after_tool_call` returns the reason for the same call:
+    CrewAI runs its after hooks for a blocked call too, and a string they return replaces its
+    own `Tool execution blocked by hook` line, so the model reads the reason. A hook is given
+    the sanitized name CrewAI serves a tool under, and the call is matched to the declared
+    name that sanitizes to it. The hooks never raise (CrewAI lets a call through when a hook
+    fails): a failure refuses the call. The delegation tools CrewAI adds (`BaseAgentTool`)
+    are left alone, and `get_tool_names` declares the tools of the coworkers when the agent
+    may delegate, since a delegated call runs under the first agent's filter.
+- As built (iteration 23), the wrap-time adapters and realtime (design refinement 22):
+  - **LangGraph.** As the table has it, with `LangGraphToolGate`: `LangGraphToolBuilder.bind` wraps
+    each function (`functools.wraps`, so the argument schema is the function's) and marks the tool
+    `metadata={"ak_gated": True}`; the wrapper reads the tool's name when a call is checked, so a
+    tool renamed after binding is asked about under its served name. `get_tool_names` and
+    `ungated_tool_names` walk the tool nodes of the graph and of every compiled subgraph
+    (`get_subgraphs(recurse=True)`), which closes the subgraph gap. The wrapper is always present
+    (it is the builder's own tool, not an object the application made). A tool that paused on
+    `interrupt()` is asked about again on resume, because LangGraph runs the node again.
+    `ToolNode` also takes a per-call `wrap_tool_call`, but only as a constructor argument kept in
+    a private attribute, so gating native tools that way would mean changing a compiled graph's
+    private state; Q12's refusal stands.
+  - **smolagents.** `SmolagentsToolGate` wraps `forward` on the instance of every tool a run can
+    call (marked `__ak_gated__`), only when the block is configured, at wrap and in `attach_tool`.
+    `agents(root)` adds the managed agents, whose tools are declared under the manager and
+    gated. `final_answer` is neither declared nor gated, and calling a managed agent is not gated
+    (both are how a run moves or ends). A code agent whose executor is not the
+    `LocalPythonExecutor` is not wrapped and all its tools are ungated: a remote executor rebuilds
+    each tool from its source in the sandbox.
+  - **Realtime.** No pool-side check: the gates on the native agents are what the native
+    sessions call (ADK's live flow runs `before_tool_callback`; OpenAI's realtime session asks
+    `is_enabled` on every call). What was missing is a filter, so `publish_principal` now
+    publishes the room's (section 8.4). OpenAI's realtime session runs no input guardrail for an
+    ordinary call, so a denied tool there answers `Tool <name> not found`, not the reason.
+  - **Provider-run tools** (design Q12's warning). `Agent.provider_tool_names()` (base `[]`): an
+    OpenAI agent's non-function tools, an ADK agent's tools with no function declaration
+    (`google_search`, `url_context`), a Claude agent's Claude Code built-ins (all of them unless
+    `options.tools` is a list) and its other MCP servers. `validate_configuration` logs them once
+    per agent and does not refuse.
+- As built (review of #1018), where the review changed what iterations 21 to 23 shipped:
+  - **OpenAI, tools the SDK runs in the process.** A local `ShellTool` (no `environment`, or
+    `{"type": "local"}`), `LocalShellTool`, `ApplyPatchTool`, `ComputerTool` and `CustomTool` run
+    the application's code here, and the SDK asks no `is_enabled` and runs no input guardrail for
+    them. They are named by `ungated_tool_names`, so the agent does not load under the block.
+    `OpenAIToolGate.provider_run(tool)` decides what is the provider's: the hosted types
+    (`WebSearchTool`, `FileSearchTool`, `CodeInterpreterTool`, `ImageGenerationTool`,
+    `HostedMCPTool`, `ToolSearchTool`, `ProgrammaticToolCallingTool`) and a `ShellTool` whose
+    environment is one of `HOSTED_ENVIRONMENTS` (`container_auto`, `container_reference`);
+    `provider_tool_names` reports only those. Both are lists of what is known to be hosted, so a tool
+    type or a shell environment a later SDK adds is ungated until it is classified, and
+    `test_every_tool_type_the_sdk_defines_is_classified` fails on the upgrade that adds one. A tool
+    with no `name` is declared and refused under the name of its type (`OpenAIToolGate.tool_name`),
+    so the load fails with the refusal rather than an `AttributeError`.
+  - **MAF, list time and placement.** The table's per-run middleware is replaced by two middleware
+    the adapter puts first on the native agent at wrap time, only under the block
+    (`MAFAgent._gate_tools`): `AKToolGateMiddleware` (function, call time, as the table has it) and
+    `AKToolOfferMiddleware` (chat, list time), which hands each model request a copy of the options
+    without the tools the filter refuses. On the agent, the gate runs ahead of the agent's own
+    function middleware, so a cache or audit middleware never sees a refused call; per run it ran
+    behind them. Hiding the tool also keeps a denied `approval_mode="always_require"` tool from
+    pausing the run, since MAF asks for the approval before any function middleware runs. The
+    function loop keeps the full tool list, so a call to a hidden tool is still answered with the
+    reason; one to a hidden approval tool is still put to a person first and refused on resume.
+    `_prepare_session` passes no middleware of its own any more, so the native call is keyword for
+    keyword the same with and without the block.
+  - **ADK.** ADK 2.8's task mode adds `FinishTaskTool` to an agent's tools; it joins
+    `TransferToAgentTool` and `SetModelResponseTool` in `GoogleADKToolGate.OWN_TOOLS` (imported
+    only where the SDK has it), so it is neither gated nor declared.
+  - **CrewAI.** The before hook is put first in CrewAI's global list, so an application's before
+    hook never sees a refused call; the after hook is still last, so its reason is the line the
+    model reads. A call is decided by the declared name of the tool CrewAI is running
+    (`context.tool.name`), not by matching the sanitized name it serves the tool under: two tools
+    whose names sanitize alike (`Refund Order`, `refund_order`) are each decided by their own.
+    Without a tool on the context, the sanitized match is the fallback, and a name more than one
+    declared tool sanitizes to is refused as ambiguous.
+  - **LangGraph.** `ungated_tool_names` asks of every tool instance in every tool node, so a native
+    tool that shares its name with a bound one in another node is still named.
+  - **smolagents, code agents.** The local executor runs the model's code in a worker thread under
+    a timeout (`local_python_executor.timeout`), which does not carry context variables, so the
+    gate inside a tool saw no `ToolContext` and let every call through. `SmolagentsToolGate`
+    replaces that `timeout` once for the process, under the block, with one that runs the code in
+    a copy of the caller's context.
+  - **Realtime, a filter that cannot be decided.** When the authorizer raises for a participant
+    (anything but the `PermissionError` of no level), the participant is kept as unanswered
+    (`RealtimeConnection._unanswered`, with the reason `tool gate failed: <type>`) and the room is
+    offered no tool while any participant is unanswered, whoever speaks next; a warning is logged.
+    The speaker's input is not counted as published while they are unanswered, so their next input
+    asks the authorizer again once `RealtimeConnection.RETRY_PAUSE_SECONDS` (1 s) have passed since
+    the last attempt, and a decision it gives replaces the unanswered entry. The pause exists because
+    every audio chunk is an input: without it an authorizer that is down would be asked on each one. Any other
+    failure in deciding the room's filter publishes a filter that allows no tool, with the same
+    reason, and is retried on the next input. Raising would have handed the input back to the pool's
+    queue to be retried, every audio chunk of it.
 - Composition rule everywhere: AK's check runs first; a user-set hook, callback, middleware,
   capability or `is_enabled` value is preserved and runs after (OpenAI `is_enabled` is an AND of
-  both; ADK and MAF lists are AK-first; CrewAI's global hook list keeps the user's hooks).
+  both; ADK and MAF lists are AK-first; CrewAI's before hook goes first in its global list).
 - The reason string is `ToolFilter.reason(name)`, for example
   `"Tool 'apply_manifest' requires level write; the current principal has read"`.
 - Traced runner subclasses (`trace/*/<framework>.py`) call `super().run(...)` and need no change;
-  the MAF middleware is added inside `MAFRunner._prepare_session`, which the traced runner reuses.
+  the MAF middleware is on the native agent, which the traced runner runs.
 - System-prompt text about system tools stays composed per agent at load time
   (`core/tool.py:256-276`); it is not filtered per run (documented limitation, design section 7).
 
@@ -2081,6 +2383,13 @@ class AKConfig(...):
   same reason one level up: `agent:` written for `agents:` would drop every restriction beneath
   it. A bring-your-own registry is built with no arguments, so nothing reads a key of its own
   here.
+- The credential store's blocks refuse a `ttl` too (`_CredentialStoreBackendConfig`,
+  `AKConfigError` naming `identity.credentials.store.<store>.ttl`): each entry expires with the
+  token it holds, so a store-wide expiry would keep one past it or drop it while its run still
+  needs it; `inbound_ttl` caps how long an inbound credential is kept, and must be positive.
+  `_CredentialsConfig` refuses unknown keys (a misspelt `encryption_key` would keep credentials in
+  plaintext); `_CredentialStoreConfig` and `_ExchangerConfig` keep them in `model_extra` for a
+  bring-your-own store or exchanger (iteration 24).
 - The registry's store blocks refuse a `ttl` (`_RegistryStoreConfig`, `AKConfigError` naming
   `registry.<store>.ttl`). They reuse the connection models, which carry the field, and the
   registry cannot honour it: nothing registers a hosted agent again, so an expiry would remove
@@ -2279,6 +2588,54 @@ Each is intentional; the justification is design section 10 unless stated.
     credential the provider refuses is a 401 on every path under `/a2a/<name>/`, where a name
     that is not mounted answered 404 (2026-11-25; section 8.7). Without the block both are as
     they were.
+44. What two adapters declare changes with no `authorization` block (iteration 21; section 9),
+    and with it the agent's catalog entry, A2A card skills and the names a policy uses. An
+    OpenAI Agents SDK agent also declares the tools of the agents it hands off to and of the
+    agents it uses as tools, after its own. A Pydantic AI tool behind a prefixed or renamed
+    toolset is declared under the name the model calls it by, where it was declared under the
+    inner name.
+45. With an `authorization` block (iteration 21), a tool the running agent does not declare is
+    not offered and not run where the gate sees it: the tools of a toolset listed only inside
+    a run on Pydantic AI, the functions of an MCP tool on MAF. An OpenAI agent with an
+    `mcp_servers` entry, or a handoff that does not hold its agent, fails `Module.load` with
+    the `AKConfigError` of an ungated tool. Without the block nothing of this applies.
+46. Two more adapters declare more with no `authorization` block (iteration 22; section 9), as
+    change 44 did. A Google ADK agent also declares the tools of the agents it uses as tools
+    and of the nodes of a workflow nested in another, and a callable object under the name ADK
+    serves it by (it was left out). A CrewAI agent that may delegate also declares the tools
+    of its coworkers, the other agents of its module.
+47. With an `authorization` block (iteration 22), a tool the running agent does not declare is
+    refused on ADK and CrewAI as well: a toolset's tools on ADK, for one. The tools the two
+    frameworks move a run with (ADK's transfer and structured response, CrewAI's delegation
+    tools) are not gated.
+48. Two adapters declare differently with no `authorization` block (iteration 23; section 9). A
+    LangGraph agent also declares the tools of its compiled subgraphs. A smolagents agent no
+    longer declares `final_answer`, and declares the tools of its managed agents.
+49. With an `authorization` block (iteration 23), the Q12 refusal is live: a LangGraph agent with
+    a tool not bound through `LangGraphToolBuilder.bind`, and a smolagents code agent on a remote
+    executor, fail `Module.load` with the `AKConfigError` of an ungated tool. A tool a provider
+    runs is logged, not refused.
+50. With an `authorization` block (iteration 23), a realtime call publishes a tool filter, the
+    room's (section 8.4), so its tools are gated: a participant with a lower level narrows what
+    the model is offered for the rest of the call.
+51. With an `identity.credentials` block (iteration 25; sections 4 and 5), every authenticated HTTP
+    request that can start a run (not `GET`, `HEAD` or `OPTIONS`) and every MCP tool call writes its
+    credential, encrypted, to the credential store and its principal carries a `credential_ref`; the run
+    deletes it when it ends, and `passthrough` leaves no cached copy. A request the surface answers without a
+    run (a refusal, a failed send to the queue) deletes it too. One that changes a record without a run (a
+    schedule amended, an A2A `tasks/get`) or whose body FastAPI cannot parse (a `422`, after the dependency
+    ran) leaves its entry to expire within `inbound_ttl`. The WebSocket APIs (the pipeline gateway,
+    ECS, Lambda) and the CLI keep one for the connection or session, renewed by each frame (the CLI: each
+    prompt) when the token has no `exp`, and the Lambda REST router keeps one from the request's header
+    when it starts a run (iteration 25b). A WebSocket route of the application's own on a router behind
+    the identity dependency keeps none. Without the block nothing is written and no principal carries a
+    ref.
+52. `ToolContext.credentials` is new: a broker whose `token_for(audience, scopes=None)` hands a tool a
+    token, or raises `CredentialError` (iteration 25).
+53. An `in_memory` credential store on a broker transport stops `IOHandler` and `AgentRunner` at
+    startup (iteration 25), and on AWS Lambda it stops the queued REST router and the WebSocket
+    connection routes (iteration 25b), as it does the ECS WebSocket API. A bring-your-own store whose
+    class sets `shared = False` is refused in the same places.
 
 **Non-changes:** session, thread, schedule, attachment and response-store layouts (the optional
 `last_error`, `surface` and `principal` on a task's document aside); the queue envelope
@@ -2467,6 +2824,33 @@ New files under `ak-py/tests/`:
   keyword-for-keyword unchanged (asserted on the mocked native call as the `test_*_runner.py`
   files already do); `ungated_tool_names` for LangGraph (unmarked `StructuredTool` in a
   `ToolNode`) and smolagents (a tool added after wrap).
+  As built (iteration 21): `test_tool_gate.py` holds `ToolGate` on its own (the session
+  handed in or the current run's, a name never listed, failing closed). The four adapter
+  suites run on real SDK objects with no model call: OpenAI through `Agent.get_all_tools` and
+  `ToolInputGuardrail.run`, Pydantic AI through `FunctionModel` (what a step offers, what the
+  model receives), MAF through a scripted chat client (what the function loop ran, what the
+  model saw), Claude through the options and the hook the runner builds. Each also pins: the
+  gate ahead of the application's own hook, a run through `Runtime` with a configured block,
+  and a call approved while paused that the filter denies by the time of the resume (not for
+  OpenAI, where that path is read from the SDK and not run). The declared names are pinned
+  in `test_tool_gates_openai.py` (handoff targets, agents as tools, what is ungated) and
+  `test_tool_pydanticai.py` (each compared with the names a real run serves).
+  As built (iteration 22): `test_tool_gates_adk.py` runs real agents over a scripted `BaseLlm`
+  (what ADK's function handling ran, what the model received), including a transfer to a
+  sub-agent whose tool is then refused, a confirmation that never pauses, a confirmed call
+  denied by the resume, ADK's own two tools, and a call outside a run. `test_tool_gates_crewai.py`
+  runs real crews over a scripted `BaseLLM` on the ReAct path, where the result of a call is
+  text the test reads; it needs the CrewAI overlay and is skipped without it, like the other
+  CrewAI suites.
+  As built (iteration 23): `test_tool_gates_langgraph.py` on real compiled graphs with a scripted
+  model node (run, stream, async tool, a renamed tool, an interrupt resumed under a denying
+  filter, subgraph declaration, ungated native tools and the load refused);
+  `test_tool_gates_smolagents.py` on real agents over a scripted `Model` (a managed agent's tool
+  refused in its manager's run, `final_answer` never refused, a remote executor reported and
+  refused); `test_tool_gates_realtime.py` (the room's filter at the connection, and a denied tool
+  through OpenAI's native realtime session and through ADK's live flow, each with two
+  participants). `test_access_gate.py` holds the provider-run warning; the Q12 refusal on real
+  adapters is in the LangGraph, smolagents and OpenAI gate suites.
 - `test_agent_registry.py` also holds `TestAvailability`: a named agent known only through the
   registry is available, an unknown one is not, an unnamed request needs some descriptor (asked
   through `is_empty`, never a listing), a hosted agent is answered without a store read, and the
@@ -3101,3 +3485,101 @@ Mechanism changes found while detailing, each inside a settled decision and mirr
    caller holding a `tag:` grant (a catalog page or the A2A catalog narrowed entry by entry,
    MCP `tools/list`). Reading the one descriptor, or one listing per request, would cut that;
    it waits for a deployment that shows the cost (section 7).
+20. **The first four tool gates, where building them settled the outline** (iteration 21,
+   2026-11-25). Six points, each written into section 9.
+   A gate refuses a tool the filter never listed. `ToolFilter.allows` was always so; what
+   building the gates showed is the consequence: an adapter has to declare every tool its gate
+   can see, or a run under an `authorization` block loses that tool with no policy able to offer
+   it. The phase C review had listed the undeclared tools; each is closed or refused here.
+   An OpenAI run keeps the filter of the agent it started with while a handoff, or an agent used
+   as a tool, has it calling another agent's tools. Gated with only its own tools declared, a
+   triage agent would have had every tool of the agents it hands off to refused. Those agents
+   are walked, their tools declared under the first agent and gated. A policy for the agent a
+   caller runs therefore states the tiers of the tools it reaches; the policy of the agent
+   handed off to is not consulted in that run.
+   What OpenAI can neither declare nor gate is refused at startup, as Q12 settled for
+   application-bound tools: an MCP server's tools, listed only once a run connects, and the
+   tools behind a handoff that does not hold its agent. The table had `[]` there. A hosted tool
+   stays declared and not gated: the provider runs it.
+   The OpenAI gate is installed only when the block is configured. Installed always, as the
+   table read, every tool call of every deployment would run one more guardrail and carry its
+   result, and `is_enabled` would no longer be the value the application set.
+   Pydantic AI answers a denied call through `wrap_tool_execute`, with the reason as the result.
+   Refinement 2 chose `before_tool_execute` raising `ModelRetry`, which tells the model to call
+   again and fails the run when the retry budget is spent.
+   A call approved while its run was paused is decided again by the filter of the resume, on
+   every adapter that pauses: the policy or the caller's level may have changed in between
+   (section 9; behavioural changes 44 and 45).
+21. **The ADK and CrewAI gates, where building them settled the outline** (iteration 22,
+   2026-11-25). Four points, each written into section 9.
+   A framework's own control-flow tools are not gated. ADK reaches its transfer and its
+   structured-response tool through the same callback as an application tool, and CrewAI its
+   delegation tools through the same hooks. No agent declares them, so refinement 20's rule
+   would have refused every one and a run could not have moved between agents. The gate
+   recognises them by type and stands aside; the tools the run reaches next are gated. A policy
+   therefore cannot deny a move between agents, as it cannot deny an OpenAI handoff.
+   What a run can reach is declared under the agent it started with, on these two as on OpenAI:
+   an ADK agent used as a tool and the nodes of a nested workflow, and the coworkers of a CrewAI
+   agent that may delegate. One walk serves the declaration and the gate on ADK.
+   On CrewAI the model reads the reason. The table expected CrewAI's own blocked-by-hook line
+   to be all a refused call could answer; an after hook's return replaces it, and CrewAI runs
+   after hooks for a blocked call.
+   Both gates are put in place only when the block is configured, as the OpenAI one is: ADK's
+   callback list and CrewAI's process-wide hook lists are otherwise as the application left
+   them (section 9; behavioural changes 46 and 47).
+22. **The last gates, the realtime room and provider-run tools** (iteration 23, 2026-11-25).
+   Five points, each written into section 9 or 8.4.
+   A multi-participant call runs its tools as all of its speakers. Section 8.4 left open which
+   identity a room runs as, because the connection's principal is whoever spoke last. Keying the
+   gate on the last speaker would let a participant borrow another's level by speaking after
+   them; keying it on the caller who opened the call would let every later participant use that
+   caller's level. The room's filter is the intersection of every speaker's, which no order of
+   speech changes. The principal a tool reads stays the last speaker's.
+   smolagents' `final_answer` and a call to a managed agent are not gated, as refinement 21 set
+   for other control-flow tools, and the managed agents' tools are declared under the manager.
+   The phase C review had found `final_answer` declared, which an `allow` list would have had to
+   name.
+   A smolagents code agent on a remote executor is ungated as a whole. Wrapping `forward` there
+   does nothing at best: the executor rebuilds each tool from its source in the sandbox.
+   OpenAI's realtime session does not tell the model the reason. It runs input guardrails for an
+   ordinary call only when pre-approval guardrails are configured, and it asks `is_enabled` on
+   every call, so a denied tool is one it does not find. Adding a third hook to every native tool
+   (`on_invoke_tool`) to carry the reason was judged not worth the change.
+   Tools a provider runs are warned about, not refused, as design Q12 settled; this iteration
+   adds the report (`Agent.provider_tool_names`) and the warning (section 9; behavioural changes
+   48 to 50).
+23. **The credential store encrypts** (iteration 24, 2026-11-26). Section 5 handed the broker a
+   store and a cipher beside it, which left every caller to seal a value before `put` and open it
+   after `get`, and a caller that forgot would write a credential to a shared database as it came.
+   The store now owns its cipher: `put` seals, `get` opens, the store key is the associated data,
+   and a backend sees ciphertext only. A store shared with other processes refuses to be built
+   without a key, which also covers a bring-your-own one. Redis and Valkey write a value and its
+   expiry in one command rather than two, and DynamoDB checks the expiry on read, since its own
+   TTL removes items late, and reads strongly consistently, since the process that reads a
+   credential is often not the one that wrote it a moment earlier (section 5, "As built").
+24. **Retention is the surface's call, and one manager holds it** (iteration 25, 2026-11-26).
+   Section 4 minted a `credential_ref` inside authentication, so every caller of
+   `authenticate_bearer` and `authenticate_token` would keep a credential whether or not it could
+   release it: the Lambda authorizer's cached result would hand one reference to many requests, and a
+   WebSocket handshake would get a reference the first frame's run deleted. Authentication now keeps
+   nothing, and each surface that keeps a credential calls `CredentialManager.retain` itself, for a run
+   or for a connection, beside the code that ends it. The store, the exchangers and the lifecycle sit
+   on one process-wide `CredentialManager`. The identity dependency retains only for an HTTP request
+   that can start a run (not `GET`, `HEAD` or `OPTIONS`) and never on a WebSocket handshake, and the
+   Lambda authorizer builds no manager at all. On MCP the executor retains, for each tool call, since
+   FastMCP asks the verifier on every HTTP request of a session (found after the FastMCP 4 upgrade,
+   #1013: two tool calls came with four to seven verifications). The broker reads the run's own
+   inbound credential before its cache, and the cache key carries a digest of it, so a run whose
+   credential is gone, or a later credential of the same user, is served nothing cached; `passthrough`
+   caches nothing, since what it issues is the inbound token itself, and caps the expiry it reports at
+   `inbound_ttl`. The AWS adapters follow in iteration 25b (sections 4 and 5, "As built").
+25. **A connection's credential is renewed through the store** (iteration 25b, 2026-11-26). Design 3.1
+   renewed a token without `exp` from the token a gateway still held in memory, which left Lambda, with
+   no memory between frames, unable to renew. Renewal extends the stored entry with
+   `CredentialStore.touch`, which extends only an entry still live, in one step on every backend (a
+   lock in memory, `EXPIRE` on Redis and Valkey, a conditional update on DynamoDB), so every frame on
+   every deployment keeps it, nothing holds the token in memory, and a disconnect in another process
+   between two frames stays final. The CLI renews before each prompt's run. The Lambda REST router
+   retains from the request's own header where a run starts, never the authorizer, and both AWS
+   WebSocket APIs retain at `$connect` and forget at `$disconnect`; both refuse a store that is not
+   shared (section 4, "As built").

@@ -9,12 +9,13 @@ agent tool carries a visibility check, so the tool list is the caller's own (ite
 `TestTheToolsOfACaller`), and a refused call is `Agent not available` (`TestARefusedCall`).
 """
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
-import httpx
+import httpx2
 import pytest
+import pytest_asyncio
 from fastmcp import Client, FastMCP
-from fastmcp.client.transports import StreamableHttpTransport
+from fastmcp.exceptions import ToolError
 from fastmcp.server.auth.auth import RemoteAuthProvider
 from mcp.server.auth.provider import AccessToken
 
@@ -65,6 +66,20 @@ def _reply(text="hi") -> QueuedReply:
     return QueuedReply(request_id="r1", status_code=200, body=body)
 
 
+@pytest.fixture
+def credentials_manager(monkeypatch):
+    """An `identity.credentials` manager over an in-process store, as `CredentialManager.get` returns it."""
+    from agentkernel.identity.credential.in_memory import InMemoryCredentialStore
+    from agentkernel.identity.credential.manager import CredentialManager
+
+    store = InMemoryCredentialStore(None)
+    store.clear()
+    manager = CredentialManager(store, {}, 300)
+    monkeypatch.setattr(CredentialManager, "get", classmethod(lambda cls: manager))
+    yield manager
+    store.clear()
+
+
 @pytest.fixture(autouse=True)
 def _mcp_state():
     saved = (MCP._fastmcp, MCP._built, dict(MCP._executors), MCP._client)
@@ -113,6 +128,14 @@ class TestTokenVerifier:
         rebuilt = AccessToken(**token.model_dump(include=set(AccessToken.model_fields)))
 
         assert AKAccessToken.principal_of(rebuilt).subject == "alice"
+
+    @pytest.mark.asyncio
+    async def test_the_verifier_keeps_no_credential_even_with_credentials_configured(self, provider, credentials_manager):
+        # FastMCP asks the verifier on every HTTP request (initialize, notifications, listings); only a tool call runs.
+        token = await AKMCPAuthProvider.from_config().verify_token("alice-secret")
+
+        assert token.principal.credential_ref is None
+        assert credentials_manager.store._entries == {}
 
     @pytest.mark.asyncio
     async def test_a_refused_token_is_none_and_the_reason_is_logged(self, caplog):
@@ -210,7 +233,7 @@ class TestExecutorPrincipal:
         token = await AKTokenVerifier(_Provider()).verify_token("alice-secret")
         monkeypatch.setattr("agentkernel.api.mcp.akmcp.get_access_token", lambda: token)
 
-        await MCP.Executor("triage").execute("s1", "hi", AsyncMock())
+        await MCP.Executor("triage").execute("s1", "hi")
 
         [(body, _)] = client.calls
         assert body.principal == ALICE
@@ -223,7 +246,7 @@ class TestExecutorPrincipal:
         MCP._client = client
         monkeypatch.setattr("agentkernel.api.mcp.akmcp.get_access_token", lambda: None)
 
-        await MCP.Executor("triage").execute("s1", "hi", AsyncMock())
+        await MCP.Executor("triage").execute("s1", "hi")
 
         assert client.calls[0][0].surface == "mcp"
 
@@ -233,7 +256,7 @@ class TestExecutorPrincipal:
         MCP._client = client
         monkeypatch.setattr("agentkernel.api.mcp.akmcp.get_access_token", lambda: None)
 
-        await MCP.Executor("triage").execute("s1", "hi", AsyncMock())
+        await MCP.Executor("triage").execute("s1", "hi")
 
         [(body, _)] = client.calls
         assert body.principal is not None and body.principal.is_anonymous
@@ -245,25 +268,108 @@ class TestExecutorPrincipal:
         MCP._client = client
         monkeypatch.setattr("agentkernel.api.mcp.akmcp.get_access_token", lambda: AccessToken(token="t", client_id="c", scopes=[]))
 
-        await MCP.Executor("triage").execute("s1", "hi", AsyncMock())
+        await MCP.Executor("triage").execute("s1", "hi")
 
         assert client.calls[0][0].principal.is_anonymous
 
 
-def _http_factory(app):
-    """An MCP HTTP client factory that talks to the ASGI app in-process."""
+class TestTheCallsCredential:
+    """With `identity.credentials`, a tool call keeps its token for the run it starts and deletes it once its reply is
+    in (#603): the executor does it, not the verifier, so only a call that runs writes to the store."""
 
-    def factory(headers=None, timeout=None, auth=None, **kwargs):
-        return httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
-            base_url="http://mcp.test",
-            headers=headers,
-            timeout=timeout or httpx.Timeout(30),
-            auth=auth,
-            **kwargs,
-        )
+    @pytest_asyncio.fixture
+    async def token(self):
+        return await AKTokenVerifier(_Provider()).verify_token("alice-secret")
 
-    return factory
+    @pytest.mark.asyncio
+    async def test_the_call_runs_with_a_reference_to_its_token(self, credentials_manager, token, monkeypatch):
+        held = []
+
+        class Recording(FakeClient):
+            async def request(self, body, protocol):
+                held.append(credentials_manager.store.get(body.principal.credential_ref))
+                return await super().request(body, protocol)
+
+        MCP._client = client = Recording(_reply())
+        monkeypatch.setattr("agentkernel.api.mcp.akmcp.get_access_token", lambda: token)
+
+        await MCP.Executor("triage").execute("s1", "hi")
+
+        [(body, _)] = client.calls
+        assert body.principal.credential_ref and not body.principal.credential_ref.startswith("conn:")
+        assert held == [b"alice-secret"]
+        assert "alice-secret" not in body.model_dump_json()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("reply", [_reply("done"), QueuedReply(request_id="r1", status_code=404, body={"error": "Agent 'triage' not found"})])
+    async def test_the_token_is_deleted_once_the_reply_is_in(self, credentials_manager, token, monkeypatch, reply):
+        # A refusal made before the queue is a reply too: no runner saw that call to delete its token.
+        MCP._client = FakeClient(reply)
+        monkeypatch.setattr("agentkernel.api.mcp.akmcp.get_access_token", lambda: token)
+
+        try:
+            await MCP.Executor("triage").execute("s1", "hi")
+        except ToolError:
+            pass
+
+        assert credentials_manager.store._entries == {}
+
+    @pytest.mark.asyncio
+    async def test_a_call_that_timed_out_leaves_its_token_to_the_run(self, credentials_manager, token, monkeypatch):
+        from agentkernel.pipeline.request_handler import ReplyTimeoutError
+
+        class Slow(FakeClient):
+            async def request(self, body, protocol):
+                await super().request(body, protocol)
+                raise ReplyTimeoutError("r1", 60, 1)
+
+        MCP._client = client = Slow(_reply())
+        monkeypatch.setattr("agentkernel.api.mcp.akmcp.get_access_token", lambda: token)
+
+        with pytest.raises(ToolError):
+            await MCP.Executor("triage").execute("s1", "hi")
+
+        ref = client.calls[0][0].principal.credential_ref
+        assert credentials_manager.store.get(ref) == b"alice-secret"  # the run may still be going; its runner deletes it
+
+    @pytest.mark.asyncio
+    async def test_an_anonymous_call_keeps_nothing(self, credentials_manager, monkeypatch):
+        MCP._client = client = FakeClient(_reply())
+        monkeypatch.setattr("agentkernel.api.mcp.akmcp.get_access_token", lambda: None)
+
+        await MCP.Executor("triage").execute("s1", "hi")
+
+        assert client.calls[0][0].principal.credential_ref is None
+        assert credentials_manager.store._entries == {}
+
+    @pytest.mark.asyncio
+    async def test_without_credentials_nothing_is_kept(self, token, monkeypatch):
+        MCP._client = client = FakeClient(_reply())
+        monkeypatch.setattr("agentkernel.api.mcp.akmcp.get_access_token", lambda: token)
+
+        await MCP.Executor("triage").execute("s1", "hi")
+
+        assert client.calls[0][0].principal.credential_ref is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("mode", ["auto", "legacy"])
+    async def test_a_session_writes_once_per_tool_call_and_leaves_nothing(self, credentials_manager, mcp_asgi_transport, monkeypatch, mode):
+        writes = []
+        put = credentials_manager.store.put
+        monkeypatch.setattr(credentials_manager.store, "put", lambda key, value, expires_at: writes.append(key) or put(key, value, expires_at))
+        server = FastMCP(MCP_NAME, auth=AKTokenVerifier(_Provider()))
+        server.tool(MCP.Executor("triage").execute, name="triage", description="test agent")
+        MCP._client = FakeClient(_reply("done"))
+        app = server.http_app(path="/")
+
+        async with app.router.lifespan_context(app):
+            async with Client(mcp_asgi_transport(app, auth="alice-secret"), mode=mode) as client:
+                await client.list_tools()
+                await client.call_tool("triage", {"session_id": "s1", "prompt": "one"})
+                await client.call_tool("triage", {"session_id": "s1", "prompt": "two"})
+
+        assert len(writes) == 2
+        assert credentials_manager.store._entries == {}
 
 
 class TestThroughARealClient:
@@ -278,11 +384,12 @@ class TestThroughARealClient:
         return server.http_app(path="/"), client
 
     @pytest.mark.asyncio
-    async def test_a_bearer_token_authenticates_the_call_and_the_principal_reaches_the_queue(self, served):
+    @pytest.mark.parametrize("mode", ["auto", "legacy"])  # 2026-07-28 and the 2025-11-25 handshake
+    async def test_a_bearer_token_authenticates_the_call_and_the_principal_reaches_the_queue(self, served, mcp_asgi_transport, mode):
         app, queue_client = served
         async with app.router.lifespan_context(app):
-            transport = StreamableHttpTransport("http://mcp.test/", auth="alice-secret", httpx_client_factory=_http_factory(app))
-            async with Client(transport) as client:
+            transport = mcp_asgi_transport(app, auth="alice-secret")
+            async with Client(transport, mode=mode) as client:
                 result = await client.call_tool("triage", {"session_id": "s1", "prompt": "hi"})
 
         assert result.content[0].text == "done"
@@ -300,7 +407,7 @@ class TestThroughARealClient:
             "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}},
         }
         async with app.router.lifespan_context(app):
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://mcp.test") as http:
+            async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://mcp.test") as http:
                 response = await http.post("/", json=initialize, headers={"Accept": "application/json, text/event-stream", **headers})
 
         assert response.status_code == 401
@@ -357,18 +464,21 @@ class TestTheToolsOfACaller:
         finally:
             AKConfig._reset()
 
-    @staticmethod
-    async def _tools(app, token: str) -> list[str]:
+    @pytest.fixture(autouse=True, params=["auto", "legacy"])  # every case on 2026-07-28 and on the 2025-11-25 handshake
+    def _transport(self, mcp_asgi_transport, request):
+        self.transport = mcp_asgi_transport
+        self.mode = request.param
+
+    async def _tools(self, app, token: str) -> list[str]:
         async with app.router.lifespan_context(app):
-            transport = StreamableHttpTransport("http://mcp.test/", auth=token, httpx_client_factory=_http_factory(app))
-            async with Client(transport) as client:
+            transport = self.transport(app, auth=token)
+            async with Client(transport, mode=self.mode) as client:
                 return sorted(tool.name for tool in await client.list_tools())
 
-    @staticmethod
-    async def _call(app, token: str, tool: str):
+    async def _call(self, app, token: str, tool: str):
         async with app.router.lifespan_context(app):
-            transport = StreamableHttpTransport("http://mcp.test/", auth=token, httpx_client_factory=_http_factory(app))
-            async with Client(transport) as client:
+            transport = self.transport(app, auth=token)
+            async with Client(transport, mode=self.mode) as client:
                 return await client.call_tool(tool, {"session_id": "s1", "prompt": "hi"}, raise_on_error=False)
 
     @pytest.mark.asyncio
@@ -460,7 +570,7 @@ class TestARefusedCall:
         monkeypatch.setattr("agentkernel.api.mcp.akmcp.get_access_token", lambda: None)
 
         with pytest.raises(ToolError) as refused:
-            await MCP.Executor("status").execute("s1", "hi", AsyncMock())
+            await MCP.Executor("status").execute("s1", "hi")
 
         assert str(refused.value) == "Agent not available"
         assert "bob" not in str(refused.value)  # the policy's reason stays in the log
@@ -473,7 +583,7 @@ class TestARefusedCall:
         monkeypatch.setattr("agentkernel.api.mcp.akmcp.get_access_token", lambda: None)
 
         with pytest.raises(ToolError, match="^The agent could not process the request$"):
-            await MCP.Executor("status").execute("s1", "hi", AsyncMock())
+            await MCP.Executor("status").execute("s1", "hi")
 
     @pytest.mark.asyncio
     async def test_the_real_precheck_refuses_a_caller_with_no_level(self, monkeypatch, authorization, descriptor_only_registry):
@@ -491,6 +601,6 @@ class TestARefusedCall:
             with Runtime(InMemorySessionStore(), registry=descriptor_only_registry(AGENTS)):
                 MCP._client = RestHandler()
                 with pytest.raises(ToolError, match="^Agent not available$"):
-                    await MCP.Executor("status").execute("s1", "hi", AsyncMock())
+                    await MCP.Executor("status").execute("s1", "hi")
         finally:
             AKConfig._reset()

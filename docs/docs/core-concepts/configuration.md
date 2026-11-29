@@ -67,7 +67,7 @@ mcp:
   enabled: true
   expose_agents: true  # Every agent becomes a tool unless its descriptor's surfaces leave mcp out
   url: "http://localhost:8000/mcp"  # Public URL of the endpoint, named by the OAuth resource metadata (default: http://localhost:8000/mcp)
-  stateless_http: false  # Run in stateless HTTP mode (default: false)
+  stateless_http: false  # Serve older (2025-11-25) MCP clients statelessly; 2026-07-28 clients always are (default: false)
 
 # WebSocket API configuration (for AWS serverless deployments)
 websocket_api:
@@ -242,6 +242,17 @@ identity:
       ops: [admin]
     claims: []  # claim paths whose string or list values are also looked up in mapping; only groups by default,
                 # since a user sets many of their own claims (a display name, a username, an email)
+  credentials:  # optional - keeps each request's credential, encrypted, so a tool can get a token for a downstream service
+    encryption_key: AK_CREDENTIAL_KEY  # secret key name of a base64url-encoded 32-byte key; required by every store but in_memory
+    inbound_ttl: 300  # seconds a request's credential is kept, at most
+    store:
+      type: in_memory  # in_memory | redis | valkey | dynamodb, or a dotted path to a CredentialStore subclass
+      redis: {url: "redis://localhost:6379", prefix: "ak:cred:"}  # no ttl: each credential expires with its token
+      dynamodb: {table_name: ak-credentials}  # partition key credential_key (S), TTL on expiry_time
+    exchangers:  # one per downstream audience
+      - audience: https://api.example.com
+        type: passthrough  # forwards the inbound token unchanged (development only), or a dotted path to a TokenExchanger
+        scopes: []
 
 # Authorization (optional - presence enables it. Without this block nothing is restricted. With it a caller
 # runs only the agents a grant gives it a level on, and sees only the agents it may see. See "Authorization" below)
@@ -671,7 +682,17 @@ export AK_IDENTITY__PROVIDER__COGNITO__REGION=eu-west-1  # cognito only
 export AK_IDENTITY__PROVIDER__COGNITO__USER_POOL_ID=eu-west-1_XXXXXXXXX  # cognito only
 export AK_IDENTITY__PROVIDER__ENTRA__TENANT_ID=<tenant-id>  # entra only
 export AK_IDENTITY__PROVIDER__FIREBASE__PROJECT_ID=<project-id>  # firebase only
+export AK_IDENTITY__CREDENTIALS__ENCRYPTION_KEY=AK_CREDENTIAL_KEY  # secret key name of the credential store's AES-GCM key
+export AK_IDENTITY__CREDENTIALS__STORE__TYPE=redis  # in_memory (default) | redis | valkey | dynamodb
+export AK_IDENTITY__CREDENTIALS__INBOUND_TTL=300  # seconds a request's credential is kept, at most
 ```
+
+- **Credentials.** `identity.credentials` keeps the credential of each authenticated request that can start a
+  run, encrypted, for the run's tools, which ask for a token with `ToolContext.get().credentials.token_for(audience)`
+  ([credentials for downstream calls](../advanced/identity-and-access.md#credentials-for-downstream-calls)).
+  Every store but `in_memory` needs `encryption_key`, the store blocks take no `ttl`, an unknown key in the
+  block stops the application, and an `in_memory` store is refused on a broker transport, on AWS Lambda (queued
+  routes, WebSocket routes) and on the ECS WebSocket API.
 
 ### Authorization
 
@@ -689,7 +710,10 @@ export AK_AUTHORIZATION__STATIC__TOOLS='[{"agent": "support-triage", "deny": ["p
   holds the highest level its grants give. The policy denies by default: an agent nobody is granted is run by
   nobody, a caller without a credential included, unless a grant names `*`.
 - **Tool policy.** `tiers`, `allow` and `deny` decide which tools each level is offered. The decision is published
-  for every run and narrows the tools and skills the catalog and A2A cards list. It does not stop a tool call yet.
+  for every run and narrows the tools and skills the catalog and A2A cards list. A call to a denied tool is
+  not run on any supported framework (the OpenAI Agents SDK, Pydantic AI, Microsoft Agent Framework, the Claude Agent SDK, Google ADK, CrewAI, LangGraph and smolagents) or realtime call, and is answered with the reason,
+  except on an OpenAI Agents SDK realtime call, which answers `Tool <name> not found`. On the OpenAI Agents SDK, Pydantic AI, the Claude Agent SDK and Microsoft Agent Framework the tool is also hidden from the model. Tools the provider runs are logged, not gated
+  ([where a denied tool is stopped](../advanced/identity-and-access.md#where-a-denied-tool-is-stopped)).
 - **Every process.** Put the same block in the configuration of the process that accepts requests and of the
   process that runs the agents: the first answers early and filters the listings, the second enforces every run.
 - **Startup checks.** An unusable grant or policy, and a tool policy naming a tool its agent does not have, stop the
@@ -1125,7 +1149,8 @@ mcp:
   expose_agents: false          # Expose agents as MCP tools
   url: "http://localhost:8000/mcp"  # Public URL clients reach the endpoint at (behind a proxy, the public one). With an
                                 # OpenID-family identity provider it is the resource the RFC 9728 metadata names
-  stateless_http: false         # Stateless HTTP mode: each request is independent, no Mcp-Session-Id (default: false)
+  stateless_http: false         # Older (2025-11-25) clients only: each request is independent, no Mcp-Session-Id;
+                                # set it when several replicas serve /mcp. 2026-07-28 clients are always stateless (default: false)
 
 # Messaging platform integrations
 slack:
