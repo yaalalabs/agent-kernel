@@ -1612,7 +1612,7 @@ Registering an agent builds the runtime's session store. In queue mode the modul
 - **Memory**: the request handler loads the agents, so deploy it as a container image with far more than the 128 MB default.
 - **WebSocket `async` mode** is not supported (#985); direct mode is tracked in #959.
 
-On cold start the host checks what is specific to Lambda (a REST mode, the base-path variables, `mcp.stateless_http: true` since any call can land on another instance, the `sqs` transport, the 29 s budget) and the same topology checks ECS runs (a shared response store), and fails the Lambda's init with a message naming the setting. The public URLs are not checked.
+On cold start the host checks what is specific to Lambda (a REST mode, the base-path variables, `mcp.stateless_http: true` since any call can land on another instance, the `sqs` transport, the 29 s budget) and the same topology checks ECS runs (a shared response store, and with `identity.credentials` a shared credential store, since the agent-runner Lambda reads the caller's token), and fails the Lambda's init with a message naming the setting. The public URLs are not checked.
 
 ## Cost Optimization
 

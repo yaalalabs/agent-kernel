@@ -520,11 +520,11 @@ class TestServingMCP:
         assert proxy["multiValueHeaders"]["content-type"] == ["text/event-stream"]
         assert _sse_json(proxy)["result"]["content"][0]["text"] == "pong"
 
-    def test_the_whole_stream_is_buffered_not_just_the_last_event(self, deployed):
-        """The executor sends progress notifications before the result: all of them are in the one body."""
+    def test_the_whole_buffered_stream_carries_the_result(self, deployed):
+        """The executor sends no progress notifications since FastMCP 4 (#1013): the one body holds the result."""
         events = _sse_events(deployed.host.handle(_mcp_tool_call(), None))
 
-        assert [event.get("method") for event in events] == ["notifications/message", "notifications/message", None]
+        assert [event.get("method") for event in events] == [None]
         assert "result" in events[-1]
 
     def test_the_call_reaches_the_queue_as_one_tagged_request(self, deployed):

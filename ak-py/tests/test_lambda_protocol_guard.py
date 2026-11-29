@@ -147,6 +147,20 @@ class TestResponseStore:
         LambdaProtocolGuard().check()
 
 
+class TestCredentialStore:
+    """The request Lambda keeps a caller's token (``identity.credentials``, #603); the agent-runner Lambda reads it."""
+
+    def test_an_in_memory_credential_store_is_refused(self, monkeypatch):
+        _set(
+            monkeypatch,
+            AK_IDENTITY__PROVIDER__ISSUER="https://issuer.example/",
+            AK_IDENTITY__PROVIDER__AUDIENCE="agents",
+            AK_IDENTITY__CREDENTIALS__STORE__TYPE="in_memory",
+        )
+
+        _refuses(r"identity\.credentials\.store\.type in_memory .* sqs transport")
+
+
 class TestToolOnlyMcp:
     """MCP serving only the application's own tools runs no agent and enqueues nothing: no queue is needed."""
 
