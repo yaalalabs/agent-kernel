@@ -224,10 +224,17 @@ class TestWaitBudget:
 
         assert LambdaProtocolGuard.wait_budget_seconds() == budget
 
-    def test_the_gateway_limit_itself_passes(self, monkeypatch):
-        _set(monkeypatch, AK_EXECUTION__RESPONSE_STORE__RETRY_COUNT="30", AK_EXECUTION__RESPONSE_STORE__DELAY="1")
+    def test_the_gateway_limit_less_the_reply_margin_passes(self, monkeypatch):
+        """27 s: 2 s of the gateway's 29 s stay free for enqueueing the request and the last store read."""
+        _set(monkeypatch, AK_EXECUTION__RESPONSE_STORE__RETRY_COUNT="28", AK_EXECUTION__RESPONSE_STORE__DELAY="1")
 
         LambdaProtocolGuard().check()
+
+    def test_a_wait_that_leaves_no_time_for_the_reply_path_is_refused(self, monkeypatch):
+        """A 29 s wait ends at the gateway's own limit, so the caller would get a gateway timeout, not the protocol error."""
+        _set(monkeypatch, AK_EXECUTION__RESPONSE_STORE__RETRY_COUNT="30", AK_EXECUTION__RESPONSE_STORE__DELAY="1")
+
+        _refuses(r"waits up to 29s.*API Gateway stops waiting at 29s.*stays within 27s")
 
     def test_a_wait_longer_than_the_gateway_limit_is_refused(self, monkeypatch):
         _set(monkeypatch, AK_EXECUTION__RESPONSE_STORE__RETRY_COUNT="31", AK_EXECUTION__RESPONSE_STORE__DELAY="1")

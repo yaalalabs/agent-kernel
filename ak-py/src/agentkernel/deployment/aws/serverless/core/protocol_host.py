@@ -192,6 +192,8 @@ class LambdaProtocolGuard:
     BASE_PATH_ENV = LambdaPaths.ENV
     # API Gateway stops waiting for a REST integration at 29 seconds; raising it is a quota request.
     API_GATEWAY_TIMEOUT_SECONDS = 29
+    # Time kept for the reply path: enqueueing the request and each store read happen on top of the sleeps in the wait.
+    REPLY_MARGIN_SECONDS = 2
 
     def check(self) -> LambdaPaths:
         """Run the cold-start checks that are specific to Lambda; the topology checks are the ECS ones. Return the paths.
@@ -277,9 +279,10 @@ class LambdaProtocolGuard:
 
     def _check_wait_budget(self) -> None:
         budget = self.wait_budget_seconds()
-        if budget > self.API_GATEWAY_TIMEOUT_SECONDS:
+        limit = self.API_GATEWAY_TIMEOUT_SECONDS - self.REPLY_MARGIN_SECONDS
+        if budget > limit:
             raise AKConfigError(
                 f"execution.response_store waits up to {budget:g}s for a reply ((retry_count - 1) x delay), but API Gateway stops waiting "
-                f"at {self.API_GATEWAY_TIMEOUT_SECONDS}s. Lower execution.response_store.retry_count or delay so the wait stays within "
-                f"{self.API_GATEWAY_TIMEOUT_SECONDS}s"
+                f"at {self.API_GATEWAY_TIMEOUT_SECONDS}s and {self.REPLY_MARGIN_SECONDS}s are kept for enqueueing and the last store read. "
+                f"Lower execution.response_store.retry_count or delay so the wait stays within {limit}s"
             )
