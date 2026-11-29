@@ -6,6 +6,7 @@ import yaml
 
 from ak_bench.config import BenchConfig, MockAgentConfig
 from ak_bench.errors import BenchConfigError
+from ak_bench.hosts.registry import HostRegistry
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "ak-bench.example.yaml"
 REQUIRED = {"step_run": {"time_window_s": 1}, "fetchers": {"default": {"poll_interval_s": 5}}}
@@ -50,6 +51,11 @@ def test_example_file_loads():
     config = load(EXAMPLE)
     assert config.hosts == ["ecs", "lambda"]
     assert config.mock_agent.delays() == (1, 5)
+
+
+def test_example_fetcher_keys_fit_the_lambda_host():
+    # deploy refuses a fetchers.<name> key the host doesn't have, so the example must only name lambda fetchers
+    load(EXAMPLE).fetchers.check_names({f.name for f in HostRegistry.get("lambda").fetchers.all()})
 
 
 @pytest.mark.parametrize(

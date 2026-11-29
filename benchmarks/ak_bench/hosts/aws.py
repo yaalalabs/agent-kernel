@@ -1,0 +1,31 @@
+from ak_bench.fetchers.aws.common.session import AwsClients
+from ak_bench.fetchers.aws.resources.lambda_insights import LambdaInsightsResourceFetcher
+from ak_bench.fetchers.aws.resources.lambda_report_memory import LambdaReportMemoryResourceFetcher
+from ak_bench.fetchers.aws.scaling.cloudwatch_metric import CloudWatchMetricScalingInfoFetcher
+from ak_bench.fetchers.aws.trace.cloudwatch_logs import CloudWatchLogsTraceCollector
+from ak_bench.fetchers.aws.transport.sqs import SqsTransportCollector
+from ak_bench.fetchers.core.stage_fetchers import StageFetchers
+from ak_bench.hosts.host import Host
+
+# One object per fetcher, shared by the lists (fetchers are stateless); no client is made until a fetcher runs
+clients = AwsClients()
+sqs = SqsTransportCollector(clients, settle_window_s=60)  # SQS approximate counts settle at least 1 min after the last send
+traces = CloudWatchLogsTraceCollector(clients)
+concurrent = CloudWatchMetricScalingInfoFetcher(clients, "AWS/Lambda", "ConcurrentExecutions", "FunctionName")
+lambda_insights = LambdaInsightsResourceFetcher(clients)
+report_memory = LambdaReportMemoryResourceFetcher(clients)
+# Written, not bound: LambdaLogStreamsScalingInfoFetcher(clients) can replace or join `concurrent` in cooldown_checks /
+# after_step once R1/R2 favour it; it gives "running" per tier, so validate() accepts it there.
+
+HOSTS: dict[str, Host] = {
+    "lambda": Host(
+        platform="aws",
+        fetchers=StageFetchers(
+            during_step=[sqs],
+            cooldown_checks=[sqs, concurrent],
+            after_step=[traces, concurrent, lambda_insights, report_memory],  # lambda_insights first: drawn first
+            after_all_steps=[],
+            after_teardown=[],  # Cost Explorer comes with #916
+        ),
+    ),
+}
