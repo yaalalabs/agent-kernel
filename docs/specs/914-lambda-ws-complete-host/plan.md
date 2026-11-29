@@ -66,7 +66,7 @@ acceptance run, not in CI.
 - **Steps:**
   1. `CloudWatchMetricScalingInfoFetcher`: `DelayedPeriods` window, one `MetricData.get` for all tiers, period-end
      `ts`, missing period → 0, `metric_delay_s = 120`, `_now()` hook (spec: `CloudWatchMetricScalingInfoFetcher`).
-  2. `LambdaLogStreamsScalingInfoFetcher`: `period_s < 60` refused, REPORT `stats ... bin()` with `align_s`
+  2. `LambdaLogStreamsScalingInfoFetcher`: `period_s` not whole minutes in 60-3600 refused (`bin()` caps `s` at 60), REPORT `stats ... bin()` with `align_s`
      (spec: `LambdaLogStreamsScalingInfoFetcher`).
   3. Tests per the Testing table (`MetricData`'s paging is already tested in iteration 2).
 - **Verify:** `uv run pytest -q tests/fetchers/aws/scaling`.
@@ -77,7 +77,8 @@ acceptance run, not in CI.
 - **Files:** new `fetchers/aws/resources/{__init__,lambda_report_memory,lambda_insights}.py`; tests
   `tests/fetchers/aws/resources/test_aws_resources_{lambda_report_memory,lambda_insights}.py`.
 - **Steps:**
-  1. Shared shape: `metrics`, `bin_s`, `align_s=bin_s`, bin-end `ts`, `bin` parsing (spec: Memory fetchers).
+  1. Shared shape: `metrics`, `bin_s` (whole minutes, written `bin(<bin_s / 60>m)`), `align_s=bin_s`, bin-end `ts`,
+     `bin` parsed with `LogsInsights.parse_time` (spec: Memory fetchers).
   2. `LambdaReportMemoryResourceFetcher`: per-tier REPORT query, MiB and `%` maths.
   3. `LambdaInsightsResourceFetcher`: one query on `/aws/lambda-insights`, `per_log_stream`, function → tier, only
      `ResourceNotFoundException` caught.

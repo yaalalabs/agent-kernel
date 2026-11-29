@@ -66,5 +66,10 @@ class LogsInsights:
         return sorted({datetime.fromtimestamp(min(max(t, first), last), UTC) for t in targets})
 
     @staticmethod
+    def parse_time(value: str) -> datetime:
+        """A timestamp field of a result row (`@timestamp`, a `bin()` value): "YYYY-MM-DD HH:MM:SS.mmm" in UTC."""
+        return datetime.strptime(value, "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=UTC)
+
+    @staticmethod
     def _ms(t: datetime) -> int:
         return int(t.timestamp() * 1000)

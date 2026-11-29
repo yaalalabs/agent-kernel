@@ -447,6 +447,12 @@ class LogsInsights:
 - `align_s` is the `bin()` size: a split on a bin boundary keeps each bin in one sub-query (Logs Insights bins of
   `Ns` start at multiples of N seconds since the epoch: checked on the first run with the `@timestamp` filter).
 - `ms(t)` = `int(t.timestamp() * 1000)`.
+- `LogsInsights.parse_time(value)` (static): a timestamp field of a result row (`@timestamp`, a `bin()` value),
+  `"YYYY-MM-DD HH:MM:SS.mmm"` UTC → `datetime`; used by the three `bin()` fetchers.
+- **`bin()` unit:** Logs Insights caps a `bin()` value at 60 for `s` and `m` (and 24 for `h`): `bin(300s)` runs as
+  60 s ([functions](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/CWL_QuerySyntax-operations-functions.html),
+  checked 2026-11-29). So every `bin()` fetcher writes its bin in minutes (`bin(<s / 60>m)`) and refuses a size that
+  isn't whole minutes from 60 to 3600 s; `bin(<N>s)` would silently give 1-minute bins for any N over 60.
 - **Errors:** SDK errors propagate. The caller decides what (if anything) to catch.
 
 #### `MetricData` (`common/cloudwatch_metrics.py`)
@@ -546,7 +552,9 @@ class CloudWatchMetricScalingInfoFetcher(ScalingInfoFetcher):
    `CountSample(ts=p + period_s, tier, "running", int(values.get(p, 0)))`.
 
 So: missing minute → 0 once older than `metric_delay_s`; newer minutes not returned; a short read (step-end check,
-starting counts) is moved back to the latest known period; an idle lookback gives zeros. No spans.
+starting counts) is moved back to the latest known period; an idle lookback gives zeros. No spans. A datapoint
+whose timestamp isn't a period start of the grid raises `RuntimeError` (AWS doesn't document that timestamps are
+period starts; one elsewhere would match no period and read as 0).
 
 `metric_delay_s` starts at **120 s** (design; replaced after R2). The resource id key is `"function"`, as written by
 the deployment folder.
@@ -557,20 +565,24 @@ row asserts the empty-deployment case. A failed read raises (no fallback value).
 
 #### `LambdaLogStreamsScalingInfoFetcher` (`scaling/lambda_log_streams.py`, `name = "aws.lambda_log_streams"`)
 
-- Constructor: `clients, period_s: int = 60, log_delay_s: float = 120, **kwargs`; `period_s < 60` raises
-  `ValueError` at construction.
+- Constructor: `clients, period_s: int = 60, log_delay_s: float = 120, **kwargs`; a `period_s` that isn't whole
+  minutes from 60 to 3600 raises `ValueError` at construction (the bin is written in minutes, see "`bin()` unit").
 - Window as above with `DelayedPeriods(period_s, log_delay_s)`.
 - Per tier: `LogsInsights.query([deployment.logs[tier]], f'filter @type = "REPORT" | stats count(*) as n by @logStream,
-  bin({period_s}s) as period', read_start, known_until, align_s=period_s)`; rows per `period` value = the running count.
+  bin({period_s // 60}m) as period', read_start, known_until, align_s=period_s)`; rows per `period` value (read with
+  `LogsInsights.parse_time`) = the running count.
 - One `CountSample(period_end, tier, "running", count)` per period start (0 when no row). No spans.
+- A `period` value that isn't a period start of the `DelayedPeriods` grid raises `RuntimeError`: `bin()` alignment
+  isn't documented, and an off-grid bin would otherwise read as 0 running without any error.
 - `count_types = {"running"}`. Not in any list of the `lambda` host.
 
 #### Memory fetchers (`resources/`)
 
 Shared shape: `metrics = frozenset({("mem_mb", "max"), ("mem_mb", "avg"), ("mem_pct", "max"), ("mem_pct", "avg")})`;
-constructor `clients, bin_s: int = 60, **kwargs`; queries reduce per log stream × `bin(<bin_s>s)` and pass
-`align_s=bin_s`; each row gives four `ResourceSample`s with `ts = bin start + bin_s`. `bin` values come back as
-`"YYYY-MM-DD HH:MM:SS.mmm"` UTC and are parsed with `datetime.strptime(..., "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=UTC)`.
+constructor `clients, bin_s: int = 60, **kwargs` (`bin_s` whole minutes from 60 to 3600, else `ValueError`, as for
+`aws.lambda_log_streams`); queries reduce per log stream × `bin(<bin_s / 60>m)` and pass `align_s=bin_s`; each row
+gives four `ResourceSample`s with `ts = bin start + bin_s`. `bin` values come back as `"YYYY-MM-DD HH:MM:SS.mmm"` UTC
+and are parsed with `LogsInsights.parse_time`.
 No CPU metrics are declared, so the Lambda CPU columns stay empty.
 
 **`LambdaReportMemoryResourceFetcher`** (`aws.lambda_report_memory`): per tier in `deployment.resources`, on
@@ -579,7 +591,7 @@ No CPU metrics are declared, so the Lambda CPU columns stay empty.
 ```
 filter @type = "REPORT"
 | stats max(@maxMemoryUsed) as used_max, avg(@maxMemoryUsed) as used_avg, max(@memorySize) as size
-  by @logStream, bin(<bin_s>s) as bin
+  by @logStream, bin(<bin_s / 60>m) as bin
 ```
 
 `mem_mb` = bytes ÷ 1024² (`max` from `used_max`, `avg` from `used_avg`); `mem_pct` = value ÷ `size` × 100 for each;
@@ -592,7 +604,7 @@ on `/aws/lambda-insights` for all tiers:
 filter function_name in ["<fn1>", "<fn2>", "<fn3>"]
 | stats max(used_memory_max) as used_max, avg(used_memory_max) as used_avg,
         max(memory_utilization) as pct_max, avg(memory_utilization) as pct_avg
-  by function_name, @logStream, bin(<bin_s>s) as bin          -- "@logStream, " left out when per_log_stream is false
+  by function_name, @logStream, bin(<bin_s / 60>m) as bin         -- "@logStream, " left out when per_log_stream is false
 ```
 
 - Function names from `deployment.resources[tier]["function"]`; `function_name` → tier through the same map; a row for
@@ -717,8 +729,8 @@ returns them; `LogsInsights(poll_s=0)` in tests; the metric fetcher's clock thro
 | `tests/fetchers/aws/common/test_aws_common_periods.py` | `window()` floors, clips at `now − delay`, moves a short read back one period |
 | `tests/fetchers/aws/transport/test_aws_transport_sqs.py` | both queues read by URL; attributes → ints, `waiting` = visible + delayed, `in_flight` = not visible; one sample per queue at `end`; `is_settled()` true only when every count of both queues is 0 (visible, delayed, in flight); empty `queues` → no call |
 | `tests/fetchers/aws/trace/test_aws_trace_cloudwatch_logs.py` | parsing via `TraceLine`, non-trace lines skipped, all log groups in one query, earliest stage kept for a repeated stage, line timestamp used (not `@timestamp`) |
-| `tests/fetchers/aws/scaling/test_aws_scaling_cloudwatch_metric.py` | period-end `ts`; missing minute → 0 once older than `metric_delay_s`; newer minutes left out; short read moved back; idle lookback → zeros; one query per tier with `FunctionName`; empty `resources` → no samples and no call; `name == "aws.cloudwatch_metric.ConcurrentExecutions"`; `is_settled` through the base |
-| `tests/fetchers/aws/scaling/test_aws_scaling_lambda_log_streams.py` | rows per bin = running count; the same missing-period cases with `log_delay_s`; `period_s=30` refused |
+| `tests/fetchers/aws/scaling/test_aws_scaling_cloudwatch_metric.py` | period-end `ts`; missing minute → 0 once older than `metric_delay_s`; newer minutes left out; short read moved back; idle lookback → zeros; one query per tier with `FunctionName`; a datapoint off the grid raises; empty `resources` → no samples and no call; `name == "aws.cloudwatch_metric.ConcurrentExecutions"`; `is_settled` through the base |
+| `tests/fetchers/aws/scaling/test_aws_scaling_lambda_log_streams.py` | rows per bin = running count; the same missing-period cases with `log_delay_s`; `period_s=120` queries `bin(2m)`; a bin off the grid raises; `period_s` 30, 90 and 3660 refused |
 | `tests/fetchers/aws/resources/test_aws_resources_lambda_report_memory.py` | `mem_mb` bytes → MiB, `mem_pct` maths for max and avg, bin-end `ts`, worker = log stream, `fetch_and_store` writes `resource-usage.csv` |
 | `tests/fetchers/aws/resources/test_aws_resources_lambda_insights.py` | per-stream grouping; `per_log_stream=False` drops `@logStream` from the query and gives `worker=None`; `function_name` → tier; no rows → empty; `ResourceNotFoundException` → empty; another `ClientError` raises |
 | `tests/hosts/test_aws_hosts.py` | `HostRegistry.get("lambda")` passes `validate()`; per list, the fetcher names equal the design table in order; no two distinct fetcher objects share a name; importing `ak_bench.hosts.aws` with `AWS_REGION` / credentials unset works |

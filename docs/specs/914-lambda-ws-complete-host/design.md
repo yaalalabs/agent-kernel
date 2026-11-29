@@ -241,6 +241,9 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
     - `align_s` (the `bin()` size of a `stats ... bin()` query): split points fall on multiples of it, so one bin is
       never split into two partial rows (a log stream counted twice, a wrong `avg`). A range that can't be split
       further (one bin, or one second without `align_s`) still at the limit raises.
+    - **`bin()` is written in minutes:** Logs Insights caps a `bin()` value at 60 for `s` and `m`, so `bin(300s)` runs
+      as 60 s ([functions](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/CWL_QuerySyntax-operations-functions.html),
+      checked 2026-11-29). Every `bin()` fetcher writes `bin(<size / 60>m)` and takes only whole minutes from 1 to 60.
     - Used by all four log-based fetchers, so "splits the time range" is written once.
   - `MetricData.get(queries, start, end, period_s) -> {id: {period_start: value}}`: `GetMetricData` with paging, all
     tiers in one call.
@@ -278,7 +281,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - **Both:**
   - one `fetch()` covers every tier in `deployment.resources`;
   - reduced in the query per log stream × bin (`stats ... by @logStream, bin(<bin_s>)`), never raw invocations;
-  - `bin_s` constructor parameter, default 60 s (≥ 1 min like `aws.lambda_log_streams`, fetchers don't read
+  - `bin_s` constructor parameter, default 60 s (whole minutes from 1 to 60 like `aws.lambda_log_streams`, fetchers don't read
     `step_run.time_window_s`); each sample's `ts` = the bin's end;
   - `metrics = {(mem_mb, max), (mem_mb, avg), (mem_pct, max), (mem_pct, avg)}`, so the columns exist even when nothing
     was stored;
@@ -305,7 +308,8 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 
 - Per tier, a query on `deployment.logs[tier]`: `filter @type = "REPORT" | stats count(*) by @logStream,
   bin(<period_s>)`; the rows per period = one `running` count per tier per period; `ts` = period end; no spans.
-- `period_s` constructor parameter, default 60, refused below 60.
+- `period_s` constructor parameter, default 60, refused unless whole minutes from 60 to 3600 (the `bin()` unit
+  rule under `LogsInsights`).
 - Same missing-period and short-read rules as the metric fetcher, with `log_delay_s`.
 - Time-range splitting through `LogsInsights`.
 - In no list of the `lambda` host; a comment in `hosts/aws.py` says how to bind it.

@@ -359,7 +359,9 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
 - **Logs Insights time-range splitting** (shared helper, every log-based AWS fetcher; decided 2026-11-27, #914): a
   query cut off at the 10,000-row limit is re-run as `ceil(recordsMatched / 10,000)` sub-ranges, recursively. Each
   sub-query filters `@timestamp` to a half-open range (both `StartQuery` ends are inclusive) and, for a `stats ...
-  bin()` query, splits on bin boundaries, so no event or bin is counted twice.
+  bin()` query, splits on bin boundaries, so no event or bin is counted twice. A `bin()` is written in minutes
+  (`bin(<size / 60>m)`, sizes of whole minutes from 1 to 60): Logs Insights caps a `bin()` value at 60 for `s`, so
+  `bin(300s)` would run as 60 s (AWS query functions docs, checked 2026-11-29, #914).
 
 ### Cost
 
