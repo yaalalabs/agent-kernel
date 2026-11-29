@@ -122,13 +122,14 @@ with history. Live tracking runs from the start of "before" to the end of the co
        the last `settle_window_s`**, a constructor parameter of every fetcher that the harness applies the same way
        for any fetcher, so it has no transport-specific code (decided 2026-11-05). A transport with exact counts sets
        0 (one poll is enough).
-     - SQS (`settle_window_s = 60`): `ApproximateNumberOfMessages` (waiting) **and**
+     - SQS (`settle_window_s = 60`): `ApproximateNumberOfMessages` and `ApproximateNumberOfMessagesDelayed` (waiting:
+       a message held back by a delay queue isn't picked up yet either; added 2026-11-29, #914) **and**
        `ApproximateNumberOfMessagesNotVisible` (received by a worker, not yet deleted) are 0, on the input and output
-       queues, in every poll of the last 60 s (decided 2026-11-03, PR #877 review). Both counts are approximate (SQS has no exact count) and AWS says they may not be
+       queues, in every poll of the last 60 s (decided 2026-11-03, PR #877 review). All three counts are approximate (SQS has no exact count) and AWS says they may not be
        consistent until at least 1 minute after producers stop sending, so one poll reading 0 isn't enough: a message
        still being worked on (e.g. a timed-out request in a step that never scaled) can read 0 once. The rule assumes
        a message still waiting or being worked on reads non-zero in at least one poll within 60 s, so 60 s of zeros is
-       taken as empty. It's not a hard guarantee, since both counts are approximate.
+       taken as empty. It's not a hard guarantee, since the counts are approximate.
   3. **Workers back (the scaling fetcher in `cooldown_checks`; `ScalingInfoFetcher.is_settled()`):** the running count
      of every tier is back at its count at the end of the "before" part, read with the same fetcher's `fetch()` then.
   - A check a host has no fetcher for is simply not in its list (e.g. a host with no queue has no queue check). A
@@ -185,7 +186,8 @@ Added to the per-time-window CSV, next to Tx/Rx/errors:
 - **Running workers:** what the platform says is running. On serverless hosts this is the number of instances that
   were handling work in the window (that's what their metrics and logs count).
 - **Queue depth:** input and output queue backlog, each queue in its own column (SQS
-  `ApproximateNumberOfMessages` waiting and `ApproximateNumberOfMessagesNotVisible` in flight).
+  `ApproximateNumberOfMessages` + `ApproximateNumberOfMessagesDelayed` waiting and `ApproximateNumberOfMessagesNotVisible`
+  in flight).
 - **Latency percentiles** (p0 / p25 / p50 / p75 / p99 / p100) of requests completed in that window.
 
 Worker counts are recorded **per tier** and **per scaling info fetcher** (below). Which tiers scale depends on the host
@@ -579,5 +581,5 @@ The billed cost is AWS Cost Explorer `GetCostAndUsage` filtered by the run tag, 
 - Cost allocation tag backfill: https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/cost-allocation-backfill.html
 - Cost Explorer pricing: https://aws.amazon.com/aws-cost-management/aws-cost-explorer/pricing/
 - Cost Explorer `UnblendedCost` vs `NetUnblendedCost` (discounts as separate line items; net = after discounts), checked 2026-11-02: https://docs.aws.amazon.com/cost-management/latest/userguide/ce-advanced.html, https://docs.aws.amazon.com/cost-management/latest/userguide/ce-exploring-data.html
-- SQS `GetQueueAttributes` (`ApproximateNumberOfMessages`, `ApproximateNumberOfMessagesNotVisible` = in flight, consistent only ≥ 1 min after producers stop): https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/API_GetQueueAttributes.html
+- SQS `GetQueueAttributes` (`ApproximateNumberOfMessages`, `ApproximateNumberOfMessagesDelayed` = held by a delay queue, `ApproximateNumberOfMessagesNotVisible` = in flight, consistent only ≥ 1 min after producers stop): https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/API_GetQueueAttributes.html
 - Fargate pricing: https://aws.amazon.com/fargate/pricing/

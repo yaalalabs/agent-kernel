@@ -164,9 +164,10 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
        workers.
   - **`settle_window_s`** (constructor parameter of every fetcher, default 0): `is_settled()` must hold in every poll
     of the last `settle_window_s`, not just one. The harness applies it the same way for every fetcher, so it has no
-    transport-specific code (decided 2026-11-05). SQS sets 60 s: `ApproximateNumberOfMessages` and
-    `ApproximateNumberOfMessagesNotVisible` are both approximate, so one poll reading 0 isn't enough (decided
-    2026-11-03).
+    transport-specific code (decided 2026-11-05). SQS sets 60 s: `ApproximateNumberOfMessages`,
+    `ApproximateNumberOfMessagesDelayed` and `ApproximateNumberOfMessagesNotVisible` are all approximate, so one poll
+    reading 0 isn't enough (decided 2026-11-03). SQS `waiting` = visible + delayed (a message held back by a delay
+    queue isn't picked up yet), so a message on hold keeps the queue from reading empty (decided 2026-11-29, #914).
   - **Start-up checks** (before anything is deployed): every fetcher in `cooldown_checks` has `is_settled()` (the
     scaling and transport families do; resource usage, trace and cost don't), and a scaling fetcher there must give a
     `running` count (its `count_types`, decided 2026-11-05). The runner refuses the host otherwise, naming the host and
@@ -914,6 +915,10 @@ flowchart TD
     and end-to-end latency use one clock and aren't affected (PR #893 review).
 - **Parser** in `core/logger.py` next to `TraceStage`, so format and parser change together. The benchmark imports it through
   `agentkernel.core` (`TraceLine`, `TraceStage`).
+  - A log backend's query filters on the substring `- TRACE - [` and parses `@message` with it (any prefix the backend
+    adds is ignored). On Lambda the line arrives as written in either log format: the `ak` logger doesn't propagate to
+    the root logger, and Lambda wraps only root-logger records in JSON (checked 2026-11-29, #914; confirmed on the
+    first Lambda run).
 - **Trace points on every code path a phase-1 host runs:** shared `pipeline/` (request handler, WS handler, agent
   runner, response handler), ECS containerized handlers, and the Lambda serverless handlers.
   - Each stage is logged exactly where named (e.g. `AGENT_DONE` before the output send, `AGENT_RECEIVED` at

@@ -1,8 +1,8 @@
 from datetime import UTC, datetime, timedelta
 
-import boto3
 import pytest
 from botocore.stub import Stubber
+from mocks.aws import offline_client
 
 from ak_bench.fetchers.aws.common.cloudwatch_metrics import MetricData, MetricQuery
 
@@ -36,7 +36,7 @@ def request(next_token=None):
 
 
 def test_one_call_for_all_queries_following_next_token():
-    client = boto3.client("cloudwatch", region_name="eu-west-1", aws_access_key_id="x", aws_secret_access_key="x")
+    client = offline_client("cloudwatch")
     with Stubber(client) as stub:
         stub.add_response(
             "get_metric_data",
@@ -56,7 +56,7 @@ def test_one_call_for_all_queries_following_next_token():
 
 @pytest.mark.parametrize("status", ["Forbidden", "InternalError"])
 def test_failed_query_raises(status):
-    client = boto3.client("cloudwatch", region_name="eu-west-1", aws_access_key_id="x", aws_secret_access_key="x")
+    client = offline_client("cloudwatch")
     with Stubber(client) as stub:
         stub.add_response("get_metric_data", {"MetricDataResults": [{"Id": "m0", "Timestamps": [], "Values": [], "StatusCode": status}]}, request())
         with pytest.raises(RuntimeError, match=f"m0 returned {status}"):

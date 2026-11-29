@@ -348,6 +348,11 @@ output "deployment" {
 - `logs` values are the log groups the module creates per function: `terraform-aws-modules/lambda` with
   `use_existing_cloudwatch_log_group = false` (`modules/agent-runner/main.tf:320`, same in the other modules) creates
   `/aws/lambda/<function name>`, removed by `terraform destroy`.
+- Log format: no setting needed for `aws.cloudwatch_logs`. AK's trace lines come from the `ak` logger, which doesn't
+  propagate to the root logger and writes through its own stderr `StreamHandler`. Lambda wraps only the root logger's
+  records in JSON and captures other output as plain text in both formats
+  ([Lambda Python logging](https://docs.aws.amazon.com/lambda/latest/dg/python-logging.html)), so `@message` is the
+  line as AK wrote it. AWS documents this for `print()`; the acceptance run's trace columns confirm it for the handler.
 - The output carries no secret, so `terraform output -json deployment` prints it without `-raw` tricks or a
   sensitivity override.
 
@@ -497,8 +502,9 @@ class SqsTransportCollector(TransportCollector):
     def __init__(self, clients: AwsClients, **kwargs): ...   # poll_interval_s / settle_window_s through InfoFetcher
     def fetch(self, run, deployment, start, end) -> QueueInfo:
         # per (queue, ids) in deployment.queues.items():
-        #   GetQueueAttributes(QueueUrl=ids["url"], AttributeNames=[ApproximateNumberOfMessages, ApproximateNumberOfMessagesNotVisible])
-        #   -> QueueDepth(ts=end, queue=queue, waiting=int(...), in_flight=int(...))
+        #   GetQueueAttributes(QueueUrl=ids["url"], AttributeNames=[ApproximateNumberOfMessages,
+        #                      ApproximateNumberOfMessagesDelayed, ApproximateNumberOfMessagesNotVisible])
+        #   -> QueueDepth(ts=end, queue=queue, waiting=int(Messages) + int(MessagesDelayed), in_flight=int(MessagesNotVisible))
 ```
 
 `is_settled()` / `has_value()` come from `TransportCollector` (`fetchers/core/transport.py:30-35`).
@@ -709,7 +715,7 @@ returns them; `LogsInsights(poll_s=0)` in tests; the metric fetcher's clock thro
 | `tests/fetchers/aws/common/test_aws_common_logs_insights.py` | `@timestamp` half-open filter prepended with ms values; whole-second `startTime`/`endTime` rounded out; a 10,000-row result split into `ceil(recordsMatched / 10,000)` sub-queries whose filters chain without gaps or overlaps; split points on `align_s` multiples, clamped to the boundary inside the range when the equal-width point floors to `start` or before; a sub-range still at the limit split again (recursion); a one-bin (or one-second) range at the limit raises `LogsInsightsLimitError`; `Failed` raises; `Running` polled until `Complete`; pages read until no `nextToken` (2,500 rows in pages of 1,000); pages adding up to 10,000 rows still split; paging stops on an empty page with a token and at 10,000 rows |
 | `tests/fetchers/aws/common/test_aws_common_metric_data.py` | all queries in one `GetMetricData` call with `ScanBy=TimestampAscending`; `NextToken` followed; a query with no datapoints → `{}`; `Forbidden` / `InternalError` raise |
 | `tests/fetchers/aws/common/test_aws_common_periods.py` | `window()` floors, clips at `now − delay`, moves a short read back one period |
-| `tests/fetchers/aws/transport/test_aws_transport_sqs.py` | both queues read by URL; attributes → `waiting` / `in_flight` as ints; one sample per queue at `end`; `is_settled()` true only when both are 0; empty `queues` → no call |
+| `tests/fetchers/aws/transport/test_aws_transport_sqs.py` | both queues read by URL; attributes → ints, `waiting` = visible + delayed, `in_flight` = not visible; one sample per queue at `end`; `is_settled()` true only when every count of both queues is 0 (visible, delayed, in flight); empty `queues` → no call |
 | `tests/fetchers/aws/trace/test_aws_trace_cloudwatch_logs.py` | parsing via `TraceLine`, non-trace lines skipped, all log groups in one query, earliest stage kept for a repeated stage, line timestamp used (not `@timestamp`) |
 | `tests/fetchers/aws/scaling/test_aws_scaling_cloudwatch_metric.py` | period-end `ts`; missing minute → 0 once older than `metric_delay_s`; newer minutes left out; short read moved back; idle lookback → zeros; one query per tier with `FunctionName`; empty `resources` → no samples and no call; `name == "aws.cloudwatch_metric.ConcurrentExecutions"`; `is_settled` through the base |
 | `tests/fetchers/aws/scaling/test_aws_scaling_lambda_log_streams.py` | rows per bin = running count; the same missing-period cases with `log_delay_s`; `period_s=30` refused |

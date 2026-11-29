@@ -245,8 +245,10 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   - `MetricData.get(queries, start, end, period_s) -> {id: {period_start: value}}`: `GetMetricData` with paging, all
     tiers in one call.
 - **`SqsTransportCollector`** (`sqs`, `transport/sqs.py`):
-  - per key of `deployment.queues`: `GetQueueAttributes` `ApproximateNumberOfMessages` → `waiting`,
-    `ApproximateNumberOfMessagesNotVisible` → `in_flight`; one `QueueDepth` at `end` per queue;
+  - per key of `deployment.queues`: `GetQueueAttributes` `ApproximateNumberOfMessages` +
+    `ApproximateNumberOfMessagesDelayed` → `waiting`, `ApproximateNumberOfMessagesNotVisible` → `in_flight`; one
+    `QueueDepth` at `end` per queue. A delayed message (delay queue) isn't picked up yet, so it counts as waiting and
+    the cool-down never reads a queue with a message on hold as empty; AK's queues have no delay (0 s default) (decided 2026-11-29, #914);
   - `settle_window_s = 60` is set in the host, not in the class.
 - **`CloudWatchLogsTraceCollector`** (`trace/cloudwatch_logs.py`):
   - one query over every log group in `deployment.logs` for (start, end): `fields @message | filter @message like

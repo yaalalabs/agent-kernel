@@ -1,8 +1,8 @@
 from datetime import UTC, datetime, timedelta
 
-import boto3
 import pytest
 from botocore.stub import Stubber
+from mocks.aws import offline_client
 
 from ak_bench.fetchers.aws.common.cloudwatch_logs import LogsInsights, LogsInsightsLimitError
 
@@ -25,7 +25,7 @@ def rows(n: int, tag: str = "r") -> list:
 
 @pytest.fixture
 def stub():
-    client = boto3.client("logs", region_name="eu-west-1", aws_access_key_id="x", aws_secret_access_key="x")
+    client = offline_client("logs")
     with Stubber(client) as stubber:
         yield stubber
         stubber.assert_no_pending_responses()
