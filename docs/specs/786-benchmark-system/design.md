@@ -813,10 +813,11 @@ flowchart TD
       just before `before`, so with CloudWatch's delay its starting count can be that connect burst, which never
       comes back in the cool-down, and every step would run to the maximum. Connecting isn't measured in phase 1.
     - Short function names (`req`, `runner`, `resp`, `wsconn`) keep the module's IAM role names
-      (`<prefix>-<function>-lambda-role`) within 64 characters; `deploy.sh` refuses a deployment id longer than 45
-      characters. The endpoint is the API's URL plus its stage. A `host_settings.lambda` key other than
-      `lambda_insights` (and `max_cooldown_s`) is refused. The Lambda Insights layer comes from a region → ARN map for
-      one pinned version; an unlisted region fails the deploy (decided 2026-11-27, #914).
+      (`<prefix>-<function>-lambda-role`) within 64 characters for ids up to 45 characters. The endpoint is the API's
+      URL plus its stage. The Lambda Insights layer comes from a region → ARN map for one pinned version; an unlisted
+      region fails the deploy (decided 2026-11-27, #914). No pre-Terraform input check (decided 2026-11-29, #914): a
+      longer id fails when AWS refuses the role name, other `host_settings.lambda` keys are ignored, and the
+      `batch_size × max agent delay` rule is a Terraform variable validation.
   - every host: queue mode, WebSocket delivery, `logging.ak.level: TRACE`, the mock agent (or the real agent when `mock_agent` isn't set), session store
     `in_memory` (`session.type`, AK's default; the Terraform `create_redis_cluster`, `create_valkey_cluster` and
     `create_dynamodb_memory_table` stay `false`, their default).
@@ -1096,9 +1097,14 @@ Answered by looking at real data, not by a decision. Each has a fallback already
   allocation. Also confirm that Cost Explorer returns the tagged cost of torn-down resources (`post-run` reads it
   after teardown).
 - **R10** (added 2026-11-27, #914). Lambda deployment: the zip stays under Lambda's size limits with the real agent's
-  dependencies and the Lambda Insights layer (fallback `S3Zip`); the Logs Insights `@timestamp` millisecond filter
-  works; the empty `docker` provider needs no Docker daemon; the 128 MB request handler's cold start; how many
-  queries a steady 1000 step's trace read takes; nothing tagged with the deployment id is left after `finish`.
+  dependencies and the Lambda Insights layer; the Logs Insights `@timestamp` millisecond filter works; the 128 MB
+  request handler's cold start; how many queries a steady 1000 step's trace read takes; nothing tagged with the
+  deployment id is left after `finish`. Answered before the first run (2026-11-29, local build): with the app's
+  dependencies as they are (`agentkernel[api,openai]`, whose `openai` extra pulls `openai-guardrails` and with it
+  spaCy) each zip is 116 MB zipped / 366 MB unzipped, over Lambda's 50 MB direct upload and its hard 250 MB unzipped
+  limit, so the Lambda deploy fails until the app's or AK's dependencies get smaller; the benchmark packages the app
+  as it is and doesn't trim its dependencies (decided 2026-11-29). The
+  `docker` provider pings a Docker daemon at plan time unless it sets `disable_docker_daemon_check = true`.
 - **R8.** ~~Sessions: concurrent work on one session across workers.~~ Dropped 2026-11-06: sessions are `in_memory`,
   so each worker has its own copy and no shared store can be overwritten.
 - **R9.** ECS API calls during the cool-down: `aws.ecs_api` is in the `ecs` host's `cooldown_checks` list, so every

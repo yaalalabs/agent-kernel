@@ -82,9 +82,9 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 ### Deployment folder `benchmarks/app/deploy/lambda-async-complete/`
 
 - Files: Terraform (`main.tf`, `variables.tf`, `outputs.tf`, `providers.tf`), `deploy.sh`, `destroy.sh`, one entry
-  file per function, and a `README.md` (prerequisites: Terraform, uv, zip, AWS credentials, `AWS_REGION`).
-- Uses the repo's own module, `source = "../../../../ak-deployment/ak-aws/serverless"`, not the published registry
-  module, so a run measures the branch's Terraform.
+  file per function, and a `README.md` (prerequisites: Terraform, uv, zip, AWS credentials).
+- Uses the published registry module, `yaalalabs/ak-serverless/aws` at its latest version (`0.10.2`), like the
+  examples (decided 2026-11-29).
 - **Script contract** (`app/deploy/README.md`): inputs only from `AK_BENCH_*` and the caller's AWS environment; exit 0
   = done; `deploy.sh` writes `$AK_BENCH_OUTPUT/deployment.json`.
 - **Terraform state in S3**, like the examples (`examples/aws-serverless/openai/deploy/backend.tf`): `backend "s3"`
@@ -96,22 +96,30 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   the folder can run at once:
   - `TF_DATA_DIR`;
   - the build directory and the zip;
-  - `deploy.tfvars.json`: every Terraform input except the auth secret, written before `terraform apply`.
   - Providers come from a shared `TF_PLUGIN_CACHE_DIR` (`~/.terraform.d/plugin-cache` unless the caller set one), so
     each deployment doesn't download the AWS provider into its results folder again.
-- **Providers:** `aws` (region, `default_tags`) and an empty `docker` provider, which the module requires but uses
-  only for image packaging; nothing here needs a Docker daemon (checked on the first run).
+- **Providers:** `aws` (region, `default_tags`) and a `docker` provider with `disable_docker_daemon_check = true`,
+  which the module requires but uses only for image packaging. Without the flag the provider pings a Docker daemon at
+  plan time even when no docker resource is created (checked 2026-11-29 with provider 3.6.2), so nothing here needs a
+  daemon.
 - **Names:** Terraform `prefix` = `AK_BENCH_DEPLOYMENT_ID`. Short function names (`req`, `runner`, `resp`, `wsconn`)
   keep every role name ≤ 64 characters for the default id (38 + 1 + 6 + 12 = 57).
-  - `deploy.sh` refuses, before Terraform runs, an id longer than the longest one that fits (64 − 19 = 45
-    characters) or with characters outside `[A-Za-z0-9-]`, naming the limit. Can happen only with a long `--run-id`.
-- **Region:** from `AWS_REGION` (else `AWS_DEFAULT_REGION`); `deploy.sh` fails when neither is set. Written to
-  `deploy.tfvars.json`, so `destroy.sh` uses the deploy-time region even if the shell's region changed.
+  - No id check of its own (decided 2026-11-29): an id over 45 characters (only with a long `--run-id`) makes AWS
+    refuse the role name; `destroy.sh` removes what was created.
+- **Region:** in the folder's committed `terraform.tfvars` (`ap-southeast-2`), like the examples (decided 2026-11-29),
+  so `deploy.sh` and `destroy.sh` always use the same one; the other inputs are `TF_VAR_*` from the `AK_BENCH_*`
+  variables.
 - **Tag:** provider `default_tags { ak-bench-run-id = AK_BENCH_DEPLOYMENT_ID }`, so every resource Terraform creates
   carries it (#786 Cost).
-- **Packaging (zip):** one zip for all four functions (same code, different handler).
+- **Packaging (zip):** one zip per function, `dist_<entry file>.zip`, built the way the examples build their `dist_*`
+  packages (decided 2026-11-29). The four hold the same dependencies (every function imports `agent`) and differ in
+  their entry file. Zips, not images (the `openai` example), because the Lambda Insights layer only applies to zips.
   - Dependencies of `benchmarks/app/` plus `agentkernel[aws]`, with `agentkernel` built from the repo's `ak-py/` (not
     editable), installed for the Lambda runtime (Python 3.12, x86_64 manylinux wheels).
+  - The app's dependencies as they are: the benchmark doesn't trim them (decided 2026-11-29). With
+    `agentkernel[api,openai]` (the `openai` extra pulls `openai-guardrails` and spaCy) each zip is 116 MB zipped /
+    366 MB unzipped (local build, 2026-11-29), over Lambda's 50 MB direct upload and hard 250 MB unzipped limit, so
+    the Lambda deploy fails until the app's or AK's dependencies get smaller.
   - The app files (`agent.py`, `mock_agent.py`, `identity.py`, `config.yaml`) and the folder's entry files:
     `request_handler.py` (`Lambda.handler`), `agent_runner.py` (`ServerlessAgentRunner.handle`), `response_handler.py`
     (`ResponseHandler.handle`), `ws_connection_handler.py` (`WebsocketConnectionHandler.handler`), each `import agent`
@@ -128,7 +136,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - **Auth signing secret:**
   - A Terraform `aws_ssm_parameter` `SecureString` at `/ak/<prefix>/ak_bench_auth_secret`, the path AK's SSM provider
     reads for the key `AK_BENCH_AUTH_SECRET` (`ak-py/src/agentkernel/secret/providers/aws_ssm.py:75`). The value is
-    passed as `TF_VAR_...` from `AK_BENCH_AUTH_SECRET`, never written to `deploy.tfvars.json`.
+    passed as `TF_VAR_...` from `AK_BENCH_AUTH_SECRET`, never written to a file.
   - Read access: `ssm_enabled = true` (request handler, agent runner, response handler), plus an IAM policy the folder
     attaches to the connection handler's role (`ws_connection_handler_lambda_role_name` output) for
     `ssm:GetParameter` on `/ak/<prefix>/*`, and `AK_SECRET__PREFIX` in its `environment_variables`.
@@ -138,7 +146,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - **Real agent's OpenAI key** (only when `mock_agent` is off): a second Terraform `aws_ssm_parameter` `SecureString`
   at `/ak/<prefix>/openai_api_key`, the path the app reads `OPENAI_API_KEY` from (same as the examples), created and
   deleted with the deployment like the auth secret.
-  - The value comes from `OPENAI_API_KEY` in the caller's environment (`TF_VAR_...`, never in `deploy.tfvars.json`);
+  - The value comes from `OPENAI_API_KEY` in the caller's environment (`TF_VAR_...`, never in a file);
     `deploy.sh` fails before Terraform when it is unset. With the mock agent the parameter isn't created.
   - Why not a fixed SSM prefix such as `ak-bench`: the module sets `AK_SECRET__PREFIX` to its resource `prefix` after
     the caller's variables (`modules/agent-runner/main.tf:356-357`, the same in the other modules) and grants only
@@ -167,8 +175,9 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
     cool-down, so it would never get back to that count and every step would run to the 45-min maximum. Connecting
     isn't measured in phase 1 anyway (#786: connect times aren't recorded). Deviation from the issue, which lists
     `ws_connect` as a tier.
-  - `deploy.sh` refuses `batch_size × max agent delay ≥ 60 s` (10 × `AK_BENCH_MOCK_AGENT_MAX_DELAY_S`), so a
-    `mock_agent.max_delay` of 6 s or more fails the deploy, naming the rule.
+  - A Terraform variable validation refuses `batch_size × max agent delay ≥ 60 s` (10 ×
+    `AK_BENCH_MOCK_AGENT_MAX_DELAY_S`), so a `mock_agent.max_delay` of 6 s or more fails the deploy at plan, naming
+    the rule.
 - **Queues and event source mappings:**
   - input queue visibility timeout **360 s**, output **300 s**;
   - message retention **300 s** on both, set explicitly;
@@ -177,11 +186,9 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - **Lambda Insights** (`host_settings.lambda.lambda_insights`, default `true` when the key is absent):
   - `true`: the layer ARN for the region (x86_64, one pinned extension version) goes into `layers` of all four
     functions. The folder holds a region → ARN map copied from AWS's table for that version; a region not in the map
-    fails `deploy.sh` before Terraform, naming the region and the setting to switch it off.
+    fails the plan, naming the region and the setting to switch it off.
   - `false`: no layer.
-  - Any other `host_settings.lambda` key fails `deploy.sh`, naming the key and the known ones (`max_cooldown_s` is
-    removed by the harness first). The harness passes the block unchecked, so a typo such as `lambda_insight: false`
-    would otherwise deploy with the layer on.
+  - Other `host_settings.lambda` keys are ignored, not refused (decided 2026-11-29: a typo is the caller's mistake).
   - IAM: none to add (`research/resource-usage.md`, "IAM: nothing to add").
 - **`deployment.json`**, from the Terraform outputs:
   - `endpoint`: `websocket_api_endpoint_url` + `/` + `websocket_api_stage_name` (the output has no stage);
@@ -200,10 +207,9 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
     - `resource_usage`: `{"lambda_insights": true|false, "lambda_insights_layer": <ARN>|null}`;
     - `front_door`: `{"type": "api_gateway_websocket"}`.
 - **`destroy.sh`:**
-  - `terraform init` with the deployment's state key, then `terraform destroy` with `deploy.tfvars.json` and a
+  - `terraform init` with the deployment's state key, then `terraform destroy` with a
     placeholder secret when `AK_BENCH_AUTH_SECRET` is empty. An empty state (deploy stopped before Terraform created
     anything) makes the destroy a no-op, so a partial deploy needs no special case.
-  - No `deploy.tfvars.json` (deploy stopped before writing it) → nothing was created, exit 0.
   - A missing zip (deploy stopped before packaging) is replaced by an empty placeholder, since destroy only needs the
     file to exist.
   - Removes the build directory and `TF_DATA_DIR` on success.
@@ -387,10 +393,10 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   harness is unreleased, so no user ever had the bug.
 - #786 `design.md` and `Scratches/25.Benchmarking-Design` (done 2026-11-27, with both artifacts): the decisions in this
   document
-  (the chat route in the driver frame, mock delays on every function, short function names and the id length check,
+  (the chat route in the driver frame, mock delays on every function, short function names,
   the connection handler not tracked, the connection handler's SSM grant, the endpoint's stage, Terraform state in S3,
   the OpenAI key as a Terraform `SecureString`,
-  the Lambda Insights region map, refused unknown `host_settings` keys, the `LogsInsights` split, `bin_s`,
+  the Lambda Insights region map, no pre-Terraform input check (2026-11-29), the `LogsInsights` split, `bin_s`,
   `per_log_stream`, `metric_delay_s`'s starting default and the after-step wait line), and R1-R4 answered after the
   first run.
 - `Scratches/25.Benchmarking-Design/testing-checklist.md` (done 2026-11-27): Lambda runs set `step_run.after_step_wait_s ≥
@@ -425,12 +431,14 @@ until R2; FIFO queues; the OpenAI key through Terraform; Terraform state in S3; 
 
 ## Check on the first runs (added by this issue)
 
-- Zip size: under Lambda's direct-upload and unzipped limits with the real agent's dependencies plus the Lambda
-  Insights layer (not measured yet; fallback: `S3Zip`).
+- Zip size: under Lambda's direct-upload (50 MB) and unzipped (250 MB, layers included) limits with the real agent's
+  dependencies plus the Lambda Insights layer. Measured on a local build 2026-11-29: 116 MB zipped / 366 MB
+  unzipped, over both (see Packaging); the deploy fails until the dependencies get smaller.
 - Logs Insights split: how many queries a steady 1000 step's trace read needs, and how long it takes; the
   `toMillis(@timestamp)` millisecond filter works as written.
 - Teardown: nothing tagged with the deployment id is left.
-- The empty `docker` provider needs no Docker daemon.
+- ~~The empty `docker` provider needs no Docker daemon.~~ Answered 2026-11-29: an empty one pings the daemon at plan
+  time; `disable_docker_daemon_check = true` removes the need (see Providers).
 - 128 MB request handler (AK default): cold-start time and memory use with the app's imports (shows in
   `request_handler` memory and the `sent → REQUEST_HANDLER_START` duration).
 - REPORT memory unit: `@memorySize` reads `<memory> × 10⁶` (e.g. `128000000` for 128 MB), so `mem_mb` = ÷ 10⁶ matches the

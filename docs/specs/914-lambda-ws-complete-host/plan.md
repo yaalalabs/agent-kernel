@@ -104,23 +104,23 @@ acceptance run, not in CI.
 
 ## Iteration 7: Deployment folder `benchmarks/app/deploy/lambda-async-complete/`
 
-- **Goal:** `deploy.sh` / `destroy.sh` follow the script contract; the pre-Terraform checks are tested in CI.
-- **Files:** new folder with `deploy_inputs.py`, `deploy.sh`, `destroy.sh`, `providers.tf`, `variables.tf`,
-  `main.tf`, `outputs.tf`, `.terraform.lock.hcl`, the four entry files, `README.md`; new
-  `tests/deploy/test_lambda_deploy_inputs.py`.
+- **Goal:** `deploy.sh` / `destroy.sh` follow the script contract; bad inputs fail in Terraform (validations, output
+  precondition) or AWS.
+- **Files:** new folder with `terraform_env.sh`, `deploy.sh`, `destroy.sh`, `providers.tf`, `variables.tf`,
+  `main.tf`, `outputs.tf`, `insights_layers.tf`, `.terraform.lock.hcl`, the four entry files, `README.md`.
 - **Steps:**
-  1. `deploy_inputs.py`: `DeployInputs` with checks 1-6 in spec order, `tfvars()`, `main()`; the Lambda Insights
-     region → ARN map copied from AWS's x86-64 table for one version, version and date in a comment
-     (spec: `deploy_inputs.py`).
-  2. `tests/deploy/test_lambda_deploy_inputs.py` per the Testing table.
+  1. `insights_layers.tf`: the Lambda Insights region → ARN map copied from AWS's x86-64 table for one version,
+     version and date in a comment (spec: Inputs).
+  2. `terraform_env.sh`: the `AK_BENCH_*` inputs as `TF_VAR_*`, `TF_DATA_DIR`, `tf_init` (spec: Inputs). No
+     pre-Terraform check script (decided 2026-11-29).
   3. Entry files (spec: Entry files).
-  4. Terraform: `providers.tf` (S3 backend, `default_tags`, empty `docker`), `variables.tf`, `main.tf` (module,
+  4. Terraform: `providers.tf` (S3 backend, `default_tags`, `docker` with `disable_docker_daemon_check`), `variables.tf`, `main.tf` (module,
      `local.tiers`, the two `SecureString`s, the connection handler's SSM policy), `outputs.tf` (`deployment`).
      Generate `.terraform.lock.hcl` with `terraform providers lock` for the three platforms (spec: Terraform,
      Working files).
   5. `deploy.sh` steps 1-7 and `destroy.sh` steps 1-6 (spec: `deploy.sh`, `destroy.sh`).
   6. Folder `README.md` (spec: Folder `README.md`).
-- **Verify:** `uv run pytest -q tests/deploy`; in the folder, `TF_DATA_DIR=$(mktemp -d) terraform init
+- **Verify:** in the folder, `TF_DATA_DIR=$(mktemp -d) terraform init
   -backend=false && terraform validate` (downloads providers and registry modules, so it needs network; the temp
   `TF_DATA_DIR` keeps `.terraform/` out of the folder); `bash -n deploy.sh && bash -n destroy.sh`.
 
@@ -143,8 +143,8 @@ acceptance run, not in CI.
   2. Tag on every resource; auth secret only in SSM; tokens accepted at `$connect`.
   3. A run with `host_settings.lambda.lambda_insights: false` (no layer, `aws.lambda_insights` empty).
   4. After `finish`: nothing tagged with the deployment id is left (only `/aws/lambda-insights`).
-  5. Record the first-run checks (design: "Check on the first runs"): zip size, Logs Insights split count and time
-     for the 1000 step, the `toMillis(@timestamp)` filter and `bin()` alignment, `docker` provider without a daemon,
+  5. Record the first-run checks (design: "Check on the first runs"): zip size with the layer (printed by `deploy.sh`), Logs Insights split
+     count and time for the 1000 step, the `toMillis(@timestamp)` filter and `bin()` alignment,
      128 MB request handler, the REPORT `@memorySize` unit (÷ 10⁶), R1-R4. From R2, replace the 120 s constructor defaults of `metric_delay_s` and `log_delay_s`;
      from R4, set `per_log_stream` in `hosts/aws.py`. Update the matching tests and re-run iteration 8's verify.
 - **Verify:** results folder holds the CSVs and graphs with the columns above; findings recorded in iteration 10.

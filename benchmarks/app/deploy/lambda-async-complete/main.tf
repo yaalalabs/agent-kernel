@@ -1,0 +1,116 @@
+data "aws_caller_identity" "current" {}
+
+locals {
+  # Every value set explicitly, so a change of AK's defaults doesn't change the benchmark silently. outputs.tf
+  # reads the same locals, so deployment.json and the deployed values can't drift.
+  # entry = the function's entry file, and its package dist_<entry>.zip (deploy.sh)
+  tiers = {
+    request_handler  = { name = "req", entry = "request_handler", timeout = 45, memory = 128 }
+    runner           = { name = "runner", entry = "agent_runner", timeout = 60, memory = 512 }
+    response_handler = { name = "resp", entry = "response_handler", timeout = 45, memory = 256 }
+  }
+  # Not a tier: neither measured nor in deployment.json (#914 design, Functions)
+  wsconn      = { name = "wsconn", entry = "ws_connection_handler", timeout = 30, memory = 256 }
+  batch_size  = 10 # variables.tf checks the mock delay against this and the runner timeout
+  visibility  = { input = 360, output = 300 }
+  retention_s = 300
+  fifo        = true # AK default, set explicitly
+
+  mock            = var.mock_max_delay_s != null
+  lambda_insights = try(jsondecode(var.host_settings).lambda_insights, true)
+  insights_layer  = local.lambda_insights ? lookup(local.insights_layers, var.region, null) : null # outputs.tf refuses a missing one
+  layers          = local.insights_layer == null ? [] : [local.insights_layer]
+  # Every function imports agent.py, which picks the mock or the real agent from the delay variables.
+  env = merge(
+    { AK_EXECUTION__QUEUES__TYPE = "sqs", AK_SECRET__PROVIDER__TYPE = "aws_ssm" },
+    local.mock ? {
+      AK_BENCH_MOCK_AGENT_MIN_DELAY_S = var.mock_min_delay_s
+      AK_BENCH_MOCK_AGENT_MAX_DELAY_S = var.mock_max_delay_s
+    } : {},
+  )
+  # The three tiers' module objects, built from local.tiers
+  function = {
+    for tier, t in local.tiers : tier => {
+      function_name         = t.name
+      handler_path          = "${t.entry}.handler"
+      timeout               = t.timeout
+      memory_size           = t.memory
+      package_type          = "LocalZip"
+      package_path          = "${var.dist_dir}/dist_${t.entry}.zip"
+      layers                = local.layers
+      environment_variables = local.env
+    }
+  }
+}
+
+module "ak" {
+  source  = "yaalalabs/ak-serverless/aws"
+  version = "0.10.2"
+
+  region                       = var.region
+  prefix                       = var.deployment_id
+  product_display_name         = "ak-bench ${var.deployment_id}"
+  queue_mode                   = true
+  execution_mode               = "async"
+  message_type                 = "complete"
+  ssm_enabled                  = true
+  create_redis_cluster         = false
+  create_valkey_cluster        = false
+  create_dynamodb_memory_table = false
+  enable_api_gateway_logs      = false
+
+  request_handler  = local.function.request_handler
+  agent_runner     = local.function.runner
+  response_handler = local.function.response_handler
+  ws_connection_handler = {
+    function_name = local.wsconn.name
+    handler_path  = "${local.wsconn.entry}.handler"
+    timeout       = local.wsconn.timeout
+    memory_size   = local.wsconn.memory
+    package_path  = "${var.dist_dir}/dist_${local.wsconn.entry}.zip"
+    layers        = local.layers
+    # The module's ssm_enabled skips the connection handler, but $connect is where the bench token is checked.
+    environment_variables = merge(local.env, { AK_SECRET__PREFIX = var.deployment_id })
+  }
+
+  queue_config = {
+    input_queue_visibility_timeout         = local.visibility.input
+    output_queue_visibility_timeout        = local.visibility.output
+    input_queue_message_retention_seconds  = local.retention_s
+    output_queue_message_retention_seconds = local.retention_s
+    batch_size                             = local.batch_size
+    maximum_batching_window_in_seconds     = 0
+    fifo_queue                             = local.fifo
+    input_queue_create_dlq                 = false
+    output_queue_create_dlq                = false
+  }
+}
+
+# AK's SSM provider reads key K at /ak/<secret.prefix>/<k lowercased> (agentkernel/secret/providers/aws_ssm.py)
+resource "aws_ssm_parameter" "auth_secret" {
+  name  = "/ak/${var.deployment_id}/ak_bench_auth_secret"
+  type  = "SecureString"
+  value = var.auth_secret
+}
+
+resource "aws_ssm_parameter" "openai_api_key" {
+  count = local.mock ? 0 : 1
+  name  = "/ak/${var.deployment_id}/openai_api_key"
+  type  = "SecureString"
+  value = var.openai_api_key
+}
+
+# The module's own SSM statement (modules/agent-runner/main.tf), for the connection handler it leaves out
+resource "aws_iam_role_policy" "wsconn_ssm" {
+  name = "${var.deployment_id}-wsconn-ssm"
+  role = module.ak.ws_connection_handler_lambda_role_name
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid      = "ReadAKSecrets"
+      Effect   = "Allow"
+      Action   = ["ssm:GetParameter"]
+      Resource = "arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter/ak/${var.deployment_id}/*"
+    }]
+  })
+}

@@ -48,21 +48,20 @@ benchmarks/
 │           ├── README.md
 │           ├── providers.tf  variables.tf  main.tf  outputs.tf  .terraform.lock.hcl
 │           ├── deploy.sh  destroy.sh
-│           ├── deploy_inputs.py           # pre-Terraform checks, writes deploy.tfvars.json
+│           ├── terraform_env.sh           # TF_VAR_* from the AK_BENCH_* inputs, sourced by both scripts
+│           ├── insights_layers.tf         # region -> Lambda Insights layer ARN
 │           └── request_handler.py  agent_runner.py  response_handler.py  ws_connection_handler.py
 └── tests/
     ├── fetchers/aws/...                   # one test file per fetcher / helper (see Testing)
     ├── hosts/test_aws_hosts.py            # NEW
-    ├── deploy/test_lambda_deploy_inputs.py  # NEW
     ├── load/test_ws_complete_driver.py    # route asserted
     ├── mocks/ws_server.py                 # refuses frames without the chat route
     └── test_registries.py                 # lambda is now a built-in
 ```
 
-`deploy_inputs.py` is the one file the design's file list doesn't name: the pre-Terraform checks need a JSON parser
-(`AK_BENCH_HOST_SETTINGS`) and float maths (the delay rule), and the design's prerequisites have `uv` (so Python) but
-not `jq`. Keeping the checks in one small Python class also lets them run in CI (see Testing). It is part of the
-folder, not of the harness.
+`terraform_env.sh` and `insights_layers.tf` are the files the design's file list doesn't name: the first keeps the
+Terraform inputs of `deploy.sh` and `destroy.sh` the same, the second holds the layer map. No pre-Terraform check
+script (decided 2026-11-29): a bad input fails in Terraform or AWS, and `destroy.sh` cleans up.
 
 ### Deployment folder `benchmarks/app/deploy/lambda-async-complete/`
 
@@ -73,8 +72,7 @@ directory, `results/<run-id>/aws/lambda/async/complete/`, `benchmarks/ak_bench/r
 
 | Path | What | Written by | Removed by |
 |---|---|---|---|
-| `W/deploy.tfvars.json` | every Terraform input except the two secrets | `deploy_inputs.py` | kept (small; records what was deployed) |
-| `W/build/` | wheel, staging dir `pkg/`, `requirements.txt`, `app.zip` | `deploy.sh` packaging | `destroy.sh` on success |
+| `W/dist_<entry>/`, `W/dist_<entry>.zip` | one package per function (`request_handler`, `agent_runner`, `response_handler`, `ws_connection_handler`) | `deploy.sh` | `destroy.sh` on success |
 | `W/terraform/` | `TF_DATA_DIR` (backend config, modules) | `terraform init` | `destroy.sh` on success |
 
 - `TF_PLUGIN_CACHE_DIR` defaults to `$HOME/.terraform.d/plugin-cache` when the caller hasn't set it; both scripts
@@ -84,84 +82,62 @@ directory, `results/<run-id>/aws/lambda/async/complete/`, `benchmarks/ak_bench/r
   `TF_DATA_DIR`; with it committed and matching, `init` only reads it, so two deployments running `init` at once don't
   both write the same file in the folder.
 
-#### `deploy_inputs.py`: `DeployInputs`
+#### Inputs (`terraform_env.sh`)
 
-```python
-class DeployInputs:
-    """Reads the AK_BENCH_* inputs, refuses bad ones before Terraform runs, writes deploy.tfvars.json."""
+Sourced by both scripts. The harness passes `destroy.sh` the same `AK_BENCH_*` values `deploy.sh` got
+(`state.json`), so Terraform gets the same inputs on both:
 
-    MAX_ID_LEN = 45                       # 64 (IAM role name) - len("-wsconn-lambda-role")
-    ID = re.compile(r"[A-Za-z0-9-]+")
-    KNOWN_HOST_SETTINGS = ("lambda_insights",)
-    BATCH_SIZE = 10                       # same value as main.tf queue_config.batch_size
-    RUNNER_TIMEOUT_S = 60                 # same value as main.tf's runner timeout
-    INSIGHTS_LAYER_VERSION = <N>          # LambdaInsightsExtension version the map below was copied for
-    INSIGHTS_LAYERS: dict[str, str] = {...}   # region -> x86_64 layer ARN, copied from AWS's table for that version
+| Terraform variable | From |
+|---|---|
+| `deployment_id` | `TF_VAR_deployment_id` = `AK_BENCH_DEPLOYMENT_ID` |
+| `dist_dir` | `TF_VAR_dist_dir` = `$W` (each function's `package_path` is `<dist_dir>/dist_<entry>.zip`) |
+| `host_settings` (string) | `TF_VAR_host_settings` = `AK_BENCH_HOST_SETTINGS` (JSON; Terraform reads `lambda_insights`, default `true`) |
+| `mock_min_delay_s` / `mock_max_delay_s` (strings, default `null`) | `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` / `MAX_DELAY_S`, exported only when set |
+| `region` | the folder's committed `terraform.tfvars` (`ap-southeast-2`), loaded by Terraform on deploy and destroy alike, like the examples' |
+| `auth_secret`, `openai_api_key` | `TF_VAR_*`, set by each script (destroy: placeholders) |
 
-    @classmethod
-    def from_env(cls, env: Mapping[str, str]) -> "DeployInputs": ...   # raises InputError (one message per problem)
-    def tfvars(self, package_path: Path) -> dict[str, Any]: ...
+It also sets `TF_DATA_DIR` / `TF_PLUGIN_CACHE_DIR` and defines `tf_init` (the `terraform init` with the per-deployment
+state key).
 
-    def main(argv) -> int: ...            # python deploy_inputs.py <tfvars path> <package path>; prints the error, exit 2
-```
+**Where a bad input fails** (no pre-Terraform check script, decided 2026-11-29):
 
-Checks in `from_env`, in this order; each failure raises `InputError` with a message naming the input, the rule and
-the limit, and `deploy.sh` exits non-zero before anything is built or created:
+- `batch_size × max delay ≥ 60 s`: `mock_max_delay_s` validation, at plan;
+- real agent without `OPENAI_API_KEY`: `openai_api_key` validation, at plan;
+- Lambda Insights on in a region not in `insights_layers.tf`: the `deployment` output's precondition, at plan, naming
+  the region and `host_settings.lambda.lambda_insights: false`;
+- a deployment id too long for the IAM role names (over 45 characters, only with a long `--run-id`): AWS refuses the
+  name; `destroy.sh` removes what was created;
+- an unknown `host_settings.lambda` key: ignored (a typo is the caller's mistake).
 
-1. `AK_BENCH_DEPLOYMENT_ID` matches `ID` and is at most `MAX_ID_LEN` characters. Message names both rules and the
-   actual length, and says it can only happen with a long `--run-id`.
-2. Region = `AWS_REGION`, else `AWS_DEFAULT_REGION`; neither set (or empty) is refused.
-3. `AK_BENCH_HOST_SETTINGS` parses as a JSON object. Every key other than `lambda_insights` is refused, naming the
-   key and the known ones. `lambda_insights` absent = `true`; present, it must be a JSON boolean (a string `"false"`
-   is refused, it would otherwise read as on).
-4. With `lambda_insights` on, the region must be in `INSIGHTS_LAYERS`; otherwise refused, naming the region and
-   `host_settings.lambda.lambda_insights: false`.
-5. Mock delays: both `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` / `MAX_DELAY_S` set, or neither (the harness always passes
-   both, `run/deployment_folder.py:29-31`). Both set: `BATCH_SIZE × float(max) ≥ RUNNER_TIMEOUT_S` is refused, naming
-   the rule (`batch_size 10 × mock_agent.max_delay must stay under the 60 s agent runner timeout`).
-6. No mock delays (real agent): `OPENAI_API_KEY` must be set and non-empty in the caller's environment.
-
-`tfvars()` returns (and `main` writes, `json.dumps(..., indent=2)`):
-
-```json
-{
-  "deployment_id": "...", "region": "...", "package_path": "<W>/build/app.zip",
-  "mock_delays": {"min": "1.0", "max": "5.0"} | null,
-  "lambda_insights_layer": "arn:aws:lambda:<region>:580247275435:layer:LambdaInsightsExtension:<N>" | null
-}
-```
-
-The delay values are passed as the strings the harness gave, unchanged (design: "both go unchanged").
-
-The ARN map is copied from AWS's x86-64 table
+The ARN map (`insights_layers.tf`) is copied from AWS's x86-64 table
 (<https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Lambda-Insights-extension-versionsx86-64.html>) for
-one version at implementation time; the version and the date copied go in a comment above the map.
+version 1.0.776.0 on 2026-11-29; the version and the date are in a comment above the map.
 
 #### `deploy.sh`
 
 `#!/usr/bin/env bash`, `set -euo pipefail`. Runs with the folder as working directory (`run/deployment_folder.py:64`).
 
-1. `W="$AK_BENCH_OUTPUT/lambda"`; `mkdir -p "$W"`.
-2. `uv run --no-project --python 3.12 python deploy_inputs.py "$W/deploy.tfvars.json" "$W/build/app.zip"` (checks
-   1-6, then writes the tfvars). Nothing exists in the cloud yet if this fails.
-3. **Package** (`rm -rf "$W/build"` first):
-   - `uv build --wheel ../../../../ak-py --out-dir "$W/build/wheel"` (agentkernel from the branch, not editable).
-   - `uv export --project .. --frozen --no-hashes --no-dev --no-emit-package agentkernel > "$W/build/requirements.txt"`
-     (`..` is `benchmarks/app/`, with its `uv.lock`; the editable agentkernel source is left out and replaced by the
-     wheel).
-   - `uv pip install --target "$W/build/pkg" --python-platform x86_64-manylinux_2_34 --python-version 3.12
-     --only-binary :all: -r "$W/build/requirements.txt" "agentkernel[aws] @ file://<wheel path>"` (same target
-     flags as `examples/aws-serverless/slack-openai/deploy/deploy.sh:10`).
-   - Copy `../../agent.py ../../mock_agent.py ../../identity.py ../../config.yaml` and the folder's four entry files
-     into `pkg/`; `(cd "$W/build/pkg" && zip -qr ../app.zip .)`.
-   - Print the zipped and unzipped size (first-run check "Zip size"; record only, no limit check).
-4. `export TF_DATA_DIR="$W/terraform" TF_PLUGIN_CACHE_DIR="${TF_PLUGIN_CACHE_DIR:-$HOME/.terraform.d/plugin-cache}"`;
-   `export TF_VAR_auth_secret="$AK_BENCH_AUTH_SECRET"`; with the real agent `export
-   TF_VAR_openai_api_key="$OPENAI_API_KEY"`.
-5. `terraform init -input=false
-   -backend-config="key=benchmarks/lambda-async-complete/$AK_BENCH_DEPLOYMENT_ID/terraform.tfstate"`.
-6. `terraform apply -input=false -auto-approve -var-file="$W/deploy.tfvars.json"`.
-7. `terraform output -json deployment > "$AK_BENCH_OUTPUT/deployment.json"`.
+Same shape as the examples' `deploy.sh` (`examples/aws-serverless/openai/deploy/deploy.sh`): one
+`create_deployment_package` per function, each building a `dist_*` package, then `terraform init` and `terraform apply`.
+
+1. `source ./terraform_env.sh`; `LAMBDA_TARGET=(--python-platform x86_64-manylinux_2_34 --python-version 3.12)`, so
+   uv picks wheels for the Lambda runtime, not the machine running the script (no `--only-binary`, like the
+   serverless examples, decided 2026-11-29).
+2. `create_deployment_package <entry>` for `request_handler`, `agent_runner`, `response_handler`,
+   `ws_connection_handler`; each, from `benchmarks/app/` (`pushd ../..`):
+   - `rm -rf` and `mkdir -p "$W/dist_<entry>"`;
+   - `uv export --no-hashes --no-dev --no-editable > "$W/requirements.txt"` (the app's dependencies as they are, like
+     the examples' export; `--no-editable` writes the app's local `ak-py` as `../../ak-py` instead of `-e ../../ak-py`,
+     so it is copied into the zip, not linked to the source);
+   - `uv pip install -r "$W/requirements.txt" "../../ak-py[aws]" --target="$W/dist_<entry>" "${LAMBDA_TARGET[@]}"`:
+     agentkernel built (not editable) from the branch's `ak-py`, everything else as Lambda wheels;
+   - copy `agent.py mock_agent.py identity.py config.yaml` and `deploy/lambda-async-complete/<entry>.py` into the dist,
+     zip it to `$W/dist_<entry>.zip`, print the zipped and unzipped size (first-run check "Zip size"; record only).
+   Then `rm -f "$W/requirements.txt"`.
+3. `export TF_VAR_auth_secret="$AK_BENCH_AUTH_SECRET" TF_VAR_openai_api_key="${OPENAI_API_KEY:-}"` (stored only
+   for the real agent).
+4. `tf_init`; `terraform apply -input=false -auto-approve`.
+5. `terraform output -json deployment > "$AK_BENCH_OUTPUT/deployment.json"`.
 
 The secrets are only ever in `TF_VAR_*` of the Terraform process, never in a file the folder writes.
 
@@ -169,17 +145,15 @@ The secrets are only ever in `TF_VAR_*` of the Terraform process, never in a fil
 
 `#!/usr/bin/env bash`, `set -euo pipefail`.
 
-1. `W="$AK_BENCH_OUTPUT/lambda"`. No `W/deploy.tfvars.json` → print "nothing was deployed" and `exit 0` (deploy
-   stopped before the checks passed; nothing can exist in the cloud).
-2. Same `TF_DATA_DIR` / `TF_PLUGIN_CACHE_DIR` as deploy.
+1. `source ./terraform_env.sh` (the same data dir and `TF_VAR_*` inputs as deploy).
+2. (No early exit: a deploy that stopped before Terraform left an empty state, whose destroy is a no-op.)
 3. `TF_VAR_auth_secret="${AK_BENCH_AUTH_SECRET:-destroy-placeholder}"` (empty after a finished teardown,
-   `run/commands.py:73`); `TF_VAR_openai_api_key="${OPENAI_API_KEY:-destroy-placeholder}"` (only read when
-   `mock_delays` is null). Destroy never writes either value anywhere.
-4. Missing `W/build/app.zip` → `mkdir -p "$W/build" && : > "$W/build/app.zip"` (the module hashes the file at plan
+   `run/commands.py:73`); `TF_VAR_openai_api_key="${OPENAI_API_KEY:-destroy-placeholder}"` (only read with
+   the real agent). Destroy never writes either value anywhere.
+4. Each missing `W/dist_<entry>.zip` → an empty placeholder (the module hashes the file at plan
    time; destroy needs it to exist only).
-5. The same `terraform init` (same key), then `terraform destroy -input=false -auto-approve
-   -var-file="$W/deploy.tfvars.json"`. An empty state (deploy stopped before apply) is a no-op.
-6. On success: `rm -rf "$W/build" "$W/terraform"`.
+5. `tf_init` (same key), then `terraform destroy -input=false -auto-approve`. An empty state (deploy stopped before apply) is a no-op.
+6. On success: `rm -rf "$W"/dist_* "$W/terraform"`.
 
 Never reads `deployment.json`.
 
@@ -189,7 +163,7 @@ Never reads `deployment.json`.
 
 ```hcl
 terraform {
-  required_version = ">= 1.9.5"
+  required_version = ">= 1.11.0"                                    # use_lockfile is GA from 1.11
   required_providers {
     aws    = { source = "hashicorp/aws", version = "6.70.0" }        # same pin as the module, main.tf:2-13
     docker = { source = "kreuzwerker/docker", version = "3.6.2" }
@@ -208,13 +182,15 @@ provider "aws" {
   default_tags { tags = { "ak-bench-run-id" = var.deployment_id } }
 }
 
-provider "docker" {}   # required by the module for image packaging; unused with LocalZip
+provider "docker" {                 # required by the module for image packaging; unused with LocalZip
+  disable_docker_daemon_check = true  # an empty block pings a Docker daemon at plan time
+}
 ```
 
-`variables.tf`: `deployment_id` (string), `region` (string), `package_path` (string), `mock_delays`
-(`object({min = string, max = string})`, default `null`), `lambda_insights_layer` (string, default `null`),
-`auth_secret` (string, `sensitive = true`), `openai_api_key` (string, `sensitive = true`, default `null`, with a
-`validation` that it is non-empty when `mock_delays == null`). No defaults that hide a missing input other than these.
+`variables.tf`: `deployment_id`, `region` (`terraform.tfvars`), `dist_dir`, `host_settings` (strings); `mock_min_delay_s` /
+`mock_max_delay_s` (strings, default `null`; `mock_max_delay_s` has the `× 10 < 60` validation); `auth_secret`
+(`sensitive`); `openai_api_key` (`sensitive`, default `null`, with a validation that it is non-empty when
+`mock_max_delay_s` is null).
 
 `main.tf`:
 
@@ -232,18 +208,22 @@ locals {
   batch_size    = 10
   visibility    = { input = 360, output = 300 }
   retention_s   = 300
-  layers        = var.lambda_insights_layer == null ? [] : [var.lambda_insights_layer]
+  mock            = var.mock_max_delay_s != null
+  lambda_insights = try(jsondecode(var.host_settings).lambda_insights, true)
+  insights_layer  = local.lambda_insights ? lookup(local.insights_layers, var.region, null) : null
+  layers          = local.insights_layer == null ? [] : [local.insights_layer]
   env = merge(
     { AK_EXECUTION__QUEUES__TYPE = "sqs", AK_SECRET__PROVIDER__TYPE = "aws_ssm" },
-    var.mock_delays == null ? {} : {
-      AK_BENCH_MOCK_AGENT_MIN_DELAY_S = var.mock_delays.min
-      AK_BENCH_MOCK_AGENT_MAX_DELAY_S = var.mock_delays.max
-    },
+    local.mock ? {
+      AK_BENCH_MOCK_AGENT_MIN_DELAY_S = var.mock_min_delay_s
+      AK_BENCH_MOCK_AGENT_MAX_DELAY_S = var.mock_max_delay_s
+    } : {},
   )
 }
 
 module "ak" {
-  source = "../../../../ak-deployment/ak-aws/serverless"
+  source  = "yaalalabs/ak-serverless/aws"
+  version = "0.10.2"
 
   region         = var.region
   prefix         = var.deployment_id
@@ -257,11 +237,11 @@ module "ak" {
   enable_api_gateway_logs      = false
 
   request_handler  = { function_name = "req",    handler_path = "request_handler.handler",  timeout = 45, memory_size = 128,
-                       package_path = var.package_path, package_type = "LocalZip", layers = local.layers, environment_variables = local.env }
+                       package_path = "${var.dist_dir}/dist_request_handler.zip", package_type = "LocalZip", layers = local.layers, environment_variables = local.env }
   agent_runner     = { function_name = "runner", handler_path = "agent_runner.handler",     timeout = 60, memory_size = 512, ... }
   response_handler = { function_name = "resp",   handler_path = "response_handler.handler", timeout = 45, memory_size = 256, ... }
   ws_connection_handler = { function_name = "wsconn", handler_path = "ws_connection_handler.handler", timeout = 30, memory_size = 256,
-                            package_path = var.package_path, layers = local.layers,
+                            package_path = "${var.dist_dir}/dist_ws_connection_handler.zip", layers = local.layers,
                             environment_variables = merge(local.env, { AK_SECRET__PREFIX = var.deployment_id }) }
 
   queue_config = {
@@ -292,7 +272,7 @@ resource "aws_ssm_parameter" "auth_secret" {
 }
 
 resource "aws_ssm_parameter" "openai_api_key" {
-  count = var.mock_delays == null ? 1 : 0
+  count = local.mock ? 0 : 1
   name  = "/ak/${var.deployment_id}/openai_api_key"
   type  = "SecureString"
   value = var.openai_api_key
@@ -314,7 +294,17 @@ reads exactly what the other three read; SecureStrings use the default `aws/ssm`
 `outputs.tf` holds one output, the whole `deployment.json`:
 
 ```hcl
+locals {
+  tier_settings        = { for tier, t in local.tiers : tier => { worker_size_mb = t.memory, timeout_s = t.timeout, min_workers = 0, max_workers = null } }
+  event_source_mapping = { event_source_mapping = { mode = "default", max_concurrency = null } }
+}
+
 output "deployment" {
+  precondition {   # Lambda Insights on in a region not in insights_layers.tf
+    condition     = !local.lambda_insights || local.insights_layer != null
+    error_message = "region ${var.region} has no Lambda Insights layer in insights_layers.tf; set host_settings.lambda.lambda_insights: false ..."
+  }
+
   value = {
     endpoint  = "${module.ak.websocket_api_endpoint_url}/${module.ak.websocket_api_stage_name}"
     resources = {
@@ -330,16 +320,15 @@ output "deployment" {
     }
     settings = {
       region = var.region
-      tiers = {
-        for tier, t in local.tiers : tier => merge(
-          { worker_size_mb = t.memory, timeout_s = t.timeout, min_workers = 0, max_workers = null },
-          tier == "request_handler" ? {} : { event_source_mapping = { mode = "default", max_concurrency = null } },
-        )
+      tiers = {   # an object literal: a `for` would build a map, whose values must share one type
+        request_handler  = local.tier_settings.request_handler
+        runner           = merge(local.tier_settings.runner, local.event_source_mapping)
+        response_handler = merge(local.tier_settings.response_handler, local.event_source_mapping)
       }
       transport = { type = "sqs", fifo = true, batch_size = 10, batching_window_s = 0,
                     visibility_timeout_s = { input = 360, output = 300 }, retention_s = 300 }
       session_store  = { type = "in_memory" }
-      resource_usage = { lambda_insights = var.lambda_insights_layer != null, lambda_insights_layer = var.lambda_insights_layer }
+      resource_usage = { lambda_insights = local.insights_layer != null, lambda_insights_layer = local.insights_layer }
       front_door     = { type = "api_gateway_websocket" }
     }
   }
@@ -380,11 +369,10 @@ All four are exported by `agentkernel.aws` (as in `examples/aws-serverless/webso
 
 #### Folder `README.md`
 
-Prerequisites: Terraform ≥ 1.9.5, `uv`, `zip`; AWS credentials with rights to deploy the module and to read/write the
-state bucket `agent-kernel-terraform-state-bucket-dev` (ap-southeast-2); `AWS_REGION` (or `AWS_DEFAULT_REGION`);
+Prerequisites: Terraform ≥ 1.11, `uv`, `zip`; AWS credentials with rights to deploy the module and to read/write the
+state bucket `agent-kernel-terraform-state-bucket-dev` (ap-southeast-2); the region in `terraform.tfvars`;
 `OPENAI_API_KEY` in the shell for a real-agent run. What the folder sets (the AK env vars, function sizes, queue
-settings), the `host_settings.lambda.lambda_insights` key, the 45-character id limit, the `batch_size × max delay`
-rule, and what's **left after teardown**: the account-wide `/aws/lambda-insights` log group (created by the
+settings), the `host_settings.lambda.lambda_insights` key, the `batch_size × max delay` rule, and what's **left after teardown**: the account-wide `/aws/lambda-insights` log group (created by the
 extension, shared, untagged).
 
 ### Shared AWS code (`fetchers/aws/common/`)
@@ -692,8 +680,9 @@ signatures; `app/` code and `config.yaml`; every `ak-py` and `ak-deployment` fil
 
 | Failure | Where it surfaces |
 |---|---|
-| Bad deployment id, region unset, unknown / non-boolean `host_settings.lambda` key, region not in the layer map, delay rule broken, `OPENAI_API_KEY` missing for a real-agent run | `deploy_inputs.py` prints one line naming the input and the rule, exit 2 → `deploy.sh` fails → harness logs `ScriptFailed` and runs `destroy.sh`, which exits 0 (no tfvars) |
-| Packaging fails (no wheel for the platform, `uv` missing) | `deploy.sh` exits non-zero; `destroy.sh` finds tfvars, makes the placeholder zip, destroys an empty state |
+| Delay rule broken, `OPENAI_API_KEY` missing for a real-agent run, region not in the layer map with Insights on | `terraform apply` fails at plan with the validation / precondition message, nothing created; `destroy.sh` destroys an empty state |
+| Deployment id too long for the IAM role names | AWS refuses the name during apply; `destroy.sh` removes what was created |
+| Packaging fails (no wheel for the platform, `uv` missing) | `deploy.sh` exits non-zero; `destroy.sh` makes the placeholder zip and destroys an empty state |
 | `terraform apply` fails part-way | `destroy.sh` destroys what the state holds |
 | Ctrl-C during deploy | harness runs nothing; `finish` later runs `destroy.sh` with the same inputs from `state.json` |
 | `destroy.sh` fails | harness logs "resources may be left running" (`run/commands.py:80-82`) |
@@ -736,7 +725,6 @@ returns them; `LogsInsights(poll_s=0)` in tests; the metric fetcher's clock thro
 | `tests/fetchers/aws/resources/test_aws_resources_lambda_report_memory.py` | `mem_mb` = value ÷ 10⁶, `mem_pct` maths for max and avg, bin-end `ts`, worker = log stream, `fetch_and_store` writes `resource-usage.csv` |
 | `tests/fetchers/aws/resources/test_aws_resources_lambda_insights.py` | per-stream grouping; `per_log_stream=False` drops `@logStream` from the query and gives `worker=None`; `function_name` → tier; no rows → empty; `ResourceNotFoundException` → empty; another `ClientError` raises |
 | `tests/hosts/test_aws_hosts.py` | `HostRegistry.get("lambda")` passes `validate()`; per list, the fetcher names equal the design table in order; no two distinct fetcher objects share a name; importing `ak_bench.hosts.aws` with `AWS_REGION` / credentials unset works |
-| `tests/deploy/test_lambda_deploy_inputs.py` | `DeployInputs` loaded from the folder by path (`importlib.util.spec_from_file_location`): 45-char id accepted, 46 refused, `_` refused; region fallback and missing region; unknown host setting refused; string `"false"` refused; region not in map refused only with Insights on; delay rule at 5.9 / 6.0; real agent without `OPENAI_API_KEY` refused; tfvars has no secret |
 
 Changed tests:
 
@@ -750,5 +738,8 @@ Changed tests:
     the design names only `:13` and `:19`).
 
 Not tested in CI: `deploy.sh` / `destroy.sh` / Terraform (cloud). The by-hand acceptance run in the design covers
-them, plus the first-run checks (zip size, the Logs Insights split and `@timestamp` filter, teardown completeness, the
-`docker` provider without a daemon, the 128 MB request handler, R1-R4).
+them, plus the first-run checks (zip size with the layer, the Logs Insights split and `@timestamp` filter, teardown
+completeness, the 128 MB request handler, R1-R4). Checked by hand before the first run (2026-11-29): `terraform validate`;
+an offline `terraform test` plan with mocked providers (mock and real agent, the `openai_api_key` validation);
+`deploy.sh` / `destroy.sh` against a stub `terraform` (full deploy with no region in the shell, destroy of a deploy that stopped before packaging); the four entry
+files imported from the built package; the docker provider without a daemon.
