@@ -37,6 +37,7 @@ benchmarks/
 │       │   ├── cloudwatch_metric.py       # CloudWatchMetricScalingInfoFetcher
 │       │   └── lambda_log_streams.py      # LambdaLogStreamsScalingInfoFetcher (not bound)
 │       └── resources/
+│           ├── memory_bins.py             # MemoryBinsResourceFetcher (shared base of the two below)
 │           ├── lambda_report_memory.py    # LambdaReportMemoryResourceFetcher
 │           └── lambda_insights.py         # LambdaInsightsResourceFetcher
 ├── app/
@@ -578,9 +579,9 @@ row asserts the empty-deployment case. A failed read raises (no fallback value).
 
 #### Memory fetchers (`resources/`)
 
-Shared shape: `metrics = frozenset({("mem_mb", "max"), ("mem_mb", "avg"), ("mem_pct", "max"), ("mem_pct", "avg")})`;
+Shared shape, in the base class `MemoryBinsResourceFetcher` (`resources/memory_bins.py`): `metrics = frozenset({("mem_mb", "max"), ("mem_mb", "avg"), ("mem_pct", "max"), ("mem_pct", "avg")})`;
 constructor `clients, bin_s: int = 60, **kwargs` (`bin_s` whole minutes from 60 to 3600, else `ValueError`, as for
-`aws.lambda_log_streams`); queries reduce per log stream × `bin(<bin_s / 60>m)` and pass `align_s=bin_s`; each row
+`aws.lambda_log_streams`); queries reduce per log stream × `bin(<bin_s / 60>m) as period` and pass `align_s=bin_s`; each row
 gives four `ResourceSample`s with `ts = bin start + bin_s`. `bin` values come back as `"YYYY-MM-DD HH:MM:SS.mmm"` UTC
 and are parsed with `LogsInsights.parse_time`.
 No CPU metrics are declared, so the Lambda CPU columns stay empty.
@@ -591,10 +592,11 @@ No CPU metrics are declared, so the Lambda CPU columns stay empty.
 ```
 filter @type = "REPORT"
 | stats max(@maxMemoryUsed) as used_max, avg(@maxMemoryUsed) as used_avg, max(@memorySize) as size
-  by @logStream, bin(<bin_s / 60>m) as bin
+  by @logStream, bin(<bin_s / 60>m) as period
 ```
 
-`mem_mb` = bytes ÷ 1024² (`max` from `used_max`, `avg` from `used_avg`); `mem_pct` = value ÷ `size` × 100 for each;
+`mem_mb` = value ÷ 10⁶ (`max` from `used_max`, `avg` from `used_avg`; Logs Insights stores the REPORT line's
+`128 MB` as `128000000`, so ÷ 1024² would read 122); `mem_pct` = value ÷ `size` × 100 for each;
 `worker` = `@logStream`.
 
 **`LambdaInsightsResourceFetcher`** (`aws.lambda_insights`): constructor adds `per_log_stream: bool = True`. One query
@@ -604,7 +606,7 @@ on `/aws/lambda-insights` for all tiers:
 filter function_name in ["<fn1>", "<fn2>", "<fn3>"]
 | stats max(used_memory_max) as used_max, avg(used_memory_max) as used_avg,
         max(memory_utilization) as pct_max, avg(memory_utilization) as pct_avg
-  by function_name, @logStream, bin(<bin_s / 60>m) as bin         -- "@logStream, " left out when per_log_stream is false
+  by function_name, @logStream, bin(<bin_s / 60>m) as period         -- "@logStream, " left out when per_log_stream is false
 ```
 
 - Function names from `deployment.resources[tier]["function"]`; `function_name` → tier through the same map; a row for
@@ -731,7 +733,7 @@ returns them; `LogsInsights(poll_s=0)` in tests; the metric fetcher's clock thro
 | `tests/fetchers/aws/trace/test_aws_trace_cloudwatch_logs.py` | parsing via `TraceLine`, non-trace lines skipped, all log groups in one query, earliest stage kept for a repeated stage, line timestamp used (not `@timestamp`) |
 | `tests/fetchers/aws/scaling/test_aws_scaling_cloudwatch_metric.py` | period-end `ts`; missing minute → 0 once older than `metric_delay_s`; newer minutes left out; short read moved back; idle lookback → zeros; one query per tier with `FunctionName`; a datapoint off the grid raises; empty `resources` → no samples and no call; `name == "aws.cloudwatch_metric.ConcurrentExecutions"`; `is_settled` through the base |
 | `tests/fetchers/aws/scaling/test_aws_scaling_lambda_log_streams.py` | rows per bin = running count; the same missing-period cases with `log_delay_s`; `period_s=120` queries `bin(2m)`; a bin off the grid raises; `period_s` 30, 90 and 3660 refused |
-| `tests/fetchers/aws/resources/test_aws_resources_lambda_report_memory.py` | `mem_mb` bytes → MiB, `mem_pct` maths for max and avg, bin-end `ts`, worker = log stream, `fetch_and_store` writes `resource-usage.csv` |
+| `tests/fetchers/aws/resources/test_aws_resources_lambda_report_memory.py` | `mem_mb` = value ÷ 10⁶, `mem_pct` maths for max and avg, bin-end `ts`, worker = log stream, `fetch_and_store` writes `resource-usage.csv` |
 | `tests/fetchers/aws/resources/test_aws_resources_lambda_insights.py` | per-stream grouping; `per_log_stream=False` drops `@logStream` from the query and gives `worker=None`; `function_name` → tier; no rows → empty; `ResourceNotFoundException` → empty; another `ClientError` raises |
 | `tests/hosts/test_aws_hosts.py` | `HostRegistry.get("lambda")` passes `validate()`; per list, the fetcher names equal the design table in order; no two distinct fetcher objects share a name; importing `ak_bench.hosts.aws` with `AWS_REGION` / credentials unset works |
 | `tests/deploy/test_lambda_deploy_inputs.py` | `DeployInputs` loaded from the folder by path (`importlib.util.spec_from_file_location`): 45-char id accepted, 46 refused, `_` refused; region fallback and missing region; unknown host setting refused; string `"false"` refused; region not in map refused only with Insights on; delay rule at 5.9 / 6.0; real agent without `OPENAI_API_KEY` refused; tfvars has no secret |

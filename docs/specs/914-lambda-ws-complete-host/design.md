@@ -290,7 +290,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - **`LambdaReportMemoryResourceFetcher`** (`aws.lambda_report_memory`, `resources/lambda_report_memory.py`):
   - per tier, a query on `deployment.logs[tier]`: `filter @type = "REPORT" | stats max(@maxMemoryUsed),
     avg(@maxMemoryUsed), max(@memorySize) by @logStream, bin(<bin_s>)`;
-  - `mem_mb` = bytes ÷ 1024², `mem_pct` = `@maxMemoryUsed ÷ @memorySize × 100`, each as `max` and `avg`;
+  - `mem_mb` = value ÷ 10⁶ (Logs Insights stores `128 MB` as `128000000`), `mem_pct` = `@maxMemoryUsed ÷ @memorySize × 100`, each as `max` and `avg`;
     `worker` = log stream.
 - **`LambdaInsightsResourceFetcher`** (`aws.lambda_insights`, `resources/lambda_insights.py`):
   - one query on `/aws/lambda-insights` (AWS's fixed log group) for all tiers: `filter function_name in [<functions>]
@@ -433,4 +433,6 @@ until R2; FIFO queues; the OpenAI key through Terraform; Terraform state in S3; 
 - The empty `docker` provider needs no Docker daemon.
 - 128 MB request handler (AK default): cold-start time and memory use with the app's imports (shows in
   `request_handler` memory and the `sent → REQUEST_HANDLER_START` duration).
+- REPORT memory unit: `@memorySize` reads `<memory> × 10⁶` (e.g. `128000000` for 128 MB), so `mem_mb` = ÷ 10⁶ matches the
+  configured size and Lambda Insights' `used_memory_max` (AWS's Lambda Operator Guide converts with `/1000/1000`).
 - R1-R4 as in #786.

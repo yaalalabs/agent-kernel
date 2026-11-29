@@ -79,7 +79,7 @@ acceptance run, not in CI.
 - **Steps:**
   1. Shared shape: `metrics`, `bin_s` (whole minutes, written `bin(<bin_s / 60>m)`), `align_s=bin_s`, bin-end `ts`,
      `bin` parsed with `LogsInsights.parse_time` (spec: Memory fetchers).
-  2. `LambdaReportMemoryResourceFetcher`: per-tier REPORT query, MiB and `%` maths.
+  2. `LambdaReportMemoryResourceFetcher`: per-tier REPORT query, MB (÷ 10⁶) and `%` maths.
   3. `LambdaInsightsResourceFetcher`: one query on `/aws/lambda-insights`, `per_log_stream`, function → tier, only
      `ResourceNotFoundException` caught.
   4. Tests per the Testing table, including `fetch_and_store` writing `resource-usage.csv`.
@@ -145,7 +145,7 @@ acceptance run, not in CI.
   4. After `finish`: nothing tagged with the deployment id is left (only `/aws/lambda-insights`).
   5. Record the first-run checks (design: "Check on the first runs"): zip size, Logs Insights split count and time
      for the 1000 step, the `toMillis(@timestamp)` filter and `bin()` alignment, `docker` provider without a daemon,
-     128 MB request handler, R1-R4. From R2, replace the 120 s constructor defaults of `metric_delay_s` and `log_delay_s`;
+     128 MB request handler, the REPORT `@memorySize` unit (÷ 10⁶), R1-R4. From R2, replace the 120 s constructor defaults of `metric_delay_s` and `log_delay_s`;
      from R4, set `per_log_stream` in `hosts/aws.py`. Update the matching tests and re-run iteration 8's verify.
 - **Verify:** results folder holds the CSVs and graphs with the columns above; findings recorded in iteration 10.
 

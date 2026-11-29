@@ -189,19 +189,22 @@ The standard `AWS/Lambda` metrics have no CPU or memory metric. Two sources, bot
 ### 1. `aws.lambda_report_memory`: `REPORT` lines (memory only, free)
 
 - Every invocation ends with a `REPORT` line: `Duration`, `Billed Duration`, `Memory Size`, **`Max Memory Used`**.
-- Read with Logs Insights (the shared Logs Insights helper), the way AWS's own example queries do (decided
-  2026-11-04, PR #893 review):
+- Read with Logs Insights (the shared Logs Insights helper), with `@memorySize` for the % (decided 2026-11-04,
+  PR #893 review); the MB conversion changed 2026-11-29 (#914, below):
   ```text
   filter @type = "REPORT"
-  | stats max(@maxMemoryUsed / 1024 / 1024) as max_mem_mb,
-          avg(@maxMemoryUsed / 1024 / 1024) as avg_mem_mb,
-          (max(@maxMemoryUsed / 1024 / 1024) / max(@memorySize / 1024 / 1024)) * 100 as max_mem_pct,
-          (avg(@maxMemoryUsed / 1024 / 1024) / max(@memorySize / 1024 / 1024)) * 100 as avg_mem_pct
+  | stats max(@maxMemoryUsed) as used_max, avg(@maxMemoryUsed) as used_avg, max(@memorySize) as size
     by @logStream, bin(<window>)
   ```
-  - `@maxMemoryUsed` and `@memorySize` (the configured memory) come in bytes; `/ 1024 / 1024` gives MiB, as in AWS's
-    examples. So `mem_mb` = memory used, `mem_pct` = memory used ÷ configured memory × 100, each with `stat` `max` /
+  - `mem_mb` = memory used ÷ 1,000,000, `mem_pct` = memory used ÷ configured memory × 100, each with `stat` `max` /
     `avg`.
+  - **Why ÷ 1,000,000, not AWS's `/ 1024 / 1024`:** Logs Insights turns the REPORT line's `Memory Size: 128 MB` /
+    `Max Memory Used: 71 MB` into `@memorySize = 128000000` / `@maxMemoryUsed = 71000000` (MB × 10^6, observed in
+    [Classmethod's field dump](https://dev.classmethod.jp/articles/cloudwatch-logs-insights-lambda-fields/)), and
+    AWS's own [Lambda Operator Guide](https://docs.aws.amazon.com/lambda/latest/operatorguide/useful-queries.html)
+    converts with `@maxMemoryUsed/1000/1000`. `/ 1024 / 1024` would read a 128 MB function as 122, off from the
+    configured size in the run metadata and from Lambda Insights' `used_memory_max` (documented in MB) on the same
+    graph. The % is a ratio, so unaffected. Confirm `@memorySize` on the first run.
   - `worker` = log stream (one per execution environment, as in `aws.lambda_log_streams`).
   - `<window>` is the fetcher's `bin_s` (constructor parameter, default 60 s, decided 2026-11-27, #914); each
     sample's `ts` is the bin's end.
