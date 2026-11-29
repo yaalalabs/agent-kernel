@@ -30,16 +30,16 @@ acceptance run, not in CI.
 - **Goal:** `fetchers/aws/common/` exists and is tested; nothing uses it yet.
 - **Files:** `benchmarks/pyproject.toml`, `benchmarks/uv.lock`; new `ak_bench/fetchers/aws/__init__.py`,
   `common/__init__.py`, `common/session.py`, `common/cloudwatch_logs.py`, `common/cloudwatch_metrics.py`,
-  `common/periods.py`; tests `tests/fetchers/aws/common/test_aws_common_{session,logs_insights,periods}.py`.
+  `common/periods.py`; tests `tests/fetchers/aws/common/test_aws_common_{session,logs_insights,metric_data,periods}.py`.
 - **Steps:**
   1. `boto3>=1.41.4,<2.0.0` in `dependencies`, then `uv lock` (spec: Config changes).
   2. `AwsClients` (spec: `AwsClients`).
-  3. `LogsInsights` + `LogsInsightsLimitError`: one run, half-open `@timestamp` filter, split by
+  3. `LogsInsights` + `LogsInsightsLimitError`: one run, half-open `@timestamp` filter, every result page read, split by
      `recordsMatched`, split points on `align_s`, recursion, smallest-range error (spec: `LogsInsights`).
   4. `MetricQuery` / `MetricData` with paging (spec: `MetricData`).
   5. `DelayedPeriods.window()` / `starts()` (spec: `DelayedPeriods`).
-  6. Tests per the spec's Testing table rows for these three files (`MetricData` is covered through the metric
-     fetcher in iteration 4). New test folders get no `__init__.py`, like the existing ones.
+  6. Tests per the spec's Testing table rows for these four files (`MetricData`'s `NextToken` paging included).
+     New test folders get no `__init__.py`, like the existing ones.
 - **Rule for every fetcher in iterations 3-5:** return an empty result for an empty `resources` / `queues` / `logs`
   before reading `settings["region"]` (spec: Fetchers), and keep per-call state in locals only.
 - **Verify:** `uv run pytest -q tests/fetchers/aws/common`.
@@ -68,8 +68,7 @@ acceptance run, not in CI.
      `ts`, missing period → 0, `metric_delay_s = 120`, `_now()` hook (spec: `CloudWatchMetricScalingInfoFetcher`).
   2. `LambdaLogStreamsScalingInfoFetcher`: `period_s < 60` refused, REPORT `stats ... bin()` with `align_s`
      (spec: `LambdaLogStreamsScalingInfoFetcher`).
-  3. Tests per the Testing table, plus one case where `GetMetricData` returns a `NextToken`: `MetricData`'s paging
-     has no test row of its own in the spec.
+  3. Tests per the Testing table (`MetricData`'s paging is already tested in iteration 2).
 - **Verify:** `uv run pytest -q tests/fetchers/aws/scaling`.
 
 ## Iteration 5: Memory fetchers
@@ -144,8 +143,8 @@ acceptance run, not in CI.
   3. A run with `host_settings.lambda.lambda_insights: false` (no layer, `aws.lambda_insights` empty).
   4. After `finish`: nothing tagged with the deployment id is left (only `/aws/lambda-insights`).
   5. Record the first-run checks (design: "Check on the first runs"): zip size, Logs Insights split count and time
-     for the 1000 step, the `@timestamp` ms filter and `bin()` alignment, `docker` provider without a daemon, 128 MB
-     request handler, R1-R4. From R2, replace the 120 s constructor defaults of `metric_delay_s` and `log_delay_s`;
+     for the 1000 step, the `toMillis(@timestamp)` filter and `bin()` alignment, `docker` provider without a daemon,
+     128 MB request handler, R1-R4. From R2, replace the 120 s constructor defaults of `metric_delay_s` and `log_delay_s`;
      from R4, set `per_log_stream` in `hosts/aws.py`. Update the matching tests and re-run iteration 8's verify.
 - **Verify:** results folder holds the CSVs and graphs with the columns above; findings recorded in iteration 10.
 

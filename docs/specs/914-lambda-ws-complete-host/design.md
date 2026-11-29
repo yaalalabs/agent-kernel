@@ -224,9 +224,16 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   - `LogsInsights.query(log_groups, query, start, end, align_s=None) -> list[dict]`: `StartQuery`, then
     `GetQueryResults` until `Complete`; `Failed` / `Cancelled` / `Timeout` raise.
     - **Exact, half-open ranges:** `StartQuery` gets the range rounded out to whole seconds, and the query itself
-      starts with `filter @timestamp >= <start ms> and @timestamp < <end ms>`, so neighbouring ranges never read the
-      same event twice (both `StartQuery` ends are inclusive). Comparing `@timestamp` to epoch milliseconds is checked
-      on the first run.
+      starts with `filter toMillis(@timestamp) >= <start ms> and toMillis(@timestamp) < <end ms>`, so neighbouring
+      ranges never read the same event twice (both `StartQuery` ends are inclusive). `toMillis(@timestamp)` is the
+      documented way to compare to epoch milliseconds
+      ([functions](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/CWL_QuerySyntax-operations-functions.html));
+      checked on the first run.
+    - `StartQuery` gets `limit = 10,000` and `queryLanguage = CWLI` (the limit and paging apply to Logs Insights QL
+      only), so a cut-off result is always exactly 10,000 rows. `GetQueryResults` returns a finished query's rows in
+      pages (`nextToken`, since April 2026, botocore 1.42.96; `maxItems` is only an upper bound per page), so every page is read until no
+      `nextToken` is left before counting rows. Splitting is kept rather than raising the limit to 100,000 because it
+      also bounds the rows held per query.
     - **Splits the time range when a query is cut off:** a result with 10,000 rows is retried as
       `ceil(recordsMatched / 10,000)` equal sub-ranges (from the query's `statistics`), recursing on any part still at
       the limit. For a `stats` query (rows are aggregates, so `recordsMatched` over-counts) this only splits more than
@@ -415,7 +422,7 @@ until R2; FIFO queues; the OpenAI key through Terraform; Terraform state in S3; 
 - Zip size: under Lambda's direct-upload and unzipped limits with the real agent's dependencies plus the Lambda
   Insights layer (not measured yet; fallback: `S3Zip`).
 - Logs Insights split: how many queries a steady 1000 step's trace read needs, and how long it takes; the
-  `@timestamp` millisecond filter works as written.
+  `toMillis(@timestamp)` millisecond filter works as written.
 - Teardown: nothing tagged with the deployment id is left.
 - The empty `docker` provider needs no Docker daemon.
 - 128 MB request handler (AK default): cold-start time and memory use with the app's imports (shows in

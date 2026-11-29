@@ -420,15 +420,23 @@ class LogsInsights:
 ```
 
 - **One run** (`_run(start, end)`): `StartQuery(logGroupNames=log_groups, startTime=floor(start), endTime=ceil(end),
-  queryString=f"filter @timestamp >= {ms(start)} and @timestamp < {ms(end)} | {query}")`, then `GetQueryResults`
-  every `poll_s` until `status == "Complete"`. `Failed`, `Cancelled`, `Timeout` (and `Unknown`) raise `RuntimeError`
-  naming the status and query id. Each row (`[{field, value}, ...]`) becomes `{field: value}`; `@ptr` is dropped.
+  queryString=f"filter toMillis(@timestamp) >= {ms(start)} and toMillis(@timestamp) < {ms(end)} | {query}",
+  limit=ROW_LIMIT, queryLanguage="CWLI")`, then `GetQueryResults(queryId, maxItems=ROW_LIMIT)` every `poll_s` while
+  `status` is `Scheduled` or `Running`. Once `Complete`, further pages are read with `nextToken` until a response has
+  none, the page is empty (a token handed back at the end must not loop forever) or `ROW_LIMIT` rows are in (the range
+  is split anyway); `recordsMatched` comes from the first complete response. `toMillis(@timestamp)` is AWS's documented form for
+  comparing to epoch ms; `limit` makes a cut-off result exactly `ROW_LIMIT` rows; `maxItems` is only an upper bound per
+  page, so the paging loop, not the page size, makes the row count complete; `CWLI` because the limit and paging apply
+  to Logs Insights QL only.
+  `Failed`, `Cancelled`, `Timeout` (and `Unknown`) raise `RuntimeError` naming the status and query id. Each row (`[{field, value}, ...]`) becomes `{field: value}`; `@ptr` is dropped.
 - **Split:** a run that returns `ROW_LIMIT` rows or more is cut off. It is replaced by `n = max(2,
   ceil(statistics.recordsMatched / ROW_LIMIT))` sub-ranges; each sub-range is `query`-ed the same way (so it splits
   again if still at the limit). Results are concatenated in time order.
 - **Split points:** `n − 1` equal-width points inside `(start, end)`, each floored to a multiple of `step` (epoch
-  seconds), where `step = align_s or 1`. Duplicates and points not strictly inside `(start, end)` are dropped. No point
-  left (the range is one `step` or less) → `LogsInsightsLimitError` naming the log groups and range.
+  seconds), where `step = align_s or 1`, then clamped to the first / last multiple strictly inside `(start, end)` (a
+  point that floors to `start` or before would otherwise be lost although a boundary lies inside); duplicates dropped.
+  No multiple strictly inside (the range holds no `step` boundary) → `LogsInsightsLimitError` naming the log groups
+  and range.
 - **Half-open:** neighbouring sub-ranges share a boundary `b`; the first filters `@timestamp < b`, the next `>= b`, so
   no event is read twice although both `StartQuery` ranges include second `b`.
 - `align_s` is the `bin()` size: a split on a bin boundary keeps each bin in one sub-query (Logs Insights bins of
@@ -454,6 +462,9 @@ class MetricData:
 
 One `GetMetricData` call for all queries (≤ 500 per call, so a host's few tiers fit), following `NextToken`; keys
 of the inner dict are the datapoint timestamps (period **start**, UTC). A query with no datapoints maps to `{}`.
+`EndTime` is exclusive (botocore docs), so the read is `[start, end)`. A result with `StatusCode` `Forbidden` or
+`InternalError` raises `RuntimeError` (it would otherwise read as missing datapoints, which the scaling fetcher turns
+into zeros); `PartialData` just means another page follows.
 
 #### `DelayedPeriods` (`common/periods.py`)
 
@@ -695,7 +706,8 @@ returns them; `LogsInsights(poll_s=0)` in tests; the metric fetcher's clock thro
 | File | Asserts |
 |---|---|
 | `tests/fetchers/aws/common/test_aws_common_session.py` | `AwsClients.get` from many threads gives one client per (service, region); a second region gives another client; construction makes no client |
-| `tests/fetchers/aws/common/test_aws_common_logs_insights.py` | `@timestamp` half-open filter prepended with ms values; whole-second `startTime`/`endTime` rounded out; a 10,000-row result split into `ceil(recordsMatched / 10,000)` sub-queries whose filters chain without gaps or overlaps; split points on `align_s` multiples; a sub-range still at the limit split again (recursion); a one-bin (or one-second) range at the limit raises `LogsInsightsLimitError`; `Failed` raises; `Running` polled until `Complete` |
+| `tests/fetchers/aws/common/test_aws_common_logs_insights.py` | `@timestamp` half-open filter prepended with ms values; whole-second `startTime`/`endTime` rounded out; a 10,000-row result split into `ceil(recordsMatched / 10,000)` sub-queries whose filters chain without gaps or overlaps; split points on `align_s` multiples, clamped to the boundary inside the range when the equal-width point floors to `start` or before; a sub-range still at the limit split again (recursion); a one-bin (or one-second) range at the limit raises `LogsInsightsLimitError`; `Failed` raises; `Running` polled until `Complete`; pages read until no `nextToken` (2,500 rows in pages of 1,000); pages adding up to 10,000 rows still split; paging stops on an empty page with a token and at 10,000 rows |
+| `tests/fetchers/aws/common/test_aws_common_metric_data.py` | all queries in one `GetMetricData` call with `ScanBy=TimestampAscending`; `NextToken` followed; a query with no datapoints → `{}`; `Forbidden` / `InternalError` raise |
 | `tests/fetchers/aws/common/test_aws_common_periods.py` | `window()` floors, clips at `now − delay`, moves a short read back one period |
 | `tests/fetchers/aws/transport/test_aws_transport_sqs.py` | both queues read by URL; attributes → `waiting` / `in_flight` as ints; one sample per queue at `end`; `is_settled()` true only when both are 0; empty `queues` → no call |
 | `tests/fetchers/aws/trace/test_aws_trace_cloudwatch_logs.py` | parsing via `TraceLine`, non-trace lines skipped, all log groups in one query, earliest stage kept for a repeated stage, line timestamp used (not `@timestamp`) |
