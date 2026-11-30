@@ -48,7 +48,7 @@ class ValkeySessionStore(SessionStore):
                 if field == "__init__":
                     continue
                 value = self._driver.hget(key, field)
-                session.set(field, self._serde.loads(value))
+                session._restore(field, self._serde.loads(value))
             if self._cache:
                 self._cache.set(session)
             return session

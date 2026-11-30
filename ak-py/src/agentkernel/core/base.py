@@ -69,8 +69,12 @@ class Session:
         NON_VOLATILE_CACHE = "nv_cache"
         FRAMEWORK_CONTEXT = "framework_context"
         # The durable owner record (a SessionOwner as plain data), persisted with the session by
-        # every store and kept by clear(): it is identity, not conversation state.
-        OWNER = "owner"
+        # every store and kept by clear(): it is identity, not conversation state. Reserved, like
+        # the caches' `ak.` keys, so no key of the application's or a framework's can collide with it.
+        OWNER = "ak.owner"
+
+    RESERVED_PREFIX: ClassVar[str] = KeyValueCache.RESERVED_PREFIX
+    """Keys starting with it are the runtime's: `set` and `delete` refuse them (the owner record is one)."""
 
     current_session: ClassVar[contextvars.ContextVar[Self | None]] = contextvars.ContextVar("current_session", default=None)
 
@@ -92,9 +96,9 @@ class Session:
         self._lock: asyncio.Lock = asyncio.Lock()
 
         # Pre-initialize key-value caches to be used by application code
-        # which will not be part of the agent context.
-        self.set(Session.Keys.VOLATILE_CACHE.value, KeyValueCache())
-        self.set(Session.Keys.NON_VOLATILE_CACHE.value, KeyValueCache())
+        # which will not be part of the agent context. Written directly: `set` refuses the cache keys.
+        self._data[Session.Keys.VOLATILE_CACHE.value] = KeyValueCache()
+        self._data[Session.Keys.NON_VOLATILE_CACHE.value] = KeyValueCache()
 
         self._token: Any = None
 
@@ -297,14 +301,17 @@ class Session:
         :param owner: The principal to record.
         """
         if self.get(Session.Keys.OWNER.value) is None:
-            self.set(Session.Keys.OWNER.value, owner.model_dump())
+            self._data[Session.Keys.OWNER.value] = owner.model_dump()
 
     def set(self, key: str, value: Any) -> Any:
         """
         Sets a session data object for the specified key.
         :param key: The key of the session data object.
         :param value: The session data object.
+        :raises ValueError: If the key is the runtime's: one starting with ``ak.`` (the owner record), or
+            one of the two caches, whose replacement would drop the runtime's keys inside them.
         """
+        self._refuse_reserved(key)
         self._data[key] = value
         return value
 
@@ -312,9 +319,30 @@ class Session:
         """
         Deletes the session data object for the specified key.
         :param key: The key of the session data object to be deleted.
+        :raises ValueError: If the key is the runtime's, as for ``set``.
         """
+        self._refuse_reserved(key)
         if key in self._data:
             del self._data[key]
+
+    def _restore(self, key: str, value: Any) -> None:
+        """
+        Puts back one stored entry, reserved or not. The path a session store rebuilds a session through:
+        the entries it persisted include the owner record and the non-volatile cache, which ``set`` refuses.
+        :param key: The key the entry was stored under.
+        :param value: The stored value.
+        """
+        self._data[key] = value
+
+    @classmethod
+    def _refuse_reserved(cls, key: str) -> None:
+        """
+        Refuse a key the runtime owns, before application code writes or deletes it.
+        :param key: The key asked for.
+        :raises ValueError: If it starts with ``ak.`` or names one of the two caches.
+        """
+        if key.startswith(cls.RESERVED_PREFIX) or key in (Session.Keys.VOLATILE_CACHE.value, Session.Keys.NON_VOLATILE_CACHE.value):
+            raise ValueError(f"'{key}' is reserved: the runtime owns it; read it through the session's accessors")
 
     def clear(self) -> None:
         """

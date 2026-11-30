@@ -391,6 +391,10 @@ openai_session = session.get("openai_assistant_session")
 - Session keys are framework-specific
 - Multiple agents can share the same session
 - Session data is automatically persisted to the configured backend
+- Some keys belong to the runtime: any key starting with `ak.` (the session's owner record is
+  `ak.owner`) and the two caches, `v_cache` and `nv_cache`. `session.set` and `session.delete` refuse
+  them with a `ValueError`; read them through `get_owner()`, `get_volatile_cache()` and
+  `get_non_volatile_cache()`, and keep your own data under keys of your own
 
 ### Accessing the current framework session {#framework-session-access}
 

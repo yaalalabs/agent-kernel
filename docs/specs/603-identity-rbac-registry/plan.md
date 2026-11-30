@@ -1700,8 +1700,8 @@ What phase G delivered (2026-11-27), on `feature/603-tests-docs-skills`:
 ## Phase H: Session owner, engines and token exchange (iterations 29 to 35)
 
 Replanned 2026-11-27: `design.md` section 13 and Q21 to Q25, `spec.md` section 10 and refinements 26
-and 27. One branch and one PR (`feature/603-engines-exchange`, from `develop` once phase G merges);
-the examples are Phase I.
+and 27. Built on `feature/603-tests-docs-skills`, after phase G's iterations, at the user's request
+(2026-11-27), so phases G and H share a PR; the examples are Phase I.
 
 ### Iteration 29: The session owner record
 
@@ -1711,6 +1711,18 @@ the examples are Phase I.
 - **Steps:** spec 10.1.
 - **Verify:** `test_session_identity.py`, `test_sessions_valkey.py`, `test_sessions_dynamodb.py`,
   `test_access_gate.py`, `test_runtime_principal.py`; then the full suite.
+- **As built (2026-11-27, on `feature/603-tests-docs-skills` at the user's request rather than a new
+  branch):** `Session.Keys.OWNER` is `ak.owner`; `Session.set` and `delete` refuse `ak.` keys and the two
+  cache keys; the constructor, `_record_owner` and `clear()` write `_data` directly; `_restore` is the
+  one unchecked writer, used by the five stores' `load` and by the realtime connection's per-turn copy,
+  a sixth rebuild site the spec missed and the realtime suite caught; `authorize_session` refuses an
+  owner record it cannot read. Tests: `TestReservedSessionKeys` and the owner cases in
+  `test_session_identity.py`, the unreadable-owner case in `test_access_gate.py`, and
+  `test_session_restore.py` (new: Redis, Cosmos DB and Firestore `load` over a fake driver). Eleven
+  mutations, one per rule and one per rebuild site, all caught. Documented in the same iteration since
+  `Session.set` is released API: `core-concepts/session.md`, the identity page's *Sessions*,
+  `ak-dev-architecture`, `ak-dev-testing-conventions`, and `changelog.d/603.breaking.4.md` (so
+  iteration 35 no longer writes it). Full suite: 8424 passed, 135 skipped.
 
 ### Iteration 30: The shared tool policy
 
@@ -1767,8 +1779,8 @@ the examples are Phase I.
   `ak-add-capabilities` and `ak-cloud-deploy` with their evals.
 - **Steps:** `ak-dev-sync-docs-from-branch`, `ak-dev-sync-skills-from-branch`,
   `ak-dev-sync-changelog-from-branch`. Fragments: `603.added.2.md` (the three authorizers), `603.added.3.md`
-  (`rfc8693`), `603.breaking.4.md` (`Session.set` and `Session.delete` refuse reserved keys); correct
-  `603.added.1.md`, which says only `passthrough` ships. Write "Phase H as shipped".
+  (`rfc8693`); `603.breaking.4.md` landed with iteration 29; correct `603.added.1.md`, which says only
+  `passthrough` ships. Write "Phase H as shipped".
 - **Verify:** the full suite; `make lint-check-all`'s checks (with `uv run --no-sync`); the docs build.
 
 ## Phase I: Examples (iterations 36 to 40)

@@ -168,10 +168,10 @@ class TestSessionOwner:
         session = Session("s1")
         session._record_owner(_owner())
         durable = dict(session.get_all(volatile=False))
-        assert durable["owner"] == {"subject": "alice", "provider": "oidc", "namespace": "https://issuer.example"}
+        assert durable["ak.owner"] == {"subject": "alice", "provider": "oidc", "namespace": "https://issuer.example"}
         restored = Session("s1")
         for key, value in pickle.loads(pickle.dumps(durable)).items():
-            restored.set(key, value)
+            restored._restore(key, value)  # the path a store rebuilds a session through
         assert restored.get_owner() == _owner()
 
     def test_the_owner_survives_session_clear(self):
@@ -183,9 +183,65 @@ class TestSessionOwner:
         assert session.get_owner() == _owner()
 
     def test_a_corrupted_owner_reads_as_none(self):
+        # Reading stays forgiving; the access gate refuses such a session (test_access_gate).
         session = Session("s1")
-        session.set("owner", "garbage")
+        session._restore("ak.owner", "garbage")
         assert session.get_owner() is None
+
+
+class TestReservedSessionKeys:
+    """The owner record and the two caches are the runtime's (#603, spec 10.1): application code reads them through
+    the session's accessors and never writes or deletes them, so a key of its own cannot reassign a session, drop
+    its owner or replace the cache holding the published principal."""
+
+    RESERVED = ["ak.owner", "ak.anything", "v_cache", "nv_cache"]
+
+    @pytest.mark.parametrize("key", RESERVED)
+    def test_set_refuses_a_reserved_key(self, key):
+        session = Session("s1")
+        session._record_owner(_owner())
+
+        with pytest.raises(ValueError, match=f"'{key}' is reserved"):
+            session.set(key, "forged")
+
+        assert session.get_owner() == _owner()
+        assert isinstance(session.get_volatile_cache(), KeyValueCache)
+
+    @pytest.mark.parametrize("key", ["ak.owner", "v_cache", "nv_cache"])
+    def test_delete_refuses_a_reserved_key(self, key):
+        session = Session("s1")
+        session._record_owner(_owner())
+
+        with pytest.raises(ValueError, match=f"'{key}' is reserved"):
+            session.delete(key)
+
+        assert session.get_owner() == _owner()
+        assert isinstance(session.get_non_volatile_cache(), KeyValueCache)
+
+    def test_get_still_reads_them(self):
+        session = Session("s1")
+        session._record_owner(_owner())
+
+        assert session.get("ak.owner") == _owner().model_dump()
+        assert isinstance(session.get("v_cache"), KeyValueCache)
+
+    def test_an_application_key_named_owner_is_its_own(self):
+        # The record used to live under "owner": an application keeping, say, a ticket's owner there reassigned the
+        # session or, with a value that is not an owner, turned ownership off for good.
+        session = Session("s1")
+        session._record_owner(_owner())
+
+        session.set("owner", "the ticket's owner")
+
+        assert session.get_owner() == _owner()
+        assert session.get("owner") == "the ticket's owner"
+
+    def test_framework_context_is_not_reserved(self):
+        session = Session("s1")
+
+        session.set_framework_context({"cart": []})
+
+        assert session.get_framework_context() == {"cart": []}
 
 
 class TestToolContextIdentity:

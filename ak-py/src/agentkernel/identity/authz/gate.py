@@ -227,10 +227,13 @@ class AccessGate:
         :param principal: Who the run acts as.
         :param session: The session the run would use.
         :raises PermissionError: If the session belongs to another principal; the anonymous principal is
-            refused like any other that is not the owner.
+            refused like any other that is not the owner. Also for a session whose owner record exists and
+            cannot be read: read as no owner, it would admit anyone, and it is never recorded again.
         """
         owner = session.get_owner()
         if owner is None:
+            if session.get(Session.Keys.OWNER.value) is not None:
+                raise PermissionError(f"Session '{session.id}' has an owner record that cannot be read")
             return
         if owner.provider.startswith(Principal.SHARED_CHANNEL_PREFIXES):
             admitted = (owner.provider, owner.namespace) == (principal.provider, principal.namespace)

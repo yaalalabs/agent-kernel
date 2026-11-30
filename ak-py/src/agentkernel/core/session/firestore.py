@@ -71,7 +71,7 @@ class FirestoreSessionStore(SessionStore):
             payload = self._driver.get(session_id, k)
             if payload is None:
                 continue
-            session.set(k, self._serde.loads(payload))
+            session._restore(k, self._serde.loads(payload))
         if self._cache:
             self._cache.set(session)
         return session

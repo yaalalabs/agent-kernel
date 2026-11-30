@@ -2266,6 +2266,10 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
   rebuilds a session through: `redis.py:51`, `valkey.py:51`, `dynamodb.py:69`, `cosmosdb.py:78` and
   `firestore.py:74` (all `core/session/`) call it where they call `session.set` today. The in-memory
   store keeps `Session` objects and rebuilds nothing.
+  - As built (iteration 29, 2026-11-27): a sixth rebuild, the realtime connection's per-turn copy
+    (`RealtimeConnection._rebuild`, `realtime/connection.py`), also wrote through `session.set`; its
+    suite caught it, and it restores through `_restore` too. No other code constructs a `Session`
+    outside the stores.
 - The session's own writes go to `_data` directly: the constructor's two caches
   (`core/base.py:96-97`, through `self.set` today), `_record_owner` (`core/base.py:300`, likewise)
   and `clear()` (`core/base.py:327-332`, which keeps the owner, as today).

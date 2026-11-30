@@ -595,7 +595,9 @@ those A2A responses carry `Vary: Authorization`.
 With the block, a session belongs to the first authenticated principal that ran in it, and only that
 principal continues it. Anyone else who sends its `session_id`, an anonymous caller included, gets a
 `403`, `Session '<id>' belongs to another principal`. A session nobody authenticated in has no owner
-and stays open.
+and stays open. The owner is kept with the session under a key the runtime owns (`ak.owner`), which
+application code reads through `session.get_owner()` and cannot write or delete; an owner record that
+cannot be read refuses everyone rather than leaving the session open.
 
 A conversation on a messaging platform or a realtime call is shared by nature: several people post in
 one Slack thread. Such a session belongs to the place it started in (the platform and its workspace,
