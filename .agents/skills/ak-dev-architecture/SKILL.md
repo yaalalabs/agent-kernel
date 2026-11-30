@@ -1079,7 +1079,15 @@ deleted).
   abstract; `filter_tools` and `visible_agents` default to asking those per tool and per candidate,
   and `capabilities` (`AuthorizerCapabilities.lists_resources`) says a backend lists agents
   natively. An authorizer decides from the principal it is handed and stores nothing about it.
-  `StaticAuthorizer` (`static.py`) evaluates the policy in its own section of the block,
+  Three pieces every built-in backend shares (spec 10.2): `TieredAuthorizer` (`tiered.py`)
+  implements `check_tool`, `filter_tools` and the tool half of `validate` from the section's
+  `tools` policy applied to the level its subclass's `agent_level` answers, so an engine decides
+  levels only (an engine cannot express the tier defaults); `AgentTags` (`tags.py`) reads an
+  agent's tags for a `tag:` grant; `SubjectMatcher` (`subjects.py`, re-exported from `static.py`)
+  is the subject grammar, and `SubjectMatcher.forms(principal)` lists exactly the forms that
+  match a principal, which an engine is asked about. The section's config model subclasses
+  `_TieredAuthorizerConfig` (`tools`).
+  `StaticAuthorizer(TieredAuthorizer)` (`static.py`) evaluates the policy in its own section of the block,
   `authorization.static` (`grants` and `tools`; the shape `identity.provider.static` has, so a
   later engine adds a sibling section and no key of the block belongs to one backend). A grant is
   `subjects`, `agents`, `level`, applying to every pair it names (`GrantTable`, which raises
@@ -1093,7 +1101,8 @@ deleted).
   `hosted_descriptor` lookup), so no run reads the registry for a tag: over a shared registry
   the listing is a blocking store read, and the gate's synchronous form holds the event loop
   for its answer on the direct chat path. Only an agent hosted elsewhere is looked up in the
-  registry's listing, at most once per question or listing and through `asyncio.to_thread`. Tools: `ToolPolicyTable`
+  registry's listing, at most once per question or listing and through `asyncio.to_thread`
+  (`AgentTags`). Tools (`TieredAuthorizer`): `ToolPolicyTable`, built with the section it names in its errors,
   holds one policy per agent (`tiers`, `allow`, `deny`; a second policy for an agent is an
   `AKConfigError`); a tool is offered when it is not denied, is in the allow-list when there is
   one, and its tier is at or below the level; the tier is the policy's entry, else the tier the

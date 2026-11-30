@@ -1684,7 +1684,7 @@ class _GrantConfig(BaseModel):
 
 
 class _ToolPolicyConfig(BaseModel):
-    """The static authorizer's tool policy for one agent: the tier of each tool, and the tools it allows or denies.
+    """An authorizer's tool policy for one agent: the tier of each tool, and the tools it allows or denies.
 
     Unknown keys are refused: a misspelt ``deny`` or ``tiers`` silently ignored would leave a tool more
     reachable than the configuration reads.
@@ -1706,8 +1706,9 @@ class _ToolPolicyConfig(BaseModel):
     deny: list[str] = Field(default_factory=list, description="Tools the agent never offers, at any level; deny wins over allow")
 
 
-class _StaticAuthorizerConfig(BaseModel):
-    """Settings of the `static` authorizer: its policy, as grants and a per-agent tool policy.
+class _TieredAuthorizerConfig(BaseModel):
+    """What every built-in authorizer's section takes: the tool policy Open Agent Kernel applies to the level the
+    authorizer answers (#603, spec 10.2).
 
     Unknown keys are refused: ``tool:`` written for ``tools:`` would drop every tier and deny list beneath
     it without a word.
@@ -1715,11 +1716,16 @@ class _StaticAuthorizerConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    grants: list[_GrantConfig] = Field(
-        default_factory=list, description="Who holds which level on which agents. With none, every agent is denied to every principal"
-    )
     tools: list[_ToolPolicyConfig] = Field(
         default_factory=list, description="The tool policy, one entry per agent: tiers, an allow-list and a deny list"
+    )
+
+
+class _StaticAuthorizerConfig(_TieredAuthorizerConfig):
+    """Settings of the `static` authorizer: its policy, as grants and a per-agent tool policy."""
+
+    grants: list[_GrantConfig] = Field(
+        default_factory=list, description="Who holds which level on which agents. With none, every agent is denied to every principal"
     )
 
 

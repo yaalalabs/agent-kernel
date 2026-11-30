@@ -2312,6 +2312,11 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
   each of its tags (`tag:<name>`); the first level any of them allows is the answer, none is `None`.
 - Config: `_TieredAuthorizerConfig(BaseModel)` holds `tools: list[_ToolPolicyConfig]`;
   `_StaticAuthorizerConfig` subclasses it (its YAML is unchanged), and so does each engine section.
+- As built (iteration 30, 2026-11-30): `SubjectMatcher` moved to `identity/authz/subjects.py`, shared by
+  the engines and re-exported from `static.py`; the table base is `PolicyTable` in `tiered.py`, and
+  `ToolPolicyTable(policies, section)` names its section in errors (`authorization.static.tools[i]`
+  for `static`, word for word as before). `StaticAuthorizer` still builds its grants before the tool
+  policy, so with both unusable the grant's error is the one raised, as before.
 
 #### 10.3 `casbin`
 

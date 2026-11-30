@@ -1732,6 +1732,17 @@ and 27. Built on `feature/603-tests-docs-skills`, after phase G's iterations, at
   `core/config.py` (`_TieredAuthorizerConfig`).
 - **Steps:** spec 10.2.
 - **Verify:** `test_authorizer_static.py` passes unchanged; `test_authorizer_tiered.py` (new).
+- **As built (2026-11-30):** `tiered.py` (`PolicyTable`, `ToolPolicyTable` with its section,
+  `TieredAuthorizer` with the tool methods moved verbatim from `StaticAuthorizer`), `tags.py`
+  (`AgentTags`, with `of_current_runtime()` for the engines) and `subjects.py` (`SubjectMatcher` moved,
+  plus `forms`, re-exported from `static.py`); `StaticAuthorizer(TieredAuthorizer)` keeps its
+  constructor, `from_config`, logger and messages; `_TieredAuthorizerConfig` is the base of
+  `_StaticAuthorizerConfig`. `test_authorizer_static.py`, `test_access_gate.py` and `test_api_catalog.py`
+  pass unchanged; `test_authorizer_tiered.py` is new. Eleven mutations, all caught (a first run found
+  the declared-tier case hidden behind an allow-list; the test was fixed). Full suite: 8443 passed, 135
+  skipped. No user-visible change, so no docs or changelog;
+  `ak-dev-architecture`, `ak-dev-new-authorizer` (an engine extends `TieredAuthorizer`) and
+  `ak-dev-testing-conventions` follow.
 
 ### Iteration 31: `casbin`
 

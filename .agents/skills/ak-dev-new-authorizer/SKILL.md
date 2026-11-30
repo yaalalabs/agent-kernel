@@ -107,20 +107,25 @@ fifth engine adds its name the same way.
 
 ### 1. Create the Backend File
 
-`identity/authz/<name>.py`, a subclass of `Authorizer` with `agent_level`, `check_tool` and a
-`from_config` classmethod. When the policy needs agent metadata (a `tag:` entry needs an agent's
-tags), take it the way `StaticAuthorizer` does: a hosted agent's own descriptor first
-(`Runtime.current().registry.get(agent_id)`), and the registry's listing, read once per question and
-off the event loop (`asyncio.to_thread`), only for an agent another process hosts. A system tool
-declares the level it needs (`SystemTool.tier`); the static backend reads those tiers
-(`SystemToolFactory.get_all(agent_id)`) as defaults a policy's `tiers` entry overrides, and an engine
-backend should give the same defaults or document why not.
+`identity/authz/<name>.py`, a subclass of `TieredAuthorizer` (`identity/authz/tiered.py`) with
+`agent_level` and a `from_config` classmethod; pass the section's `tools` and its name
+(`section="authorization.<name>"`) to `super().__init__`, with `system_tiers=TieredAuthorizer._system_tool_tiers`.
+The base class owns the tool policy: `check_tool`, `filter_tools` and the tool half of `validate` apply the
+`tools` list (tiers, allow, deny, and the tier a system tool declares) to the level `agent_level` answers, so
+the engine is asked about agents only. It cannot express those defaults itself: a relationship store denies
+an object it holds nothing about, which would refuse every tool with no tier. Ask the engine about the
+principal's subject forms (`SubjectMatcher.forms(principal)`, `identity/authz/subjects.py`) and about the
+agent and its tags, read through `AgentTags.of_current_runtime()` (`identity/authz/tags.py`: the hosted
+agent's own descriptor first, the registry once and off the loop for an agent hosted elsewhere). Ask
+`admin`, `write`, `read` in that order and answer the first one allowed. Override `visible_agents` when the
+engine lists objects natively. A bring-your-own authorizer may subclass `Authorizer` directly and decide
+tools itself.
 
 ### 2. Configuration
 
 In `ak-py/src/agentkernel/core/config.py`:
 
-- Add a `_<Name>AuthorizerConfig(BaseModel)` with the engine's settings, every field with a real
+- Add a `_<Name>AuthorizerConfig(_TieredAuthorizerConfig)` (which brings `tools`) with the engine's settings, every field with a real
   `description` and defaults that keep existing YAML working, and a `<name>:
   _<Name>AuthorizerConfig | None` field on `_AuthorizationConfig`, beside `static`.
 - Extend `_check_authorizer_settings`: the section is required when `type` names the backend (as
@@ -207,7 +212,7 @@ dependency with.
 ## Checklist
 
 - [ ] A dotted-path `Authorizer` ruled out first
-- [ ] `identity/authz/<name>.py`: `agent_level` returns `None` for no level, `check_tool` refusals carry a reason naming the tool and the rule, list overrides equal the walk, `capabilities` declared
+- [ ] `identity/authz/<name>.py`: a `TieredAuthorizer` asking about `SubjectMatcher.forms` and `AgentTags`; `agent_level` returns `None` for no level, list overrides equal the walk, `capabilities` declared
 - [ ] `from_config` builds from the block; the constructor raises `AKConfigError` on unusable settings; no client bound to an event loop
 - [ ] `validate` raises for what cannot work for a hosted agent and returns findings for what matches nothing yet
 - [ ] Config: `_<Name>AuthorizerConfig` and its field on `_AuthorizationConfig`, `_check_authorizer_settings` and the `type` description updated (`core/config.py`)
