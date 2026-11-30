@@ -10,8 +10,8 @@ export TF_VAR_auth_secret="${AK_BENCH_AUTH_SECRET:-destroy-placeholder}"
 export TF_VAR_openai_api_key="${OPENAI_API_KEY:-destroy-placeholder}"
 
 # The module hashes each package at plan time, so it must exist; its content doesn't matter for a destroy
-mkdir -p "$W"
-for entrypoint in request_handler agent_runner response_handler ws_connection_handler; do
+mkdir -p "$W/dist_agent_runner" # the runner's image folder
+for entrypoint in request_handler response_handler ws_connection_handler; do
 	[ -f "$W/dist_$entrypoint.zip" ] || : >"$W/dist_$entrypoint.zip"
 done
 

@@ -13,7 +13,7 @@ variable "region" {
 
 variable "dist_dir" {
   type        = string
-  description = "The folder holding deploy.sh's packages, one dist_<entry file>.zip per function"
+  description = "The folder holding deploy.sh's packages (dist_<entry file>.zip, or the folder dist_agent_runner), relative to this folder"
 }
 
 variable "host_settings" {

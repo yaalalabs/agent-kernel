@@ -4,17 +4,37 @@ version = "0.1.0"
 description = "Agent Kernel benchmark app: the mock agent (or a real OpenAI agent) behind signed bench tokens"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = [
-    "agentkernel[api,openai]",
+dependencies = []
+
+[project.optional-dependencies]
+# Per-tier dependency sets; each deployment folder installs a tier with `uv export --extra <name>`.
+# Only the agent runner imports agent.py, so only it needs the OpenAI Agents SDK (for the real agent). Only the
+# request handler serves REST, so only it needs FastAPI.
+request_handler = [
+    "agentkernel[aws,api]",
+]
+agent_runner = [
+    "agentkernel[aws,openai]",
+]
+response_handler = [
+    "agentkernel[aws]",
+]
+ws_connection_handler = [
+    "agentkernel[aws]",
 ]
 
 [dependency-groups]
-dev = ["pytest", "pytest-asyncio>=1.2.0,<2.0.0"]
+dev = [
+    "agentkernel[openai]",
+    "pytest",
+    "pytest-asyncio>=1.2.0,<2.0.0",
+]
 
 [tool.uv]
 package = false
 
 [tool.uv.sources]
+# The benchmark measures this branch's Agent Kernel, not a release
 agentkernel = { path = "../../ak-py", editable = true }
 
 [tool.pytest.ini_options]

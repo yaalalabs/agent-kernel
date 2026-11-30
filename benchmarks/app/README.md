@@ -13,8 +13,13 @@ under [deploy/](deploy/) packages and configures it.
 - **Config:** [config.yaml](config.yaml) sets the in-memory session, `TRACE` logging, `execution.mode: async`,
   `execution.message_type: complete` and the identity provider. Host-specific keys come from the deployment folder.
 - **Entry points:** [agent.py](agent.py) only registers the agent; it starts no server. Each deployment folder has
-  its own entry files, one per tier, that `import agent` and hand over to the host's entry point (Lambda:
-  `handler = ServerlessAgentRunner.handle`, ...; ECS: `AgentRunner.run`, `AWSWebsocketAPI.run()`).
+  its own entry files, one per tier, that hand over to the host's entry point (Lambda:
+  `handler = ServerlessAgentRunner.handle`, ...; ECS: `AgentRunner.run`, `AWSWebsocketAPI.run()`). Only the agent
+  runner's does `import agent`: the request handler leaves an agent its registry doesn't know to the runner.
+- **Dependencies:** one [pyproject.toml](pyproject.toml) extra per tier (`request_handler`, `agent_runner`,
+  `response_handler`, `ws_connection_handler`), installed by the deployment folder with `uv export --extra <tier>`,
+  like the examples. Only `agent_runner` has the `openai` extra and only `request_handler` the `api` extra. The app
+  takes `agentkernel` from this branch's `ak-py/`.
 
 ## Test
 

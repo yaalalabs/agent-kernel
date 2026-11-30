@@ -6,7 +6,9 @@ export TF_PLUGIN_CACHE_DIR="${TF_PLUGIN_CACHE_DIR:-$HOME/.terraform.d/plugin-cac
 mkdir -p "$TF_PLUGIN_CACHE_DIR"
 
 export TF_VAR_deployment_id="$AK_BENCH_DEPLOYMENT_ID"
-export TF_VAR_dist_dir="$W" # holds deploy.sh's dist_<entry file>.zip packages
+# Holds deploy.sh's packages. Relative to this folder: the module's ECR build reads it as "<path.root>/<path>".
+TF_VAR_dist_dir="$(python3 -c 'import os, sys; print(os.path.relpath(sys.argv[1]))' "$W")"
+export TF_VAR_dist_dir
 export TF_VAR_host_settings="$AK_BENCH_HOST_SETTINGS"
 if [ -n "${AK_BENCH_MOCK_AGENT_MAX_DELAY_S:-}" ]; then
 	export TF_VAR_mock_min_delay_s="$AK_BENCH_MOCK_AGENT_MIN_DELAY_S"

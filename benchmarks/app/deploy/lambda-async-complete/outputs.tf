@@ -1,6 +1,8 @@
 locals {
   # No reserved concurrency (max_workers null); default SQS event source mappings (no maximum concurrency)
-  tier_settings        = { for tier, t in local.tiers : tier => { worker_size_mb = t.memory, timeout_s = t.timeout, min_workers = 0, max_workers = null } }
+  tier_settings = { for tier, t in local.tiers : tier => {
+    worker_size_mb = t.memory, timeout_s = t.timeout, min_workers = 0, max_workers = null, package = t.image ? "image" : "zip"
+  } }
   event_source_mapping = { event_source_mapping = { mode = "default", max_concurrency = null } }
 }
 
@@ -45,8 +47,9 @@ output "deployment" {
         visibility_timeout_s = local.visibility
         retention_s          = local.retention_s
       }
-      session_store  = { type = "in_memory" }
-      resource_usage = { lambda_insights = local.insights_layer != null, lambda_insights_layer = local.insights_layer }
+      session_store = { type = "in_memory" }
+      # The layer is on the zip functions; the runner's image installs the extension itself (Dockerfile)
+      resource_usage = { lambda_insights = local.lambda_insights, lambda_insights_layer = local.insights_layer }
       front_door     = { type = "api_gateway_websocket" }
     }
   }

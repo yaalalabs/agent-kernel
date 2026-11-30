@@ -142,7 +142,7 @@ anything runs. The full contract is `benchmarks/app/deploy/README.md`; follow it
 | `deploy.sh` | Packages and deploys `benchmarks/app/`, then writes `$AK_BENCH_OUTPUT/deployment.json` |
 | `destroy.sh` | Tears down everything `deploy.sh` created; must cope with a partial deployment and must not need `deployment.json` |
 | Terraform / manifests | Reuse `ak-deployment/` modules where they fit |
-| entry files | One per tier: `import agent`, then the host's entry point (Lambda `handler`, ECS `AgentRunner.run`, ...) |
+| entry files | One per tier: the host's entry point (Lambda `handler`, ECS `AgentRunner.run`, ...); only the agent runner's does `import agent` first. Each tier installs its own extra from `benchmarks/app/pyproject.toml` (`uv export --extra <entry file>`) |
 
 Inputs (environment variables; any `AK_BENCH_*` from the caller's shell is removed first):
 

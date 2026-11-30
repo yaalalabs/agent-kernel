@@ -346,8 +346,10 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   | `aws.lambda_report_memory` (`REPORT` `Max Memory Used`) | memory per environment | `lambda`: `after_step` |
   | `aws.lambda_insights` (Lambda Insights extension) | memory per environment | `lambda`: `after_step`, on by default |
 
-- Lambda Insights: the `lambda-*` deployment folders add the layer when on (the `layers` variable exists on every
-  function, `ak-aws/serverless/variables.tf:309,328,349`, ...); `host_settings.lambda.lambda_insights: false` switches it off (applied at `deploy`).
+- Lambda Insights: the `lambda-*` deployment folders add the layer to the zip functions when on (the `layers`
+  variable exists on every function, `ak-aws/serverless/variables.tf:309,328,349`, ...) and install the extension in
+  the agent runner's image (its Dockerfile); `host_settings.lambda.lambda_insights: false` switches it off on all of
+  them (applied at `deploy`).
 - Lambda Logs Insights queries reduce in the query (per log stream × window), not by fetching raw invocations.
   - The window is a `bin()` of `bin_s` (constructor parameter, default 60 s, like `aws.lambda_log_streams`' period);
     each sample's `ts` is the bin's end; both Lambda fetchers record `mem_mb` and `mem_pct` with `stat` `max` and
@@ -793,7 +795,11 @@ flowchart TD
 
 - Benchmark deployment settings, applied by the deployment folders and recorded in the metadata:
   - `ecs`: `scaling_config.enabled = true`, `min_count >= 1`.
-  - `lambda`: zip packaging (Lambda Insights layer); agent runner timeout **60 s** (AK default 45 s, but 10 messages ×
+  - `lambda`: the agent runner is a container image (`package_type = "Image"`, built from the deployment folder's
+    Dockerfile and pushed to ECR, with the Lambda Insights extension installed in it); the request handler,
+    response handler and connection handler are zips (`LocalZip`, Lambda Insights layer) (decided 2026-11-30,
+    #914), each tier's packaging recorded in the run metadata; resource names use the deployment id in lowercase
+    (ECR repository names allow no capitals; the run tag keeps the id as given); agent runner timeout **60 s** (AK default 45 s, but 10 messages ×
     the 5 s max agent delay = 50 s); `batch_size × max agent delay` stays under the agent runner timeout (decided
     2026-11-04, PR #893 review). Queue settings (decided 2026-11-05, PR #893 review):
     - input queue visibility timeout **360 s** (6 × the 60 s agent runner timeout, as AWS recommends for SQS event
@@ -860,9 +866,10 @@ flowchart TD
     call would be.
   - **Delay set at deploy** (decided 2026-11-06): `deploy` reads min / max from `ak-bench.yaml` and passes them to
     `deploy.sh`, which sets them as environment variables (`AK_BENCH_MOCK_AGENT_MIN_DELAY_S`,
-    `AK_BENCH_MOCK_AGENT_MAX_DELAY_S`) on **every component that imports the agent**, not only the agent runner
-    (decided 2026-11-27, #914): each entry file imports `agent`, which picks mock or real from these variables, so a
-    component without them would build the real agent and fail without an OpenAI key. Only the agent runner waits.
+    `AK_BENCH_MOCK_AGENT_MAX_DELAY_S`) on every component (decided 2026-11-27, #914). Only the agent runner's entry
+    file imports `agent`, which picks mock or real from these variables (2026-11-30: the other tiers don't need the
+    agent, and leaving it out keeps the OpenAI SDK out of their packages); the others carry them unused. Only the
+    agent runner waits.
     Both Terraform modules take per-component `environment_variables` (e.g. `agent_runner.environment_variables`,
     `ak-aws/serverless/variables.tf:398`, `ak-aws/containerized/variables.tf:387`). The runner reads them once when
     it's created. Fixed for the deployment: changing them takes a new `deploy`, so they're in `run-metadata.json`,
@@ -1099,12 +1106,12 @@ Answered by looking at real data, not by a decision. Each has a fallback already
 - **R10** (added 2026-11-27, #914). Lambda deployment: the zip stays under Lambda's size limits with the real agent's
   dependencies and the Lambda Insights layer; the Logs Insights `@timestamp` millisecond filter works; the 128 MB
   request handler's cold start; how many queries a steady 1000 step's trace read takes; nothing tagged with the
-  deployment id is left after `finish`. Answered before the first run (2026-11-29, local build): with the app's
-  dependencies as they are (`agentkernel[api,openai]`, whose `openai` extra pulls `openai-guardrails` and with it
-  spaCy) each zip is 116 MB zipped / 366 MB unzipped, over Lambda's 50 MB direct upload and its hard 250 MB unzipped
-  limit, so the Lambda deploy fails until the app's or AK's dependencies get smaller; the benchmark packages the app
-  as it is and doesn't trim its dependencies (decided 2026-11-29). The
-  `docker` provider pings a Docker daemon at plan time unless it sets `disable_docker_daemon_check = true`.
+  deployment id is left after `finish`. Size answered before the first run (local builds): with one dependency set
+  for every function (`agentkernel[api,openai]`; the `openai` extra pulls `openai-guardrails` and spaCy) each zip was
+  116 MB zipped / 366 MB unzipped, over Lambda's 250 MB unzipped limit (2026-11-29). Since 2026-11-30 the app has one
+  pyproject extra per tier, like the examples: only the agent runner (an image, 10 GB limit) gets `openai`, only the
+  request handler gets `api`, and only the runner imports `agent.py`, so each zip is about 25 MB zipped / 50–55 MB
+  unzipped. The image build needs a Docker daemon at deploy and destroy.
 - **R8.** ~~Sessions: concurrent work on one session across workers.~~ Dropped 2026-11-06: sessions are `in_memory`,
   so each worker has its own copy and no shared store can be overwritten.
 - **R9.** ECS API calls during the cool-down: `aws.ecs_api` is in the `ecs` host's `cooldown_checks` list, so every

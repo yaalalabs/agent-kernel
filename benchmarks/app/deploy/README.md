@@ -10,7 +10,7 @@ script does inside. There are none yet: they come with the host issues.
 |---|---|---|
 | `deploy.sh` | yes | Packages and deploys [the app](../), then writes `deployment.json` |
 | `destroy.sh` | yes | Tears down everything `deploy.sh` created |
-| entry files | as the host needs | One per tier: `import agent` (registers the agent), then the host's entry point (Lambda: `handler = ServerlessAgentRunner.handle`, ...; ECS: `AgentRunner.run`, `AWSWebsocketAPI.run()`) |
+| entry files | as the host needs | One per tier: the host's entry point, and only the agent runner's does `import agent` (registers the agent) first (Lambda: `handler = ServerlessAgentRunner.handle`, ...; ECS: `AgentRunner.run`, `AWSWebsocketAPI.run()`) |
 
 Both run as `bash <script>` with the folder as the working directory, stdout / stderr shown to the user, and no
 timeout. A non-zero exit code is a failure. If `deploy.sh` fails, the harness runs `destroy.sh` to clean up. On

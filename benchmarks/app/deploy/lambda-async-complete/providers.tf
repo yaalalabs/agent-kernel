@@ -30,8 +30,13 @@ provider "aws" {
   }
 }
 
-# The module requires the docker provider for image packaging only; every function here is a zip. Without this flag
-# the provider pings a Docker daemon at plan time even though no docker resource is created.
+# Builds the agent runner's image and pushes it to the module's ECR repository, like e2e/app/deploy/providers.tf
+data "aws_ecr_authorization_token" "token" {}
+
 provider "docker" {
-  disable_docker_daemon_check = true
+  registry_auth {
+    address  = format("%v.dkr.ecr.%v.amazonaws.com", data.aws_caller_identity.current.account_id, var.region)
+    username = data.aws_ecr_authorization_token.token.user_name
+    password = data.aws_ecr_authorization_token.token.password
+  }
 }
