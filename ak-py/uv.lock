@@ -124,6 +124,9 @@ azure = [
     { name = "azure-identity" },
     { name = "azure-servicebus" },
 ]
+boxd = [
+    { name = "boxd" },
+]
 chromadb = [
     { name = "chromadb", version = "1.1.1", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-11-agentkernel-crewai'" },
     { name = "chromadb", version = "1.5.9", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-11-agentkernel-mcp' or extra == 'extra-11-agentkernel-test' or extra != 'extra-11-agentkernel-crewai'" },
@@ -310,6 +313,7 @@ requires-dist = [
     { name = "botbuilder-schema", marker = "extra == 'teams'", specifier = ">=4.17.0,<5.0.0" },
     { name = "boto3", marker = "extra == 'aws'", specifier = ">=1.41.4,<2.0.0" },
     { name = "botocore", marker = "extra == 'cloudwatch'", specifier = ">=1.41.4,<2.0.0" },
+    { name = "boxd", marker = "extra == 'boxd'", specifier = ">=0.3.7,<0.4.0" },
     { name = "chromadb", marker = "extra == 'chromadb'", specifier = ">=0.4.0,<2.0.0" },
     { name = "claude-agent-sdk", marker = "extra == 'claude'", specifier = ">=0.2.165,<0.3" },
     { name = "confluent-kafka", marker = "extra == 'kafka'", specifier = ">=2.15.0,<3.0.0" },
@@ -400,7 +404,7 @@ requires-dist = [
     { name = "valkey", marker = "extra == 'valkey'", specifier = ">=6.0.0,<7.0.0" },
     { name = "walledai", marker = "extra == 'walledai'", specifier = ">=4.9.3,<5.0.0" },
 ]
-provides-extras = ["auth", "langfuse", "openllmetry", "logfire", "cloudwatch", "crewai", "langgraph", "smolagents", "pydanticai", "maf", "claude", "cli", "livekit", "aws", "azure", "redis", "valkey", "kafka", "nats", "pubsub", "thread", "agui", "cron", "neo4j", "chromadb", "trino", "openai", "adk", "walledai", "api", "slack", "whatsapp", "messenger", "instagram", "telegram", "teams", "gmail", "gcp", "test", "a2a", "mcp", "multimodal", "sandbox-docker", "e2b", "daytona", "kubernetes", "opik", "jev"]
+provides-extras = ["auth", "langfuse", "openllmetry", "logfire", "cloudwatch", "crewai", "langgraph", "smolagents", "pydanticai", "maf", "claude", "cli", "livekit", "aws", "azure", "redis", "valkey", "kafka", "nats", "pubsub", "thread", "agui", "cron", "neo4j", "chromadb", "trino", "openai", "adk", "walledai", "api", "slack", "whatsapp", "messenger", "instagram", "telegram", "teams", "gmail", "gcp", "test", "a2a", "mcp", "multimodal", "sandbox-docker", "e2b", "daytona", "kubernetes", "boxd", "opik", "jev"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -517,9 +521,9 @@ name = "aiologic"
 version = "0.17.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "sniffio" },
+    { name = "sniffio", marker = "python_full_version < '3.13' or (extra == 'extra-11-agentkernel-crewai' and extra == 'extra-11-agentkernel-mcp') or (extra == 'extra-11-agentkernel-crewai' and extra == 'extra-11-agentkernel-test')" },
     { name = "typing-extensions", marker = "python_full_version < '3.13' or (extra == 'extra-11-agentkernel-crewai' and extra == 'extra-11-agentkernel-mcp') or (extra == 'extra-11-agentkernel-crewai' and extra == 'extra-11-agentkernel-test')" },
-    { name = "wrapt" },
+    { name = "wrapt", marker = "python_full_version < '3.13' or (extra == 'extra-11-agentkernel-crewai' and extra == 'extra-11-agentkernel-mcp') or (extra == 'extra-11-agentkernel-crewai' and extra == 'extra-11-agentkernel-test')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/f1/7a/d51f2fde1e8ae8a83431f8e97b7a71e9358cdb1d4d2ce6be387fa44d68de/aiologic-0.17.1.tar.gz", hash = "sha256:2e1b93b9e88ced318c2a63ad7b382688f40cbfe40e3d42258d49dc9c5aea179d", size = 252354, upload-time = "2026-06-27T20:41:33.25Z" }
 wheels = [
@@ -979,6 +983,23 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/b6/1a/c854e8996560d086cfa8ed157876f8696ec597e4bf5dfeaf17961d2cd0d6/botocore_stubs-1.43.125.tar.gz", hash = "sha256:c9f59d88949b8874b9d0dbb533b4a929ca84a8d82dd1b5a52dedbd4feb6aad34", size = 42912, upload-time = "2026-11-05T20:33:16.632Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/7a/49/9ba3ddd3005c4146136c83ce71257c249c2056e34b8687fb78b763e4fa99/botocore_stubs-1.43.125-py3-none-any.whl", hash = "sha256:32fde1a2541e1955f57f003a9a745d93069d000e8389f0d75c8e2f11b01d4982", size = 67247, upload-time = "2026-11-05T20:33:14.71Z" },
+]
+
+[[package]]
+name = "boxd"
+version = "0.3.7"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "grpcio" },
+    { name = "httpx" },
+    { name = "protobuf" },
+    { name = "pydantic", version = "2.12.5", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-11-agentkernel-crewai'" },
+    { name = "pydantic", version = "2.14.3", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-11-agentkernel-mcp' or extra == 'extra-11-agentkernel-test' or extra != 'extra-11-agentkernel-crewai'" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/10/f0/c9e6130db1995f81a16b9d0e8e8ee00e92346b9a1e4f8c1b98ca106386bf/boxd-0.3.7.tar.gz", hash = "sha256:f2dacbcb04d0d66562cfeef34b416165afe8932a06c1e633f8fb0dbab2409272", size = 375388, upload-time = "2026-11-27T15:43:35.924Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f1/38/e62bb07dfa2e2661016364b399c1ce483edf0c13dba8bda3f393b78f26e5/boxd-0.3.7-py3-none-any.whl", hash = "sha256:1d973dd8be024d3d7b8155c2ff3d39e02f41e3de37138ea7bbfbf55f2a387b0c", size = 236858, upload-time = "2026-11-27T15:43:34.636Z" },
 ]
 
 [[package]]
@@ -1575,7 +1596,7 @@ name = "culsans"
 version = "0.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "aiologic" },
+    { name = "aiologic", marker = "python_full_version < '3.13' or (extra == 'extra-11-agentkernel-crewai' and extra == 'extra-11-agentkernel-mcp') or (extra == 'extra-11-agentkernel-crewai' and extra == 'extra-11-agentkernel-test')" },
     { name = "typing-extensions", marker = "python_full_version < '3.13' or (extra == 'extra-11-agentkernel-crewai' and extra == 'extra-11-agentkernel-mcp') or (extra == 'extra-11-agentkernel-crewai' and extra == 'extra-11-agentkernel-test')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/d9/e3/49afa1bc180e0d28008ec6bcdf82a4072d1c7a41032b5b759b60814ca4b0/culsans-0.11.0.tar.gz", hash = "sha256:0b43d0d05dce6106293d114c86e3fb4bfc63088cfe8ff08ed3fe36891447fe33", size = 107546, upload-time = "2025-12-31T23:15:38.196Z" }
@@ -2225,12 +2246,12 @@ name = "google-api-core"
 version = "2.34.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version < '3.13' and sys_platform == 'win32'",
-    "python_full_version < '3.13' and sys_platform == 'emscripten'",
-    "python_full_version < '3.13' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.13' and sys_platform == 'win32'",
     "python_full_version >= '3.13' and sys_platform == 'emscripten'",
     "python_full_version >= '3.13' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.13' and sys_platform == 'win32'",
+    "python_full_version < '3.13' and sys_platform == 'emscripten'",
+    "python_full_version < '3.13' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
     { name = "google-auth", marker = "python_full_version < '3.13' or extra == 'extra-11-agentkernel-crewai'" },
@@ -2617,8 +2638,8 @@ name = "httpcore2"
 version = "2.16.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "h11" },
-    { name = "truststore" },
+    { name = "h11", marker = "sys_platform != 'emscripten' or (extra == 'extra-11-agentkernel-crewai' and extra == 'extra-11-agentkernel-mcp') or (extra == 'extra-11-agentkernel-crewai' and extra == 'extra-11-agentkernel-test')" },
+    { name = "truststore", marker = "sys_platform != 'emscripten' or (extra == 'extra-11-agentkernel-crewai' and extra == 'extra-11-agentkernel-mcp') or (extra == 'extra-11-agentkernel-crewai' and extra == 'extra-11-agentkernel-test')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/c0/61/afa9d6b7452f9eca73f73d45324eb0bb52f098fd5e6049bf6b8263be9b4e/httpcore2-2.16.0.tar.gz", hash = "sha256:c72cd0413563b17e1cd8354677dff887466f8ec2551679759e93126534428643", size = 69886, upload-time = "2026-10-21T07:09:45.31Z" }
 wheels = [
@@ -3712,18 +3733,18 @@ resolution-markers = [
 ]
 dependencies = [
     { name = "anyio", marker = "extra == 'extra-11-agentkernel-mcp' or extra == 'extra-11-agentkernel-test' or extra != 'extra-11-agentkernel-crewai'" },
-    { name = "httpx2" },
-    { name = "jsonschema" },
-    { name = "mcp-types" },
-    { name = "opentelemetry-api", version = "1.44.0", source = { registry = "https://pypi.org/simple" } },
-    { name = "pydantic", version = "2.14.3", source = { registry = "https://pypi.org/simple" } },
+    { name = "httpx2", marker = "extra == 'extra-11-agentkernel-mcp' or extra == 'extra-11-agentkernel-test' or extra != 'extra-11-agentkernel-crewai'" },
+    { name = "jsonschema", marker = "extra == 'extra-11-agentkernel-mcp' or extra == 'extra-11-agentkernel-test' or extra != 'extra-11-agentkernel-crewai'" },
+    { name = "mcp-types", marker = "extra == 'extra-11-agentkernel-mcp' or extra == 'extra-11-agentkernel-test' or extra != 'extra-11-agentkernel-crewai'" },
+    { name = "opentelemetry-api", version = "1.44.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-11-agentkernel-mcp' or extra == 'extra-11-agentkernel-test' or extra != 'extra-11-agentkernel-crewai'" },
+    { name = "pydantic", version = "2.14.3", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-11-agentkernel-mcp' or extra == 'extra-11-agentkernel-test' or extra != 'extra-11-agentkernel-crewai'" },
     { name = "pyjwt", extra = ["crypto"], marker = "extra == 'extra-11-agentkernel-mcp' or extra == 'extra-11-agentkernel-test' or extra != 'extra-11-agentkernel-crewai'" },
-    { name = "python-multipart" },
+    { name = "python-multipart", marker = "extra == 'extra-11-agentkernel-mcp' or extra == 'extra-11-agentkernel-test' or extra != 'extra-11-agentkernel-crewai'" },
     { name = "pywin32", marker = "(sys_platform == 'win32' and extra != 'extra-11-agentkernel-crewai') or (extra == 'extra-11-agentkernel-crewai' and extra == 'extra-11-agentkernel-mcp') or (extra == 'extra-11-agentkernel-crewai' and extra == 'extra-11-agentkernel-test')" },
-    { name = "sse-starlette" },
+    { name = "sse-starlette", marker = "extra == 'extra-11-agentkernel-mcp' or extra == 'extra-11-agentkernel-test' or extra != 'extra-11-agentkernel-crewai'" },
     { name = "starlette", marker = "extra == 'extra-11-agentkernel-mcp' or extra == 'extra-11-agentkernel-test' or extra != 'extra-11-agentkernel-crewai'" },
-    { name = "typing-extensions" },
-    { name = "typing-inspection" },
+    { name = "typing-extensions", marker = "extra == 'extra-11-agentkernel-mcp' or extra == 'extra-11-agentkernel-test' or extra != 'extra-11-agentkernel-crewai'" },
+    { name = "typing-inspection", marker = "extra == 'extra-11-agentkernel-mcp' or extra == 'extra-11-agentkernel-test' or extra != 'extra-11-agentkernel-crewai'" },
     { name = "uvicorn", marker = "(sys_platform != 'emscripten' and extra != 'extra-11-agentkernel-crewai') or (extra == 'extra-11-agentkernel-crewai' and extra == 'extra-11-agentkernel-mcp') or (extra == 'extra-11-agentkernel-crewai' and extra == 'extra-11-agentkernel-test')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/9d/8d/e0d339616f4810e9051d4aba6887afab289ab1f81875fe908b606cdfd0e3/mcp-2.3.0.tar.gz", hash = "sha256:8b147a50441cf059dc88c684e0aeed3687f0aa0f39c6cde7b90330effd2b34d8", size = 4171955, upload-time = "2026-10-02T22:06:56.091Z" }
@@ -3736,8 +3757,8 @@ name = "mcp-types"
 version = "2.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pydantic", version = "2.14.3", source = { registry = "https://pypi.org/simple" } },
-    { name = "typing-extensions" },
+    { name = "pydantic", version = "2.14.3", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-11-agentkernel-mcp' or extra == 'extra-11-agentkernel-test' or extra != 'extra-11-agentkernel-crewai'" },
+    { name = "typing-extensions", marker = "extra == 'extra-11-agentkernel-mcp' or extra == 'extra-11-agentkernel-test' or extra != 'extra-11-agentkernel-crewai'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/9e/2d/7c251e34207f6c51000312fc8839111ac45cfe02023f90b44e7f1051dd8e/mcp_types-2.3.0.tar.gz", hash = "sha256:d1e46549edb35ee19a94940fcee6d1addd7e589ab7ea92dda83f5d84781fc362", size = 65898, upload-time = "2026-10-02T22:06:57.863Z" }
 wheels = [

@@ -1,0 +1,1 @@
+New `boxd` sandbox provider (`agentkernel[boxd]`): each sandbox is an isolated boxd micro-VM. It enforces `network_egress` (`deny` and `allowlist`) and `cpu`/`memory_mb` (as a machine size), and the profile's `idle_timeout` also puts a machine left idle in standby. See https://kernel.yaala.ai/docs/advanced/sandbox#boxd-setup.

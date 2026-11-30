@@ -2656,3 +2656,508 @@ def test_process_killer_kills_the_tagged_target_and_spares_a_same_named_bystande
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
+
+
+# --------------------------------------------------------------------------- #
+# boxd: mocked async SDK: isolated machines, spec-time policy, cleanup, restarts
+# --------------------------------------------------------------------------- #
+
+
+class FakeBoxdError(Exception):
+    def __init__(self, message="", code=None):
+        super().__init__(message)
+        self.code = code
+
+
+class FakeBoxdConflict(FakeBoxdError):
+    pass
+
+
+class FakeBoxdNotFound(FakeBoxdError):
+    pass
+
+
+class FakeBoxdFileNotFound(FakeBoxdNotFound, FileNotFoundError):
+    """Mirrors the SDK: a missing file inside the machine is both a NotFoundError and a FileNotFoundError."""
+
+
+class FakeBoxdMachines:
+    """The slice of ``AsyncBoxd.machines`` the provider calls, recording every call. Machines
+    are addressable by id or name, like the real ``get``."""
+
+    def __init__(self):
+        self.machines: dict[str, types.SimpleNamespace] = {}
+        self.file_store: dict[tuple[str, str], bytes] = {}
+        self.calls: list[tuple] = []
+        self.create_error: BaseException | None = None
+        self.create_error_after_making = False  # the server made the machine, then the call failed
+        self.ready_error: BaseException | None = None
+        self.exec_errors: list[Exception] = []  # raised in order by the next exec calls
+        self.error_delay = 0.0  # seconds an exec runs before raising (a native timeout takes its full timeout)
+        self.start_lag = 0  # get() calls after start() during which the machine still reads "stopped"
+        self.fs = types.SimpleNamespace(write=self._write, read=self._read)
+
+    async def create(self, name, *, spec, region=None, org=None, from_snapshot=None, auto_suspend_timeout=None):
+        self.calls.append(
+            (
+                "create",
+                {
+                    "name": name,
+                    "spec": spec,
+                    "region": region,
+                    "org": org,
+                    "from_snapshot": from_snapshot,
+                    "auto_suspend_timeout": auto_suspend_timeout,
+                },
+            )
+        )
+        if self.create_error is not None and not self.create_error_after_making:
+            raise self.create_error
+        machine = types.SimpleNamespace(id=f"m-{len(self.machines) + 1}", name=name, status="running", egress_allow=list(spec.get("egress", [])))
+        self.machines[machine.id] = machine
+        if self.create_error is not None:
+            raise self.create_error
+        return machine
+
+    def _machine(self, key):
+        machine = self.machines.get(key) or next((m for m in self.machines.values() if m.name == key), None)
+        if machine is None or machine.status == "destroyed":
+            raise FakeBoxdNotFound(f"VM not found: {key}", code="not_found")
+        return machine
+
+    async def get(self, key, region=None):
+        self.calls.append(("get", key))
+        machine = self._machine(key)
+        if machine.status == "stopped" and getattr(machine, "starting", 0):
+            machine.starting -= 1
+            if machine.starting == 0:
+                machine.status = "running"
+        return machine
+
+    async def wait_until_ready(self, machine_id, timeout=90.0, region=None):
+        self.calls.append(("wait_until_ready", machine_id, timeout))
+        if self.ready_error is not None:
+            raise self.ready_error
+        machine = self._machine(machine_id)
+        if machine.status == "stopped":  # like the SDK: "stopped" is a final state for this wait
+            raise FakeBoxdError(f"machine {machine_id} entered terminal state 'stopped' while waiting")
+        return machine
+
+    async def start(self, machine_id, region=None):
+        self.calls.append(("start", machine_id))
+        machine = self._machine(machine_id)
+        if self.start_lag:
+            machine.starting = self.start_lag
+        else:
+            machine.status = "running"
+
+    async def delete(self, machine_id, region=None):
+        self.calls.append(("delete", machine_id))
+        self._machine(machine_id).status = "destroyed"
+
+    async def exec(self, machine_id, command, env=None, timeout=None, region=None):
+        self.calls.append(("exec", machine_id, command, env, timeout, region))
+        machine = self._machine(machine_id)
+        if self.exec_errors:
+            await asyncio.sleep(self.error_delay)
+            raise self.exec_errors.pop(0)
+        if machine.status == "stopped":
+            raise FakeBoxdConflict(f"VM {machine.name} is stopped, so it won't be resumed automatically", code="failed_precondition")
+        text = command if isinstance(command, str) else " ".join(command)
+        if FAIL_MARKER in text:
+            return types.SimpleNamespace(stdout="", stderr=f"NameError: name '{FAIL_MARKER}' is not defined\n", exit_code=1)
+        return types.SimpleNamespace(stdout="boxd out\n", stderr="", exit_code=0)
+
+    async def _write(self, machine_id, path, data, region=None):
+        self.calls.append(("fs.write", machine_id, path, region))
+        self._machine(machine_id)
+        self.file_store[(machine_id, path)] = bytes(data)
+
+    async def _read(self, machine_id, path, region=None):
+        self.calls.append(("fs.read", machine_id, path, region))
+        self._machine(machine_id)
+        if (machine_id, path) not in self.file_store:
+            raise FakeBoxdFileNotFound(f"no such file: {path}", code="not_found")
+        return self.file_store[(machine_id, path)]
+
+    def named(self, name):
+        return [call for call in self.calls if call[0] == name]
+
+
+@pytest.fixture
+def boxd_env(monkeypatch):
+    """Import the provider module against a fake boxd SDK and return (module, machines, clients)."""
+    machines = FakeBoxdMachines()
+    clients: list[dict] = []
+
+    class FakeAsyncBoxd:
+        def __init__(self, **kwargs):
+            clients.append(kwargs)
+            self.machines = machines
+            self.loop = asyncio.get_running_loop()  # like the SDK's channel, a client holds its loop
+
+    errors_mod = types.SimpleNamespace(BoxdError=FakeBoxdError, ConflictError=FakeBoxdConflict, NotFoundError=FakeBoxdNotFound)
+    monkeypatch.setitem(sys.modules, "boxd", types.SimpleNamespace(AsyncBoxd=FakeAsyncBoxd, errors=errors_mod))
+    monkeypatch.setitem(sys.modules, "boxd.errors", errors_mod)
+    module = importlib.import_module("agentkernel.sandbox.providers.boxd")
+    monkeypatch.setattr(module, "AsyncBoxd", FakeAsyncBoxd)
+    monkeypatch.setattr(module, "BoxdError", FakeBoxdError)
+    monkeypatch.setattr(module, "ConflictError", FakeBoxdConflict)
+    monkeypatch.setattr(module, "NotFoundError", FakeBoxdNotFound)
+    monkeypatch.setattr(module, "_START_POLL_SECONDS", 0)
+    monkeypatch.setenv("BOXD_API_KEY", "boxd-test-key")
+    return module, machines, clients
+
+
+def _boxd_provider(module, config=None, idle_timeout=None):
+    from agentkernel.core.config import _SandboxBoxdConfig
+
+    return module.BoxdSandboxProvider(config or _SandboxBoxdConfig(), idle_timeout=idle_timeout)
+
+
+async def _boxd_sandbox(module, machines, config=None, policy=None):
+    provider = _boxd_provider(module, config)
+    principal, default_policy = _principal_policy()
+    return provider, await provider.create(principal=principal, policy=policy or default_policy)
+
+
+class TestBoxdContract(SandboxProviderContract):
+    """The public provider contract, run against the fake SDK."""
+
+    @pytest.fixture
+    def provider(self, boxd_env):
+        module, _machines, _clients = boxd_env
+        return _boxd_provider(module)
+
+
+@pytest.mark.asyncio
+async def test_boxd_create_call_shape_and_idle_timeout_passthrough(boxd_env):
+    from agentkernel.core.config import _SandboxBoxdConfig
+
+    module, machines, clients = boxd_env
+    config = _SandboxBoxdConfig(org="acme", region="fra", snapshot="py-tools", name_prefix="agents-", labels={"team": "ai"}, create_timeout=45)
+    provider = _boxd_provider(module, config, idle_timeout=900)
+    principal, policy = _principal_policy()
+    sandbox = await provider.create(principal=principal, policy=policy)
+
+    assert clients == [{"api_key": "boxd-test-key", "region": "fra"}]
+    [(_, kwargs)] = machines.named("create")
+    assert kwargs["name"].startswith("agents-") and len(kwargs["name"]) == len("agents-") + 12
+    assert kwargs["org"] == "acme" and kwargs["region"] == "fra"
+    assert kwargs["from_snapshot"] == "py-tools"
+    assert kwargs["spec"] == {"isolated": True, "labels": {"team": "ai"}}  # egress "allow" and no size: neither is set
+    assert kwargs["auto_suspend_timeout"] == 900  # the profile's idle_timeout -> native standby
+    assert machines.named("wait_until_ready") == [("wait_until_ready", sandbox.id, 45)]
+    assert sandbox.id == "m-1"
+
+
+@pytest.mark.asyncio
+async def test_boxd_machines_are_always_isolated(boxd_env):
+    # Agent code is untrusted: every machine is created isolated (no private network, no credentials in it).
+    module, machines, _clients = boxd_env
+    provider = _boxd_provider(module)
+    principal, _policy = _principal_policy()
+    for policy in (SandboxPolicy(), SandboxPolicy(network_egress="deny"), SandboxPolicy(cpu=4)):
+        await provider.create(principal=principal, policy=policy)
+    assert [kwargs["spec"]["isolated"] for _, kwargs in machines.named("create")] == [True, True, True]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("policy", "entries"),
+    [
+        (SandboxPolicy(network_egress="deny"), ["none"]),
+        (SandboxPolicy(network_egress="allowlist", network_allow=["pypi.org", "203.0.113.0/24"]), ["pypi.org", "203.0.113.0/24"]),
+        (SandboxPolicy(network_egress="allowlist", network_allow=[]), ["none"]),  # an empty allowlist admits nothing
+    ],
+)
+async def test_boxd_egress_policy_is_in_the_create_spec(boxd_env, policy, entries):
+    # The allowlist is part of the create call, so it holds from the machine's first boot.
+    module, machines, _clients = boxd_env
+    await _boxd_sandbox(module, machines, policy=policy)
+    [(_, kwargs)] = machines.named("create")
+    assert kwargs["spec"]["egress"] == entries
+
+
+@pytest.mark.asyncio
+async def test_boxd_machine_without_its_egress_policy_is_deleted(boxd_env, monkeypatch):
+    module, machines, _clients = boxd_env
+    real_create = machines.create
+
+    async def create_dropping_egress(name, **kwargs):
+        machine = await real_create(name, **kwargs)
+        machine.egress_allow = []
+        return machine
+
+    monkeypatch.setattr(machines, "create", create_dropping_egress)
+    with pytest.raises(SandboxPolicyError, match="without the egress policy"):
+        await _boxd_sandbox(module, machines, policy=SandboxPolicy(network_egress="deny"))
+    assert machines.named("delete") == [("delete", "m-1")] and machines.named("wait_until_ready") == []
+
+
+@pytest.mark.asyncio
+async def test_boxd_refused_egress_policy_is_a_policy_error(boxd_env):
+    module, machines, _clients = boxd_env
+    machines.create_error = FakeBoxdError("'10.0.0.0/8' overlaps the reserved range 10.0.0.0/8", code="invalid_argument")
+    with pytest.raises(SandboxPolicyError, match="egress policy"):
+        await _boxd_sandbox(module, machines, policy=SandboxPolicy(network_egress="allowlist", network_allow=["10.0.0.0/8"]))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("cpu", "memory_mb", "size"),
+    [(1, None, "1x4"), (1.5, None, "2x8"), (None, 10000, "4x16"), (2, 4096, "2x8"), (8, 32768, "8x32")],
+)
+async def test_boxd_resource_policy_picks_the_smallest_covering_size(boxd_env, cpu, memory_mb, size):
+    module, machines, _clients = boxd_env
+    await _boxd_sandbox(module, machines, policy=SandboxPolicy(cpu=cpu, memory_mb=memory_mb))
+    [(_, kwargs)] = machines.named("create")
+    assert kwargs["spec"]["size"] == size
+
+
+@pytest.mark.asyncio
+async def test_boxd_resource_policy_beyond_the_largest_size_creates_nothing(boxd_env):
+    module, machines, _clients = boxd_env
+    with pytest.raises(SandboxPolicyError, match="largest machine size"):
+        await _boxd_sandbox(module, machines, policy=SandboxPolicy(cpu=16))
+    assert machines.named("create") == []
+
+
+@pytest.mark.asyncio
+async def test_boxd_resource_policy_with_a_snapshot_is_rejected(boxd_env):
+    # A machine restored from a snapshot keeps the snapshot's size, so the limit could not be honoured.
+    from agentkernel.core.config import _SandboxBoxdConfig
+
+    module, machines, _clients = boxd_env
+    with pytest.raises(SandboxPolicyError, match="snapshot"):
+        await _boxd_sandbox(module, machines, _SandboxBoxdConfig(snapshot="py-tools"), SandboxPolicy(memory_mb=2048))
+    assert machines.named("create") == []
+
+
+@pytest.mark.asyncio
+async def test_boxd_failed_readiness_deletes_the_new_machine(boxd_env):
+    module, machines, _clients = boxd_env
+    machines.ready_error = TimeoutError("machine m-1 did not reach 'running' within 120s")
+    with pytest.raises(SandboxProvisionError, match="did not become ready"):
+        await _boxd_sandbox(module, machines)
+    assert machines.named("delete") == [("delete", "m-1")]  # nobody holds it, so it must not stay behind
+
+
+@pytest.mark.asyncio
+async def test_boxd_cancelled_readiness_wait_deletes_the_new_machine(boxd_env):
+    module, machines, _clients = boxd_env
+    machines.ready_error = asyncio.CancelledError()
+    with pytest.raises(asyncio.CancelledError):
+        await _boxd_sandbox(module, machines)
+    assert machines.named("delete") == [("delete", "m-1")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [FakeBoxdConflict("name taken", code="already_exists"), asyncio.CancelledError()])
+async def test_boxd_create_that_fails_after_making_the_machine_deletes_it_by_name(boxd_env, error):
+    # A retried or cancelled create can leave a machine behind that the call never returned: find it by its unique name.
+    module, machines, _clients = boxd_env
+    machines.create_error, machines.create_error_after_making = error, True
+    with pytest.raises((SandboxProvisionError, asyncio.CancelledError)):
+        await _boxd_sandbox(module, machines)
+    [(_, kwargs)] = machines.named("create")
+    assert ("get", kwargs["name"]) in machines.calls
+    assert machines.named("delete") == [("delete", "m-1")]
+
+
+@pytest.mark.asyncio
+async def test_boxd_create_failure_without_a_machine_deletes_nothing(boxd_env):
+    module, machines, _clients = boxd_env
+    machines.create_error = FakeBoxdError("quota reached", code="resource_exhausted")
+    with pytest.raises(SandboxProvisionError, match="quota reached"):
+        await _boxd_sandbox(module, machines)
+    assert machines.named("delete") == []
+
+
+@pytest.mark.asyncio
+async def test_boxd_missing_api_key_fails_loud(boxd_env, monkeypatch):
+    from agentkernel.sandbox.errors import SandboxConfigError
+
+    module, machines, clients = boxd_env
+    monkeypatch.delenv("BOXD_API_KEY")
+    with pytest.raises(SandboxConfigError, match="BOXD_API_KEY"):
+        await _boxd_sandbox(module, machines)
+    assert clients == [] and machines.calls == []  # never falls back to another credential
+
+
+@pytest.mark.asyncio
+async def test_boxd_execute_code_runs_the_runtime_argv_with_env_and_region(boxd_env):
+    from agentkernel.core.config import _SandboxBoxdConfig
+
+    module, machines, _clients = boxd_env
+    config = _SandboxBoxdConfig(region="nyc", env={"MODE": "test"}, language_runtimes={"python": ["python3", "-c"], "node": ["node", "-e"]})
+    provider, sandbox = await _boxd_sandbox(module, machines, config)
+    assert provider.capabilities.languages == ["python", "node"]
+
+    result = await sandbox.execute_code("print(1)", timeout=30)
+    assert (result.stdout, result.exit_code) == ("boxd out\n", 0)
+    await sandbox.execute_code("console.log(1)", "node")
+    await sandbox.execute_command("ls -la")
+    assert machines.named("exec")[-3:] == [
+        ("exec", "m-1", ["python3", "-c", "print(1)"], {"MODE": "test"}, 30, "nyc"),
+        ("exec", "m-1", ["node", "-e", "console.log(1)"], {"MODE": "test"}, None, "nyc"),
+        ("exec", "m-1", "ls -la", {"MODE": "test"}, None, "nyc"),
+    ]
+    with pytest.raises(SandboxCapabilityError):
+        await sandbox.execute_code("puts 1", "ruby")
+
+
+@pytest.mark.parametrize("name", ["1ABC", "MY-VAR", "has space"])
+def test_boxd_env_names_must_be_shell_names(name):
+    from pydantic import ValidationError
+
+    from agentkernel.core.config import _SandboxBoxdConfig
+
+    with pytest.raises(ValidationError, match="shell variable"):
+        _SandboxBoxdConfig(env={name: "x"})
+
+
+@pytest.mark.asyncio
+async def test_boxd_default_installer_installs_into_the_user_site(boxd_env):
+    # Ubuntu's system Python refuses a plain `pip install` (PEP 668); the default installs per user.
+    module, machines, _clients = boxd_env
+    _provider, sandbox = await _boxd_sandbox(module, machines)
+    await sandbox.install_packages(["requests==2.32.3"], timeout=120)
+    assert machines.named("exec")[-1][2:5] == (["pip", "install", "--user", "--break-system-packages", "requests==2.32.3"], None, 120)
+    with pytest.raises(SandboxCapabilityError):
+        await sandbox.install_packages(["left-pad"], ecosystem="node")
+
+
+@pytest.mark.asyncio
+async def test_boxd_exec_on_a_stopped_machine_starts_it_and_runs_once_more(boxd_env):
+    module, machines, _clients = boxd_env
+    _provider, sandbox = await _boxd_sandbox(module, machines)
+    machines.machines["m-1"].status = "stopped"
+    machines.start_lag = 2  # the status still reads "stopped" for a moment after start returns
+
+    result = await sandbox.execute_command("echo hi", timeout=60)
+    assert result.exit_code == 0
+    assert machines.named("start") == [("start", "m-1")]
+    assert len(machines.named("exec")) == 2  # the refused exec, then the real one
+
+
+@pytest.mark.asyncio
+async def test_boxd_other_conflicts_are_not_retried(boxd_env):
+    # Only the "stopped" refusal is known to run nothing; any other conflict could have run the command.
+    module, machines, _clients = boxd_env
+    _provider, sandbox = await _boxd_sandbox(module, machines)
+    machines.machines["m-1"].status = "stopped"
+    machines.exec_errors = [FakeBoxdConflict("aborted mid-stream", code="aborted")]
+    with pytest.raises(SandboxError, match="aborted"):
+        await sandbox.execute_command("echo hi")
+    assert machines.named("start") == [] and len(machines.named("exec")) == 1
+
+
+@pytest.mark.asyncio
+async def test_boxd_native_timeout_raises_sandbox_timeout(boxd_env):
+    module, machines, _clients = boxd_env
+    _provider, sandbox = await _boxd_sandbox(module, machines)
+    machines.error_delay = 0.05
+    machines.exec_errors = [FakeBoxdError("exec timed out after 0.05s")]
+    with pytest.raises(SandboxTimeoutError):
+        await sandbox.execute_code("while True: pass", timeout=0.05)
+
+
+@pytest.mark.asyncio
+async def test_boxd_early_exec_failure_is_not_a_timeout(boxd_env):
+    module, machines, _clients = boxd_env
+    _provider, sandbox = await _boxd_sandbox(module, machines)
+    machines.exec_errors = [FakeBoxdError("connection reset", code="unavailable")]
+    with pytest.raises(SandboxError, match="connection reset") as exc_info:
+        await sandbox.execute_command("echo hi", timeout=60)
+    assert not isinstance(exc_info.value, SandboxTimeoutError)
+
+
+@pytest.mark.asyncio
+async def test_boxd_operations_on_a_deleted_machine_raise_gone(boxd_env):
+    module, machines, _clients = boxd_env
+    provider, sandbox = await _boxd_sandbox(module, machines)
+    await provider.destroy(sandbox.id)
+    with pytest.raises(SandboxGoneError):
+        await sandbox.execute_command("echo hi")
+    with pytest.raises(SandboxGoneError):
+        await sandbox.upload_file("/home/boxd/a.txt", b"x")
+    with pytest.raises(SandboxGoneError):  # the machine is gone, not the file
+        await sandbox.download_file("/home/boxd/a.txt")
+
+
+@pytest.mark.asyncio
+async def test_boxd_file_roundtrip_and_missing_file(boxd_env):
+    module, machines, _clients = boxd_env
+    _provider, sandbox = await _boxd_sandbox(module, machines)
+    await sandbox.upload_file("data/in.bin", b"\x00\x01binary")
+    assert await sandbox.download_file("data/in.bin") == b"\x00\x01binary"
+    assert machines.named("fs.write") == [("fs.write", "m-1", "data/in.bin", None)]
+    with pytest.raises(FileNotFoundError):
+        await sandbox.download_file("/home/boxd/missing.txt")
+
+
+@pytest.mark.asyncio
+async def test_boxd_attach_starts_a_stopped_machine_and_reports_gone(boxd_env):
+    module, machines, _clients = boxd_env
+    provider, sandbox = await _boxd_sandbox(module, machines)
+    principal, policy = _principal_policy()
+
+    again = await provider.attach(sandbox.id, principal=principal, policy=policy)
+    assert again.id == sandbox.id and machines.named("start") == []
+
+    machines.machines["m-1"].status = "stopped"
+    machines.start_lag = 1
+    await provider.attach(sandbox.id, principal=principal, policy=policy)
+    assert machines.named("start") == [("start", "m-1")]
+
+    with pytest.raises(SandboxGoneError):
+        await provider.attach("m-404", principal=principal, policy=policy)
+
+
+@pytest.mark.asyncio
+async def test_boxd_attach_deletes_a_failed_machine(boxd_env):
+    # The worker replaces a gone sandbox with a new one, so a failed machine would otherwise stay behind.
+    module, machines, _clients = boxd_env
+    provider, sandbox = await _boxd_sandbox(module, machines)
+    principal, policy = _principal_policy()
+    machines.machines["m-1"].status = "failed"
+    with pytest.raises(SandboxGoneError):
+        await provider.attach(sandbox.id, principal=principal, policy=policy)
+    assert machines.named("delete") == [("delete", "m-1")]
+
+
+@pytest.mark.asyncio
+async def test_boxd_close_keeps_the_machine_destroy_deletes(boxd_env):
+    module, machines, _clients = boxd_env
+    provider, sandbox = await _boxd_sandbox(module, machines)
+    await sandbox.close()
+    assert machines.named("delete") == [] and machines.machines["m-1"].status == "running"
+    await provider.destroy(sandbox.id)
+    await provider.destroy(sandbox.id)  # already gone: no-op
+    assert machines.machines["m-1"].status == "destroyed"
+
+
+def test_boxd_keeps_one_client_per_live_event_loop(boxd_env):
+    # The SDK's channel belongs to its loop. A broker that runs a loop per request must not keep a
+    # client (and through it the closed loop) per request.
+    module, _machines, clients = boxd_env
+    provider = _boxd_provider(module)
+
+    async def use():
+        assert provider._client() is provider._client()  # cached within a loop
+        return len(provider._clients)
+
+    sizes = [asyncio.run(use()) for _ in range(5)]
+    assert len(clients) == 5  # one client per loop
+    assert sizes == [1, 1, 1, 1, 1]  # clients of closed loops are dropped
+
+
+@pytest.mark.parametrize("prefix", ["", "Upper-", "-lead", "has space", "x" * 41])
+def test_boxd_name_prefix_is_validated(prefix):
+    from pydantic import ValidationError
+
+    from agentkernel.core.config import _SandboxBoxdConfig
+
+    with pytest.raises(ValidationError):
+        _SandboxBoxdConfig(name_prefix=prefix)
