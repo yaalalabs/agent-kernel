@@ -430,6 +430,20 @@ class TestRedisCommandSurface:
         driver.blpop("k", timeout=0)
         assert driver._client.blpop.call_args.kwargs["timeout"] > 0
 
+    def test_blpop_spends_a_long_timeout_in_short_slices(self):
+        """One long block outlives the client's socket read deadline (#1016)."""
+        driver = _driver()
+        driver._client.blpop.return_value = None
+        assert driver.blpop("k", timeout=2.5) is None
+        waits = [c.kwargs["timeout"] for c in driver._client.blpop.call_args_list]
+        assert waits == [1.0, 1.0, 0.5]
+
+    def test_blpop_returns_as_soon_as_a_slice_yields_a_value(self):
+        driver = _driver()
+        driver._client.blpop.side_effect = [None, (b"k", b"a1")]
+        assert driver.blpop("k", timeout=60) == "a1"
+        assert driver._client.blpop.call_count == 2
+
 
 class TestDynamoDBDriver:
     """Item-dict semantics of the shared DynamoDB driver."""
