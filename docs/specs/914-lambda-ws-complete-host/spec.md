@@ -372,7 +372,8 @@ All four are exported by `agentkernel.aws` (as in `examples/aws-serverless/webso
 Prerequisites: Terraform ≥ 1.11, `uv`, `zip`; AWS credentials with rights to deploy the module and to read/write the
 state bucket `agent-kernel-terraform-state-bucket-dev` (ap-southeast-2); the region in `terraform.tfvars`;
 `OPENAI_API_KEY` in the shell for a real-agent run. What the folder sets (the AK env vars, function sizes, queue
-settings), the `host_settings.lambda.lambda_insights` key, the `batch_size × max delay` rule, and what's **left after teardown**: the account-wide `/aws/lambda-insights` log group (created by the
+settings), the `host_settings.lambda.lambda_insights` key, the `batch_size × max delay` rule, how to run a benchmark
+(each stage by hand, the teardown check by the `ak-bench-run-id` tag, and `ak-bench run`), and what's **left after teardown**: the account-wide `/aws/lambda-insights` log group (created by the
 extension, shared, untagged).
 
 ### Shared AWS code (`fetchers/aws/common/`)

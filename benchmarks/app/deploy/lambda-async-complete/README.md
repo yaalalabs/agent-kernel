@@ -69,6 +69,37 @@ runs `deploy.sh`; `ak-bench finish` (or a failed deploy) runs `destroy.sh`. The 
 
 There is no separate input check: bad inputs fail in Terraform or AWS, and `destroy.sh` removes anything created.
 
+## Running a benchmark
+
+From `benchmarks/`, with an `ak-bench.yaml` there (`hosts: [lambda]`; `ecs` isn't registered yet). The step numbers
+below assume `load_steps: [1, 10]`. Stage by stage:
+
+```bash
+uv run ak-bench deploy --host lambda --mode async --message-type complete   # last line printed: the deployment id
+export DEP=<deployment id>                    # <run-id>-lambda-async-complete, e.g. 20261130T101500Z-lambda-async-complete
+cat results/${DEP%%-*}/aws/lambda/async/complete/deployment.json            # ${DEP%%-*} = the run id
+
+uv run ak-bench step --deployment $DEP --test-type steady --step 1         # repeat per load step;
+uv run ak-bench step --deployment $DEP --test-type burst  --step 1         # --replace reruns a step
+uv run ak-bench step --deployment $DEP --test-type steady --step 10
+uv run ak-bench step --deployment $DEP --test-type burst  --step 10
+
+uv run ak-bench plot --deployment $DEP                                      # any time, as often as you like
+uv run ak-bench finish --deployment $DEP                                    # after-all-steps fetchers, then destroy.sh
+uv run ak-bench post-run --deployment $DEP                                  # re-plots only until cost (#916)
+```
+
+Check that teardown left nothing behind (empty list; deleted resources can show for a few minutes):
+
+```bash
+aws resourcegroupstaggingapi get-resources --region ap-southeast-2 \
+  --tag-filters Key=ak-bench-run-id,Values=$DEP --query 'ResourceTagMappingList[].ResourceARN'
+```
+
+All at once: `uv run ak-bench run --host lambda` (`--steps 1` for a single step) does deploy, every step (steady
+then burst), plot and finish; `post-run` stays a separate command. After a Ctrl-C, or a stage that stopped part way,
+`ak-bench finish --deployment $DEP` tears down.
+
 ## Working files
 
 Everything per deployment is under `$AK_BENCH_OUTPUT/lambda/`, never in this folder, so two deployments can run at
