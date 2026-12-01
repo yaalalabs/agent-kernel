@@ -23,7 +23,7 @@ locals {
 
   mock            = var.mock_max_delay_s != null
   lambda_insights = try(jsondecode(var.host_settings).lambda_insights, true)
-  insights_layer  = local.lambda_insights ? lookup(local.insights_layers, var.region, null) : null # outputs.tf refuses a missing one
+  insights_layer  = module.insights.layer_arn # null when off; the module refuses a region it has no ARN for
   layers          = local.insights_layer == null ? [] : [local.insights_layer]
   # Only the agent runner imports agent.py, which picks the mock or the real agent from the delay variables; the
   # other functions get the delay variables unused.
@@ -47,6 +47,12 @@ locals {
       environment_variables = local.env
     }
   }
+}
+
+module "insights" {
+  source  = "../modules/lambda_insights"
+  region  = var.region
+  enabled = local.lambda_insights
 }
 
 module "ak" {

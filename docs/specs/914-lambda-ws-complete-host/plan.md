@@ -106,11 +106,12 @@ acceptance run, not in CI.
 
 - **Goal:** `deploy.sh` / `destroy.sh` follow the script contract; bad inputs fail in Terraform (validations, output
   precondition) or AWS.
-- **Files:** new folder with `terraform_env.sh`, `deploy.sh`, `destroy.sh`, `providers.tf`, `variables.tf`,
-  `main.tf`, `outputs.tf`, `insights_layers.tf`, `.terraform.lock.hcl`, the four entry files, `README.md`.
+- **Files:** the shared `../modules/lambda_insights/main.tf`; new folder with `terraform_env.sh`, `deploy.sh`, `destroy.sh`, `providers.tf`, `variables.tf`,
+  `main.tf`, `outputs.tf`, `.terraform.lock.hcl`, the four entry files, `README.md`.
 - **Steps:**
-  1. `insights_layers.tf`: the Lambda Insights region → ARN map copied from AWS's x86-64 table for one version,
-     version and date in a comment (spec: Inputs).
+  1. `../modules/lambda_insights/main.tf` (shared by every Lambda folder): the Lambda Insights region → ARN map
+     copied from AWS's x86-64 table for one version, version and date in a comment; `layer_arn` output refusing a
+     missing region (spec: Inputs).
   2. `terraform_env.sh`: the `AK_BENCH_*` inputs as `TF_VAR_*`, `TF_DATA_DIR`, `tf_init` (spec: Inputs). No
      pre-Terraform check script (decided 2026-11-29).
   3. Entry files (spec: Entry files).

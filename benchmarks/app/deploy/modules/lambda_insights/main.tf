@@ -1,6 +1,27 @@
 # Lambda Insights layer ARNs per region: LambdaInsightsExtension 1.0.776.0, x86_64, copied 2026-11-29 from
 # https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Lambda-Insights-extension-versionsx86-64.html
 # The ARN differs per region (account and layer version) and AWS has no API to look it up.
+# Shared by every Lambda deployment folder: module "insights" { source = "../modules/lambda_insights" ... }
+variable "region" {
+  type        = string
+  description = "The deployment's AWS region"
+}
+
+variable "enabled" {
+  type        = bool
+  description = "host_settings.lambda.lambda_insights; false gives a null layer_arn"
+}
+
+output "layer_arn" {
+  description = "The region's Lambda Insights layer ARN; null when not enabled"
+  value       = var.enabled ? lookup(local.insights_layers, var.region, null) : null
+
+  precondition {
+    condition     = !var.enabled || contains(keys(local.insights_layers), var.region)
+    error_message = "region ${var.region} has no Lambda Insights layer in benchmarks/app/deploy/modules/lambda_insights/main.tf; set host_settings.lambda.lambda_insights: false to deploy without it."
+  }
+}
+
 locals {
   insights_layers = {
     "us-east-1"      = "arn:aws:lambda:us-east-1:580247275435:layer:LambdaInsightsExtension:66"

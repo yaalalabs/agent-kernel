@@ -44,12 +44,13 @@ benchmarks/
 │   ├── README.md                          # mock delays reach every component that imports agent
 │   └── deploy/
 │       ├── README.md                      # lambda folder named; mock delay wording
+│       ├── modules/lambda_insights/       # NEW, shared by every Lambda folder
+│       │   └── main.tf                    # region -> Lambda Insights layer ARN; output layer_arn
 │       └── lambda-async-complete/         # NEW
 │           ├── README.md
 │           ├── providers.tf  variables.tf  main.tf  outputs.tf  .terraform.lock.hcl
 │           ├── deploy.sh  destroy.sh
 │           ├── terraform_env.sh           # TF_VAR_* from the AK_BENCH_* inputs, sourced by both scripts
-│           ├── insights_layers.tf         # region -> Lambda Insights layer ARN
 │           └── request_handler.py  agent_runner.py  response_handler.py  ws_connection_handler.py
 └── tests/
     ├── fetchers/aws/...                   # one test file per fetcher / helper (see Testing)
@@ -59,8 +60,9 @@ benchmarks/
     └── test_registries.py                 # lambda is now a built-in
 ```
 
-`terraform_env.sh` and `insights_layers.tf` are the files the design's file list doesn't name: the first keeps the
-Terraform inputs of `deploy.sh` and `destroy.sh` the same, the second holds the layer map. No pre-Terraform check
+`terraform_env.sh` and `../modules/lambda_insights/main.tf` are the files the design's file list doesn't name: the first keeps the
+Terraform inputs of `deploy.sh` and `destroy.sh` the same, the second holds the layer map once for every Lambda
+deployment folder (decided 2026-12-01). No pre-Terraform check
 script (decided 2026-11-29): a bad input fails in Terraform or AWS, and `destroy.sh` cleans up.
 
 ### Deployment folder `benchmarks/app/deploy/lambda-async-complete/`
@@ -93,7 +95,7 @@ Sourced by both scripts. The harness passes `destroy.sh` the same `AK_BENCH_*` v
 | `dist_dir` | `TF_VAR_dist_dir` = `$W` (each function's `package_path` is `<dist_dir>/dist_<entry>.zip`) |
 | `host_settings` (string) | `TF_VAR_host_settings` = `AK_BENCH_HOST_SETTINGS` (JSON; Terraform reads `lambda_insights`, default `true`) |
 | `mock_min_delay_s` / `mock_max_delay_s` (strings, default `null`) | `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` / `MAX_DELAY_S`, exported only when set |
-| `region` | the folder's committed `terraform.tfvars` (`ap-southeast-2`), loaded by Terraform on deploy and destroy alike, like the examples' |
+| `region` | the folder's committed `terraform.tfvars` (`us-east-2`), loaded by Terraform on deploy and destroy alike |
 | `auth_secret`, `openai_api_key` | `TF_VAR_*`, set by each script (destroy: placeholders) |
 
 It also sets `TF_DATA_DIR` / `TF_PLUGIN_CACHE_DIR` and defines `tf_init` (the `terraform init` with the per-deployment
@@ -103,13 +105,13 @@ state key).
 
 - `batch_size × max delay ≥ 60 s`: `mock_max_delay_s` validation, at plan;
 - real agent without `OPENAI_API_KEY`: `openai_api_key` validation, at plan;
-- Lambda Insights on in a region not in `insights_layers.tf`: the `deployment` output's precondition, at plan, naming
+- Lambda Insights on in a region not in the `lambda_insights` module's map: the module's `layer_arn` precondition, at plan, naming
   the region and `host_settings.lambda.lambda_insights: false`;
 - a deployment id too long for the IAM role names (over 45 characters, only with a long `--run-id`): AWS refuses the
   name; `destroy.sh` removes what was created;
 - an unknown `host_settings.lambda` key: ignored (a typo is the caller's mistake).
 
-The ARN map (`insights_layers.tf`) is copied from AWS's x86-64 table
+The ARN map (`modules/lambda_insights/main.tf`) is copied from AWS's x86-64 table
 (<https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Lambda-Insights-extension-versionsx86-64.html>) for
 version 1.0.776.0 on 2026-11-29; the version and the date are in a comment above the map.
 
@@ -210,7 +212,7 @@ locals {
   retention_s   = 300
   mock            = var.mock_max_delay_s != null
   lambda_insights = try(jsondecode(var.host_settings).lambda_insights, true)
-  insights_layer  = local.lambda_insights ? lookup(local.insights_layers, var.region, null) : null
+  insights_layer  = module.insights.layer_arn   # module "insights" { source = "../modules/lambda_insights", region, enabled = local.lambda_insights }
   layers          = local.insights_layer == null ? [] : [local.insights_layer]
   env = merge(
     { AK_EXECUTION__QUEUES__TYPE = "sqs", AK_SECRET__PROVIDER__TYPE = "aws_ssm" },
@@ -300,11 +302,6 @@ locals {
 }
 
 output "deployment" {
-  precondition {   # Lambda Insights on in a region not in insights_layers.tf
-    condition     = !local.lambda_insights || local.insights_layer != null
-    error_message = "region ${var.region} has no Lambda Insights layer in insights_layers.tf; set host_settings.lambda.lambda_insights: false ..."
-  }
-
   value = {
     endpoint  = "${module.ak.websocket_api_endpoint_url}/${module.ak.websocket_api_stage_name}"
     resources = {

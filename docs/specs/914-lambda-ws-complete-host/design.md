@@ -106,7 +106,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   keep every role name ≤ 64 characters for the default id (38 + 1 + 6 + 12 = 57).
   - No id check of its own (decided 2026-11-29): an id over 45 characters (only with a long `--run-id`) makes AWS
     refuse the role name; `destroy.sh` removes what was created.
-- **Region:** in the folder's committed `terraform.tfvars` (`ap-southeast-2`), like the examples (decided 2026-11-29),
+- **Region:** in the folder's committed `terraform.tfvars` (`us-east-2`, decided 2026-12-01),
   so `deploy.sh` and `destroy.sh` always use the same one; the other inputs are `TF_VAR_*` from the `AK_BENCH_*`
   variables.
 - **Tag:** provider `default_tags { ak-bench-run-id = AK_BENCH_DEPLOYMENT_ID }`, so every resource Terraform creates
@@ -185,7 +185,8 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   - FIFO stays on (AK default), recorded in `settings`; no DLQ (AK default).
 - **Lambda Insights** (`host_settings.lambda.lambda_insights`, default `true` when the key is absent):
   - `true`: the layer ARN for the region (x86_64, one pinned extension version) goes into `layers` of all four
-    functions. The folder holds a region → ARN map copied from AWS's table for that version; a region not in the map
+    functions. A Terraform module shared by every Lambda folder (`benchmarks/app/deploy/modules/lambda_insights`,
+    decided 2026-12-01) holds a region → ARN map copied from AWS's table for that version; a region not in the map
     fails the plan, naming the region and the setting to switch it off.
   - `false`: no layer.
   - Other `host_settings.lambda` keys are ignored, not refused (decided 2026-11-29: a typo is the caller's mistake).

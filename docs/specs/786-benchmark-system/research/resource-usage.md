@@ -240,7 +240,8 @@ The standard `AWS/Lambda` metrics have no CPU or memory metric. Two sources, bot
   - Zip functions (`package_type = "LocalZip"`: the request handler, response handler and connection handler): add
     the Lambda Insights layer ARN (per region and architecture). Our Terraform has a `layers` variable on all four functions (request handler, agent runner,
     response handler, WebSocket connection handler) and the authorizer, so no Terraform change. AWS publishes the
-    ARNs as a table per version, with no lookup API, so the deployment folder holds a region → ARN map for one pinned
+    ARNs as a table per version, with no lookup API, so a Terraform module shared by every Lambda deployment folder
+    (`benchmarks/app/deploy/modules/lambda_insights`, decided 2026-12-01) holds a region → ARN map for one pinned
     version; an unlisted region fails the deploy (decided 2026-11-27, #914).
   - Container-image functions (the agent runner, `package_type = "Image"`, decided 2026-11-30, #914): layers don't
     apply; the deployment folder's Dockerfile installs the extension from AWS's `lambda-insights-extension.rpm`

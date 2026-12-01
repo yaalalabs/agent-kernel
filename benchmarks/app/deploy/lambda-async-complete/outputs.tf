@@ -9,11 +9,6 @@ locals {
 # The whole deployment.json (benchmarks/app/deploy/README.md); deploy.sh writes it with
 # `terraform output -json deployment`. It carries no secret.
 output "deployment" {
-  precondition {
-    condition     = !local.lambda_insights || local.insights_layer != null
-    error_message = "region ${var.region} has no Lambda Insights layer in insights_layers.tf; set host_settings.lambda.lambda_insights: false to deploy without it."
-  }
-
   value = {
     # The module's URL has no stage
     endpoint = "${module.ak.websocket_api_endpoint_url}/${module.ak.websocket_api_stage_name}"

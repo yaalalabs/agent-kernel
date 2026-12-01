@@ -1,1 +1,1 @@
-region = "ap-southeast-2"
+region = "us-east-2"

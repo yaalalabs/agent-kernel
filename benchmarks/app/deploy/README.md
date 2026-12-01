@@ -4,6 +4,9 @@ One folder per host × mode × message type, named `<host>-<mode>-<message-type>
 `lambda-async-complete/`). `ak-bench deploy` picks the folder and runs its scripts; the harness does not check what a
 script does inside. There are none yet: they come with the host issues.
 
+`modules/` is not a deployment folder: it holds Terraform modules the folders share, e.g. `modules/lambda_insights`
+(the Lambda Insights layer ARN per region) for every `lambda-*` folder.
+
 ## Files
 
 | File | Required | Purpose |

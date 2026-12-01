@@ -54,10 +54,11 @@ runs `deploy.sh`; `ak-bench finish` (or a failed deploy) runs `destroy.sh`. The 
 
 ## Settings and limits
 
-- The region is in [terraform.tfvars](terraform.tfvars) (`ap-southeast-2`), like the examples; edit it to deploy
+- The region is in [terraform.tfvars](terraform.tfvars) (`us-east-2`); edit it to deploy
   elsewhere.
 - `host_settings.lambda.lambda_insights` (default `true`): Lambda Insights on all four functions. The three zips get
-  the layer (x86_64, version 1.0.776.0, ARNs per region in `insights_layers.tf`). The runner's image can't take a
+  the layer (x86_64, version 1.0.776.0, ARNs per region in the shared
+  [`../modules/lambda_insights`](../modules/lambda_insights/main.tf) module). The runner's image can't take a
   layer, so its Dockerfile installs the extension from AWS's `lambda-insights-extension.rpm` (the latest version, not
   pinned: AWS publishes no versioned URL). `false` deploys without it on all four. With it on, a region that has no
   ARN in the map fails the plan. Other `host_settings.lambda` keys are ignored.
@@ -92,7 +93,7 @@ uv run ak-bench post-run --deployment $DEP                                  # re
 Check that teardown left nothing behind (empty list; deleted resources can show for a few minutes):
 
 ```bash
-aws resourcegroupstaggingapi get-resources --region ap-southeast-2 \
+aws resourcegroupstaggingapi get-resources --region us-east-2 \
   --tag-filters Key=ak-bench-run-id,Values=$DEP --query 'ResourceTagMappingList[].ResourceARN'
 ```
 
