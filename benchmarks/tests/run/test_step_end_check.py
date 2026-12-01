@@ -157,3 +157,14 @@ def test_status_says_what_each_poll_saw(invoker, run_log):
     assert c.status == "transport: settled, held 2/1 s; scaling: settled, held 0/0 s; all checks held"
     assert c.poll(at(100), at(0)).max_reached
     assert c.status == "max cool-down of 100 s reached"
+
+
+def test_scaling_read_from_before_the_load_end_does_not_pass(invoker):
+    # CloudWatch minutes stamped at their end: the start and first poll read only minutes before the load (ends at 90 s)
+    minute = lambda end_s, value: ScalingInfo([CountSample(at(end_s), "agent", "running", value)])
+    scaling = MockScalingFetcher("scaling", [minute(0, 0), minute(60, 0), minute(120, 0)])
+    c = check(invoker, [scaling], max_cooldown_s=1000)
+
+    assert c.poll(at(100), at(90)) is None  # 0 == 0, but the newest minute ended at 60 s, before the load end
+    assert "before the load ended" in c.status
+    assert c.poll(at(200), at(90)) == StepEnd(at(200), False)  # the 60-120 s minute includes the load end

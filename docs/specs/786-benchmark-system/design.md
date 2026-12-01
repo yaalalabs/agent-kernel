@@ -129,7 +129,9 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   1. **before** (`step_run.before_window_s`, default 1 min): no requests. Live tracking starts here: the fetchers in the host's
      `during_step` list (worker counts, queue depth) record idle values. At the end of `before` the runner calls a
      plain `fetch()` on each fetcher in `cooldown_checks` and keeps the result as that fetcher's starting value
-     (stores nothing, works on any host); the cool-down waits to get back to it.
+     (stores nothing, works on any host); the cool-down waits to get back to it. Those reads come before the first
+     send, so in `per-time-window.csv` `before` runs to the first send (`t_load_up`) and `load` starts there (decided
+     2026-12-01, run review 20261201T104947Z, H7).
   2. **load:** burst: send N → last response or timeout (≤ client timeout, default 5 min). Steady: first send →
      configured time is up (default 5 min; a random 1-5 s gap between a client's sends, never waiting). The client records sent /
      received per request → Tx, Rx, end-to-end latency, errors, timeouts; request ids are stored as they're sent. AK
@@ -164,6 +166,11 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
      - `TransportCollector.is_settled`: both queues hold nothing, counting in-flight messages (0 waiting and 0 in
        flight); the starting value isn't used.
      - `ScalingInfoFetcher.is_settled`: every tier's running count is back at its starting count.
+     - **A read must have data from after the load ended** (decided 2026-12-01, run review 20261201T104947Z, H2): before
+       `is_settled()`, the runner asks the fetcher's `has_data_after(result, t_load_down)`. `ScalingInfoFetcher.has_data_after`: every
+       tier's newest `running` sample is at or after `t_load_down` (a per-minute sample is stamped at the minute's
+       end). Otherwise the poll is not met. A late source (CloudWatch, about 2 min) can otherwise compare two minutes
+       from before the load and pass without seeing it. Other families always return true (their reads are live).
      - Both AWS hosts list the queue fetcher first, then the worker fetcher, so the order stays requests → queues →
        workers.
   - **`settle_window_s`** (constructor parameter of every fetcher, default 0): `is_settled()` must hold in every poll
@@ -189,7 +196,8 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   1. **Live, from the start of `before` until the cool-down ends** (background tasks, every poll stored):
      - client: scheduled send, sent, first chunk, complete and status per request → end-to-end latency, Tx / Rx,
        errors, timeouts;
-     - the `during_step` list, each fetcher polled at its own `poll_interval_s`: worker counts from `aws.ecs_api`
+     - the `during_step` list, each fetcher polled at its own `poll_interval_s`, start to start (the read's own time
+       counts towards the interval; decided 2026-12-01, H3): worker counts from `aws.ecs_api`
        (`ecs`; none on `lambda`) and queue depth from `SqsTransportCollector` (both hosts). No CPU / memory fetcher:
        every AWS CPU / memory source has history, so it's in `after_step`.
   2. **Cool-down only:** the built-in client check, then the `cooldown_checks` list through `fetch()` and
@@ -472,8 +480,19 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   ```
 
   - Loaded with pydantic-settings' own YAML source, not AK's internal config loader (decided 2026-11-24, #912).
-  - The other fetcher settings (`settle_window_s`, `metric_delay_s`) stay in the host code: they follow how that
-    host's source behaves. See [Mock agent](#mock-agent) for the `mock_agent` rules.
+  - The other fetcher settings (`settle_window_s`, `metric_delay_s`, `period_s`) stay in the host code: they follow how
+    that host's source behaves.
+  - **Per-minute, late data (CloudWatch), two fetcher settings** (written down 2026-12-01, run review 20261201T104947Z):
+    - `period_s` (default 60): **how long one number covers.** CloudWatch gives one number per minute, e.g. "11:01 to
+      11:02: 5 workers", saved with the minute's end time (11:02); the graphs draw it across 11:01 to 11:02. A fetcher
+      that reads a value at one moment (SQS) leaves it unset. The Lambda memory fetchers call it `bin_s`.
+    - `metric_delay_s` (default 120, CloudWatch metric fetcher only; the Lambda log-stream counter's is `log_delay_s`):
+      **how late CloudWatch publishes a minute.** The 11:01-11:02 number can be read from about 11:04; the fetcher
+      never reads the newest 2 minutes, so it never gets a half-finished minute.
+    - Together: a load ending at 11:31:20 is in the 11:31-11:32 number, readable from about 11:34. So the cool-down
+      check waits for a minute from after the load (`has_data_after()`), and `after_step_wait_s` must be at least
+      `metric_delay_s` on Lambda, or the last minutes are blank in the graphs.
+  - See [Mock agent](#mock-agent) for the `mock_agent` rules.
   - `hosts`, `modes`, `message_types`, `test_types` and `load_steps` are also CLI arguments; see L3.
 - The host registry and the driver factory have built-in short names only, no dotted-path bring-your-own: only the AK
   team runs the benchmark, so a new host or driver is a new built-in (decided 2026-11-23, #912). An unknown name →
@@ -994,9 +1013,14 @@ flowchart TD
   - `graphs/`.
 - **How samples fill the time windows** (decided 2026-11-05, PR #893 review): windows start at the step start. Each window takes, for
   each series (tier, worker, metric, stat, fetcher), that series' last sample at or before the window's end, so a
-  series from a fetcher polled every 60 s with 1 s windows fills 60 rows with the same value until its next sample. A sample is carried forward for at most its fetcher's poll interval (or
-  the source's sample period, e.g. a Lambda Logs Insights bin); after that the window stays empty (e.g. a Lambda
-  window with no invocations).
+  series from a fetcher polled every 60 s with 1 s windows fills 60 rows with the same value until its next sample. A sample is carried forward for at most 1.5 × its fetcher's poll interval (a
+  reading can land a read's time late; a missed poll still leaves a gap; decided 2026-12-01, H3), or the series'
+  sample period for a non-polled series; after that the window stays empty (e.g. a Lambda window with no
+  invocations).
+  - **Per-period series** (decided 2026-12-01, run review 20261201T104947Z, H1 / H4): a fetcher whose each sample sums
+    up a period and is stamped at the period's end (CloudWatch `ConcurrentExecutions` per minute, the Lambda memory
+    bins, the Lambda log-stream counts) sets `period_s`. Each sample fills the minute it describes, the one before its
+    time, not the one after: "11:02, 5 workers" fills 11:01 to 11:02. A series of one sample fills its whole minute.
 - How each measurement is summarized:
   - per-request times, per-worker CPU / memory: p0 / p25 / p50 / p75 / p99 / p100. No avg column.
   - ECS service metrics: min / avg / max (all AWS gives).
@@ -1007,14 +1031,16 @@ flowchart TD
 - One step (`step-<N>/graphs/`):
   1. `01-stage-times.png`: one box per stage (p25-p75, line at p50, whiskers p0 / p100, marker at p99).
   2. `02-stage-breakdown.png`: stacked stage times for the fastest, average and slowest real request (completed
-     requests only).
+     requests only). The average is over the requests with every stage, so its bar adds up (per stage only when no
+     request has them all; decided 2026-12-01, H6).
   3. `03-timeline.png`: before → load → cool-down on one time axis, one panel each. Steady: Tx / Rx, latency
-     percentiles per window, input queue, output queue, workers per tier. Burst: responses received so far, workers per
-     tier.
+     percentiles per window, input queue, output queue, workers per tier. Burst: responses received so far, input queue,
+     output queue, workers per tier (queues added 2026-12-01, H5).
   4. `04-every-request.png` (steady only): every request's latency vs send time, per-window percentiles, timeouts on
      the timeout line.
   5. `05-resource-usage.png`: CPU % and memory percentiles per window, one row of panels per tier (Lambda:
-     memory only).
+     memory only). Y-axes start at 0 with headroom for a one-column legend; each fetcher has its own line style, so
+     two fetchers giving the same values both stay visible (2026-12-01, H8).
 - Rules:
   - every aggregate of a per-request measurement shows all six percentiles; box with whiskers to p0 / p100
     (`whis=(0, 100)`) and a p99 marker on category axes, bands (p0-p100 light, p25-p75 dark), a p50 line and a dashed

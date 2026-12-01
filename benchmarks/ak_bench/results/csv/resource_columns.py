@@ -22,17 +22,18 @@ class ResourceCollector:
     column, combined as min of min, mean of avg, max of max.
     """
 
-    def __init__(self, host: Host, deployment: Deployment, polled: dict[str, float]):
+    def __init__(self, host: Host, deployment: Deployment, polled: dict[str, float], periods: dict[str, float]):
         self.host = host
         self.deployment = deployment
         self.polled = polled
+        self.periods = periods
 
     def columns(self, step_dir: Path, grid: WindowGrid) -> dict[str, list[Any]]:
         """Per window, each worker's carried value, combined across the workers."""
         n = len(grid.windows)
         columns = {c: [None] * n for c in self._declared()}
         for (tier, metric, stat, fetcher), workers in self._series(step_dir).items():
-            per_worker = [grid.fill(samples, self.polled.get(fetcher)) for samples in workers.values()]
+            per_worker = [grid.fill(samples, self.polled.get(fetcher), self.periods.get(fetcher)) for samples in workers.values()]
             per_window = [[v[k] for v in per_worker if v[k] is not None] for k in range(n)]
             for k, values in enumerate(per_window):
                 for column, value in self._combine(tier, metric, stat, fetcher, values).items():

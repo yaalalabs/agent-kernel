@@ -20,6 +20,7 @@ from ak_bench.results.common.percentiles import PERCENTILES
 from ak_bench.run.run_log import RunLog
 
 PCTS = [f"p{p}" for p in PERCENTILES]
+LINE_STYLES = ["-", "--", ":", "-."]
 DOT = {"marker": ".", "ms": 4}  # a value between two empty windows is a point, not a line
 INK2, MUTED, AXIS, BAND, SHADE = "#52514e", "#898781", "#c3c2b7", "#cde2fb", "#f0efec"
 SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
@@ -154,6 +155,7 @@ class Plots:
             row[0].set_title(f"tier: {tier}" if tier else "no tiers", color=INK2, pad=14)  # room for the step-part names
             for ax, (metric, series) in zip(row, metrics.items(), strict=False):
                 drawn = []
+                fetchers = list(dict.fromkeys(fetcher for _, fetcher in series))
                 for i, (stat, fetcher) in enumerate(series):
                     color = SERIES[i % len(SERIES)]
                     if stat == "value":
@@ -162,12 +164,17 @@ class Plots:
                         drawn += p.values()
                     else:
                         values = column(f"{tier}.{metric}.{stat}.{fetcher}")
-                        ax.plot(x, values, color=color, label=f"{stat} ({fetcher})", **DOT)
+                        # dashed for the second fetcher, so it stays visible when both read the same values
+                        ls = LINE_STYLES[fetchers.index(fetcher) % len(LINE_STYLES)]
+                        ax.plot(x, values, color=color, ls=ls, label=f"{stat} ({fetcher})", **DOT)
                         drawn.append(values)
                 ax.set_ylabel(metric)
                 self.no_data(ax, self.has_data(*drawn))
                 if self.has_data(*drawn):
-                    ax.legend(loc="upper right", ncol=2)
+                    # start at 0 so a 0.6 MB change doesn't fill the panel; room on top keeps the legend off the lines
+                    top = max(numpy.nanmax(s) for s in drawn if numpy.isfinite(s).any())
+                    ax.set_ylim(0, top * 1.6 if top > 0 else 1)
+                    ax.legend(loc="upper right", ncol=1, fontsize=7)  # one column: two columns spilled over the y-axis numbers
             if not metrics:
                 self.no_data(row[0], False)
         return fig, axes

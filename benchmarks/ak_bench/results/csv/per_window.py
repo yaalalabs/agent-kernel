@@ -41,14 +41,15 @@ class WindowGrid:
                 out[k].append(item)
         return out
 
-    def fill(self, samples: list[tuple[datetime, Any]], poll_interval_s: float | None) -> list[Any]:
-        """Per window, the last sample at or before its end, if no older than the carry limit; else None.
+    # A live reading is kept 1.5 × its poll interval: a slow read no longer breaks the line, a missed poll still shows a gap
+    POLL_CARRY = 1.5
 
-        Carry limit: the poll interval for a polled (during_step) series, else the series' smallest positive sample gap; a
-        series of one sample fills only the window it falls in.
-        """
+    def fill(self, samples: list[tuple[datetime, Any]], poll_interval_s: float | None, period_s: float | None = None) -> list[Any]:
+        """Per window, the newest sample at or before its end, kept only while still fresh; else None."""
         samples = sorted(samples, key=lambda s: s[0])
-        carry = poll_interval_s if poll_interval_s is not None else self.sample_period([ts for ts, _ in samples])
+        if period_s is not None:  # a per-minute value goes in the minute it describes, not the minute after its ts
+            return self.fill_periods(samples, period_s)
+        carry = poll_interval_s * self.POLL_CARRY if poll_interval_s is not None else self.sample_period([ts for ts, _ in samples])
         out, last, i = [], None, 0
         for start, end in self.windows:
             while i < len(samples) and samples[i][0] <= end:
@@ -59,6 +60,15 @@ class WindowGrid:
                 out.append(last[1] if start <= last[0] < end else None)
             else:
                 out.append(last[1] if (end - last[0]).total_seconds() <= carry else None)
+        return out
+
+    def fill_periods(self, samples: list[tuple[datetime, Any]], period_s: float) -> list[Any]:
+        """Per window, the value of the minute (period) it falls in; a sample's ts is the end of its minute."""
+        period = timedelta(seconds=period_s)
+        out = []
+        for start, end in self.windows:
+            overlapping = [value for ts, value in samples if ts - period < end and ts > start]
+            out.append(overlapping[-1] if overlapping else None)
         return out
 
     @staticmethod
@@ -75,14 +85,15 @@ class PerWindowWriter:
         self.deployment = deployment
         # Carry limit of a polled series: the fetcher's resolved poll interval
         self.polled = {f.name: f.poll_interval_s or config.fetchers.poll_interval_for(f.name) for f in host.fetchers.during_step}
+        self.periods = {f.name: f.period_s for f in host.fetchers.all() if f.period_s}  # fetchers whose samples are per-period
 
     def write(self, step_dir: Path, record: StepRecord) -> list[dict[str, Any]]:
         """Writes the file and returns its rows (values, not CSV cells)."""
         grid = WindowGrid(record.started, record.ended, self.config.step_run.time_window_s)
         columns = self._client_columns(grid, record)
         columns |= self._queue_columns(step_dir, grid)
-        columns |= ScalingCollector(self.host, self.deployment, self.polled).columns(step_dir, grid)
-        columns |= ResourceCollector(self.host, self.deployment, self.polled).columns(step_dir, grid)
+        columns |= ScalingCollector(self.host, self.deployment, self.polled, self.periods).columns(step_dir, grid)
+        columns |= ResourceCollector(self.host, self.deployment, self.polled, self.periods).columns(step_dir, grid)
         rows = [{c: values[k] for c, values in columns.items()} for k in range(len(grid.windows))]
         KeyedCsv(step_dir / "per-time-window.csv", list(columns), ["window_start"]).upsert(rows)
         return rows
@@ -114,17 +125,17 @@ class PerWindowWriter:
             lambda r: (r["queue"], r["fetcher"]), lambda r: (int(r["waiting"]), int(r["in_flight"]))
         )
         for (queue, fetcher), samples in series.items():
-            filled = grid.fill(samples, self.polled.get(fetcher))
+            filled = grid.fill(samples, self.polled.get(fetcher), self.periods.get(fetcher))
             columns[f"{queue}.waiting.{fetcher}"] = [v and v[0] for v in filled]
             columns[f"{queue}.in_flight.{fetcher}"] = [v and v[1] for v in filled]
         return columns
 
     @staticmethod
     def _part(start: datetime, end: datetime, record: StepRecord) -> str:
-        """The part covering most of the window within the step; the boundaries are not on the grid (ms after it)."""
+        """The step part (before / load / cooldown) that covers most of the window."""
         parts = {
-            "before": (record.started, record.before_end),
-            "load": (record.before_end, record.t_load_down),
+            "before": (record.started, record.t_load_up),  # load starts at the first send, not where the before window ends
+            "load": (record.t_load_up, record.t_load_down),
             "cooldown": (record.t_load_down, record.ended),
         }
         overlap = {part: min(end, b) - max(start, a) for part, (a, b) in parts.items()}

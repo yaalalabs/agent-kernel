@@ -16,7 +16,7 @@ class MemoryBinsResourceFetcher(ResourceUsageFetcher):
             raise ValueError(f"bin_s must be whole minutes from 60 to 3600, got {bin_s}")
         super().__init__(**kwargs)
         self.clients = clients
-        self.bin_s = bin_s
+        self.bin_s = self.period_s = bin_s  # each sample describes the bin before its ts, so the graph draws it there
 
     @property
     def bin_clause(self) -> str:

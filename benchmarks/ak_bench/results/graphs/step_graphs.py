@@ -27,7 +27,7 @@ class StepPlots(Plots):
         self.save(
             graphs / "02-stage-breakdown.png",
             lambda: self._stage_breakdown(requests, name),
-            "Fastest / slowest: the completed request with the lowest / highest latency; average: each stage's mean.",
+            "Fastest / slowest: the completed request with the lowest / highest latency; average: each stage's mean over the requests with every stage.",
         )
         timeline = self._steady_timeline if test_type == TestType.STEADY else self._burst_timeline
         self.save(graphs / "03-timeline.png", lambda: timeline(requests, windows, host, deployment, name), "Read top to bottom at the same moment.")
@@ -64,15 +64,11 @@ class StepPlots(Plots):
         if done and stages:
             durations = numpy.array([[float(r[f"{s}_s"]) if r[f"{s}_s"] else numpy.nan for s in stages] for r in done])
             latency = [float(r["latency_s"]) for r in done]
-            rows = numpy.nan_to_num(
-                numpy.vstack(
-                    [
-                        durations[numpy.argmin(latency)],
-                        numpy.nansum(durations, axis=0) / numpy.maximum(numpy.isfinite(durations).sum(axis=0), 1),
-                        durations[numpy.argmax(latency)],
-                    ]
-                )
-            )
+            # Average only the requests that have every stage, so each stage averages the same requests and the bar adds up
+            complete = durations[numpy.isfinite(durations).all(axis=1)]
+            per_stage = numpy.nansum(durations, axis=0) / numpy.maximum(numpy.isfinite(durations).sum(axis=0), 1)
+            average = complete.mean(axis=0) if len(complete) else per_stage
+            rows = numpy.nan_to_num(numpy.vstack([durations[numpy.argmin(latency)], average, durations[numpy.argmax(latency)]]))
             left = numpy.zeros(3)
             for j, stage in enumerate(stages):
                 color = AXIS if stage == stages[-1] else SERIES[j % len(SERIES)]
@@ -101,6 +97,20 @@ class StepPlots(Plots):
             if self.has_data(*drawn):
                 ax.legend(loc="upper right", ncol=2)
 
+    def _queue_panels(self, axes, windows, x, host: Host, deployment: Deployment) -> None:
+        """One panel per queue: waiting and in flight of each transport fetcher."""
+        transports = [f.name for f in host.fetchers.in_step_lists(TransportCollector)]
+        for ax, queue in zip(axes, deployment.queues, strict=True):
+            drawn = []
+            for i, (fetcher, kind) in enumerate((f, k) for f in transports for k in ("waiting", "in_flight")):
+                values = self.values(windows, f"{queue}.{kind}.{fetcher}")
+                ax.plot(x, values, color=SERIES[i % len(SERIES)], label=f"{kind} ({fetcher})", **DOT)
+                drawn.append(values)
+            ax.set_ylabel(f"{queue} queue\n(messages)")
+            self.no_data(ax, self.has_data(*drawn))
+            if self.has_data(*drawn):
+                ax.legend(loc="upper right", ncol=2)
+
     def _steady_timeline(self, requests, windows, host: Host, deployment: Deployment, name: str) -> Figure:
         queues, tiers = list(deployment.queues), list(deployment.resources) or [""]
         fig, axes = plt.subplots(2 + len(queues) + len(tiers), 1, figsize=(9, 2 * (2 + len(queues) + len(tiers))), sharex=True, squeeze=False)
@@ -120,17 +130,7 @@ class StepPlots(Plots):
         self.no_data(axes[1], self.has_data(*latency.values()))
         if self.has_data(*latency.values()):
             axes[1].legend(loc="upper right", ncol=4)
-        transports = [f.name for f in host.fetchers.in_step_lists(TransportCollector)]
-        for ax, queue in zip(axes[2 : 2 + len(queues)], queues, strict=True):
-            drawn = []
-            for i, (fetcher, kind) in enumerate((f, k) for f in transports for k in ("waiting", "in_flight")):
-                values = self.values(windows, f"{queue}.{kind}.{fetcher}")
-                ax.plot(x, values, color=SERIES[i % len(SERIES)], label=f"{kind} ({fetcher})", **DOT)
-                drawn.append(values)
-            ax.set_ylabel(f"{queue} queue\n(messages)")
-            self.no_data(ax, self.has_data(*drawn))
-            if self.has_data(*drawn):
-                ax.legend(loc="upper right", ncol=2)
+        self._queue_panels(axes[2 : 2 + len(queues)], windows, x, host, deployment)
         self._count_panels(axes[2 + len(queues) :], windows, x, host, deployment)
         self.shade_parts(axes, x, [w["step_part"] for w in windows])
         axes[-1].set_xlabel("time (s from step start)")
@@ -138,8 +138,9 @@ class StepPlots(Plots):
         return fig
 
     def _burst_timeline(self, requests, windows, host: Host, deployment: Deployment, name: str) -> Figure:
-        tiers = list(deployment.resources) or [""]
-        fig, axes = plt.subplots(1 + len(tiers), 1, figsize=(9, 2.2 * (1 + len(tiers))), sharex=True, squeeze=False)
+        queues, tiers = list(deployment.queues), list(deployment.resources) or [""]
+        n = 1 + len(queues) + len(tiers)
+        fig, axes = plt.subplots(n, 1, figsize=(9, 2.2 * n), sharex=True, squeeze=False)
         axes = axes[:, 0]
         x = self._time_axis(windows)
         start = KeyedCsv.parse_ts(windows[0]["window_start"]) if windows else None
@@ -150,7 +151,8 @@ class StepPlots(Plots):
         axes[0].set_title(f"N = {len(requests)} sent; {len(done)} answered, {timeouts} timed out", color=INK2)
         axes[0].set_ylabel("responses\nreceived so far")
         self.no_data(axes[0], bool(requests))
-        self._count_panels(axes[1:], windows, x, host, deployment)
+        self._queue_panels(axes[1 : 1 + len(queues)], windows, x, host, deployment)  # queues are read in burst too, so drawn too
+        self._count_panels(axes[1 + len(queues) :], windows, x, host, deployment)
         self.shade_parts(axes, x, [w["step_part"] for w in windows])
         axes[-1].set_xlabel("time (s from step start)")
         fig.suptitle(f"One burst step ({name})", x=0.01, ha="left", fontweight="bold")

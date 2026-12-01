@@ -208,3 +208,28 @@ def test_step_folder_padding(tmp_path):
     layout = ResultsLayout(tmp_path, "run")
     assert layout.step_dir("aws", "h", "async", "complete", "steady", 1, [1, 10, 100, 1000]).name == "step-0001"
     assert layout.step_dir("aws", "h", "async", "complete", "steady", 7, [1, 7]).name == "step-7"
+
+
+def test_window_grid_period_series_fills_the_period_before_its_ts():
+    grid = WindowGrid(at(0), at(180), 30)
+    # one sample stamped at a minute's end fills that whole minute (not one window, not the minute after)
+    assert grid.fill([(at(120), 5)], None, period_s=60) == [None, None, 5, 5, None, None]
+    assert grid.fill([(at(60), 1), (at(120), 5)], None, period_s=60) == [1, 1, 5, 5, None, None]
+    # a minute ending mid-window still covers the window it overlaps
+    assert grid.fill([(at(75), 2)], None, period_s=60) == [2, 2, 2, None, None, None]
+
+
+def test_window_grid_polled_series_carries_past_a_slow_read_but_not_a_missed_poll():
+    grid = WindowGrid(at(0), at(20), 1)
+    # readings 5.7 s apart with a 5 s interval (5 s + read time): no gap
+    assert None not in grid.fill([(at(0), 1), (at(5.7), 2), (at(11.4), 3)], 5)[:12]
+    # a missed poll (10 s gap) still leaves a gap
+    assert None in grid.fill([(at(0), 1), (at(10), 2)], 5)[:10]
+
+
+def test_per_window_load_part_starts_at_the_first_send(record):
+    # starting values read from 2 s to 4 s: no load sent there, so it stays `before`
+    record = StepRecord("steady", 1, at(0), at(2.001), at(4.001), at(8.001), at(10.001), False, record.load, 0, 1)
+    grid = WindowGrid(record.started, record.ended, 1)
+
+    assert [PerWindowWriter._part(start, end, record) for start, end in grid.windows] == [*["before"] * 4, *["load"] * 4, *["cooldown"] * 3]

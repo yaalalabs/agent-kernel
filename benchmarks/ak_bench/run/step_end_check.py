@@ -49,7 +49,7 @@ class StepEndCheck:
             return None
         notes = []
         for i, f in enumerate(self.checks):
-            held = self._holds(f, now, notes)
+            held = self._holds(f, now, t_load_down, notes)
             if not held:
                 # Later checks are not read this poll, so their settle runs break too (a run means "held in every poll").
                 self._reset(self.checks[i + 1 :])
@@ -59,8 +59,8 @@ class StepEndCheck:
         self.status = "; ".join(notes) + "; all checks held"
         return StepEnd(now, max_reached=False)
 
-    def _holds(self, f: InfoFetcher, now: datetime, notes: list[str]) -> bool:
-        """This poll's read is settled and has been in every poll of the last settle_window_s; appends what it saw to notes."""
+    def _holds(self, f: InfoFetcher, now: datetime, t_load_down: datetime, notes: list[str]) -> bool:
+        """True when this check's read is from after the load, is settled, and has stayed settled for settle_window_s."""
         if self._start.get(f) is None:
             notes.append(f"{f.name}: no starting value, not met until the max cool-down")
             return False  # no starting value: not met until the maximum cool-down, whatever is_settled() would say
@@ -70,6 +70,11 @@ class StepEndCheck:
         if not ok or not f.has_value(result):
             self._since[f] = None
             notes.append(f"{f.name}: {'fetch failed' if not ok else 'no value'}")
+            return False
+        if not f.has_data_after(result, t_load_down):
+            # Data still from before the load ended: "0 workers now == 0 at the start" would pass without seeing the load
+            self._since[f] = None
+            notes.append(f"{f.name}: newest data is from before the load ended")
             return False
         if not f.is_settled(result, self._start.get(f)):
             self._since[f] = None

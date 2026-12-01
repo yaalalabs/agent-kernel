@@ -12,6 +12,8 @@ class InfoFetcher[T](ABC):
 
     name: str
     result_type: ClassVar[type]
+    # Seconds each sample describes, ending at its ts (CloudWatch: 60, "11:01-11:02" saved as 11:02); None = a reading at ts itself
+    period_s: float | None = None
 
     def __init__(self, poll_interval_s: float | None = None, settle_window_s: float = 0):
         self.poll_interval_s = poll_interval_s
@@ -27,6 +29,10 @@ class InfoFetcher[T](ABC):
         raise NotImplementedError
 
     def has_value(self, result: T) -> bool:
+        return True
+
+    def has_data_after(self, result: T, t: datetime) -> bool:
+        """Whether the result already has data from t or later; a live reading always does, a late source (CloudWatch) may not yet."""
         return True
 
     def fetch_and_store(self, run: RunInfo, deployment: Deployment, start: datetime, end: datetime, results: Path) -> None:

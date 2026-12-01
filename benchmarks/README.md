@@ -92,6 +92,26 @@ key. Any key can also be set by an `AK_BENCH_`-prefixed environment variable, ne
 | `host_settings.<host>.max_cooldown_s` | | Overrides `step_run.max_cooldown_s` for that host; other keys go to `deploy.sh` |
 | `mock_agent.min_delay` / `max_delay` | | Both set: mock agent sleeping a random delay in [min, max]. Block left out: real agent. Only one set, a negative value, or min > max: `deploy` refuses |
 
+### Per-minute, late data (CloudWatch): `period_s` and `metric_delay_s`
+
+Two settings of a fetcher that reads CloudWatch. They are **not** in `ak-bench.yaml`: each fetcher has its own, with a
+default, set where the host creates the fetcher ([ak_bench/hosts/aws.py](ak_bench/hosts/aws.py)).
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `period_s` | `60` | **How long one number covers.** CloudWatch gives one number per minute, e.g. "11:01 to 11:02: 5 workers", saved with the minute's end time (11:02). The graphs draw it across 11:01 to 11:02. A fetcher that reads a value at one moment (SQS) leaves it unset. The Lambda memory fetchers call it `bin_s`. |
+| `metric_delay_s` | `120` | **How late CloudWatch publishes a minute.** The 11:01-11:02 number can be read from about 11:04. The fetcher never reads the newest 2 minutes, so it never gets a half-finished minute. Only on the CloudWatch metric fetcher (the Lambda log-stream counter has the same thing as `log_delay_s`). |
+
+Example, one step whose load ends at 11:31:20:
+
+- 11:31 to 11:32: 5 workers busy. CloudWatch stores it as one number, saved as 11:32:00 (`period_s = 60`).
+- About 11:34: that number can be read (`metric_delay_s = 120`). Before that, the newest number readable is from before
+  the load.
+- So the cool-down check waits until it reads a minute from after the load ended (`has_data_after()`), or it would
+  compare two "before the load" numbers and end the step early.
+- And `step_run.after_step_wait_s` must be at least `metric_delay_s` (120 s) on Lambda, or the last minutes of the step
+  are not published yet when the after-step fetch runs, and they are blank in the graphs.
+
 ## Extending
 
 Adding a fetcher, a host (with its deployment folders) or an execution mode has a step-by-step dev skill each; start

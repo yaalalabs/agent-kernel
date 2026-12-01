@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import random
 import secrets
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -103,17 +104,18 @@ class StepRunner:
             self.run_log.info(f"load: {gen.summary()}")
 
     async def _track(self, f: InfoFetcher, started: datetime, stop: asyncio.Event, step_dir: Path) -> None:
-        """Polls (last poll, now) every poll interval; once stopped, one last poll, so nothing is fetched twice or missed."""
+        """Reads and stores the fetcher every poll interval, plus one last read when stopped."""
         last, interval = started, f.poll_interval_s or self.config.fetchers.poll_interval_for(f.name)
         while True:
             stopped = stop.is_set()  # read before the fetch, so a stop during a fetch still gets its final poll
-            now = self._now()
+            now, began = self._now(), time.monotonic()
             await asyncio.to_thread(self.invoker.fetch_and_store, f, "during_step", last, now, step_dir)
             last = now
             if stopped:
                 return
+            # Wait only what is left of the interval, so a 5 s poll really reads every 5 s (not 5 s + the read's time)
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(stop.wait(), interval)
+                await asyncio.wait_for(stop.wait(), max(0.0, interval - (time.monotonic() - began)))
 
     async def _stop_tracking(self, stop: asyncio.Event, trackers: dict[asyncio.Task, InfoFetcher]) -> None:
         stop.set()
