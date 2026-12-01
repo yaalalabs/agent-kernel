@@ -4,13 +4,29 @@ import asyncio
 import base64
 import contextlib
 import copy
+import inspect
 import logging
-from collections.abc import AsyncGenerator, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping
 from typing import Any, ClassVar
 
-from agents import Agent, FunctionTool, Runner, function_tool
+from agents import (
+    Agent,
+    CodeInterpreterTool,
+    FileSearchTool,
+    FunctionTool,
+    HostedMCPTool,
+    ImageGenerationTool,
+    ProgrammaticToolCallingTool,
+    Runner,
+    ShellTool,
+    ToolSearchTool,
+    WebSearchTool,
+    function_tool,
+)
+from agents.handoffs import Handoff
 from agents.realtime import RealtimeAgent, RealtimeRunner, RealtimeSession
 from agents.run_state import RunState
+from agents.tool_guardrails import ToolGuardrailFunctionOutput, ToolInputGuardrail, ToolInputGuardrailData
 from openai.types.responses.response_output_item_added_event import ResponseOutputItemAddedEvent
 from openai.types.responses.response_output_item_done_event import ResponseOutputItemDoneEvent
 from openai.types.responses.response_reasoning_summary_text_delta_event import ResponseReasoningSummaryTextDeltaEvent
@@ -18,10 +34,8 @@ from openai.types.responses.response_text_delta_event import ResponseTextDeltaEv
 
 from ...core import Agent as BaseAgent
 from ...core import Module
-from ...core import RealtimeRunner as BaseRealtimeRunner
 from ...core import Runner as BaseRunner
-from ...core import Runtime, Session, ToolBuilder, ToolContext
-from ...core.builder import A2ACardBuilder
+from ...core import Runtime, Session, ToolBuilder, ToolContext, ToolGate
 from ...core.config import AKConfig
 from ...core.event import (
     MessageEnd,
@@ -53,6 +67,7 @@ from ...core.model import (
 )
 from ...core.paused_run import PausedRun, PausedRunState
 from ...core.util.error_util import user_facing_error_message
+from ...realtime.base import RealtimeRunner as BaseRealtimeRunner
 from ...secret import SecretManager
 from ...trace import Trace
 
@@ -640,7 +655,7 @@ class OpenAIRealtimeRunner(BaseRealtimeRunner):
 
     The wrapped agent must be a ``RealtimeAgent``; the SDK owns its tools, handoffs and guardrails.
     Run options: ``model`` and ``config`` reach ``RealtimeRunner(...)``, ``model_config`` reaches ``run(...)``.
-    Agent Kernel hooks and guardrails do not run on this path.
+    Agent Kernel hooks run on the call in the realtime pool, not in this adapter (see docs/specs/927-realtime-hooks).
     """
 
     RUNNER_OPTIONS: ClassVar[frozenset[str]] = frozenset({"model", "config"})
@@ -652,13 +667,10 @@ class OpenAIRealtimeRunner(BaseRealtimeRunner):
 
     def __init__(self):
         super().__init__(FRAMEWORK)
+        self._log = logging.getLogger("ak.openai.realtime")
         self._session: RealtimeSession | None = None
-        self._callback: Callable | None = None
         self._listen_task: asyncio.Task | None = None
-        self._closing = False
         self._response_in_flight = False
-        self._speaker: str | None = None
-        self._roster: list[str] = []
 
     def team(self, agent: BaseAgent) -> list[str]:
         """Every agent reachable through ``handoffs``, the starting agent first."""
@@ -756,19 +768,18 @@ class OpenAIRealtimeRunner(BaseRealtimeRunner):
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            _log.error(f"OpenAI realtime session error: {e}")
-            if not self._closing:
-                await self._callback("error", {"message": f"OpenAI realtime session error: {e}"})
+            await self._report_listen_failed(f"OpenAI realtime session error: {e}")
             return
-        if not self._closing:
-            # A clean end of the event stream means the native session closed, not that a turn finished.
-            await self._callback("error", {"message": "OpenAI realtime session ended"})
+        # A clean end of the event stream means the native session closed, not that a turn finished.
+        await self._report_listen_ended("OpenAI realtime session ended")
 
     async def _handle_event(self, event: Any) -> None:
         """Maps one SDK session event onto the pool's events."""
         kind = event.type
         if kind == "audio":
-            await self._callback("audio_delta", {"delta": base64.b64encode(event.audio.data).decode("utf-8"), "message_id": event.item_id})
+            await self._callback(
+                BaseRealtimeRunner.Event.AUDIO_DELTA, {"delta": base64.b64encode(event.audio.data).decode("utf-8"), "message_id": event.item_id}
+            )
         elif kind == "raw_model_event":
             await self._handle_model_event(event.data)
         elif kind == "handoff":
@@ -778,42 +789,35 @@ class OpenAIRealtimeRunner(BaseRealtimeRunner):
         elif kind == "audio_interrupted":
             await self._interrupted()
         elif kind == "guardrail_tripped":
-            _log.warning(f"Realtime output guardrail tripped: {event.message[:200]}")
+            self._log.warning(f"Realtime output guardrail tripped: {event.message[:200]}")
             await self._interrupted()
         elif kind == "tool_approval_required":
             await self._refuse_approval(event)
         elif kind == "error":
             # An error the session survives; one it cannot survive raises in _listen instead.
-            _log.warning(f"OpenAI realtime error: {event.error}")
+            self._log.warning(f"OpenAI realtime error: {event.error}")
 
     async def _handle_model_event(self, data: Any) -> None:
         kind = data.type
         if kind in ("transcript_delta", "output_text_delta"):
-            await self._callback("transcript_delta", {"delta": data.delta, "message_id": data.item_id})
+            await self._callback(BaseRealtimeRunner.Event.TRANSCRIPT_DELTA, {"delta": data.delta, "message_id": data.item_id})
+        elif kind == "input_audio_transcription_completed":
+            text = (data.transcript or "").strip()
+            if text:
+                await self._callback(BaseRealtimeRunner.Event.INPUT_TRANSCRIPT, {"text": text, "message_id": data.item_id})
         elif kind == "turn_started":
             self._response_in_flight = True
         elif kind == "turn_ended":
             self._response_in_flight = False
-            await self._callback("done", {"status": "completed"})
-
-    async def _speaker_changed(self, agent: str, previous: str | None = None) -> None:
-        """Reports a change of speaker once (the SDK names it on both handoff and agent_start), with the roster when the agent is new."""
-        if agent == self._speaker:
-            return
-        data: dict[str, Any] = {"agent": agent, "previous_agent": previous or self._speaker}
-        if agent not in self._roster:
-            self._roster.append(agent)
-            data["agents"] = list(self._roster)
-        self._speaker = agent
-        await self._callback("agent_changed", data)
+            await self._callback(BaseRealtimeRunner.Event.DONE, {"status": "completed"})
 
     async def _interrupted(self) -> None:
         """Reports ``interrupt`` while a response is in flight, else ``speech_started``: the SDK sends one event for both."""
         if self._response_in_flight:
             self._response_in_flight = False
-            await self._callback("interrupt", {})
+            await self._callback(BaseRealtimeRunner.Event.INTERRUPT, {})
         else:
-            await self._callback("speech_started", {})
+            await self._callback(BaseRealtimeRunner.Event.SPEECH_STARTED, {})
 
     async def _refuse_approval(self, event: Any) -> None:
         """Rejects a tool call that needs approval, so the model is not left waiting, and fails the connection."""
@@ -822,7 +826,8 @@ class OpenAIRealtimeRunner(BaseRealtimeRunner):
             await self._session.reject_tool_call(event.call_id)
         finally:
             await self._callback(
-                "error", {"message": f"Tool '{name}' of agent '{event.agent.name}' needs approval, which a realtime session cannot get"}
+                BaseRealtimeRunner.Event.ERROR,
+                {"message": f"Tool '{name}' of agent '{event.agent.name}' needs approval, which a realtime session cannot get"},
             )
 
     async def append_audio(self, base64_audio: str) -> None:
@@ -840,6 +845,184 @@ class OpenAIRealtimeRunner(BaseRealtimeRunner):
         session, self._session = self._session, None
         if session is not None:
             await session.close()
+
+
+class OpenAIToolGate:
+    """
+    Puts the tool decision of a run on the function tools of an OpenAI agent (#603).
+
+    The SDK asks a function tool two things, and this class answers both from the run's ToolFilter: `is_enabled`,
+    once a turn, for whether the model is offered the tool, and its input guardrails, once a call, before the
+    function runs. A denied tool is therefore not offered, and a call that reaches it all the same is answered
+    with the reason instead of being run. The gate answers first, and the application's own `is_enabled` value
+    and guardrails are kept behind it. In a run that is not gated both let everything through.
+
+    The filter of a run is that of the agent the run started with, while the run can end up calling the tools of
+    another agent: one it hands off to, or one it uses as a tool. `reachable` walks those, so their function
+    tools are declared under the first agent and carry the gate too.
+
+    What this leaves out: a hosted tool (web search, file search, code interpreter) is run by the provider, which
+    asks the SDK neither question, so it is declared and cannot be gated (`provider_run`). Every other tool that
+    is not a function tool runs the application's own code in this process (a local shell, an apply-patch
+    editor, a computer, a custom tool) and the SDK asks neither question for it either; `ungated` names those,
+    with what the application bound that can be neither declared nor gated.
+    """
+
+    GUARDRAIL_NAME: ClassVar[str] = "ak_tool_gate"
+    HOSTED_TOOLS: ClassVar[tuple[type, ...]] = (
+        WebSearchTool,
+        FileSearchTool,
+        CodeInterpreterTool,
+        ImageGenerationTool,
+        HostedMCPTool,
+        ToolSearchTool,
+        ProgrammaticToolCallingTool,
+    )
+    """
+    The tool types OpenAI runs itself. A shell is hosted only in a hosted environment; anything else that is not
+    a function tool is taken to run here, so a tool type the SDK adds later is refused, not trusted
+    """
+    HOSTED_ENVIRONMENTS: ClassVar[frozenset[str]] = frozenset({"container_auto", "container_reference"})
+    """
+    The `ShellTool` environments OpenAI hosts. Any other, one the SDK adds later included, is taken to run here
+    """
+
+    @classmethod
+    def provider_run(cls, tool: Any) -> bool:
+        """
+        Whether OpenAI runs a tool itself, rather than the SDK running the application's code in this process. Both
+        lists are of what is known to be hosted, so a tool or an environment this adapter does not know is not.
+        :param tool: A tool of a native agent.
+        """
+        if isinstance(tool, ShellTool):
+            environment: Mapping[str, object] = tool.environment or {}
+            return environment.get("type") in cls.HOSTED_ENVIRONMENTS
+        return isinstance(tool, cls.HOSTED_TOOLS)
+
+    @staticmethod
+    def tool_name(tool: Any) -> str:
+        """
+        The name a tool is declared and reported by: its own, or the name of its type when it has none, so a tool
+        type the SDK adds without a `name` is refused by name at load rather than failing it.
+        :param tool: A tool of a native agent.
+        """
+        name = getattr(tool, "name", None)
+        return name if isinstance(name, str) and name else type(tool).__name__
+
+    @classmethod
+    def install(cls, agents: Iterable[Any]) -> None:
+        """
+        Puts the gate on every function tool of the agents given. A tool that carries it already is left alone.
+        :param agents: The native agents whose tools a run can call.
+        """
+        for agent in agents:
+            for tool in getattr(agent, "tools", None) or []:
+                if isinstance(tool, FunctionTool):
+                    cls._gate(tool)
+
+    @classmethod
+    def reachable(cls, root: Any) -> list[Any]:
+        """
+        Returns the native agents a run of `root` can call the tools of.
+        :param root: The native agent a run starts with.
+        :return: `root` first, then the agents it hands off to and the agents it uses as tools, and theirs in
+            turn, nearest first and each once.
+        """
+        reached = [root]
+        seen = {id(root)}
+        for agent in reached:
+            for delegate in cls._delegates(agent):
+                if id(delegate) not in seen:
+                    seen.add(id(delegate))
+                    reached.append(delegate)
+        return reached
+
+    @classmethod
+    def ungated(cls, root: Any) -> list[str]:
+        """
+        Names what a run of `root` can call that the adapter cannot gate: a tool the SDK runs in this process
+        that is not a function tool (a local shell, an apply-patch editor, a computer, a custom tool), the tools
+        of an MCP server, which are listed only once a run connects to it, and the tools of an agent a handoff
+        names without holding it (a `Handoff` built by hand, a `realtime_handoff`).
+        :param root: The native agent a run starts with.
+        :return: One entry for each such tool or source, on `root` or on an agent it can reach.
+        """
+        names: list[str] = []
+        for agent in cls.reachable(root):
+            for tool in getattr(agent, "tools", None) or []:
+                if not isinstance(tool, FunctionTool) and not cls.provider_run(tool) and cls.tool_name(tool) not in names:
+                    names.append(cls.tool_name(tool))
+        for agent in cls.reachable(root):
+            for server in getattr(agent, "mcp_servers", None) or []:
+                names.append(f"the tools of MCP server '{server.name}' on agent '{agent.name}'")
+            for item in getattr(agent, "handoffs", None) or []:
+                if isinstance(item, Handoff) and cls._handoff_target(item) is None:
+                    names.append(f"the tools of agent '{item.agent_name}', which agent '{agent.name}' hands off to")
+        return names
+
+    @classmethod
+    def _delegates(cls, agent: Any) -> list[Any]:
+        """Returns the agents one agent can pass a run to: those it hands off to, then those it uses as tools."""
+        delegates = [target for item in getattr(agent, "handoffs", None) or [] if (target := cls._handoff_target(item)) is not None]
+        for tool in getattr(agent, "tools", None) or []:
+            nested = getattr(tool, "_agent_instance", None) if getattr(tool, "_is_agent_tool", False) else None
+            if nested is not None:
+                delegates.append(nested)
+        return delegates
+
+    @staticmethod
+    def _handoff_target(item: Any) -> Any | None:
+        """Returns the agent a `handoffs` entry leads to, or None for a handoff object that does not hold it."""
+        if not isinstance(item, Handoff):
+            return item
+        # `handoff(agent)` keeps a weak reference to its agent; a Handoff built another way keeps none.
+        reference = item._agent_ref
+        return reference() if reference is not None else None
+
+    @classmethod
+    def _gate(cls, tool: FunctionTool) -> None:
+        guardrails = list(tool.tool_input_guardrails or [])
+        if any(guardrail.get_name() == cls.GUARDRAIL_NAME for guardrail in guardrails):
+            return
+        tool.is_enabled = cls._enabled(tool, tool.is_enabled)
+        tool.tool_input_guardrails = [ToolInputGuardrail(guardrail_function=cls._guard(tool), name=cls.GUARDRAIL_NAME), *guardrails]
+
+    @staticmethod
+    def _enabled(tool: FunctionTool, native: Any) -> Callable[[Any, Any], Awaitable[bool]]:
+        """
+        Returns the `is_enabled` check of a gated tool: the run's filter, and then what the application set.
+
+        On a realtime call this is the only gate. The realtime session asks `is_enabled` again on every call,
+        runs no input guardrail for an ordinary one, and answers a disabled tool `Tool <name> not found`, so
+        the model is not told the reason there.
+        :param tool: The tool; its name is read when the check runs.
+        :param native: The `is_enabled` the tool had, a bool or a callable the SDK would have asked.
+        """
+
+        async def enabled(run_context: Any, agent: Any) -> bool:
+            if ToolGate.refusal(tool.name) is not None:
+                return False
+            if isinstance(native, bool):
+                return native
+            answer = native(run_context, agent)
+            return bool(await answer) if inspect.isawaitable(answer) else bool(answer)
+
+        return enabled
+
+    @staticmethod
+    def _guard(tool: FunctionTool) -> Callable[[ToolInputGuardrailData], ToolGuardrailFunctionOutput]:
+        """
+        Returns the input guardrail of a gated tool: a call to a denied tool is answered with the reason.
+        :param tool: The tool; its name is read when the guardrail runs.
+        """
+
+        def ak_tool_gate(data: ToolInputGuardrailData) -> ToolGuardrailFunctionOutput:
+            reason = ToolGate.refusal(tool.name)
+            if reason is None:
+                return ToolGuardrailFunctionOutput.allow()
+            return ToolGuardrailFunctionOutput.reject_content(reason)
+
+        return ak_tool_gate
 
 
 class OpenAIAgent(BaseAgent):
@@ -869,6 +1052,7 @@ class OpenAIAgent(BaseAgent):
         self._agent = agent
         self._attach_system_tools()
         self._setup_system_prompt()
+        self._gate_tools()
 
     @property
     def agent(self) -> Agent | RealtimeAgent:
@@ -900,17 +1084,67 @@ class OpenAIAgent(BaseAgent):
         """
         # Delegate to the tool builder to handle binding
         self._append_tools(self._agent, OpenAIToolBuilder.bind([tool]))
+        self._gate_tools()
 
-    def get_a2a_card(self):
+    def _gate_tools(self) -> None:
         """
-        Returns the A2A AgentCard associated with the agent.
+        Puts the tool gate on the function tools a run of this agent can call, when an `authorization` block is
+        configured. Without the block the native tools are left exactly as the application built them.
         """
-        from a2a.types import AgentSkill
+        if Runtime.access_gate() is not None:
+            OpenAIToolGate.install(OpenAIToolGate.reachable(self._agent))
 
-        skills = []
-        for tool in self.agent.tools:
-            skills.append(AgentSkill(id=tool.name, name=tool.name, description=tool.description, tags=[]))
-        return A2ACardBuilder.build(name=self.name, description=self.agent.instructions, skills=skills)
+    def _native_description(self) -> str:
+        """
+        Returns the agent's `handoff_description`: the SDK's own description of what the agent does and when to
+        call on it, kept apart from its instructions.
+        """
+        return self.agent.handoff_description or ""
+
+    def get_tool_names(self) -> list[str]:
+        """
+        Returns the names of the tools a run of the agent can call: the native agent's own, hosted tools
+        included, then those of the agents it hands off to and of the agents it uses as tools, and theirs in
+        turn. A run's tool filter is this agent's whichever of them ends up calling a tool, so a policy for this
+        agent names their tools too.
+
+        Not reported: the tools of an `mcp_servers` entry, which are listed only when a run connects, and the
+        tools of an agent a handoff names without holding it. `ungated_tool_names` reports both.
+        """
+        return list(self._declared_tools())
+
+    def _tool_descriptions(self) -> dict[str, str]:
+        """
+        Returns the description of each declared tool by name. A hosted tool carries none.
+        """
+        return {name: getattr(tool, "description", None) or "" for name, tool in self._declared_tools().items()}
+
+    def ungated_tool_names(self) -> list[str]:
+        """
+        Returns what a run of the agent can call that no gate reaches and the application could rebind: a tool
+        the SDK runs in this process that is not a function tool, the tools of an MCP server and of an agent a
+        handoff does not hold, on this agent or on one it can reach. A hosted tool is not among them: the
+        provider runs it, and `provider_tool_names` reports it.
+        """
+        return OpenAIToolGate.ungated(self.agent)
+
+    def provider_tool_names(self) -> list[str]:
+        """
+        Returns the hosted tools a run of the agent can call (web search, file search, code interpreter, a shell
+        in a hosted container and the like): declared, and run by the provider, which asks the SDK neither question
+        the gate answers. A tool the SDK runs in this process is not among them: `ungated_tool_names` reports it.
+        """
+        return [name for name, tool in self._declared_tools().items() if OpenAIToolGate.provider_run(tool)]
+
+    def _declared_tools(self) -> dict[str, Any]:
+        """
+        Returns the tools a run can call by name, the agent's own first; a name two agents share is kept once.
+        """
+        declared: dict[str, Any] = {}
+        for agent in OpenAIToolGate.reachable(self.agent):
+            for tool in getattr(agent, "tools", None) or []:
+                declared.setdefault(OpenAIToolGate.tool_name(tool), tool)
+        return declared
 
 
 class OpenAIModule(Module):
@@ -928,16 +1162,26 @@ class OpenAIModule(Module):
         Initializes an OpenAIModule instance.
         :param agents: List of agents in the module.
         :param runner: Custom runner associated with the module.
-        :param realtime_runner_cls: Optional realtime runner class for WebSocket connections.
+        :param realtime_runner_cls: Optional realtime runner class for ``execution.mode: realtime``; defaults to the
+            OpenAI realtime runner, or the configured tracer's traced one when tracing is enabled.
         """
         super().__init__()
-        self.realtime_runner_cls = realtime_runner_cls or OpenAIRealtimeRunner
+        # A tracer is built only when a runner is left to choose, as before: a module given both runners never touches tracing.
+        needs_tracer = runner is None or realtime_runner_cls is None
+        tracer = Trace.get() if needs_tracer and AKConfig.get().trace.enabled else None
         if runner is not None:
             self.runner = runner
-        elif AKConfig.get().trace.enabled:
-            self.runner = Trace.get().openai()
+        elif tracer is not None:
+            self.runner = tracer.openai()
         else:
             self.runner = OpenAIRunner()
+        # After the text runner: its constructor installs the instrumentor; the realtime method then finds it installed.
+        if realtime_runner_cls is not None:
+            self.realtime_runner_cls = realtime_runner_cls
+        elif tracer is not None and (traced := tracer.openai_realtime()) is not None:
+            self.realtime_runner_cls = traced
+        else:
+            self.realtime_runner_cls = OpenAIRealtimeRunner
         self.load(agents)
 
     def _wrap(self, agent: Agent | RealtimeAgent, agents: list[Agent | RealtimeAgent]) -> BaseAgent:

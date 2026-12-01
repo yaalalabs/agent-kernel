@@ -22,7 +22,10 @@ from google.adk.events import Event, EventActions
 from google.adk.flows.llm_flows.functions import REQUEST_CONFIRMATION_FUNCTION_CALL_NAME
 from google.adk.runners import Runner
 from google.adk.sessions import BaseSessionService, InMemorySessionService, State
-from google.adk.tools import FunctionTool, ToolContext
+from google.adk.tools import BaseTool, FunctionTool, ToolContext
+from google.adk.tools.agent_tool import AgentTool
+from google.adk.tools.set_model_response_tool import SetModelResponseTool
+from google.adk.tools.transfer_to_agent_tool import TransferToAgentTool
 from google.adk.workflow import Workflow
 from google.genai import types
 from pydantic import ValidationError
@@ -43,10 +46,10 @@ from agentkernel.core.model import (
 
 from ...core import Agent as AKBaseAgent
 from ...core import Module
-from ...core import RealtimeRunner as BaseRealtimeRunner
 from ...core import Runner as BaseRunner
 from ...core import Runtime, Session, ToolBuilder
 from ...core import ToolContext as AKToolContext
+from ...core import ToolGate
 from ...core.config import AKConfig
 from ...core.event import (
     MessageEnd,
@@ -65,7 +68,15 @@ from ...core.event import (
 )
 from ...core.paused_run import PausedRun, PausedRunState
 from ...core.util.error_util import user_facing_error_message
+from ...realtime.base import RealtimeRunner as BaseRealtimeRunner
 from ...trace import Trace
+
+try:  # the tool an agent in task mode ends its task with; ADK keeps it in a private module
+    from google.adk.agents.llm.task._finish_task_tool import FinishTaskTool
+
+    _TASK_TOOLS: tuple[type, ...] = (FinishTaskTool,)
+except ImportError:  # pragma: no cover: an ADK without task mode
+    _TASK_TOOLS = ()
 
 FRAMEWORK = "adk"
 
@@ -928,7 +939,7 @@ class GoogleADKRealtimeRunner(BaseRealtimeRunner):
 
     ADK owns the conversation: its tools, transfers and workflows. The root is an ``LlmAgent`` or a ``Workflow``.
     Run options: ``run_config`` reaches ``run_live()``; the Runner constructor options reach the ``Runner``/``App``.
-    Agent Kernel hooks and guardrails do not run on this path.
+    Agent Kernel hooks run on the call in the realtime pool, not in this adapter (see docs/specs/927-realtime-hooks).
     """
 
     input_sample_rate = 16000
@@ -939,13 +950,9 @@ class GoogleADKRealtimeRunner(BaseRealtimeRunner):
     def __init__(self):
         super().__init__(FRAMEWORK)
         self._log = logging.getLogger("ak.adk.realtime")
-        self._callback: Callable | None = None
         self._runner: Runner | None = None
         self._queue: LiveRequestQueue | None = None
         self._listen_task: asyncio.Task | None = None
-        self._closing = False
-        self._speaker: str | None = None
-        self._roster: list[str] = []
         self._tool_context: AKToolContext | None = None
 
     def initial_speaker(self, agent: AKBaseAgent) -> str | None:
@@ -1025,13 +1032,10 @@ class GoogleADKRealtimeRunner(BaseRealtimeRunner):
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            self._log.error(f"ADK live run failed: {e}")
-            if not self._closing:
-                await self._callback("error", {"message": f"ADK live run failed: {e}"})
+            await self._report_listen_failed(f"ADK live run failed: {e}")
             return
-        if not self._closing:
-            # A clean end of run_live() means the native session closed, not that a turn finished.
-            await self._callback("error", {"message": "ADK live run ended"})
+        # A clean end of run_live() means the native session closed, not that a turn finished.
+        await self._report_listen_ended("ADK live run ended")
 
     async def _handle_event(self, event: Event) -> bool:
         """
@@ -1040,52 +1044,48 @@ class GoogleADKRealtimeRunner(BaseRealtimeRunner):
         """
         if event.error_code or event.error_message:
             detail = ": ".join(value for value in (event.error_code, event.error_message) if value)
-            await self._callback("error", {"message": f"ADK live run failed: {detail}"})
+            await self._callback(BaseRealtimeRunner.Event.ERROR, {"message": f"ADK live run failed: {detail}"})
             return True
         if event.actions and event.actions.requested_tool_confirmations:
             await self._refuse_confirmation(event)
             return True
         if event.author == "user":
+            # ADK authors the caller's transcription as "user": partial pieces, then one finished aggregate.
+            transcription = event.input_transcription
+            if transcription is not None and transcription.finished and (transcription.text or "").strip():
+                await self._callback(BaseRealtimeRunner.Event.INPUT_TRANSCRIPT, {"text": transcription.text.strip(), "message_id": event.id})
             return False
         if event.interrupted:
-            await self._callback("interrupt", {})
+            await self._callback(BaseRealtimeRunner.Event.INTERRUPT, {})
 
         output = event.output_transcription
         if output is not None and output.text and not output.finished and event.partial:
             await self._speaker_changed(event.author)
-            await self._callback("transcript_delta", {"delta": output.text, "message_id": event.id})
+            await self._callback(BaseRealtimeRunner.Event.TRANSCRIPT_DELTA, {"delta": output.text, "message_id": event.id})
 
         for part in event.content.parts if event.content and event.content.parts else []:
             blob = part.inline_data
             if blob is not None and blob.data and (blob.mime_type or "").startswith("audio/"):
                 await self._speaker_changed(event.author)
-                await self._callback("audio_delta", {"delta": base64.b64encode(blob.data).decode("utf-8"), "message_id": event.id})
+                await self._callback(
+                    BaseRealtimeRunner.Event.AUDIO_DELTA, {"delta": base64.b64encode(blob.data).decode("utf-8"), "message_id": event.id}
+                )
             elif part.text and not part.thought and output is None:
                 await self._speaker_changed(event.author)
-                await self._callback("transcript_delta", {"delta": part.text, "message_id": event.id})
+                await self._callback(BaseRealtimeRunner.Event.TRANSCRIPT_DELTA, {"delta": part.text, "message_id": event.id})
 
         if event.actions and event.actions.transfer_to_agent:
-            await self._callback("done", {"status": "transferred"})
+            await self._callback(BaseRealtimeRunner.Event.DONE, {"status": "transferred"})
         elif event.turn_complete:
-            await self._callback("done", {"status": "completed"})
+            await self._callback(BaseRealtimeRunner.Event.DONE, {"status": "completed"})
         return False
-
-    async def _speaker_changed(self, agent: str) -> None:
-        """Reports a change of speaker once, with the roster when the agent is new to it."""
-        if agent == self._speaker:
-            return
-        data: dict[str, Any] = {"agent": agent, "previous_agent": self._speaker}
-        if agent not in self._roster:
-            self._roster.append(agent)
-            data["agents"] = list(self._roster)
-        self._speaker = agent
-        await self._callback("agent_changed", data)
 
     async def _refuse_confirmation(self, event: Event) -> None:
         """Fails the connection for a tool that needs a human's confirmation: a realtime session has no decision route."""
         names = sorted({response.name for response in event.get_function_responses() if response.name}) or ["a tool"]
         await self._callback(
-            "error", {"message": f"Tool(s) {', '.join(names)} of agent '{event.author}' require confirmation, which a realtime session cannot get"}
+            BaseRealtimeRunner.Event.ERROR,
+            {"message": f"Tool(s) {', '.join(names)} of agent '{event.author}' require confirmation, which a realtime session cannot get"},
         )
 
     async def append_audio(self, base64_audio: str) -> None:
@@ -1105,10 +1105,107 @@ class GoogleADKRealtimeRunner(BaseRealtimeRunner):
         await self._cancel_and_wait(task)
         runner, self._runner = self._runner, None
         if runner is not None:
-            await runner.close()
+            await self._release(runner)
         ctx, self._tool_context = self._tool_context, None
         if ctx is not None:
             ctx.__exit__(None, None, None)
+
+    @staticmethod
+    async def _release(runner: Runner) -> None:
+        """Flushes the session service, the one thing a call owns.
+
+        ``Runner.close()`` would also close the toolsets and the plugins. Both belong to the application and are shared by every
+        call on the agent (an MCP toolset's connections, a plugin's client), so ending one call would cut off what another call is
+        using. The unary path never closes them either.
+        """
+        if runner.session_service:
+            await runner.session_service.flush()
+
+
+class GoogleADKToolGate:
+    """
+    Puts the tool decision of a run on the agents of a Google ADK agent tree (#603).
+
+    ADK asks an agent's `before_tool_callback` before it runs a function the model called, and a callback that
+    answers with a dict has answered the call: the tool is not run and the dict is what the model receives.
+    `before_tool` is that callback. It answers a call to a tool the run's ToolFilter does not allow with
+    `{"error": <reason>}`, and it goes first, ahead of the application's own callbacks, which are kept and never
+    see a call it refused. ADK has no hook for what a turn offers (the tool list is static on an `LlmAgent`), so
+    a denied tool is still shown to the model.
+
+    A run's filter is that of the root it started with, while the call may be made by any `LlmAgent` under it:
+    a sub-agent the model transferred to, a node of a workflow, an agent used as a tool. `agents` walks them
+    all, so each carries the callback and their tools are declared under the root. The callback finds the run
+    by the tool context id the runner seeds into the ADK session state, which an agent used as a tool inherits.
+
+    Left alone: the tools ADK adds itself, the transfer to another agent, the structured response and the end of
+    a task (an agent in task mode), which are how a run moves or ends and not tools the application declared.
+    Not reached: a tool the model provider runs (Google Search, code execution), for which ADK calls no callback.
+    """
+
+    OWN_TOOLS: ClassVar[tuple[type, ...]] = (TransferToAgentTool, SetModelResponseTool, *_TASK_TOOLS)
+    """
+    The tools ADK adds on its own; no filter lists them, the gate does not refuse them and no agent declares them
+    """
+
+    @classmethod
+    def agents(cls, root: Any) -> list[LlmAgent]:
+        """
+        Returns every `LlmAgent` a run of `root` can have call a tool.
+        :param root: The native root: an agent, or a `Workflow`.
+        :return: The root when it is an `LlmAgent`, then the agents it uses as tools, the nodes of a workflow
+            (one nested in another included) and each level of `sub_agents`, nearest first and each once.
+        """
+        found: list[LlmAgent] = []
+        seen: set[int] = set()
+        pending = [root]
+        while pending:
+            node = pending.pop(0)
+            if id(node) in seen:
+                continue
+            seen.add(id(node))
+            if isinstance(node, LlmAgent):
+                found.append(node)
+                pending.extend(tool.agent for tool in node.tools if isinstance(tool, AgentTool))
+            pending.extend(getattr(getattr(node, "graph", None), "nodes", None) or [])
+            pending.extend(getattr(node, "sub_agents", None) or [])
+        return found
+
+    @classmethod
+    def install(cls, root: Any) -> None:
+        """
+        Puts the gate first among the `before_tool_callback`s of every agent a run of `root` can reach. An agent
+        that carries it already is left alone, and the callbacks the application set are kept behind it.
+        :param root: The native root: an agent, or a `Workflow`.
+        """
+        for agent in cls.agents(root):
+            existing = agent.canonical_before_tool_callbacks
+            if cls.before_tool not in existing:
+                agent.before_tool_callback = [cls.before_tool, *existing]
+
+    @staticmethod
+    def before_tool(tool: BaseTool, args: dict[str, Any], tool_context: ToolContext) -> dict[str, Any] | None:
+        """
+        The `before_tool_callback` ADK calls ahead of a function the model called.
+        :param tool: The tool about to run.
+        :param args: The arguments of the call.
+        :param tool_context: ADK's tool context, whose state names the Agent Kernel run.
+        :return: `{"error": <reason>}` to answer the call without running the tool, or None to let it run.
+        """
+        if isinstance(tool, GoogleADKToolGate.OWN_TOOLS):
+            return None
+        state = getattr(tool_context, "state", None)
+        context_id = state.get("ak_tool_context") if state else None
+        if not context_id:
+            # No run of ours: the application is running its agent itself.
+            return None
+        try:
+            session = AKToolContext.fetch(context_id).session
+        except Exception as error:
+            # The state names a run whose filter cannot be read: no reason to run the tool.
+            return {"error": f"{ToolGate.FAILED}: {type(error).__name__}"}
+        reason = ToolGate.refusal(tool.name, session)
+        return {"error": reason} if reason is not None else None
 
 
 class GoogleADKAgent(AKBaseAgent):
@@ -1148,6 +1245,9 @@ class GoogleADKAgent(AKBaseAgent):
         else:
             self._attach_system_tools()
             self._setup_system_prompt()
+        # Only with an `authorization` block: without it the native agents keep the callbacks they were built with.
+        if Runtime.access_gate() is not None:
+            GoogleADKToolGate.install(agent)
 
     def _attach_workflow_system_tools(self, workflow: Workflow) -> None:
         """
@@ -1194,12 +1294,89 @@ class GoogleADKAgent(AKBaseAgent):
         # Delegate to the tool builder to handle binding
         self._append_tools(self._agent, GoogleADKToolBuilder.bind([tool]))
 
-    def get_a2a_card(self):
+    def _native_description(self) -> str:
         """
-        Returns the A2A AgentCard associated with the agent.
+        Returns the native agent's `description`, which ADK keeps apart from its `instruction`, without the
+        system-tool guidance this adapter appends to it (`override_system_prompt`): that text is Agent Kernel's,
+        not the agent's, and is still there when the same native agent is wrapped again.
         """
-        # TODO Add A2A card support
-        pass
+        from ...core.tool import SystemToolFactory
+
+        description = getattr(self.agent, "description", None)
+        if not isinstance(description, str):
+            return ""
+        guidance = SystemToolFactory.get_system_prompt_suffix(self.name)
+        return description.replace(guidance, "") if guidance else description
+
+    def get_tool_names(self) -> list[str]:
+        """
+        Returns the names of the tools of every `LlmAgent` a run can reach from the root, the root's first, each
+        once: the agents it uses as tools, the nodes of a workflow (one nested in another included) and each
+        level of `sub_agents`. A run's tool filter is the root's whichever of them makes a call, so a policy for
+        this agent names their tools too. Each tool is reported under the name ADK serves it by.
+
+        Not reported: a toolset's tools (an MCP toolset lists them only inside a run). With an `authorization`
+        block the gate still sees a call to one, and because no policy could have offered a tool the agent does
+        not declare, the call is refused.
+        """
+        return list(self._named_tools())
+
+    def _tool_descriptions(self) -> dict[str, str]:
+        """
+        Returns the description of each reachable tool by name: a tool object's own, a plain function's docstring.
+        """
+        return {name: getattr(tool, "description", None) or "" for name, tool in self._named_tools().items()}
+
+    def _named_tools(self) -> dict[str, Any]:
+        """
+        Returns the tools of every `LlmAgent` a run can reach from the root (`GoogleADKToolGate.agents`), by the
+        name ADK serves each under; a name two agents share is kept once. A tool object is its own; a bare
+        callable is the `FunctionTool` ADK would wrap it in, which is where its name and description come from.
+        """
+        found: dict[str, Any] = {}
+        for agent in GoogleADKToolGate.agents(self._agent):
+            for tool in agent.tools:
+                served = self._served_tool(tool)
+                if served is not None and not isinstance(served, GoogleADKToolGate.OWN_TOOLS):
+                    found.setdefault(served.name, served)
+        return found
+
+    def provider_tool_names(self) -> list[str]:
+        """
+        Returns the model's built-in tools a run can reach (`google_search`, `url_context` and the like). They
+        carry no function declaration: the model runs them itself, and ADK calls no `before_tool_callback`.
+        """
+        return [name for name, tool in self._named_tools().items() if not self._declares_a_function(tool)]
+
+    @staticmethod
+    def _declares_a_function(tool: BaseTool) -> bool:
+        """Whether ADK declares a tool to the model as a function it calls back, which is what a callback sees."""
+        try:
+            return tool._get_declaration() is not None
+        except Exception:
+            # A tool that cannot build its declaration here is still one the application bound, not a built-in.
+            return True
+
+    @staticmethod
+    def _served_tool(tool: Any) -> BaseTool | None:
+        """
+        Returns one entry of an agent's `tools` as the tool ADK serves.
+
+        ADK names a bare callable itself when it wraps it (`FunctionTool`): a function by its name, a callable
+        object by its class, a `functools.partial` by the function it wraps (google-adk 2.13; 2.8 used `partial`).
+        Building the same wrapper here keeps the reported name the one the model calls.
+        :param tool: A tool object, a bare callable, or a toolset.
+        :return: The tool, or None for a toolset (it lists its tools only inside a run) and for a callable ADK
+            cannot wrap.
+        """
+        if isinstance(tool, BaseTool):
+            return tool
+        if not callable(tool):
+            return None
+        try:
+            return FunctionTool(func=tool)
+        except Exception:
+            return None
 
 
 class GoogleADKModule(Module):
@@ -1219,13 +1396,22 @@ class GoogleADKModule(Module):
             class to override. Only the pipeline (in REALTIME mode) ever instantiates it.
         """
         super().__init__()
-        self.realtime_runner_cls = realtime_runner_cls or GoogleADKRealtimeRunner
+        # A tracer is built only when a runner is left to choose, as before: a module given both runners never touches tracing.
+        needs_tracer = runner is None or realtime_runner_cls is None
+        tracer = Trace.get() if needs_tracer and AKConfig.get().trace.enabled else None
         if runner is not None:
             self.runner = runner
-        elif AKConfig.get().trace.enabled:
-            self.runner = Trace.get().adk()
+        elif tracer is not None:
+            self.runner = tracer.adk()
         else:
             self.runner = GoogleADKRunner()
+        # After the text runner: its constructor installs the instrumentor; the realtime method then finds it installed.
+        if realtime_runner_cls is not None:
+            self.realtime_runner_cls = realtime_runner_cls
+        elif tracer is not None and (traced := tracer.adk_realtime()) is not None:
+            self.realtime_runner_cls = traced
+        else:
+            self.realtime_runner_cls = GoogleADKRealtimeRunner
         self.load(agents)
 
     def _wrap(self, agent: BaseAgent | Workflow, agents: list[BaseAgent | Workflow]) -> AKBaseAgent:

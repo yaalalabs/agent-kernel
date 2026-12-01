@@ -6,8 +6,11 @@ from typing import Any
 
 from ......core.chat_service import ChatService
 from ......core.config import AKConfig
+from ......core.logger import TRACE, TraceStage
 from ......core.model import BaseRequest, ExecutionMode, Principal
+from ......core.util.async_bridge import run_async_sync
 from ......core.util.factory import AKConfigError
+from ......identity.provider.request import RequestAuthenticator
 from ....core.response_store import ResponseStoreFactory
 from ....core.sqs_handler import SQSHandler
 from .common import BaseLambdaRouter
@@ -63,6 +66,8 @@ class DefaultEndpointsHandler:
             raise ValueError(
                 "execution.response_store is required when using queue-based execution. " "Please configure a response store in your configuration."
             )
+        # The request Lambda keeps a request's credential and the agent runner Lambda reads it.
+        self._require_shared_credential_store()
 
         if exec_mode == ExecutionMode.REST_SYNC:
             self._log.info("Initialized REST_SYNC endpoint.")
@@ -82,7 +87,7 @@ class DefaultEndpointsHandler:
 
     def _parse_body(self, event: dict[str, Any]) -> BaseRequest:
         """
-        Parse request body from API Gateway event and assign the caller's principal to it.
+        Parse request body from API Gateway event and assign the caller's principal and the `rest` surface to it.
 
         The principal is the one the API Gateway authorizer serialized into the request context
         (``requestContext.authorizer.principal``); without an authorizer context the request runs
@@ -96,7 +101,52 @@ class DefaultEndpointsHandler:
         request = BaseRequest.from_payload(body_dict)
         if request.body is not None:
             request.body.principal = self.principal_from_event(event)
+            # The request entered by the REST API: only an agent whose descriptor is on `rest` is served to it.
+            request.body.surface = "rest"
         return request
+
+    def _require_shared_credential_store(self) -> None:
+        """Refuse an in-memory credential store for queued routes: another Lambda runs the agent."""
+        if getattr(getattr(self._config, "identity", None), "credentials", None) is None:
+            return
+        from ......identity.credential.manager import CredentialManager
+
+        CredentialManager.require_shared_store(self._config, "on AWS Lambda with queues")
+
+    def _retain_credential(self, request: BaseRequest, event: dict[str, Any] | None) -> None:
+        """
+        Keeps the request's credential for the run it is about to start (#603), from the request's own
+        ``Authorization`` header: never from the authorizer, whose result API Gateway caches and hands to every
+        request with the same token. Nothing is kept for a request without a bearer header, without
+        ``identity.credentials``, or for the anonymous principal (``retain`` keeps nothing for it).
+
+        :param request: The parsed request, whose body's principal gets the ``credential_ref``.
+        :param event: The API Gateway event the request came in.
+        """
+        body = request.body
+        if body is None or body.principal is None or event is None:
+            return
+        token = self._bearer_token(event)
+        if token is None:
+            return
+        from ......identity.credential.manager import CredentialManager
+
+        manager = CredentialManager.get()
+        if manager is not None:
+            body.principal = run_async_sync(manager.retain(body.principal, token))
+
+    @staticmethod
+    def _bearer_token(event: dict[str, Any]) -> str | None:
+        """
+        :param event: An API Gateway event.
+        :return: The token of its ``Authorization: Bearer`` header, whatever the header name's case, or None. The
+            header is found and parsed by ``RequestAuthenticator``, the authorizer's rule, so the token kept is
+            the one it authenticated.
+        """
+        headers = event.get("headers")
+        if not isinstance(headers, dict):
+            return None
+        return RequestAuthenticator.bearer_token(RequestAuthenticator.authorization_header(headers))
 
     @staticmethod
     def principal_from_event(event: dict[str, Any]) -> Principal:
@@ -152,14 +202,18 @@ class DefaultEndpointsHandler:
             self._log.error(f"Request failed: {e}\n{traceback.format_exc()}")
             return (500, self._build_failure_body(request_id))  # (statusCode, body) will be handled in aklambda.py
 
-    def _send_to_queue(self, payload: BaseRequest) -> dict[str, Any]:
+    def _send_to_queue(self, payload: BaseRequest, event: dict[str, Any] | None = None) -> dict[str, Any]:
         """
-        Send request payload to SQS queue.
+        Send request payload to SQS queue, the request's credential kept for its run first.
 
         :param payload: Request payload containing a request_id and nested run body
+        :param event: The API Gateway event, whose ``Authorization`` header carries the credential to keep
         :return: Queue submission status
         :raises ValueError: If body, request_id, or session_id is missing
         """
+        if payload.request_id:
+            # Here, not in _handle_request: that also serves the async status polls, which reuse the request_id.
+            self._log.log(TRACE, "[%s] request_id=%s", TraceStage.REQUEST_HANDLER_START, payload.request_id)
         request_body = payload.body
         if request_body is None:
             raise ValueError("body is required")
@@ -170,6 +224,8 @@ class DefaultEndpointsHandler:
         if not session_id:
             raise ValueError("session_id is required")
 
+        self._retain_credential(payload, event)
+        self._log.log(TRACE, "[%s] request_id=%s", TraceStage.INPUT_ENQUEUED, payload.request_id)
         response = SQSHandler.send_message_to_input_queue(
             message_body=request_body.model_dump(exclude_none=True),
             attributes={"message_deduplication_id": payload.request_id},
@@ -221,9 +277,10 @@ class DefaultEndpointsHandler:
         def sync_operation(payload: BaseRequest) -> tuple[int, dict[str, Any]]:
             request_id = payload.request_id
             self._log.info(f"Performing REST_SYNC operation for payload: '{payload}'")
-            queue_result = self._send_to_queue(payload)
+            queue_result = self._send_to_queue(payload, event)
             self._log.info(f"Message sent to input queue, response from send_message function: '{queue_result}'")
 
+            self._log.log(TRACE, "[%s] request_id=%s", TraceStage.RESPONSE_POLL_START, request_id)
             record = self._get_record(payload)
             self._log.info(f"Fetched record from database: {record}")
             if record is None:
@@ -237,6 +294,7 @@ class DefaultEndpointsHandler:
                     ),
                 )
 
+            self._log.log(TRACE, "[%s] request_id=%s", TraceStage.RESPONSE_FOUND, request_id)
             status_code, body = self._record_response(record)
             self._log.info(f"Returning response for REST_SYNC operation with status_code {status_code}: '{body}'")
 
@@ -255,7 +313,7 @@ class DefaultEndpointsHandler:
 
         def submit_operation(payload: BaseRequest) -> tuple[int, dict[str, Any]]:
             self._log.info(f"Performing REST_ASYNC submit operation for payload: '{payload}'")
-            queue_result = self._send_to_queue(payload)
+            queue_result = self._send_to_queue(payload, event)
 
             self._log.info(f"Message sent to input queue, response from send_message function: '{queue_result}'")
             response_body = {"status": "ACCEPTED", "request_id": payload.request_id}
@@ -320,6 +378,7 @@ class DefaultEndpointsHandler:
             }
 
         try:
+            self._retain_credential(request, event)
             status_code, res_body = self._chat_service.process_chat_request(request.body)
 
             return {
@@ -334,6 +393,12 @@ class DefaultEndpointsHandler:
                 "statusCode": 500,
                 "body": json.dumps({"error": "Error processing request", "session_id": None}),
             }
+        finally:
+            # The run is over when the reply is in. A request refused before its run started (an unknown agent)
+            # never reached the release in Runtime; for one that ran, the entry is already gone.
+            from ......identity.credential.manager import CredentialManager
+
+            CredentialManager.release_for(request.body.principal)
 
 
 class RESTLambdaRouter(BaseLambdaRouter):
@@ -341,6 +406,8 @@ class RESTLambdaRouter(BaseLambdaRouter):
     Router for AWS Lambda events coming from API Gateway REST API v1.
     - Register handlers per (method, route) for REST endpoints.
     - Route can be provided in multiple forms and will be normalized.
+    - Routes may carry path parameters ("/threads/{session_id}"): dispatch looks the route up by the
+      resource template API Gateway matched, and handlers read the values from event["pathParameters"].
     - If no handler match is found, the router raises ValueError.
     """
 
@@ -398,6 +465,19 @@ class RESTLambdaRouter(BaseLambdaRouter):
 
         return _decorator
 
+    def _resolve_route_path(self, event: dict[str, Any], event_path: str, base_path: str, method: str) -> str:
+        """
+        Resolve the registered route key: the resource template API Gateway matched first, then the concrete path.
+
+        :param event: API Gateway event
+        :param event_path: Concrete request path
+        :param base_path: The /<api_base_path>/<api_version> prefix to strip
+        :param method: Normalized HTTP method
+        :return: The first candidate registered for the method, else the concrete path
+        """
+        candidates = [p.removeprefix(base_path) for p in (event.get("resource"), event_path) if p]
+        return next((p for p in candidates if method in self._routes.get(p, {})), candidates[-1])
+
     def dispatch(self, event: dict[str, Any], context: Any) -> dict[str, Any] | None:
         """
         Dispatch incoming API Gateway REST event to the appropriate registered handler.
@@ -418,7 +498,7 @@ class RESTLambdaRouter(BaseLambdaRouter):
             converted_event_path = (
                 self._default_chat_path
                 if event_path == env_agent_endpoint and method in [self._default_chat_method, self._default_user_polling_method]
-                else event_path.removeprefix(env_base_path)
+                else self._resolve_route_path(event, event_path, env_base_path, method)
             )
         else:
             self._log.warning("Environment variables not provided; using default agent handler")

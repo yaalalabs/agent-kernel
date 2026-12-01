@@ -1,7 +1,7 @@
 ---
 name: ak-dev-new-identity-provider
 description: >
-  Step-by-step guide for adding a new built-in identity provider to Agent Kernel's identity layer
+  Step-by-step guide for adding a new built-in identity provider to Open Agent Kernel's identity layer
   (beyond oidc, cognito, entra, firebase and static). Use this skill when a credential type or
   issuer needs a short `identity.provider.type` name of its own. It starts with the check that
   most issuers (Auth0, Keycloak, Okta, Google) are an `oidc` configuration, not a subclass. Covers
@@ -75,7 +75,9 @@ and docs.
 - **`async authenticate(credential, context=None) -> Principal`**: return a non-anonymous
   principal with `subject`, `namespace` (the scope the subject is unique within: the issuer for a
   token, `static` for the static provider) and `provider` set, plus `groups`, `claims` and `kind`
-  when the provider can vouch for them. Raise `AuthenticationError` (`identity/errors.py`) to
+  when the provider can vouch for them. Keep a token's `exp` (epoch seconds) in `claims`: with
+  `identity.credentials`, `CredentialManager.retain` keeps the token no longer than it, and a
+  credential with no `exp` falls back to `inbound_ttl`. Raise `AuthenticationError` (`identity/errors.py`) to
   refuse. The message is the operator's reason and goes to the log only; the caller sees
   `public_detail`, `Unauthorized` unless you pass another one. Never return `None` for a refusal.
 - **Never write `roles`.** The configured role mapper is their one producer: when a `role_mapper`
@@ -199,13 +201,18 @@ pins every dependency with.
 - The bundled skills that list the providers: `ak-add-capabilities` (its *Identity* section) and
   `ak-cloud-deploy` (*Deploying the Identity Provider*), with their `evals/evals.json` when an
   expected output names the providers.
-- Landing page inventories: the **Identity & Access** card's `tags` and `description` under the
-  Guard tab in `docs/src/components/FeatureExplorer/data.tsx`; a marquee tile when the provider is
-  a third-party service, in the **Observability, safety & testing** row of
-  `IntegrationsMarquee/data.tsx` with role `Identity` and `href: IDENTITY` (an issuer you only
-  documented as an `oidc` configuration gets a tile too, its `title` saying so, as Auth0, Okta and
-  Keycloak have); and the highlights of the **Identity & Access** card in `docs/src/pages/features.tsx`.
-  Logo sourcing and the build check are in `ak-dev-sync-docs-from-branch`.
+- Landing page inventories: an integration item when the provider is a third-party service, in
+  the **Observability, safety & testing** row of `INTEGRATION_ROWS` in
+  `docs/src/components/HomeSections/integrations.data.tsx`, with role `Identity` and
+  `href: IDENTITY` (an issuer you only documented as an `oidc` configuration gets an item too, its
+  `title` saying so, as Auth0, Okta and Keycloak have); and the provider lines in the `points` of
+  the **Identity and access** capability under Guard in `docs/src/pages/features.tsx`. The home
+  page announcement (`HomeSections/Announcement.tsx`) names the providers while identity is the
+  newest capability. A new short `type` name also joins the provider list of the two access
+  diagrams: `PROVIDERS` in `docs/src/components/AccessFlowDiagram` (the features page's closer
+  look) and the identity provider node of the Mermaid diagram under *How it fits together* in
+  `docs/docs/advanced/identity-and-access.md`. Logo sourcing and the build check are in
+  `ak-dev-sync-docs-from-branch`.
 
 ## Gotchas
 
@@ -243,3 +250,4 @@ pins every dependency with.
 - [ ] Factory tests (`TestFactoryBranches` in `test_identity_oidc.py` for a token issuer, `TestIdentityProviderFactory` in `test_identity_providers.py` otherwise)
 - [ ] Docs: `identity-and-access.md`, `configuration.md`, `ak-py/README.md`, root `README.md`, architecture skill, bundled skills and evals, landing inventories
 - [ ] `cd ak-py && uv run pytest tests/test_identity_*.py` and `make lint-check-all` clean
+- [ ] Changelog fragment `changelog.d/<issue>.added.md` (`+<short-slug>.added.md` when the PR has no issue; `.breaking.md` only when existing code, config or deployments stop working), written for users with `ak-dev-sync-changelog-from-branch`

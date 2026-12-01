@@ -186,6 +186,25 @@ class AWSWebSocketHandler(WebSocketHandlerABC):
         self._connection_store.add_connection(principal.subject, connection_id, principal)
         self._log.info(f"Connected: subject={principal.subject}, connection_id={connection_id}")
 
+    def on_disconnect(self, connection_id: str) -> None:
+        """
+        Remove a closed connection and forget the credential it was opened with (#603), for the Lambda and the
+        ECS deployments alike. The principal is read before the row goes; a failed read only leaves the credential
+        to expire with its TTL.
+
+        :param connection_id: WebSocket connection identifier
+        """
+        try:
+            principal = self.get_principal(connection_id)
+        except Exception as error:
+            self._log.warning(f"The principal of connection {connection_id} could not be read at disconnect: {type(error).__name__}")
+            principal = None
+        super().on_disconnect(connection_id)
+        if principal is not None and principal.credential_ref:
+            from ....identity.credential.manager import CredentialManager
+
+            CredentialManager.forget_for(principal)
+
     def get_principal(self, connection_id: str) -> Principal | None:
         """
         Retrieve the principal stored for a connection.
@@ -196,6 +215,24 @@ class AWSWebSocketHandler(WebSocketHandlerABC):
         return self._connection_store.get_principal(connection_id)
 
     # Message sending operations
+    def broadcast(
+        self,
+        endpoint_url: str | None = None,
+        message: dict | None = None,
+        user_id: str | None = None,
+        connection_ids: list[str] | None = None,
+        message_type: WebSocketHandlerABC.MessageType | None = None,
+    ) -> None:
+        """
+        Broadcast through the API Gateway Management API, which needs the endpoint to post to.
+
+        :raises ValueError: If endpoint_url is missing: without it boto3 would target the default
+            regional endpoint and fail obscurely, and raising lets a queue consumer retry the reply.
+        """
+        if not endpoint_url:
+            raise ValueError("endpoint_url is required for API Gateway WebSocket delivery")
+        super().broadcast(endpoint_url, message, user_id, connection_ids, message_type)
+
     def send(self, endpoint_url: str, connection_id: str, message: dict) -> None:
         """
         Send a message to a specific WebSocket connection.

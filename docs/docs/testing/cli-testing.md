@@ -4,7 +4,7 @@ sidebar_position: 2
 
 # CLI Testing
 
-Interactive testing of CLI agents using the Agent Kernel Test framework.
+Interactive testing of CLI agents using the Open Agent Kernel Test framework.
 
 ## Test Class Overview
 
@@ -54,7 +54,7 @@ await test.expect(["Sri Lanka won the 1996 cricket world cup."])
 
 ## Test Comparison Modes
 
-Agent Kernel supports three comparison modes for validating responses. Each mode maps to a
+OAK supports three comparison modes for validating responses. Each mode maps to a
 method on the configured `AKEvaluator` — see "Bring your own evaluator" below for the pluggable
 interface.
 
@@ -151,6 +151,24 @@ Test.compare(
 **Note:** The `expected` parameter is a list of acceptable responses. Score matching is tried
 against each expected value first. If all fail, llm evaluation is attempted against each expected
 answer.
+
+### Judging Part of a Free-Form Reply
+
+An agent often adds wording you cannot predict, such as a follow-up question. Pass `criteria`, a
+plain-language rubric for the llm judge, to say which part of the reply must hold and what to
+accept. It replaces the default rubric in `llm` and `fallback` modes and is ignored in `score`
+mode. `Test.expect()` takes it too.
+
+```python
+await test.send("I was extremely happy")
+Test.compare(
+    actual=test.last_agent_response,
+    expected=["That's great to hear!"],
+    user_input="I was extremely happy",
+    criteria="The reply must warmly acknowledge that the customer was happy. "
+             "Any follow-up question is acceptable and must not be penalized.",
+)
+```
 
 ### Configuration-Based Mode
 
@@ -322,7 +340,7 @@ async def test_cricket_knowledge():
         await test.expect(["Sri Lanka won the 1996 cricket world cup."])
         
         # Test follow-up question with multiple acceptable answers
-        await test.send("Which country hosted the tournament?")
+        await test.send("Which countries hosted the tournament?")
         await test.expect([
             "Co-hosted by India, Pakistan and Sri Lanka.",
             "India, Pakistan and Sri Lanka co-hosted the tournament."
