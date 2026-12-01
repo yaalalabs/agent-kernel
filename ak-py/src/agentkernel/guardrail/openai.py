@@ -10,7 +10,7 @@ from guardrails import GuardrailsOpenAI, GuardrailTripwireTriggered
 from ..core.base import Agent, Session
 from ..core.config import AKConfig
 from ..core.model import AgentReply, AgentReplyText, AgentRequest
-from ..core.util.reasoning import reasoning_off_params
+from ..core.util.reasoning import DirectReasoningOffCall
 from .guardrail import BaseGuardrailUtil, InputGuardrail, OutputGuardrail
 
 log = logging.getLogger("ak.guardrail.openai")
@@ -27,6 +27,8 @@ class BaseOpenAIGuardrail(ABC):
 
     def __init__(self):
         self._guardrails_client: GuardrailsOpenAI | None = None
+        # The check call goes through the OpenAI client, not LiteLLM, so reasoning is turned off without needing LiteLLM.
+        self._reasoning_off = DirectReasoningOffCall()
         self._initialize_guardrails()
 
     @abstractmethod
@@ -106,6 +108,7 @@ class OpenAIInputGuardrail(BaseGuardrailUtil, BaseOpenAIGuardrail, InputGuardrai
                 # Run the synchronous guardrails client in executor to avoid blocking event loop
                 input_model = AKConfig.get().guardrail.input.model
                 await asyncio.to_thread(
+                    self._reasoning_off.create,
                     self._guardrails_client.chat.completions.create,
                     model=input_model,
                     messages=[{"role": "user", "content": input_text}],
@@ -113,7 +116,6 @@ class OpenAIInputGuardrail(BaseGuardrailUtil, BaseOpenAIGuardrail, InputGuardrai
                     # (reasoning models reject max_tokens), and it caps reasoning tokens too, so a reasoning model
                     # gets reasoning turned off or it spends the whole cap on thinking and the call fails.
                     max_completion_tokens=_CHECK_MAX_COMPLETION_TOKENS,
-                    **reasoning_off_params(input_model),
                 )
                 # If we get here, no guardrail was triggered
                 log.debug("Input passed guardrail validation")
@@ -193,6 +195,7 @@ class OpenAIOutputGuardrail(BaseGuardrailUtil, BaseOpenAIGuardrail, OutputGuardr
                 # Run the synchronous guardrails client in executor to avoid blocking event loop
                 output_model = AKConfig.get().guardrail.output.model
                 await asyncio.to_thread(
+                    self._reasoning_off.create,
                     self._guardrails_client.chat.completions.create,
                     model=output_model,  # Model for guardrail checks
                     messages=[
@@ -203,7 +206,6 @@ class OpenAIOutputGuardrail(BaseGuardrailUtil, BaseOpenAIGuardrail, OutputGuardr
                     # (reasoning models reject max_tokens), and it caps reasoning tokens too, so a reasoning model
                     # gets reasoning turned off or it spends the whole cap on thinking and the call fails.
                     max_completion_tokens=_CHECK_MAX_COMPLETION_TOKENS,
-                    **reasoning_off_params(output_model),
                 )
                 # If we get here, no guardrail was triggered
                 log.debug("Output passed guardrail validation")
