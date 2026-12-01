@@ -25,7 +25,6 @@ from dependency_caps import (
     Reporter,
     Snapshotter,
     State,
-    VersionLine,
     read_toml,
 )
 
@@ -647,6 +646,31 @@ class BoundsTest(unittest.TestCase):
         self.assertIn("below 2.0", guard.lifts[0]["reason"])
         self.assertEqual((self.root / "examples/bad/uv.lock").read_text(), text)
 
+    def lift_to(self, bar: tuple[str, str], after: tuple[str, str], hold: set | None = None) -> LockGuard:
+        """bar locked at two versions; the baz lift turns them into `after` while the highest stays the same."""
+
+        def packages(*versions: str, baz: str) -> str:
+            return _lock(("agentkernel", "0.9.5"), *(("bar", v) for v in versions), ("baz", baz), root="bad")
+
+        self.write("examples/bad/uv.lock", packages(*bar, baz="1.4"))
+
+        def uv(command: list[str], cwd: Path, log: Path) -> int:
+            (cwd / "uv.lock").write_text(packages(*after, baz="2.1"))
+            return 0
+
+        guard = LockGuard(self.manifest(), self.manifest().locked(), None, {"baz"}, None, {"baz": "2.0"})
+        with mock.patch.object(dependency_caps.CommandRunner, "run", side_effect=uv):
+            guard.lift(self.log, hold or set())
+        return guard
+
+    def test_a_lift_that_moves_a_held_package_s_other_version_is_put_back(self):
+        guard = self.lift_to(("2.5", "3.2"), ("3.0", "3.2"), hold={"bar"})
+        self.assertIn("would move bar", guard.lifts[0]["reason"])
+
+    def test_a_lift_that_brings_a_pre_release_under_the_highest_version_is_put_back(self):
+        guard = self.lift_to(("2.5", "4.0"), ("3.0b1", "4.0"))
+        self.assertIn("pre-release of bar", guard.lifts[0]["reason"])
+
     def test_the_report_counts_the_old_version_of_a_marker_split_as_open(self):
         self.split()
         self.assertNotIn("no longer in the repo", self.open_reason("baz", "examples/bad/uv.lock", "2.0"))
@@ -679,6 +703,37 @@ class BoundsTest(unittest.TestCase):
         self.assertEqual(guard.lifts[0]["outcome"], "lifted")
         self.assertEqual([c.args for c in self.advisories.call_args_list], [("bar", "3.0")])
 
+    def test_a_re_check_keeps_a_lift_that_moves_a_package_held_only_for_its_version_line(self):
+        """bar is held for crossing its line on `--upgrade`, then the baz lift moves it anyway. A second check of the
+        manifest (a hold, or a blocked fix) must not treat bar as held by a failed check and undo the lift."""
+        relative = "examples/lift/pyproject.toml"
+        self.write(relative, _pyproject("lift", ["agentkernel>=0.9.5", "bar", "baz"]))
+        self.write(
+            "examples/lift/uv.lock", _lock(("agentkernel", "0.9.5"), ("bar", "2.1"), ("baz", "1.4"), root="lift")
+        )
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "lift"], cwd=self.root)
+        alert = {"package": "baz", "ecosystem": "pip", "manifest_path": "examples/lift/uv.lock", "patched": "2.0"}
+        uv = FakeUv(also={"baz": {"bar": "3.2"}})
+        uv.INSIDE = {**FakeUv.INSIDE, "baz": "2.1"}
+        manifest = self.manifest(relative)
+        with mock.patch.object(dependency_caps.CommandRunner, "run", side_effect=uv), redirect_stdout(io.StringIO()):
+            Snapshotter(self.repo, self.state).run()
+            self.state.save("alerts.json", [{**alert, "severity": "high"}])
+            Checker(self.repo, self.state, 1).run([manifest], upgrade=True, holds={})
+            self.assertEqual(manifest.locked()["baz"], "2.1")
+            Checker(self.repo, self.state, 1).run([manifest], upgrade=False, holds={})
+
+        self.assertEqual(manifest.locked()["baz"], "2.1")
+        [outcome] = self.state.load("lifted.json", {})[relative]
+        self.assertEqual(outcome["outcome"], "lifted", outcome)
+
+        # A failed check that names bar still blocks the lift.
+        with mock.patch.object(dependency_caps.CommandRunner, "run", side_effect=uv), redirect_stdout(io.StringIO()):
+            Checker(self.repo, self.state, 1).run([manifest], upgrade=False, holds={relative: {"bar"}})
+        [outcome] = self.state.load("lifted.json", {})[relative]
+        self.assertEqual(outcome["outcome"], "blocked", outcome)
+
     # ---- a lift's moves are reported only when they ship ----
 
     def test_a_move_a_later_step_undid_is_not_reported(self):
@@ -687,8 +742,8 @@ class BoundsTest(unittest.TestCase):
 
         self.assertEqual(guard.lifts[0]["moves"], [])
         guard.lifts[0]["moves"] = ["bar 3.2 -> 4.0"]
-        guard.reconcile({"baz": "2.1", "bar": "4.0"})
-        self.assertEqual(guard.lifts[0]["moves"], ["bar 3.2 -> 4.0"])
+        guard.reconcile({"baz": "2.1", "bar": "4.1"})  # a later lift moved bar on, inside its new line
+        self.assertEqual(guard.lifts[0]["moves"], ["bar 3.2 -> 4.1"])
 
     def test_the_report_keeps_fixes_waiting_for_a_release_apart_from_code_changes(self):
         self.state.save(
@@ -710,15 +765,6 @@ class BoundsTest(unittest.TestCase):
         self.state.save("snapshot.json", {BAD: {"baz": "2.0"}})
         rows, _ = Reporter(self.repo, self.state, "1").version_rows({"examples/bad"})
         self.assertIn("| baz | examples/bad/pyproject.toml | 2.0 -> 1.4 (downgrade) |", rows)
-
-
-class VersionLineTest(unittest.TestCase):
-    def test_opentelemetry_beta_packages_move_with_the_api(self):
-        self.assertFalse(VersionLine.crosses("0.63b1", "0.66b2", "opentelemetry-instrumentation"))
-
-    def test_other_packages_and_stable_opentelemetry_releases_still_cross(self):
-        self.assertTrue(VersionLine.crosses("0.63b1", "0.66b2", "other-package"))
-        self.assertTrue(VersionLine.crosses("0.62.3", "0.63.0", "opentelemetry-instrumentation-agno"))
 
 
 if __name__ == "__main__":
