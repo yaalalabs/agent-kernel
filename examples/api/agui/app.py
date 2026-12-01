@@ -25,14 +25,14 @@ def count_open_tasks() -> str:
     return f"{still_open} of {len(tasks)} still open"
 
 
-# The default model does not reason, so the frontend's thinking block stays empty. Set this to a
+# The default model runs with reasoning off, so the frontend's thinking block stays empty. Set this to a
 # reasoning-capable model to see it fill in — and note the summary is requested below, because a
 # reasoning model that is not asked for one still streams nothing to render.
 REASONING_MODEL = os.getenv("AK_DEMO_REASONING_MODEL")
 _reasoning_kwargs = (
     {"model": REASONING_MODEL, "model_settings": ModelSettings(reasoning=Reasoning(summary="auto"))}
     if REASONING_MODEL
-    else {"model": "openai/gpt-6-luna"}
+    else {"model": "openai/gpt-6-luna", "model_settings": ModelSettings(reasoning=Reasoning(effort="none"))}
 )
 
 planner_agent = Agent(
