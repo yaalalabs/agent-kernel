@@ -1038,7 +1038,8 @@ registry:
   - `AuthorizerContract` passing with the contract's policy loaded into the engine (casbin from
     files; openfga and authzen against a fake of the service, never the network in unit tests).
 - One mapping from Open Agent Kernel's two questions to every engine, so a policy reads the same
-  across them:
+  across them. These names are the defaults: 13.5 (2026-11-30) lets a section replace them, and
+  lets it hand tool decisions to the engine.
   - agent level: ask `admin`, `write`, `read` on resource `agent:<id>`, in that order; the first
     allowed is the level, none allowed is `None` (the gate keeps deciding 404 against 403);
   - tools: the engine is not asked. Refined while specifying (2026-11-27, spec refinement 26):
@@ -1104,6 +1105,12 @@ registry:
   the four read side by side: `api/authorization/static`, `api/authorization/casbin` (no service),
   `api/authorization/openfga` (an OpenFGA container; the test creates the store and model),
   `api/authorization/authzen` (a Cerbos container as the decision point, Q25).
+- Two for 13.5, the existing-system case shown end to end:
+  - `api/authorization/existing-model`: an OpenFGA store whose model is written in an enterprise's
+    own names, reached through a `mapping`, with the `refund` decision handed to the engine
+    (`mapping.tool`). It runs on OpenFGA until Q28 names another system.
+  - `api/authorization/custom-engine`: a proprietary policy service, a small stand-in the example
+    ships, reached through a dotted-path `EngineAuthorizer` subclass with one method. No service.
 - Downstream credentials, one example (`api/identity/token-exchange`):
   - Keycloak 26.2 or later issues the user's token and serves the exchange (its standard token
     exchange is RFC 8693 between two clients of one realm, the requesting client confidential);
@@ -1131,6 +1138,80 @@ registry:
   `nv_cache`), whose replacement would drop the reserved keys inside them.
 - The stores rebuild a session through a private restore path, not `Session.set`.
 - An owner record that exists but cannot be read refuses every principal (fail closed).
+
+### 13.5 An existing policy system, in its own names (added 2026-11-30)
+
+- Requirement (2026-11-30): Open Agent Kernel plugs into an enterprise authorization system that
+  already exists, holds the policy and has its own role pattern. Its subjects, resources and
+  actions are not Open Agent Kernel's names.
+- Motivation:
+  - 13.1 fixes the names an engine is asked in: the caller's forms (`SubjectMatcher.forms`,
+    `identity/authz/subjects.py:66`), `agent:<id>`, `tag:<name>` and `admin`, `write`, `read`
+    (spec 10.2). An existing model would have to be rewritten in them.
+  - 13.1 keeps every tool decision in Open Agent Kernel (`TieredAuthorizer.check_tool`,
+    `identity/authz/tiered.py:140`). A policy that gives a role a permission ("this role may
+    create refunds") has no place in the `tools` list, which only tiers a tool by level.
+  - What already works and stays: an enterprise's roles reach the principal under their own names
+    through the role mapper (`pass_through`, or a dotted-path `RoleMapper`; `_RoleMapperConfig`,
+    `core/config.py:1525`), where a `static` grant names them; and a bring-your-own `Authorizer`
+    decides everything itself.
+- Mapping: each engine section takes an optional `mapping`. Its defaults are 13.1's names, so a
+  deployment that sets none behaves as 13.1 says.
+  - `subject`: one template per form (`everyone`, `authenticated`, `user`, `group`, `role`,
+    `provider`), with placeholders `{subject}`, `{namespace}`, `{provider}` and `{name}`. A form
+    set to null is never sent, for a model that has no notion of it.
+    - A messaging or realtime sender still has no `user` form, whatever the template.
+  - `resource`: a template for `agent` (`{id}`) and one for `tag` (`{name}`); `tag` set to null asks
+    about the agent alone.
+  - `levels`: the engine's own action or relation for `read`, `write` and `admin`. A level set to
+    null is never answered. Asked highest first, as in 13.1.
+  - One template form for every engine, `type:id`, split at the first colon where an engine takes a
+    type and an id apart (`openfga`, `authzen`).
+  - An unknown placeholder, an empty template or no level at all is an `AKConfigError` at load.
+- Engine-decided tools, opt-in (Q26, settled): a `mapping.tool` block hands tool decisions to the
+  engine, for that section only.
+  - `resource` and `action` templates with `{agent}` and `{tool}`; defaults `tool:{agent}/{tool}`
+    and `call`.
+  - `names`: a tool's name to the engine's own (a permission such as `refunds:create`), applied
+    before the templates, so a tool can be a resource or an action on the agent, as the model has it.
+  - With the block, the section's `tools` list must be empty: one side decides tools, never both
+    (`AKConfigError`).
+  - The engine's own default applies: a tool it holds no rule for is refused. The refusal names the
+    tool and the engine, nothing about another principal.
+  - Built-in tools keep their declared tier against the level the engine answers (Q27, settled).
+  - A principal with no level on the agent is refused every tool, whatever the engine says of the
+    tool: the rule the contract already holds every backend to.
+  - A `names` entry for a tool no registered agent has is a startup warning. Refined while
+    specifying (2026-11-30, spec 10.2a): the map is not per agent, so another process may host the
+    tool, and stopping the process would be wrong.
+- Components:
+  - `AuthorizerMapping` (`identity/authz/mapping.py`): renders a principal's subjects, an agent's
+    resources, the level names and a tool question from the section's `mapping`; validates at
+    construction.
+  - `EngineAuthorizer(TieredAuthorizer)`: what the engines share: the mapping, the highest-first
+    walk over subjects and resources, the engine-decided tool path and `AuthorizerError` on
+    failure. An engine implements one question (may this subject do this action on this resource)
+    and a batch form where its API has one.
+  - A proprietary system is a dotted-path `EngineAuthorizer` subclass with that one method. It reads
+    `mapping` and its own settings from the block (`model_extra`).
+- Configuration: `_AuthorizerMappingConfig` (new) on `_EngineAuthorizerConfig(_TieredAuthorizerConfig)`
+  (new), which the three engine sections subclass. New fields because the names are facts about an
+  external system and cannot be derived from anything configured. `static` takes none: its policy
+  is already written in its own YAML.
+- Tests:
+  - `AuthorizerContract` passes for each engine twice: with no mapping, and with every name remapped
+    and the contract's policy loaded in the remapped names.
+  - `EngineToolContract` (new, `identity/authz/testing.py`) for the engine-decided path: allowed when
+    the engine says yes; refused with a reason when it says no or holds no rule; `filter_tools`
+    equal to the walk; built-in tools decided by tier.
+- House pattern 1 (adapters wrap the native API as-is, with no intermediate abstraction for
+  consistency): `TieredAuthorizer`'s default path departs from it, deliberately. The contract
+  already demands one tool behaviour from every backend, and tiers are Open Agent Kernel's own
+  concept, which an engine cannot express (refinement 26). `mapping` and `mapping.tool` are the way
+  back: with them an engine is asked in its native model.
+- Non-goals: writing or syncing policy into an engine; a Casbin model whose request is not
+  (subject, resource, action), such as one with domains, which is a dotted-path `EngineAuthorizer`;
+  request context for attribute rules (time, network); chaining two authorizers.
 
 ## Component diagram
 
@@ -1224,3 +1305,14 @@ graph TD
 - Q25 (settled 2026-11-27). The `authzen` example runs against a published decision point: Cerbos,
   which documents the Authorization API's `/access/v1/evaluation` endpoint and took part in the
   AuthZEN interoperability round.
+- Q26 (settled 2026-11-30). Engine-decided tools (`mapping.tool`, 13.5) ship in Phase H, opt-in. A
+  system that holds the policy for an enterprise role model gives roles permissions per action,
+  which a level on an agent cannot express.
+- Q27 (settled 2026-11-30). When the engine decides tools, built-in tools keep their declared tier
+  against the engine's level, since an existing policy cannot know Open Agent Kernel's own tools.
+- Q28 (open, 2026-11-30). The first system to plug into. One that speaks Casbin, OpenFGA or the
+  Authorization API is served by a built-in engine with a `mapping`; a proprietary one by an
+  `EngineAuthorizer` subclass. It blocks nothing: 13.3's `existing-model` example runs on OpenFGA
+  until a system is named, and is retargeted then.
+- Settled by the 13.5 requirement (2026-11-30): the fixed names of 13.1 become defaults. The shared
+  tool policy (`TieredAuthorizer`) stays the default path.

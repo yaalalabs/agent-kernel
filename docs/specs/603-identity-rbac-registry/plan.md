@@ -1697,10 +1697,10 @@ What phase G delivered (2026-11-27), on `feature/603-tests-docs-skills`:
   `ak-azure/serverless` Terraform module). Raised with the user, not yet decided: the session owner
   record is a plain `owner` key that `Session.set` and `Session.delete` change unguarded.
 
-## Phase H: Session owner, engines and token exchange (iterations 29 to 35)
+## Phase H: Session owner, engines and token exchange (iterations 29 to 35, with 30b)
 
 Replanned 2026-11-27: `design.md` section 13 and Q21 to Q25, `spec.md` section 10 and refinements 26
-and 27. Built on `feature/603-tests-docs-skills`, after phase G's iterations, at the user's request
+to 28. Built on `feature/603-tests-docs-skills`, after phase G's iterations, at the user's request
 (2026-11-27), so phases G and H share a PR; the examples are Phase I.
 
 ### Iteration 29: The session owner record
@@ -1744,30 +1744,45 @@ and 27. Built on `feature/603-tests-docs-skills`, after phase G's iterations, at
   `ak-dev-architecture`, `ak-dev-new-authorizer` (an engine extends `TieredAuthorizer`) and
   `ak-dev-testing-conventions` follow.
 
+### Iteration 30b: The mapping and `EngineAuthorizer`
+
+- **Goal:** an engine can be written as one question, asked in the names a `mapping` gives, with
+  tool decisions handed to it when `mapping.tool` is set. No engine ships yet. Added 2026-11-30
+  (design 13.5, Q26 and Q27 settled), before the engines so they are built on it.
+- **Files:** `identity/authz/mapping.py`, `identity/authz/engine.py` (new), `identity/errors.py`
+  (`AuthorizerError`), `identity/authz/testing.py` (`policy_rows`, `EngineToolContract`),
+  `identity/__init__.py`, `core/config.py` (the mapping models, `_EngineAuthorizerConfig`).
+- **Steps:** spec 10.2a, 10.6.
+- **Verify:** `test_authorizer_mapping.py`, `test_authorizer_engine.py` (new: the contract twice over a
+  table-backed engine, `EngineToolContract`, a dotted-path subclass through the factory),
+  `test_config.py`; `test_authorizer_static.py` still unchanged.
+
 ### Iteration 31: `casbin`
 
-- **Goal:** `authorization.type: casbin` decides levels from a model and a policy file.
+- **Goal:** `authorization.type: casbin` answers the one question from a model and a policy file.
 - **Files:** `identity/authz/casbin.py`, `identity/authz/casbin_model.conf`, `identity/authz/factory.py`,
-  `identity/errors.py` (`AuthorizerError`), `identity/__init__.py`, `core/config.py`, `ak-py/pyproject.toml`
-  (the `casbin` extra), `uv.lock`.
-- **Steps:** spec 10.3, 10.6, 10.8.
-- **Verify:** `test_authorizer_casbin.py` (contract and own cases), `test_config.py`.
+  `identity/__init__.py`, `core/config.py`, `ak-py/pyproject.toml` (the `casbin` extra), `uv.lock`.
+- **Steps:** spec 10.3, 10.8.
+- **Verify:** `test_authorizer_casbin.py` (the contract twice, `EngineToolContract`, own cases),
+  `test_config.py`.
 
 ### Iteration 32: `openfga`
 
-- **Goal:** `authorization.type: openfga` decides levels by check and lists agents by list-objects.
+- **Goal:** `authorization.type: openfga` answers by check and lists agents by list-objects.
 - **Files:** `identity/authz/openfga.py`, `identity/authz/openfga_model.fga`, the factory, the exports,
-  config, the `openfga` extra.
-- **Steps:** spec 10.4, 10.6, 10.8; fix the identifier encoding against OpenFGA's id rules first.
-- **Verify:** `test_authorizer_openfga.py` (contract over a fake synchronous client, own cases).
+  config (`_OpenFGAMappingConfig`), the `openfga` extra.
+- **Steps:** spec 10.4, 10.8; first fix, against a running OpenFGA, the placeholder user, the
+  identifier encoding and the batch check.
+- **Verify:** `test_authorizer_openfga.py` (the contract twice and `EngineToolContract` over a fake
+  synchronous client, own cases).
 
 ### Iteration 33: `authzen`
 
 - **Goal:** `authorization.type: authzen` asks an Authorization API 1.0 decision point.
 - **Files:** `identity/authz/authzen.py`, the factory, the exports, config.
-- **Steps:** spec 10.5, 10.6, 10.8.
-- **Verify:** `test_authorizer_authzen.py` (contract over an `httpx.MockTransport` decision point, the
-  batch and its 404 fallback).
+- **Steps:** spec 10.5, 10.8.
+- **Verify:** `test_authorizer_authzen.py` (the contract twice and `EngineToolContract` over an
+  `httpx.MockTransport` decision point, the batch and its 404 fallback).
 
 ### Iteration 34: `rfc8693` and the agent's identity
 
@@ -1780,21 +1795,25 @@ and 27. Built on `feature/603-tests-docs-skills`, after phase G's iterations, at
 
 ### Iteration 35: Phase H docs, skills and changelog
 
-- **Goal:** everything a user or contributor reads names the three engines and `rfc8693`.
+- **Goal:** everything a user or contributor reads names the three engines, the mapping onto an
+  existing policy system, and `rfc8693`.
 - **Files:** `docs/docs/advanced/identity-and-access.md` (a subsection per engine under *Authorization*,
-  *Startup checks*, *Bring your own authorizer*'s reserved list, `rfc8693` under *Credentials for
+  a new one on plugging into an existing policy system: `mapping`, engine-decided tools and the
+  `EngineAuthorizer` subclass for a proprietary system; *Startup checks*, *Bring your own
+  authorizer*'s reserved list, `rfc8693` under *Credentials for
   downstream calls*), `docs/docs/core-concepts/configuration.md`, `ak-py/README.md`, `docs/docs/whats-new.md`,
   the features page's *Identity and access* points, `INTEGRATION_ROWS` items for Casbin, OpenFGA and AuthZEN
   (role `Identity`); `ak-dev-architecture` (*Identity and Access*), `ak-dev-testing-conventions` (the new
-  test files), `ak-dev-new-authorizer` (engines extend `TieredAuthorizer`; only `cedar` stays reserved);
+  test files), `ak-dev-new-authorizer` (an engine extends `EngineAuthorizer` and implements one question; only
+  `cedar` stays reserved);
   `ak-add-capabilities` and `ak-cloud-deploy` with their evals.
 - **Steps:** `ak-dev-sync-docs-from-branch`, `ak-dev-sync-skills-from-branch`,
-  `ak-dev-sync-changelog-from-branch`. Fragments: `603.added.2.md` (the three authorizers), `603.added.3.md`
+  `ak-dev-sync-changelog-from-branch`. Fragments: `603.added.2.md` (the three authorizers, their `mapping` and engine-decided tools), `603.added.3.md`
   (`rfc8693`); `603.breaking.4.md` landed with iteration 29; correct `603.added.1.md`, which says only
   `passthrough` ships. Write "Phase H as shipped".
 - **Verify:** the full suite; `make lint-check-all`'s checks (with `uv run --no-sync`); the docs build.
 
-## Phase I: Examples (iterations 36 to 40)
+## Phase I: Examples (iterations 36 to 40, with 37b)
 
 Design 13.3; the spec's "Phase I examples" point under "Documentation, skills and examples". One branch
 and one PR (`feature/603-examples`), after Phase H merges. No framework change.
@@ -1815,6 +1834,17 @@ and one PR (`feature/603-examples`), after Phase H merges. No framework change.
   services).
 - **Steps:** the spec's "Authorizers" sub-point.
 - **Verify:** `uv run pytest -s` in each (the container ones with docker running).
+
+### Iteration 37b: Examples of an existing policy system
+
+- **Goal:** the `mapping`, engine-decided tools and the `EngineAuthorizer` subclass are each shown end
+  to end (design 13.5; added 2026-12-01).
+- **Files:** `examples/api/authorization/existing-model` (OpenFGA as a compose service, `model.fga` in
+  an enterprise's names, `config.yaml` with the `mapping`, the test), `examples/api/authorization/custom-engine`
+  (`acme_policy.py`, `authorizer.py`, `policy.json`, `config.yaml`, the test).
+- **Steps:** the spec's "An existing policy system" and "A proprietary policy system" sub-points. The
+  first runs on OpenFGA until Q28 names another system.
+- **Verify:** `uv run pytest -s` in each (the first with docker running; the second needs no service).
 
 ### Iteration 38: Token exchange and the credential store
 
@@ -1840,7 +1870,8 @@ and one PR (`feature/603-examples`), after Phase H merges. No framework change.
 - **Files:** `.github/test-config.yaml`, `.github/integration-test-config.yaml`, the identity page's
   examples list and supported-providers table, its *Authorization* section, `ak-add-capabilities`,
   `ak-cloud-deploy`.
-- **Steps:** step 9 and 10 of the reference, extended to iterations 37 and 38; no changelog fragment
+- **Steps:** step 9 and 10 of the reference, extended to iterations 37, 37b and 38 (the identity
+  page's existing-policy-system subsection links both 37b examples); no changelog fragment
   (examples change nothing in the package). Write "Phase I as shipped".
 - **Verify:** `make lint-check-all`'s checks; the docs build; the Phase I end, the last of the change: the
   full `ak-py` suite.

@@ -2308,77 +2308,176 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
   a provider containing colons each prefix that ends in one (`provider:messaging:` for
   `messaging:slack`). `matches` is unchanged; a test asserts `matches(form, p)` for every `form` in
   `forms(p)` and for no other valid form built from `p`.
-- An engine's level: ask `admin`, `write`, `read`, in that order, about the agent (`agent:<id>`) and
-  each of its tags (`tag:<name>`); the first level any of them allows is the answer, none is `None`.
+- An engine's level is asked through `EngineAuthorizer` (10.2a): the mapped names of `admin`, `write`
+  and `read`, about the agent and each of its tags; the highest level any of them allows is the answer,
+  none is `None`. The defaults are `agent:<id>`, `tag:<name>` and the levels' own names.
 - Config: `_TieredAuthorizerConfig(BaseModel)` holds `tools: list[_ToolPolicyConfig]`;
-  `_StaticAuthorizerConfig` subclasses it (its YAML is unchanged), and so does each engine section.
+  `_StaticAuthorizerConfig` subclasses it (its YAML is unchanged); each engine section subclasses
+  `_EngineAuthorizerConfig`, which adds `mapping` (10.2a).
 - As built (iteration 30, 2026-11-30): `SubjectMatcher` moved to `identity/authz/subjects.py`, shared by
   the engines and re-exported from `static.py`; the table base is `PolicyTable` in `tiered.py`, and
   `ToolPolicyTable(policies, section)` names its section in errors (`authorization.static.tools[i]`
   for `static`, word for word as before). `StaticAuthorizer` still builds its grants before the tool
   policy, so with both unusable the grant's error is the one raised, as before.
 
+#### 10.2a The mapping and `EngineAuthorizer` (design 13.5, refinement 28)
+
+- Config (`core/config.py`), each model `extra="forbid"` and every field described:
+  - `_SubjectMappingConfig`: `everyone` (`"*"`), `authenticated` (`"authenticated"`), `user`
+    (`"user:{subject}"`), `group` (`"group:{name}"`), `role` (`"role:{name}"`), `provider`
+    (`"provider:{name}"`); each `str | None`, null meaning the form is never sent.
+  - `_ResourceMappingConfig`: `agent` (`"agent:{id}"`), `tag` (`"tag:{name}"` or null).
+  - `_LevelMappingConfig`: `read`, `write`, `admin`, each `str | None`, defaulting to its own name.
+  - `_ToolMappingConfig`: `resource` (`"tool:{agent}/{tool}"`), `action` (`"call"`), `names`
+    (`dict[str, str]`, empty by default).
+  - `_AuthorizerMappingConfig`: `subject`, `resource`, `levels` (each defaulted) and
+    `tool: _ToolMappingConfig | None = None`, whose presence hands tool decisions to the engine.
+  - `_EngineAuthorizerConfig(_TieredAuthorizerConfig)`: adds `mapping` (defaulted). A model validator
+    refuses a non-empty `tools` beside `mapping.tool` (`AKConfigError`: "tools and mapping.tool both
+    decide tools; keep one").
+  - Placeholders, by template: `user` takes `{subject}`, `{namespace}`, `{provider}`; `group`, `role`
+    and `provider` take `{name}`; `everyone` and `authenticated` take none; `agent` takes `{id}`; `tag`
+    takes `{name}`; `tool.resource` and `tool.action` take `{agent}` and `{tool}`.
+  - New fields because the names are facts about an external system; nothing configured can stand in
+    for them. Their reader is `AuthorizerMapping`.
+- `AuthorizerMapping` (`identity/authz/mapping.py`), built from an `_AuthorizerMappingConfig`, or from
+  the plain mapping one validates from, and the section's name:
+  - Construction checks every template: an empty one, a `{...}` that is not one of its placeholders,
+    or all three levels null is an `AKConfigError` naming the setting
+    (`authorization.openfga.mapping.subject.user`). Rendering replaces exactly those tokens, with no
+    `str.format`, so a template reaches no attribute or index; a brace cannot be escaped.
+  - `subjects(principal) -> tuple[Subject, ...]`: each form of `SubjectMatcher.forms(principal)`
+    rendered through the template of its kind, in that order, a null kind left out, a repeated value
+    kept once. `Subject` is a frozen model: `kind` and `value`. For `provider`, `{name}` is what
+    follows `provider:` in the form, so the prefix forms (`provider:messaging:`) render too.
+  - `agent(agent_id) -> str`; `tag(name) -> str | None` (None when `resource.tag` is null);
+    `levels() -> tuple[tuple[AccessLevel, str], ...]`, highest first, the null ones left out.
+  - `tool(agent_id, tool) -> tuple[str, str] | None`: the resource and the action for a tool, `{tool}`
+    being `names.get(tool, tool)`; None when `mapping.tool` is absent.
+  - `typed(value) -> tuple[str, str]` splits a rendered `type:id` at its first colon, for an engine
+    that takes the two apart. Such an engine calls `require_typed(*settings)` at construction, which
+    raises `AKConfigError` naming a template with no colon.
+- `EngineQuestion` (frozen model): `subjects: tuple[Subject, ...]`, `action: str`, `resource: str`.
+- `EngineAuthorizer(TieredAuthorizer)` (`identity/authz/engine.py`), what the engines share:
+  - `name: ClassVar[str]`, the engine as errors and refusal reasons name it.
+  - Constructor: `section`, `mapping` (the model or a plain mapping), `tools`, `system_tiers` (default
+    `TieredAuthorizer._system_tool_tiers`), `tags: AgentTags | None` (default
+    `AgentTags.of_current_runtime()`).
+  - Abstract `async _allowed(question: EngineQuestion) -> bool`. `async _allowed_many(questions)
+    -> list[bool]` asks each in turn by default; an engine with a batch call overrides it.
+  - `agent_level`: one `_allowed_many` over every mapped level and over the agent's resource and, when
+    `resource.tag` is mapped, each of its tags (read through `AgentTags`); the highest level with a
+    yes, else `None`.
+  - `visible_agents`: the candidates' tags in one `AgentTags.of(candidates)`, then one `_allowed_many`
+    over every candidate, level and resource; a candidate with any yes is visible, in the order
+    given. An engine with a native listing overrides it.
+  - `check_tool` and `filter_tools` without `mapping.tool` are `TieredAuthorizer`'s. With it:
+    - a principal with no level on the agent is refused every tool, the contract's rule, so the level
+      is asked first, once per call;
+    - a tool the agent's system tools declare a tier for is decided by that tier against the level
+      (Q27);
+    - any other tool is one question, `mapping.tool(agent_id, tool)`; a no is
+      `Decision(allowed=False, reason="Tool '<tool>' is refused by the <name> policy")`;
+    - `filter_tools` asks the level once and the remaining tools in one `_allowed_many`.
+  - `validate`: `TieredAuthorizer`'s. With `mapping.tool` and `descriptors` given, a `names` key that
+    no descriptor lists among its tools is a finding: "`<section>.mapping.tool.names` names tool
+    '<tool>', which no registered agent has". A finding and not an error, since the map is not per
+    agent and another process may host the tool (design 13.5 said an error; refined here).
+  - An exception from `_allowed` or `_allowed_many` that is not an `AuthorizerError` is raised as
+    `AuthorizerError("<name> could not answer: <type>")`, not chained (10.6).
+- A proprietary system: a dotted-path subclass whose constructor takes the whole `authorization` block
+  (the factory's bring-your-own branch), passes `block.model_extra.get("mapping")` and
+  `block.model_extra.get("tools", [])` to `super().__init__` with `section="authorization"`, and
+  implements `_allowed`. `EngineAuthorizer`, `EngineQuestion`, `Subject` and `AuthorizerMapping` are
+  lazy exports of `agentkernel.identity`.
+- Testing helpers (`identity/authz/testing.py`):
+  - `AuthorizerContract.policy_rows(mapping=None) -> list[tuple[str, str, str]]`: the contract's
+    `GRANTS` as (subject, action, resource) rows in a mapping's names, a grant's level implying the
+    lower ones and `*` agents expanded over `AGENT_IDS`, for a fixture to load into an engine.
+  - `EngineToolContract`, with an `authorizer` fixture holding its own small policy: a tool the engine
+    allows is allowed; one it refuses, or holds no rule for, is refused with a reason naming the tool
+    and the engine; a principal with no level is refused every tool; `filter_tools` equals the walk and
+    keeps the order; a system tool is decided by its declared tier.
+
 #### 10.3 `casbin`
 
-- `CasbinAuthorizer(TieredAuthorizer)` (`identity/authz/casbin.py`), built by `from_config` from
-  `authorization.casbin`: `model` (path; default the packaged `identity/authz/casbin_model.conf`),
-  `policy` (path, required), `tools`.
+- `CasbinAuthorizer(EngineAuthorizer)` (`identity/authz/casbin.py`), `name = "casbin"`, built by
+  `from_config` from `authorization.casbin` (`_CasbinAuthorizerConfig(_EngineAuthorizerConfig)`):
+  `model` (path; default the packaged `identity/authz/casbin_model.conf`), `policy` (path, required),
+  `tools`, `mapping`.
 - One `casbin.SyncedEnforcer(model, policy)` built at construction (the synchronized enforcer, safe
   to share across threads); a missing or unparsable file is an `AKConfigError` naming the setting.
 - The packaged model: request `r = sub, obj, act`; policy `p = sub, obj, act`; roles `g = _, _` (an
-  operator maps one subject form to another, `g, group:sre, role:operator`) and `g2 = _, _` (the
-  level order, which the authorizer adds at construction: `g2, admin, write` and `g2, write, read`);
-  effect `some(where (p.eft == allow))`; matcher `g(r.sub, p.sub) && r.obj == p.obj && g2(p.act, r.act)`.
-  A policy row `p, group:support, agent:support-triage, write` grants `write` and therefore `read`.
-- `agent_level` asks `enforce(form, obj, level)` over the principal's forms and the agent's objects
-  (10.2), in process with no I/O, so on the calling loop.
-- `visible_agents` keeps the walk; `capabilities` the default (`lists_resources=False`).
+  operator maps one subject to another, `g, group:sre, role:operator`) and `g2 = _, _` (the level
+  order); effect `some(where (p.eft == allow))`; matcher
+  `g(r.sub, p.sub) && r.obj == p.obj && g2(p.act, r.act)`. With the packaged model the authorizer adds
+  one `g2` link from each mapped level to the next lower one at construction (`g2, admin, write` and
+  `g2, write, read` under the default names), so a row `p, group:support, agent:support-triage, write`
+  grants `write` and therefore `read`. A `model` of the operator's own states its own order, and
+  nothing is added.
+- `_allowed`: true when `enforce(subject.value, question.resource, question.action)` is true for any
+  of the question's subjects; in process, with no I/O, so on the calling loop.
+- A model whose request is not (subject, resource, action), such as one with domains, is outside this
+  backend (design 13.5, non-goals).
+- `visible_agents` is the base class's; `capabilities` the default (`lists_resources=False`).
 - Extra `casbin` (`casbin`, with develop's bounds); the import inside
   `require_extra("casbin", "authorization.type: casbin")`.
 
 #### 10.4 `openfga`
 
-- `OpenFGAAuthorizer(TieredAuthorizer)` (`identity/authz/openfga.py`),
-  `capabilities = AuthorizerCapabilities(lists_resources=True)`, built from `authorization.openfga`:
-  `api_url` (required), `store_id` (required), `authorization_model_id` (optional; the store's latest
-  when unset), `api_token_key` (optional secret name), `timeout` (seconds, default 5), `tools`.
+- `OpenFGAAuthorizer(EngineAuthorizer)` (`identity/authz/openfga.py`), `name = "openfga"`,
+  `capabilities = AuthorizerCapabilities(lists_resources=True)`, built from `authorization.openfga`
+  (`_OpenFGAAuthorizerConfig(_EngineAuthorizerConfig)`): `api_url` (required), `store_id` (required),
+  `authorization_model_id` (optional; the store's latest when unset), `api_token_key` (optional secret
+  name), `timeout` (seconds, default 5), `membership_relation` (default `member`: the relation between
+  a caller and a group, role or provider object, a fact of the model), `tools`, `mapping`.
+- Its `mapping` is `_OpenFGAMappingConfig(_AuthorizerMappingConfig)`, which changes two defaults and
+  nothing else: `everyone` is null (a model grants everyone with its own `user:*` tuples, which every
+  check already matches) and `authenticated` is `access:authenticated` (OpenFGA names an object by
+  type and id). It calls `require_typed` for every template it splits.
 - The SDK's synchronous client (`openfga_sdk.sync`), built at construction and called through
   `asyncio.to_thread`: one authorizer serves more than one event loop
   (`identity/authz/base.py:50-53`), and an async client binds to its first.
-- The model the operator writes is documented and packaged for reference
-  (`identity/authz/openfga_model.fga`): types `user`, `group`, `role`, `provider`, `access` (the
-  `authenticated` marker), `tag` and `agent`; on `agent` and `tag`, relations `admin`, `writer` and
-  `reader`, each assignable to `user`, `user:*` (everyone) and the `member` relation of `group`,
-  `role`, `provider` and `access`, with `admin` implying `writer` implying `reader`, and on `agent` a
-  `tagged` relation through which a tag's relations reach the agent.
-- A check names the principal as `user:<subject>` (the anonymous principal as `user:anonymous`, which
-  only `user:*` grants reach) and passes the principal's other forms as contextual tuples: one
-  `member` tuple per group, role, provider form and, unless anonymous, `access:authenticated`. They are
-  never written to the store. OpenFGA takes at most 100 contextual tuples on a request; a principal
-  with more forms is refused with `AuthorizerError` rather than decided on a partial set.
-- Identifiers outside OpenFGA's id rules are encoded so that a `:` or `#` in a subject, group or
-  provider cannot split a tuple; the encoding is fixed against OpenFGA's id rules in the
-  implementing iteration and pinned by a test.
-- `agent_level`: `check` for `admin`, `writer`, `reader` on `agent:<id>` (the tags reach it through
-  `tagged`). `visible_agents`: one `list_objects` for `reader` on type `agent`, intersected with the
-  candidates in their order.
+- A reference model for the default names is packaged (`identity/authz/openfga_model.fga`): types
+  `user`, `group`, `role`, `provider`, `access`, `tag`, `agent` and `tool`; on `agent` and `tag` the
+  relations `admin`, `write` and `read`, each assignable to `user`, `user:*` and the `member` relation
+  of `group`, `role`, `provider` and `access`, `admin` implying `write` implying `read`; on `tool`
+  the relation `call`. An existing model is used as it is, through `mapping`.
+- `_allowed`: one check. The question's `user` subject is the check's user; its other subjects travel
+  as contextual tuples (`user`, `membership_relation`, the subject's value), never written to the
+  store. OpenFGA takes at most 100 contextual tuples on a request; a principal with more is refused
+  with `AuthorizerError`, not decided on a partial set.
+- Fixed against a running OpenFGA in the implementing iteration, each pinned by a test, since they
+  depend on its identifier rules and API: how a principal with no `user` subject (the anonymous
+  principal, an edge sender) is asked, which is a placeholder user no stored tuple can name and no real
+  subject can render to; the encoding of an identifier that holds a `:` or `#`; and whether
+  `_allowed_many` uses the batch check.
+- `visible_agents`: one `list_objects` per mapped level for the agent template's type, plus the
+  questions for each distinct tag of the candidates; a candidate is visible when it is listed or
+  carries an allowed tag, in the order given.
 - Extra `openfga` (`openfga-sdk`, develop's bounds); `require_extra("openfga", "authorization.type: openfga")`.
 
 #### 10.5 `authzen`
 
-- `AuthZENAuthorizer(TieredAuthorizer)` (`identity/authz/authzen.py`), built from
-  `authorization.authzen`: `pdp_url` (required), `token_key` (optional secret name, sent as
-  `Authorization: Bearer`), `timeout` (seconds, default 5), `tools`.
+- `AuthZENAuthorizer(EngineAuthorizer)` (`identity/authz/authzen.py`), `name = "authzen"`, built from
+  `authorization.authzen` (`_AuthZENAuthorizerConfig(_EngineAuthorizerConfig)`): `pdp_url` (required),
+  `token_key` (optional secret name, sent as `Authorization: Bearer`), `timeout` (seconds, default 5),
+  `tools`, `mapping`. It calls `require_typed` for `subject.user`, `resource.agent`, `resource.tag`
+  and `tool.resource`.
 - The Authorization API 1.0 (OpenID Final Specification, January 2026). An evaluation is
-  `POST {pdp_url}/access/v1/evaluation` with `subject` (`type: "user"`, `id` the subject, `properties`:
-  `forms`, `groups`, `roles`, `provider`, `namespace`, `anonymous`), `resource` (`type: "agent"`, `id`
-  the agent id, `properties.tags`) and `action` (`name`: `admin`, `write` or `read`); the answer's
-  `decision` is the result.
-- `agent_level` sends the three levels as one batch (`POST {pdp_url}/access/v1/evaluations`, the
-  subject and resource as defaults) and takes the highest allowed; `visible_agents` one batch over every
-  candidate and level. A decision point that answers the batch endpoint with 404 is asked one
-  evaluation at a time from then on (logged once).
-- A short-lived `httpx.Client` per question, run through `asyncio.to_thread`, the `JWKSCache` pattern
+  `POST {pdp_url}/access/v1/evaluation` with:
+  - `subject`: `type` and `id` split from the `user` template rendered for the principal, whether or
+    not it holds the `user` form, since the API requires a subject; `properties`: `forms` (the values
+    of the subjects it does hold), `groups`, `roles`, `provider`, `namespace`, `anonymous`. A policy
+    that must not treat an edge sender as a user reads `forms`;
+  - `resource`: `type` and `id` split from the question's resource;
+  - `action`: `name`, the question's action.
+  The answer's `decision` is the result.
+- `_allowed_many`: one `POST {pdp_url}/access/v1/evaluations`, the subject as the default. A decision
+  point that answers the batch endpoint with 404 is asked one evaluation at a time from then on
+  (logged once).
+- `visible_agents` is the base class's, which is one batch.
+- A short-lived `httpx.Client` per call, run through `asyncio.to_thread`, the `JWKSCache` pattern
   (`identity/provider/oidc.py`), so nothing is bound to a loop.
 - Extra `auth` (holds `httpx`); `require_extra("auth", "authorization.type: authzen")`.
 
@@ -2427,8 +2526,8 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
 #### 10.8 Phase H config changes
 
 - `_AuthorizationConfig` gains `casbin`, `openfga` and `authzen` sections
-  (`_CasbinAuthorizerConfig`, `_OpenFGAAuthorizerConfig`, `_AuthZENAuthorizerConfig`, each a
-  `_TieredAuthorizerConfig` with `extra="forbid"`); `_check_authorizer_settings` requires the section
+  (`_CasbinAuthorizerConfig`, `_OpenFGAAuthorizerConfig`, `_AuthZENAuthorizerConfig`, each an
+  `_EngineAuthorizerConfig` with `extra="forbid"`, 10.2a, with the mapping models it brings); `_check_authorizer_settings` requires the section
   `type` names and lists all four in its unknown-key message; the `type` description names the four
   built-ins and `cedar` as reserved.
 - `_ExchangerConfig` gains `rfc8693: _RFC8693ExchangerConfig | None`; its `type` description names
@@ -2441,7 +2540,8 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
    `breaking` fragment; nothing in the package or its examples writes them).
 2. The owner record is `ak.owner`, and an unreadable one refuses every principal (unreleased; no
    fragment).
-3. Three authorizers and `rfc8693` (`added` fragments; the pending `603.added.1.md`, which says only
+3. Three authorizers, each with a `mapping` to an existing model's names and opt-in engine-decided
+   tools, and `rfc8693` (`added` fragments; the pending `603.added.1.md`, which says only
    `passthrough` ships, is corrected in place).
 4. `TokenExchanger.exchange` takes `agent` (unreleased; no fragment).
 - Non-changes: `StaticAuthorizer`'s decisions, its constructor, its config and its YAML; the broker's
@@ -2455,17 +2555,29 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
 - `test_access_gate.py` (`TestAuthorizeSession`): an unreadable owner refuses the owner's own subject.
 - `test_authorizer_tiered.py` (new): `TieredAuthorizer` over a stub `agent_level`; `SubjectMatcher.forms`
   against `matches`; `AgentTags`.
+- `test_authorizer_mapping.py` (new): `AuthorizerMapping` (each template and its placeholders, a null
+  form or level left out, a repeated value kept once, the prefix provider forms, `typed` and
+  `require_typed`, every `AKConfigError`).
+- `test_authorizer_engine.py` (new): `EngineAuthorizer` over a table-backed `_allowed`:
+  `AuthorizerContract` twice (the default names, and every name remapped with the policy loaded through
+  `policy_rows`), the highest level winning, a null level never answered, tags asked only when mapped,
+  one `_allowed_many` per level question and per listing, `EngineToolContract`, a system tool by its
+  tier, the `names` finding, an error wrapped as `AuthorizerError`, and a dotted-path subclass built by
+  the factory reading `mapping` from `model_extra`.
 - `test_authorizer_casbin.py`, `test_authorizer_openfga.py`, `test_authorizer_authzen.py` (new): each
-  subclasses `AuthorizerContract` with the contract's policy loaded (casbin from files written by the
-  fixture; openfga through a fake of the synchronous client; authzen through an `httpx.MockTransport`
-  decision point), plus the engine's own cases: the level order, tags, the contextual-tuple limit and
-  encoding, the batch and its 404 fallback, each `AuthorizerError`, the factory branch and its extra.
+  runs `AuthorizerContract` twice (default names and remapped) and `EngineToolContract` with the
+  policy loaded through `policy_rows` (casbin from files written by the fixture; openfga through a fake
+  of the synchronous client, `*` grants as the model's public tuples; authzen through an
+  `httpx.MockTransport` decision point), plus the engine's own cases: the level order, the
+  contextual-tuple limit and encoding, the batch and its 404 fallback, each `AuthorizerError`, the
+  factory branch and its extra.
 - `test_identity_credentials.py`: `RFC8693TokenExchanger` through `TokenExchangerContract` on an
   `httpx.MockTransport` token endpoint (the form fields, both client auth modes, the agent's client
   over the default, a refusal carrying only `error`, the expiry fallbacks), the broker passing the
   agent's identity, `passthrough` ignoring it.
 - `test_config.py` (`TestAuthorizationConfig`): each engine section required by its type and its
-  unknown keys refused; the `rfc8693` sub-block required by its type.
+  unknown keys refused; the mapping's defaults; `tools` beside `mapping.tool` refused; `mapping` under
+  `authorization.static` refused; the `rfc8693` sub-block required by its type.
 
 ### Consumer changes
 
@@ -3513,6 +3625,31 @@ verify the whole before merge.
       test asserts the same table: alice runs `triage` and is offered `lookup_ticket` and not `refund`;
       bob gets the unknown agent's 404 for `billing`, which he may not see; an anonymous caller is
       refused; the catalog lists only what each caller may see.
+    - An existing policy system (`api/authorization/existing-model`, design 13.5). An OpenFGA container
+      and a `model.fga` written in an enterprise's names: types `employee`, `job_role` (relation
+      `member`) and `ai_agent`, with relations `viewer`, `operator` and `owner` (each implying the one
+      before), `can_view_invoices` and `can_refund`, assignable to `employee` and to `job_role#member`.
+      One agent, `billing`, with tools `lookup_invoice` and `refund`, served to three static-provider
+      users: `alice` (role `FIN_APPROVER`), `bob` (role `SUPPORT`) and `carol` (no role). `config.yaml`
+      is `authorization.type: openfga` with a `mapping`: `subject.user: "employee:{subject}"`,
+      `subject.role: "job_role:{name}"`, the other subject forms and `resource.tag` null,
+      `resource.agent: "ai_agent:{id}"`, `levels` as `viewer`, `operator`, `owner`, and `mapping.tool`
+      with `resource: "ai_agent:{agent}"`, `action: "{tool}"` and `names` turning `lookup_invoice` into
+      `can_view_invoices` and `refund` into `can_refund`. The test writes tuples in those names only
+      (both roles `operator` and `can_view_invoices` on `ai_agent:billing`, `FIN_APPROVER` also
+      `can_refund`) and asserts: alice runs `billing` and is offered both tools; bob runs it, is offered
+      `lookup_invoice` alone, and a call to `refund` is answered `Tool 'refund' is refused by the
+      openfga policy`; carol gets the unknown agent's 404. The store holds no tuple in Open Agent
+      Kernel's default names, so the table passing is the mapping working.
+    - A proprietary policy system (`api/authorization/custom-engine`, design 13.5). No container.
+      `acme_policy.py` stands in for a proprietary service: `AcmePolicy.may(subjects, action, resource)`
+      over a `policy.json` in the service's own names, recording each question it is asked.
+      `authorizer.py` defines `AcmeAuthorizer(EngineAuthorizer)`, selected by
+      `authorization.type: authorizer.AcmeAuthorizer`; its constructor passes the block's `mapping` to
+      the base class and reads its own `policy_file` setting from the block's extras, and `_allowed` is
+      one call to `AcmePolicy.may`. The same agent, users and table as `existing-model`. The test also
+      asserts that every recorded question is in the service's names, and that a policy service that
+      raises stops the run (a 500, no tool run): an engine that cannot answer never approves.
     - Downstream credentials (`api/identity/token-exchange`). A compose stack of Keycloak 26.2 or later
       (realm `ak`: a public client `ak-api` that users sign in to, a confidential client
       `ak-agent` with standard token exchange enabled, a client `orders-api` as the downstream
@@ -3899,3 +4036,12 @@ Mechanism changes found while detailing, each inside a settled decision and mirr
    actor principal, which carries the agent's subject and no credential. `ToolContext.credentials`
    builds the broker from the run's own agent, so it passes `descriptor.identity` to each exchange;
    `TokenExchanger.exchange` gains the argument (section 10.7). Nothing released implements the ABC.
+28. **An engine is asked in configurable names, and may decide tools** (requirement of 2026-11-30,
+   design 13.5). Refinement 26 fixed the names an engine is asked in and kept every tool decision in
+   Open Agent Kernel. A deployment that plugs into a policy system which already exists cannot rewrite
+   that system in those names, and its roles carry permissions per action, which a tier by level
+   cannot express. So the names are a `mapping` whose defaults are refinement 26's, a `mapping.tool`
+   block hands tool decisions to the engine for one section (built-in tools keeping their tier, Q27),
+   and the engines share an `EngineAuthorizer` that a proprietary system subclasses with one method
+   (section 10.2a). `TieredAuthorizer` stays the default path, a departure from house pattern 1 that
+   design 13.5 records.
