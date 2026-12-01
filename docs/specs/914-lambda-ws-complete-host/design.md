@@ -90,8 +90,8 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   file per function, and a `README.md` (prerequisites: Terraform, uv, zip, AWS credentials).
 - Uses the published registry module, `yaalalabs/ak-serverless/aws` at its latest version (`0.10.2`), like the
   examples (decided 2026-11-29).
-- **Script contract** (`app/deploy/README.md`): inputs only from `AK_BENCH_*` and the caller's AWS environment; exit 0
-  = done; `deploy.sh` writes `$AK_BENCH_OUTPUT/deployment.json`.
+- **Script contract** (`app/deploy/README.md`): inputs only from `AK_BENCH_*` and the caller's AWS environment, plus the optional
+  network IDs (below); exit 0 = done; `deploy.sh` writes `$AK_BENCH_OUTPUT/deployment.json`.
 - **Terraform state in S3**, like the examples (`examples/aws-serverless/openai/deploy/backend.tf`): `backend "s3"`
   with the same bucket, region, `use_lockfile` and `encrypt`; the key is per deployment,
   `benchmarks/lambda-async-complete/<AK_BENCH_DEPLOYMENT_ID>/terraform.tfstate`, passed with
@@ -211,7 +211,12 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
       {"input": 360, "output": 300}, "retention_s": 300}`;
     - `session_store`: `{"type": "in_memory"}`;
     - `resource_usage`: `{"lambda_insights": true|false, "lambda_insights_layer": <ARN>|null}`;
-    - `front_door`: `{"type": "api_gateway_websocket"}`.
+    - `front_door`: `{"type": "api_gateway_websocket"}`;
+    - `network`: `{"vpc_id", "private_subnet_ids", "security_group_id"}`, `null` = created by the deployment.
+- **Network** (decided 2026-12-01): by default the module creates the VPC, subnets and a security group per tier. The
+  caller can export `TF_VAR_vpc_id` + `TF_VAR_private_subnet_ids` (together) and optionally `TF_VAR_security_group_id`
+  (one group for every function; needs the VPC) to deploy into existing ones; the folder passes them to the module.
+  Any other mix fails the plan (Terraform variable validation). They stay exported for `finish`.
 - **`destroy.sh`:**
   - `terraform init` with the deployment's state key, then `terraform destroy` with a
     placeholder secret when `AK_BENCH_AUTH_SECRET` is empty. An empty state (deploy stopped before Terraform created

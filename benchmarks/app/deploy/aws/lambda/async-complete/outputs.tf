@@ -46,6 +46,8 @@ output "deployment" {
       # The layer is on the zip functions; the runner's image installs the extension itself (Dockerfile)
       resource_usage = { lambda_insights = local.lambda_insights, lambda_insights_layer = local.insights_layer }
       front_door     = { type = "api_gateway_websocket" }
+      # null = created by this deployment
+      network = { vpc_id = var.vpc_id, private_subnet_ids = var.private_subnet_ids, security_group_id = var.security_group_id }
     }
   }
 }

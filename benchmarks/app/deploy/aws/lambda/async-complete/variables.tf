@@ -1,5 +1,6 @@
-# All set by terraform_env.sh from the AK_BENCH_* inputs, except region (terraform.tfvars) and the two secrets
-# (TF_VAR_auth_secret / TF_VAR_openai_api_key, set by deploy.sh / destroy.sh).
+# All set by terraform_env.sh from the AK_BENCH_* inputs, except region (terraform.tfvars), the two secrets
+# (TF_VAR_auth_secret / TF_VAR_openai_api_key, set by deploy.sh / destroy.sh) and the optional network IDs below
+# (TF_VAR_vpc_id / TF_VAR_private_subnet_ids / TF_VAR_security_group_id, exported by the caller).
 
 variable "deployment_id" {
   type        = string
@@ -9,6 +10,34 @@ variable "deployment_id" {
 variable "region" {
   type        = string
   description = "AWS region to deploy to (terraform.tfvars)"
+}
+
+variable "vpc_id" {
+  type        = string
+  description = "An existing VPC to deploy the functions into; null: the module creates one"
+  default     = null
+}
+
+variable "private_subnet_ids" {
+  type        = list(string)
+  description = "Private subnets of vpc_id for the functions, e.g. TF_VAR_private_subnet_ids='[\"subnet-a\",\"subnet-b\"]'"
+  default     = null
+
+  validation {
+    condition     = (var.vpc_id == null) == (var.private_subnet_ids == null)
+    error_message = "set TF_VAR_vpc_id and TF_VAR_private_subnet_ids together, or neither (the module then creates a VPC)."
+  }
+}
+
+variable "security_group_id" {
+  type        = string
+  description = "An existing security group of vpc_id for every function; null: the module creates one per tier"
+  default     = null
+
+  validation {
+    condition     = var.security_group_id == null || var.vpc_id != null
+    error_message = "TF_VAR_security_group_id needs TF_VAR_vpc_id: a created VPC can't use an existing security group."
+  }
 }
 
 variable "dist_dir" {

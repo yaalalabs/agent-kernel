@@ -331,6 +331,7 @@ output "deployment" {
       session_store  = { type = "in_memory" }
       resource_usage = { lambda_insights = local.insights_layer != null, lambda_insights_layer = local.insights_layer }
       front_door     = { type = "api_gateway_websocket" }
+      network        = { vpc_id = var.vpc_id, private_subnet_ids = var.private_subnet_ids, security_group_id = var.security_group_id }
     }
   }
 }

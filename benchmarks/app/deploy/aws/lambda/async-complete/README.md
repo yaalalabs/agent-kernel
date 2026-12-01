@@ -70,6 +70,19 @@ runs `deploy.sh`; `ak-bench finish` (or a failed deploy) runs `destroy.sh`. The 
 - `batch_size 10 × mock_agent.max_delay` must stay under the 60 s agent runner timeout, so `max_delay` must be under
   6 s; a larger one fails the plan. A real agent has no such bound: ten slow LLM calls in one batch can time the
   runner out (recorded, not prevented).
+- Network: by default the module creates a VPC, its subnets and a security group per tier, all removed by
+  `destroy.sh`. To use existing ones, export them before `ak-bench deploy` (and keep them exported for `finish`):
+
+  ```bash
+  export TF_VAR_vpc_id=vpc-0abc...
+  export TF_VAR_private_subnet_ids='["subnet-0aaa...","subnet-0bbb..."]'
+  export TF_VAR_security_group_id=sg-0abc...   # optional: one group for all four functions
+  ```
+
+  `vpc_id` and `private_subnet_ids` go together; `security_group_id` needs them (any other mix fails the plan).
+  Without `security_group_id` the module still creates one per tier in your VPC. The subnets must reach SQS, SSM, ECR
+  and CloudWatch (a NAT gateway or VPC endpoints). `deployment.json` records them under `settings.network` (`null` =
+  created by the deployment).
 - The deployment id must be at most 45 characters, or the IAM role name (`<id>-wsconn-lambda-role`) is over AWS's 64
   and the apply fails. The default id is 38; only a long `--run-id` can break it.
 

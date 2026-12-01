@@ -45,6 +45,7 @@ locals {
       package_path          = t.image ? "${var.dist_dir}/dist_${t.entry}" : "${var.dist_dir}/dist_${t.entry}.zip"
       layers                = t.image ? [] : local.layers # an image has Lambda Insights in it (Dockerfile)
       environment_variables = local.env
+      security_group_id     = var.security_group_id # the connection handler shares the request handler's
     }
   }
 }
@@ -61,6 +62,8 @@ module "ak" {
 
   region                       = var.region
   prefix                       = local.prefix
+  vpc_id                       = var.vpc_id # null: the module creates the VPC and its subnets
+  private_subnet_ids           = var.private_subnet_ids
   product_display_name         = "ak-bench ${var.deployment_id}"
   queue_mode                   = true
   execution_mode               = "async"
