@@ -664,7 +664,7 @@ class LockGuard:
                 moved = {n: (current.get(n), v) for n, v in after.items() if current.get(n) != v}
                 lowered = {n: (lowest.get(n), v) for n, v in after_lowest.items() if lowest.get(n) != v}
                 versions = (every, Bounds.read_lock(self.manifest)[0])
-                reason = self.lift_conflict(name, minimum, moved, after_lowest, protected, lowered, versions)
+                reason = self.lift_conflict(name, minimum, after_lowest, protected, lowered, versions)
             if reason:
                 self.manifest.lock.write_text(text, encoding="utf-8")
                 self.lifts.append({"package": name, "minimum": minimum, "outcome": "blocked", "reason": reason})
@@ -706,7 +706,6 @@ class LockGuard:
         self,
         name: str,
         minimum: str,
-        moved: dict[str, tuple[str | None, str]],
         after: dict[str, str],
         protected: set[str],
         lowered: dict[str, tuple[str | None, str]],
@@ -714,8 +713,8 @@ class LockGuard:
     ) -> str:
         """Why the lift of `name` must not stand ('' when it may): the fix stays out of reach, a package a failed check
         held back moves, a new pre-release comes in, another alerted package falls below its fix, or a package goes
-        down onto a known vulnerability. `after` is the lowest locked versions; `moved` and `lowered` are the changes
-        in the highest and the lowest; `versions` is (before, after) as every locked version."""
+        down onto a known vulnerability. `after` is the lowest locked versions; `lowered` is the changes in the
+        lowest; `versions` is (before, after) as every locked version."""
         if (parse_version(after.get(name)) or Version("0")) < Version(minimum):
             return f"uv left it below {minimum}"
         before_all, after_all = versions
@@ -744,12 +743,14 @@ class LockGuard:
         )
         if undone:
             return f"it takes {', '.join(undone)} below a security fix"
-        # A downgrade onto a known vulnerability would open a new alert for the one this lift closes.
+        # A downgrade onto a known vulnerability would open a new alert for the one this lift closes. Every new locked
+        # version below the package's highest before counts, the target's too, wherever it sits in a marker split.
         down = {
-            (n, new)
-            for changes in (moved, lowered)
-            for n, (old, new) in changes.items()
-            if n != name and (o := parse_version(old)) is not None and (v := parse_version(new)) is not None and v < o
+            (n, v)
+            for n, now in after_all.items()
+            if before_all.get(n)
+            for v in set(now) - set(before_all[n])
+            if Version(v) < max(Version(old) for old in before_all[n])
         }
         unsafe, unknown = [], []
         for package, version in sorted(down):

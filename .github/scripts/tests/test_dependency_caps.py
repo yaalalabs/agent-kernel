@@ -646,8 +646,8 @@ class BoundsTest(unittest.TestCase):
         self.assertIn("below 2.0", guard.lifts[0]["reason"])
         self.assertEqual((self.root / "examples/bad/uv.lock").read_text(), text)
 
-    def lift_to(self, bar: tuple[str, str], after: tuple[str, str], hold: set | None = None) -> LockGuard:
-        """bar locked at two versions; the baz lift turns them into `after` while the highest stays the same."""
+    def lift_to(self, bar: tuple[str, ...], after: tuple[str, ...], hold: set | None = None) -> LockGuard:
+        """bar locked at several versions; the baz lift turns them into `after` while the highest stays the same."""
 
         def packages(*versions: str, baz: str) -> str:
             return _lock(("agentkernel", "0.9.5"), *(("bar", v) for v in versions), ("baz", baz), root="bad")
@@ -670,6 +670,29 @@ class BoundsTest(unittest.TestCase):
     def test_a_lift_that_brings_a_pre_release_under_the_highest_version_is_put_back(self):
         guard = self.lift_to(("2.5", "4.0"), ("3.0b1", "4.0"))
         self.assertIn("pre-release of bar", guard.lifts[0]["reason"])
+
+    def test_a_downgrade_inside_a_marker_split_is_checked(self):
+        self.advisories.side_effect = lambda package, version: (
+            ["GHSA-xxxx"] if (package, version) == ("bar", "2.0") else []
+        )
+        guard = self.lift_to(("1.0", "3.0", "5.0"), ("1.0", "2.0", "5.0"))  # lowest and highest stay the same
+        self.assertIn("bar 2.0 (GHSA-xxxx)", guard.lifts[0]["reason"])
+
+    def test_a_downgrade_of_the_lift_target_itself_is_checked(self):
+        """baz 1.4 and 4.0 resolve to 3.0: patched (>= 2.0), but 4.0 -> 3.0 is a downgrade."""
+        self.write("examples/bad/uv.lock", _lock(("agentkernel", "0.9.5"), ("baz", "1.4"), ("baz", "4.0"), root="bad"))
+        self.advisories.side_effect = lambda package, version: (
+            ["GHSA-yyyy"] if (package, version) == ("baz", "3.0") else []
+        )
+
+        def uv(command: list[str], cwd: Path, log: Path) -> int:
+            (cwd / "uv.lock").write_text(_lock(("agentkernel", "0.9.5"), ("baz", "3.0"), root="bad"))
+            return 0
+
+        guard = LockGuard(self.manifest(), self.manifest().locked(), None, {"baz"}, None, {"baz": "2.0"})
+        with mock.patch.object(dependency_caps.CommandRunner, "run", side_effect=uv):
+            guard.lift(self.log, set())
+        self.assertIn("baz 3.0 (GHSA-yyyy)", guard.lifts[0]["reason"])
 
     def test_the_report_counts_the_old_version_of_a_marker_split_as_open(self):
         self.split()
