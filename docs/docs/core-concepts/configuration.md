@@ -67,7 +67,7 @@ mcp:
   enabled: true
   expose_agents: true  # Every agent becomes a tool unless its descriptor's surfaces leave mcp out
   url: "http://localhost:8000/mcp"  # Public URL of the endpoint, named by the OAuth resource metadata (default: http://localhost:8000/mcp)
-  stateless_http: false  # Run in stateless HTTP mode (default: false)
+  stateless_http: false  # Serve older (2025-11-25) MCP clients statelessly; 2026-07-28 clients always are (default: false)
 
 # WebSocket API configuration (for AWS serverless deployments)
 websocket_api:
@@ -242,6 +242,17 @@ identity:
       ops: [admin]
     claims: []  # claim paths whose string or list values are also looked up in mapping; only groups by default,
                 # since a user sets many of their own claims (a display name, a username, an email)
+  credentials:  # optional - keeps each request's credential, encrypted, so a tool can get a token for a downstream service
+    encryption_key: AK_CREDENTIAL_KEY  # secret key name of a base64url-encoded 32-byte key; required by every store but in_memory
+    inbound_ttl: 300  # seconds a request's credential is kept, at most
+    store:
+      type: in_memory  # in_memory | redis | valkey | dynamodb, or a dotted path to a CredentialStore subclass
+      redis: {url: "redis://localhost:6379", prefix: "ak:cred:"}  # no ttl: each credential expires with its token
+      dynamodb: {table_name: ak-credentials}  # partition key credential_key (S), TTL on expiry_time
+    exchangers:  # one per downstream audience
+      - audience: https://api.example.com
+        type: passthrough  # forwards the inbound token unchanged (development only), or a dotted path to a TokenExchanger
+        scopes: []
 
 # Authorization (optional - presence enables it. Without this block nothing is restricted. With it a caller
 # runs only the agents a grant gives it a level on, and sees only the agents it may see. See "Authorization" below)
@@ -377,12 +388,18 @@ guardrail:
 # If omitted, default loggers will not be overridden
 logging:
   ak:
-    level: WARNING  # Agent Kernel log level: INFO, DEBUG, ERROR, WARNING, CRITICAL
+    level: WARNING  # Agent Kernel log level: TRACE, DEBUG, INFO, WARNING, ERROR, CRITICAL
   system:
-    level: WARNING  # System/root logger level: INFO, DEBUG, ERROR, WARNING, CRITICAL
+    level: WARNING  # System/root logger level: TRACE, DEBUG, INFO, WARNING, ERROR, CRITICAL
 ```
 > Logging is auto-configured when the configuration is first loaded, i.e., at the first `Config.get()` call, which every application entry point performs during startup. Merely importing the library does not read `config.yaml` or change logging. Once configuration loads, OAK may configure the OAK logger and the system/root logger and may add or change handlers/formatters.
 > Use `logging.ak.level` to control OAK's own logger verbosity, and `logging.system.level` only if you want OAK to affect the process-wide/root logger. If you do **not** want OAK to modify application-wide logging, avoid enabling root/system logger.
+> Every line OAK's formatter writes starts with a UTC timestamp at millisecond precision, e.g. `2026-10-21T08:15:12.345Z`.
+> `TRACE` sits below `DEBUG` and adds one line per request-path stage (`REQUEST_HANDLER_START`, `INPUT_ENQUEUED`, `AGENT_RECEIVED`, `AGENT_START`, `AGENT_FIRST_CHUNK`, `AGENT_DONE`, `OUTPUT_ENQUEUED`, `OUTPUT_RECEIVED`, `RESPONSE_DELIVERED`, and `RESPONSE_POLL_START` / `RESPONSE_FOUND` for synchronous REST), for benchmarking where a request spends its time:
+> `2026-10-21T08:15:12.345Z - ak.pipeline.agent_runner - TRACE - [AGENT_DONE] request_id=<id>`
+> Each stage is written once per request. With `message_type: delta`, `AGENT_FIRST_CHUNK` marks the first chunk, and `OUTPUT_RECEIVED` / `RESPONSE_DELIVERED` are written for the last chunk only.
+> **Note:** the first stage, `REQUEST_HANDLER_START`, is written when OAK's request handler starts. Authentication (the identity dependency or an API Gateway authorizer) and request body parsing run before it and are not traced.
+> `agentkernel.core.TraceLine.parse(line)` reads such a line back (timestamp, stage, request id, and an optional `message="..."` written before `request_id`) and returns `None` for any other line, so it also works on lines with a log-backend prefix such as CloudWatch's.
 
 ### JSON Configuration
 
@@ -671,7 +688,17 @@ export AK_IDENTITY__PROVIDER__COGNITO__REGION=eu-west-1  # cognito only
 export AK_IDENTITY__PROVIDER__COGNITO__USER_POOL_ID=eu-west-1_XXXXXXXXX  # cognito only
 export AK_IDENTITY__PROVIDER__ENTRA__TENANT_ID=<tenant-id>  # entra only
 export AK_IDENTITY__PROVIDER__FIREBASE__PROJECT_ID=<project-id>  # firebase only
+export AK_IDENTITY__CREDENTIALS__ENCRYPTION_KEY=AK_CREDENTIAL_KEY  # secret key name of the credential store's AES-GCM key
+export AK_IDENTITY__CREDENTIALS__STORE__TYPE=redis  # in_memory (default) | redis | valkey | dynamodb
+export AK_IDENTITY__CREDENTIALS__INBOUND_TTL=300  # seconds a request's credential is kept, at most
 ```
+
+- **Credentials.** `identity.credentials` keeps the credential of each authenticated request that can start a
+  run, encrypted, for the run's tools, which ask for a token with `ToolContext.get().credentials.token_for(audience)`
+  ([credentials for downstream calls](../advanced/identity-and-access.md#credentials-for-downstream-calls)).
+  Every store but `in_memory` needs `encryption_key`, the store blocks take no `ttl`, an unknown key in the
+  block stops the application, and an `in_memory` store is refused on a broker transport, on AWS Lambda (queued
+  routes, WebSocket routes) and on the ECS WebSocket API.
 
 ### Authorization
 
@@ -1002,10 +1029,10 @@ Unset `message_type` resolves to `delta` for `realtime` and `complete` otherwise
 
 ```bash
 # Agent Kernel logging level
-export AK_LOGGING__AK__LEVEL=INFO  # Options: 'INFO', 'DEBUG', 'ERROR', 'WARNING', 'CRITICAL'
+export AK_LOGGING__AK__LEVEL=INFO  # Options: 'TRACE', 'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'
 
 # System/root logger level
-export AK_LOGGING__SYSTEM__LEVEL=WARNING  # Options: 'INFO', 'DEBUG', 'ERROR', 'WARNING', 'CRITICAL'
+export AK_LOGGING__SYSTEM__LEVEL=WARNING  # Options: 'TRACE', 'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'
 ```
 
 If the `logging` section is omitted from the configuration, default loggers will not be overridden.
@@ -1128,7 +1155,8 @@ mcp:
   expose_agents: false          # Expose agents as MCP tools
   url: "http://localhost:8000/mcp"  # Public URL clients reach the endpoint at (behind a proxy, the public one). With an
                                 # OpenID-family identity provider it is the resource the RFC 9728 metadata names
-  stateless_http: false         # Stateless HTTP mode: each request is independent, no Mcp-Session-Id (default: false)
+  stateless_http: false         # Older (2025-11-25) clients only: each request is independent, no Mcp-Session-Id;
+                                # set it when several replicas serve /mcp. 2026-07-28 clients are always stateless (default: false)
 
 # Messaging platform integrations
 slack:
@@ -1242,9 +1270,9 @@ execution:
 # If omitted, default loggers will not be overridden
 logging:
   ak:                           # Agent Kernel logger configuration
-    level: "WARNING"            # Log level: 'INFO', 'DEBUG', 'ERROR', 'WARNING', or 'CRITICAL'
+    level: "WARNING"            # Log level: 'TRACE', 'DEBUG', 'INFO', 'WARNING', 'ERROR', or 'CRITICAL'
   system:                       # System/root logger configuration
-    level: "WARNING"            # Log level: 'INFO', 'DEBUG', 'ERROR', 'WARNING', or 'CRITICAL'
+    level: "WARNING"            # Log level: 'TRACE', 'DEBUG', 'INFO', 'WARNING', 'ERROR', or 'CRITICAL'
 ```
 
 ## Configuration Precedence

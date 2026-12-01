@@ -403,13 +403,13 @@ Supported formats: `.yaml`, `.yml`, `.json`
 - **Field**: `logging.ak.level`
 - **Type**: string
 - **Default**: `WARNING`
-- **Description**: OAK logger level (INFO, DEBUG, ERROR, WARNING, CRITICAL)
+- **Description**: OAK logger level (TRACE, DEBUG, INFO, WARNING, ERROR, CRITICAL). `TRACE` adds one line per request-path stage for benchmarking
 - **Environment Variable**: `AK_LOGGING__AK__LEVEL`
 
 - **Field**: `logging.system.level`
 - **Type**: string
 - **Default**: `WARNING`
-- **Description**: System/root logger level (INFO, DEBUG, ERROR, WARNING, CRITICAL)
+- **Description**: System/root logger level (TRACE, DEBUG, INFO, WARNING, ERROR, CRITICAL)
 - **Environment Variable**: `AK_LOGGING__SYSTEM__LEVEL`
 
 #### Identity
@@ -460,6 +460,10 @@ identity:
 
 - **Field**: `identity.role_mapper.type`, `identity.role_mapper.mapping`, `identity.role_mapper.claims`, `identity.role_mapper.pass_through`
 - **Description**: Optional. `mapping` (default) maps group names to roles, and the string or list values of the claim paths listed in `claims` (default `[]`: groups only, since a user sets many of their own claims), then appends the `pass_through` claim's value as roles; a dotted path selects a `RoleMapper` subclass, which reads settings of its own from `model_extra`. Without a mapper only a `static` entry's own roles exist. A grant of the `authorization` block names a role as `role:<name>`.
+
+- **Field**: `identity.credentials.encryption_key`, `identity.credentials.inbound_ttl`, `identity.credentials.store`, `identity.credentials.exchangers`
+- **Description**: Optional. Keeps the credential of each authenticated request that can start a run (not a `GET`, `HEAD` or `OPTIONS` request), encrypted with AES-GCM under the base64url 32-byte key the secret `encryption_key` names, for at most `inbound_ttl` seconds (default 300), and deletes it when the run ends; a tool gets a token for a downstream audience with `ToolContext.get().credentials.token_for(audience)`. `store.type` is `in_memory` (default; refused on a broker transport, on AWS Lambda with queues or WebSocket routes and on the ECS WebSocket API), `redis`, `valkey`, `dynamodb` or a dotted path, and every store but `in_memory` requires the key. Each exchanger serves one `audience`; only `passthrough` (forwards the inbound token unchanged, development only) ships, or bring a `TokenExchanger` by dotted path. Full reference: [Credentials for downstream calls](https://kernel.yaala.ai/docs/next/advanced/identity-and-access#credentials-for-downstream-calls).
+- **Environment Variable**: `AK_IDENTITY__CREDENTIALS__ENCRYPTION_KEY`, `AK_IDENTITY__CREDENTIALS__STORE__TYPE`, `AK_IDENTITY__CREDENTIALS__INBOUND_TTL`
 
 #### Authorization
 
@@ -1269,7 +1273,7 @@ registry:
 - **Stateless HTTP**
   - **Field**: `mcp.stateless_http`
   - **Default**: `false`
-  - **Description**: Run MCP in stateless HTTP mode (no `Mcp-Session-Id`)
+  - **Description**: Serve older (2025-11-25) MCP clients statelessly (no `Mcp-Session-Id`); set it when several replicas serve `/mcp`. 2026-07-28 clients are always stateless
   - **Environment Variable**: `AK_MCP__STATELESS_HTTP`
 
 - **Endpoint** (not configurable)

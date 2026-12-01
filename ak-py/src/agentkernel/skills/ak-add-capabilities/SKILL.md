@@ -585,7 +585,8 @@ registry:
      built from the agent registry when it starts. Import the same agent modules in the IO process as in the
      agent runner, or share the registry (`registry.type: redis`, `valkey` or `dynamodb`) and start the runner
      first. Configure a shared `execution.response_store` (redis, valkey or dynamodb) in every execution mode,
-     and set `mcp.stateless_http: true` when more than one IO replica serves `/mcp`.
+     and set `mcp.stateless_http: true` when more than one IO replica serves `/mcp` to older (2025-11-25)
+     clients; 2026-07-28 clients are always stateless.
    - A reply takes at least one `execution.response_store.delay` (1 s without a `response_store`
      block); failures reach the client as a fixed message, with details in the logs only.
    - Tools you add yourself to `MCP.get()` are your own code and still run in the IO process.
@@ -1773,6 +1774,13 @@ Tell the user what changes once the block exists:
   restrict them with the SDK's own permission settings (`allowed_tools`, `disallowed_tools`).
 - Put the same block in the configuration of every process (the one that accepts requests and the
   one that runs agents).
+- **Credentials for downstream calls**: an `identity.credentials` block keeps each authenticated
+  request's credential, encrypted, until its run ends; a tool asks
+  `await ToolContext.get().credentials.token_for(audience)` and returns `CredentialError` as its
+  result. Set `encryption_key` (a secret holding a base64url 32-byte key) and a shared store
+  (`redis`, `valkey`, `dynamodb`) whenever requests and agents run in different processes, and one
+  `exchangers` entry per audience. Only `passthrough` ships (development only: it forwards the
+  user's token unchanged); a real exchange is a `TokenExchanger` subclass named by dotted path.
 
 ---
 
