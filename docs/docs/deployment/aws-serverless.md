@@ -1535,18 +1535,37 @@ A2A / MCP client --> API Gateway (no authorizer on these routes)
 
 ### Hosting the routes
 
-Build `LambdaProtocolHost` at module scope in the request-handler Lambda and register its `handle` for every route in
-`ProtocolPaths.ROUTES`:
+Build `LambdaProtocolHost` at module scope in the request-handler Lambda and register its `handle` with `@Lambda.register`
+for every `/a2a` and `/mcp` route, one per verb (the router looks a route up by the resource template API Gateway matched
+and the method):
 
 ```python
-from agentkernel.aws import Lambda, LambdaProtocolHost, ProtocolPaths
+from agentkernel.aws import Lambda, LambdaProtocolHost
 from agentkernel.openai import OpenAIModule
 
 OpenAIModule([assistant])  # the cards and tools are built from the agents registered in this Lambda
 protocol = LambdaProtocolHost()
 
-for path, method in ProtocolPaths.ROUTES:
-    Lambda.register(path, method=method)(protocol.handle)
+
+@Lambda.register("/a2a", method="GET")
+@Lambda.register("/a2a", method="POST")
+@Lambda.register("/a2a", method="DELETE")
+@Lambda.register("/a2a/{proxy+}", method="GET")
+@Lambda.register("/a2a/{proxy+}", method="POST")
+@Lambda.register("/a2a/{proxy+}", method="DELETE")
+def a2a(event, context):
+    return protocol.handle(event, context)
+
+
+@Lambda.register("/mcp", method="GET")
+@Lambda.register("/mcp", method="POST")
+@Lambda.register("/mcp", method="DELETE")
+@Lambda.register("/mcp/{proxy+}", method="GET")
+@Lambda.register("/mcp/{proxy+}", method="POST")
+@Lambda.register("/mcp/{proxy+}", method="DELETE")
+def mcp(event, context):
+    return protocol.handle(event, context)
+
 
 handler = Lambda.handler
 ```
@@ -1587,7 +1606,7 @@ MCP (FastMCP) refuses a missing or bad token.
 
 | Where | What | When it is missing |
 |---|---|---|
-| Request-handler Lambda | `Lambda.register(path, method=method)(protocol.handle)` for each `ProtocolPaths.ROUTES` | a 500: the router has no route |
+| Request-handler Lambda | `@Lambda.register` for each `/a2a` and `/mcp` route and verb, calling `protocol.handle` | a 500: the router has no route |
 | Terraform | `enable_a2a_server`, `enable_mcp_server` | a 403 from API Gateway: no `/a2a` or `/mcp` route |
 
 ### Public URL

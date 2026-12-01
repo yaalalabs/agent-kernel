@@ -13,7 +13,7 @@ The agents are registered first: the host builds the A2A cards and the MCP tools
 constructed (the in-memory registry here, so this Lambda imports the agents and needs their dependencies and memory).
 """
 
-from agentkernel.aws import Lambda, LambdaProtocolHost, ProtocolPaths
+from agentkernel.aws import Lambda, LambdaProtocolHost
 from agentkernel.openai import OpenAIModule
 
 from lambda_agents import assistant
@@ -22,9 +22,27 @@ OpenAIModule([assistant])
 
 protocol = LambdaProtocolHost()
 
-# /a2a, /a2a/{proxy+}, /mcp and /mcp/{proxy+}, for GET, POST and DELETE: the resource templates the module's
-# enable_a2a_server and enable_mcp_server flags create (see deploy/main.tf).
-for path, method in ProtocolPaths.ROUTES:
-    Lambda.register(path, method=method)(protocol.handle)
+
+# The routes are the resource templates the module's enable_a2a_server and enable_mcp_server flags create (see
+# deploy/main.tf), one per verb: the router looks a route up by the template API Gateway matched and the method.
+@Lambda.register("/a2a", method="GET")
+@Lambda.register("/a2a", method="POST")
+@Lambda.register("/a2a", method="DELETE")
+@Lambda.register("/a2a/{proxy+}", method="GET")
+@Lambda.register("/a2a/{proxy+}", method="POST")
+@Lambda.register("/a2a/{proxy+}", method="DELETE")
+def a2a(event, context):
+    return protocol.handle(event, context)
+
+
+@Lambda.register("/mcp", method="GET")
+@Lambda.register("/mcp", method="POST")
+@Lambda.register("/mcp", method="DELETE")
+@Lambda.register("/mcp/{proxy+}", method="GET")
+@Lambda.register("/mcp/{proxy+}", method="POST")
+@Lambda.register("/mcp/{proxy+}", method="DELETE")
+def mcp(event, context):
+    return protocol.handle(event, context)
+
 
 handler = Lambda.handler

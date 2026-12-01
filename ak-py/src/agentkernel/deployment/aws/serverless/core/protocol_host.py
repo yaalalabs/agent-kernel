@@ -86,14 +86,18 @@ class LambdaProtocolHost:
     the response store, so the agent runs on the Agent Runner Lambda like every other surface.
 
     Build it at module scope, after the agents are registered (the app builds its cards and tools from the
-    agent registry at cold start), and register its ``handle`` for every route in ``ProtocolPaths.ROUTES``
-    (both are exported from ``agentkernel.aws``)::
-
-        from agentkernel.aws import Lambda, LambdaProtocolHost, ProtocolPaths
+    agent registry at cold start), and register its endpoint with ``Lambda.register`` for every route and verb in
+    ``ProtocolPaths.ROUTES``::
 
         protocol = LambdaProtocolHost()
-        for path, method in ProtocolPaths.ROUTES:
-            Lambda.register(path, method=method)(protocol.handle)
+
+        @Lambda.register("/a2a", method="POST")
+        @Lambda.register("/a2a/{proxy+}", method="POST")
+        # ... and GET and DELETE for both
+        def a2a(event, context):
+            return protocol.handle(event, context)
+
+        # an ``mcp`` function registered the same way for /mcp and /mcp/{proxy+}
 
     This module imports FastAPI and Starlette at module scope, so ``agentkernel.aws`` exports it lazily:
     ``from agentkernel.aws import Lambda`` stays fastapi-free.

@@ -24,7 +24,7 @@ A2A / MCP client --> API Gateway (no authorizer on these routes)
 ```
 
 - **Request-handler Lambda**: the chat route, plus every `/a2a` and `/mcp` call. `lambda_request_handler.py` registers the
-  agents, builds `LambdaProtocolHost()`, and registers its `handle` for every route in `ProtocolPaths.ROUTES`. The host runs
+  agents, builds `LambdaProtocolHost()`, and registers its `handle` for every `/a2a` and `/mcp` route with `@Lambda.register`. The host runs
   the same FastAPI app the pipeline's `IOHandler` serves, so the A2A and MCP code is not copied.
 - **Agent-runner Lambda**: runs the agent. Nothing in it mentions A2A or MCP.
 - **Response-handler Lambda**: stores each reply for the caller waiting on it.
@@ -55,7 +55,7 @@ They must agree:
 
 | Where | What | Symptom when it is missing |
 |---|---|---|
-| `lambda_request_handler.py` | `Lambda.register(path, method=method)(protocol.handle)` for each `ProtocolPaths.ROUTES` | 500: the router has no route for the call |
+| `lambda_request_handler.py` | `@Lambda.register` for each `/a2a` and `/mcp` route and verb, calling `protocol.handle` | 500: the router has no route for the call |
 | `deploy/main.tf` | `enable_a2a_server = true`, `enable_mcp_server = true` | API Gateway answers 403 before any Lambda runs: there is no `/a2a` or `/mcp` route |
 
 ## Serving only one protocol

@@ -994,17 +994,35 @@ response_handler = {
 
 The request-handler Lambda serves A2A and MCP next to chat in queue mode (`queue_mode = true`) with `rest_sync` or
 `rest_async` (not `async`), on the `sqs` transport. Build `LambdaProtocolHost()` after the agents are registered and
-register its `handle` for every route in `ProtocolPaths.ROUTES`:
+register its `handle` with `@Lambda.register` for every `/a2a` and `/mcp` route, one per verb:
 
 ```python
-from agentkernel.aws import Lambda, LambdaProtocolHost, ProtocolPaths
+from agentkernel.aws import Lambda, LambdaProtocolHost
 from agentkernel.openai import OpenAIModule
 
 OpenAIModule([assistant])
 protocol = LambdaProtocolHost()
 
-for path, method in ProtocolPaths.ROUTES:
-    Lambda.register(path, method=method)(protocol.handle)
+
+@Lambda.register("/a2a", method="GET")
+@Lambda.register("/a2a", method="POST")
+@Lambda.register("/a2a", method="DELETE")
+@Lambda.register("/a2a/{proxy+}", method="GET")
+@Lambda.register("/a2a/{proxy+}", method="POST")
+@Lambda.register("/a2a/{proxy+}", method="DELETE")
+def a2a(event, context):
+    return protocol.handle(event, context)
+
+
+@Lambda.register("/mcp", method="GET")
+@Lambda.register("/mcp", method="POST")
+@Lambda.register("/mcp", method="DELETE")
+@Lambda.register("/mcp/{proxy+}", method="GET")
+@Lambda.register("/mcp/{proxy+}", method="POST")
+@Lambda.register("/mcp/{proxy+}", method="DELETE")
+def mcp(event, context):
+    return protocol.handle(event, context)
+
 
 handler = Lambda.handler
 ```
@@ -1019,7 +1037,7 @@ handler = Lambda.handler
 - The request handler builds the agent registry, so deploy it as a container image with 2 GB of memory, and set
   `AK_SESSION__TYPE=in_memory` on it (the module gives it no session table in queue mode).
 - Limits: 29 s API Gateway wait, no cross-instance `tasks/{id}` (both task stores are per-process), no streaming, MCP OIDC login discovery unsupported (the root `.well-known` path is not routed, on ECS either).
-- Declare it in two places (`Lambda.register` for each `ProtocolPaths.ROUTES`, the Terraform flags): not registered gives a 500;
+- Declare it in two places (`@Lambda.register` for each `/a2a` and `/mcp` route and verb, the Terraform flags): not registered gives a 500;
   no flag gives a 403 from API Gateway. There is no authorizer bypass.
 - Full example: `examples/aws-serverless/a2a-mcp-openai`.
 
