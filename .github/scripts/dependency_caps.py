@@ -17,8 +17,11 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import tomllib
+import urllib.error
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import ClassVar
@@ -214,14 +217,15 @@ class Manifest:
     def requirements(self) -> list[str]:
         return requirements_in(self.data())
 
-    def locked(self) -> dict[str, str]:
-        """Package -> highest locked version."""
+    def locked(self, lowest: bool = False) -> dict[str, str]:
+        """Package -> highest locked version, or the lowest: a marker split is patched only when its lowest is."""
+        pick = min if lowest else max
         versions: dict[str, Version] = {}
         for package in read_toml(self.lock).get("package", []) if self.lock.exists() else []:
             version = parse_version(package.get("version"))
             if package.get("name") and version is not None:
                 key = canonicalize_name(package["name"])
-                versions[key] = max(version, versions.get(key, version))
+                versions[key] = pick(version, versions.get(key, version))
         return {name: str(version) for name, version in versions.items()}
 
     def project_name(self) -> str:
@@ -544,6 +548,43 @@ class Securer:
         return 0
 
 
+class Advisories:
+    """Known vulnerabilities of a PyPI release, from OSV, which needs no token. Cached for the run."""
+
+    URL = "https://api.osv.dev/v1/query"
+    TIMEOUT = 20
+    ATTEMPTS = 3
+    _cache: ClassVar[dict[tuple[str, str], list[str] | None]] = {}
+    _lock = threading.Lock()
+
+    @classmethod
+    def known(cls, package: str, version: str) -> list[str] | None:
+        """Advisory ids that affect `package` `version` ([] when none), or None when OSV could not be asked."""
+        key = (canonicalize_name(package), version)
+        with cls._lock:
+            if key in cls._cache:
+                return cls._cache[key]
+        found = cls.ask(*key)
+        with cls._lock:
+            cls._cache[key] = found
+        return found
+
+    @classmethod
+    def ask(cls, package: str, version: str) -> list[str] | None:
+        body = json.dumps({"package": {"name": package, "ecosystem": "PyPI"}, "version": version}).encode()
+        request = urllib.request.Request(cls.URL, data=body, headers={"Content-Type": "application/json"})
+        for attempt in range(cls.ATTEMPTS):
+            if attempt:
+                time.sleep(5 * attempt)
+            try:
+                with urllib.request.urlopen(request, timeout=cls.TIMEOUT) as response:
+                    vulns = json.load(response).get("vulns", [])
+                return sorted({str(v.get("id")) for v in vulns if not v.get("withdrawn")})
+            except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+                continue
+        return None
+
+
 class LockGuard:
     """Updates one lock, keeping every package on its version line (a package's pullers are held with it)."""
 
@@ -610,8 +651,8 @@ class LockGuard:
         goes below its own patched version. Then the lock is put back and the reason is kept for the report."""
         protected = {n for n in hold | set(self.pins) if n in self.before}
         for name, minimum in sorted(self.minimums.items()):
-            current = self.manifest.locked()
-            locked = parse_version(current.get(name))
+            current, lowest = self.manifest.locked(), self.manifest.locked(lowest=True)
+            locked = parse_version(lowest.get(name))  # the lowest: a marker split can leave an old version behind
             if locked is None or locked >= Version(minimum):
                 continue
             text, start = self.manifest.lock.read_text(encoding="utf-8"), log.stat().st_size
@@ -622,9 +663,10 @@ class LockGuard:
                     error = handle.read().decode(errors="replace")
                 reason = self.solver_reason(error)
             else:
-                after = self.manifest.locked()
+                after, after_lowest = self.manifest.locked(), self.manifest.locked(lowest=True)
                 moved = {n: (current.get(n), v) for n, v in after.items() if current.get(n) != v}
-                reason = self.lift_conflict(name, minimum, moved, after, protected)
+                lowered = {n: (lowest.get(n), v) for n, v in after_lowest.items() if lowest.get(n) != v}
+                reason = self.lift_conflict(name, minimum, moved, after_lowest, protected, lowered)
             if reason:
                 self.manifest.lock.write_text(text, encoding="utf-8")
                 self.lifts.append({"package": name, "minimum": minimum, "outcome": "blocked", "reason": reason})
@@ -637,6 +679,14 @@ class LockGuard:
             self.lifts.append(
                 {"package": name, "minimum": minimum, "outcome": "lifted", "new": after.get(name), "moves": crossing}
             )
+
+    def reconcile(self, final: dict[str, str]) -> None:
+        """Keep only the moves that ship: a later step (the bounds pull-back) may move a package a lift moved."""
+        for outcome in self.lifts:
+            if outcome["outcome"] != "lifted":
+                continue
+            outcome["new"] = final.get(outcome["package"], outcome["new"])
+            outcome["moves"] = [m for m in outcome["moves"] if final.get(m.split(" ", 1)[0]) == m.rsplit(" -> ", 1)[1]]
 
     @staticmethod
     def solver_reason(error: str) -> str:
@@ -656,8 +706,10 @@ class LockGuard:
         moved: dict[str, tuple[str | None, str]],
         after: dict[str, str],
         protected: set[str],
+        lowered: dict[str, tuple[str | None, str]] | None = None,
     ) -> str:
-        """Why the lift of `name` must not stand ('' when it may)."""
+        """Why the lift of `name` must not stand ('' when it may). `after` is each package's lowest locked version;
+        `moved` and `lowered` are what changed in the highest and the lowest locked versions."""
         if (parse_version(after.get(name)) or Version("0")) < Version(minimum):
             return f"uv left it below {minimum}"
         held = sorted(n for n in moved if n in protected and n != name)
@@ -673,16 +725,38 @@ class LockGuard:
         if young:
             return f"it needs a pre-release of {', '.join(young)}"
         # Only a fix this lift undoes: a package already below its minimum (its own fix blocked) is not its fault.
+        # Lowest versions, so an old version a marker split keeps counts too.
+        lowered = moved if lowered is None else lowered
         undone = sorted(
             n
             for n, other in self.minimums.items()
             if n != name
-            and n in moved
-            and (old := parse_version(moved[n][0])) is not None
-            and (new := parse_version(moved[n][1])) is not None
+            and n in lowered
+            and (old := parse_version(lowered[n][0])) is not None
+            and (new := parse_version(lowered[n][1])) is not None
             and new < Version(other) <= old
         )
-        return f"it takes {', '.join(undone)} below a security fix" if undone else ""
+        if undone:
+            return f"it takes {', '.join(undone)} below a security fix"
+        # A downgrade onto a known vulnerability would open a new alert for the one this lift closes.
+        down = {
+            (n, new)
+            for changes in (moved, lowered)
+            for n, (old, new) in changes.items()
+            if n != name and (o := parse_version(old)) is not None and (v := parse_version(new)) is not None and v < o
+        }
+        unsafe, unknown = [], []
+        for package, version in sorted(down):
+            found = Advisories.known(package, version)
+            if found is None:
+                unknown.append(f"{package} {version}")
+            elif found:
+                unsafe.append(f"{package} {version} ({', '.join(found[:3])})")
+        if unsafe:
+            return f"it takes {', '.join(unsafe)} down onto a version with a known vulnerability"
+        if unknown:
+            return f"it takes {', '.join(unknown)} down, and its known vulnerabilities could not be checked"
+        return ""
 
     def relock(self, held: set[str], log: Path) -> int:
         """Start again from the base lock; everything moves except held packages. Pinned ones go to their pin."""
@@ -742,6 +816,7 @@ class Checker:
         if code == 0:
             step = "uv sync"
             code = CommandRunner.run(manifest.sync_command(), manifest.directory, log)
+        guard.reconcile(manifest.locked())  # the pull-back may have moved a package a lift moved
         return {
             "manifest": manifest.relative,
             "status": "fail" if code else "pass",
@@ -797,7 +872,7 @@ class Checker:
             first = next((line.strip() for line in error.splitlines() if "Because" in line), "")[:200]
             for package in named:
                 reason = f"no version satisfies the security minimum with the other requirements (uv lock: {first})"
-                release = self.blocking_release(error, package)
+                release = self.blocking_release(error, package, self.alerts.patched_for(manifest).get(package))
                 changes = Holds.block(self.repo, self.state, manifest, package, reason, changes, release)
             if named:
                 retry.append(manifest)
@@ -805,13 +880,14 @@ class Checker:
         self.state.save("changes.json", changes)
         return retry
 
-    def blocking_release(self, error: str, package: str) -> str | None:
+    def blocking_release(self, error: str, package: str, minimum: str | None) -> str | None:
         """The repo package whose published release caps `package` below the fix ("agentkernel[adk]>=0.10.1 depends on
-        pydantic-ai-slim>=2.13.0,<2.14"): only its next release lifts the cap, so no code change here helps."""
-        text = " ".join(error.split())
+        pydantic-ai-slim>=2.13.0,<2.14"): only its next release lifts the cap, so no code change here helps. Only when
+        the release's requirement excludes every patched version; that uv names the release proves nothing."""
+        if not minimum:
+            return None
         for own in sorted(self.repo.own_packages()):
-            pattern = rf"\b{re.escape(own)}(?:\[[^\]]*\])?\S* depends? on {re.escape(package)}\b"
-            if re.search(pattern, text, re.IGNORECASE):
+            if Bounds.contradicted_by_release(error, own, package, f">={minimum}"):
                 return own
         return None
 
@@ -978,9 +1054,16 @@ class Bounds:
         )
 
     @staticmethod
-    def conflict(package: str, before: dict[str, str], after: dict[str, str], minimums: dict[str, str]) -> str:
+    def conflict(
+        package: str,
+        before: dict[str, str],
+        after: dict[str, str],
+        minimums: dict[str, str],
+        lowest: tuple[dict[str, str], dict[str, str]] | None = None,
+    ) -> str:
         """Why the pull-back of `package` must not stand ('' when it may): it took another package up onto a new
-        version line (that needs its own PR, as in `update`), or any package below its security minimum."""
+        version line (that needs its own PR, as in `update`), or any package below its security minimum. `lowest`
+        is (before, after) as lowest locked versions, so a marker split's old version counts."""
         moved = [
             f"{name} {before[name]} -> {version}"
             for name, version in sorted(after.items())
@@ -988,6 +1071,7 @@ class Bounds:
         ]
         if moved:
             return f"pulling it back takes {', '.join(moved)} onto a new version line"
+        before, after = lowest or (before, after)
         undone = [
             f"{name} {after[name]} (security minimum {minimum})"
             for name, minimum in sorted(minimums.items())
@@ -1022,6 +1106,7 @@ class Bounds:
                 "source": source,
             }
             text, before, start = manifest.lock.read_text(encoding="utf-8"), manifest.locked(), log.stat().st_size
+            before_lowest = manifest.locked(lowest=True)
             command = ["uv", "lock", "--upgrade-package", f"{package}{requirement}"]
             if code := CommandRunner.run(command, manifest.directory, log):
                 with log.open("rb") as handle:  # this attempt's output only
@@ -1033,7 +1118,8 @@ class Bounds:
                 outcomes.append({**outcome, "outcome": self.RELEASE})
                 continue
             after = manifest.locked()
-            if reason := self.conflict(package, before, after, minimums):
+            lowest = (before_lowest, manifest.locked(lowest=True))
+            if reason := self.conflict(package, before, after, minimums, lowest):
                 manifest.lock.write_text(text, encoding="utf-8")
                 self.note(log, f"{package} stays outside {requirement}: {reason}")
                 outcomes.append({**outcome, "outcome": self.KEPT, "note": reason})
@@ -1669,7 +1755,7 @@ class Reporter:
             return False
         manifest = Manifest(self.repo.root, relative)
         if not declared:
-            locked = parse_version(manifest.locked().get(name))
+            locked = parse_version(manifest.locked(lowest=True).get(name))  # every version of a marker split
             return locked is None or locked >= patched
         floors = [
             [parse_version(s.version) for s in Requirement(r).specifier if s.operator in {">=", ">", "==", "==="}]

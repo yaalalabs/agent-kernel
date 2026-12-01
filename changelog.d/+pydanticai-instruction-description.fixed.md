@@ -1,0 +1,1 @@
+`get_description()` on a Pydantic AI agent built without `description=` now includes the text of static `InstructionPart` instructions, not only plain strings, and reads instructions the way newer pydantic-ai releases store them. Dynamic instructions are still left out.

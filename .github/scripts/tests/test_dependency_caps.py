@@ -178,6 +178,10 @@ class BoundsTest(unittest.TestCase):
         self.repo = Repo(self.root)
         self.log = self.state.path("logs/test.log")
         self.log.write_text("")
+        # No test asks OSV: a version has no known vulnerability unless a test says otherwise.
+        advisories = mock.patch.object(dependency_caps.Advisories, "known", return_value=[])
+        self.advisories = advisories.start()
+        self.addCleanup(advisories.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -500,6 +504,24 @@ class BoundsTest(unittest.TestCase):
             "error: No solution found when resolving dependencies:\n"
             "  cause: Because agentkernel[auth]>=0.9.5 depends on baz>=1.0,<1.5 and your project depends on baz>=2.0\n"
         )
+        self.assertEqual(self.blocked_by(), [("baz", "agentkernel")])
+
+    def test_a_release_that_allows_the_fix_is_not_blamed(self):
+        """uv names agentkernel, but its baz>=1.0,<3 allows the fix (2.0); another package's baz<2 blocks it."""
+        log = self.state.path("logs/bad.log")
+        log.write_text(
+            "error: No solution found when resolving dependencies:\n"
+            "  cause: Because agentkernel[auth]>=0.9.5 depends on baz>=1.0,<3 and foo>=1 depends on baz<2,\n"
+            "  and your project depends on baz>=2.0, we can conclude that your project's requirements are\n"
+            "  unsatisfiable\n"
+        )
+        self.assertEqual(self.blocked_by(log), [("baz", None)])
+
+    def blocked_by(self, log: Path | None = None) -> list[tuple[str, str | None]]:
+        """Block baz (fix 2.0) after the failed lock in `log`: [(package, the release blamed)]."""
+        log = log or self.state.path("logs/bad.log")
+        alert = {"package": "baz", "ecosystem": "pip", "manifest_path": "examples/bad/uv.lock", "patched": "2.0"}
+        self.state.save("alerts.json", [{**alert, "severity": "high"}])
         self.state.save(
             "changes.json", [{"kind": "security", "manifest": BAD, "package": "baz", "old": "baz", "new": "baz>=2.0"}]
         )
@@ -507,7 +529,7 @@ class BoundsTest(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             Checker(self.repo, self.state, 1).block_unsatisfiable([self.manifest()], results)
         blocked = [c for c in self.state.load("changes.json", []) if c["kind"] == "blocked"]
-        self.assertEqual([(c["package"], c.get("release")) for c in blocked], [("baz", "agentkernel")])
+        return [(c["package"], c.get("release")) for c in blocked]
 
     def test_an_alert_the_lift_could_not_reach_names_why(self):
         outcome = {"package": "baz", "minimum": "2.0", "outcome": "blocked", "reason": "Because logfire<5 caps baz"}
@@ -595,6 +617,78 @@ class BoundsTest(unittest.TestCase):
             guard.lift(self.log, set())
 
         self.assertEqual(next(o for o in guard.lifts if o["package"] == "baz")["outcome"], "lifted")
+
+    # ---- marker splits: a package locked at two versions is patched only when both are ----
+
+    def split(self) -> None:
+        """baz 1.4 for one platform or extra, 2.1 for another."""
+        self.write(
+            "examples/bad/uv.lock",
+            _lock(
+                ("agentkernel", "0.9.5"), ("bar", "3.2"), ("baz", "1.4"), ("baz", "2.1"), root="bad", extras=["auth"]
+            ),
+        )
+
+    def test_a_lift_reaches_the_old_version_of_a_marker_split(self):
+        self.split()
+        guard = self.lift(FakeUv())  # FakeUv relocks baz once, at 2.1
+
+        self.assertEqual(guard.lifts[0]["outcome"], "lifted")
+        self.assertEqual(self.manifest().locked(lowest=True)["baz"], "2.1")
+
+    def test_a_lift_that_keeps_the_old_version_of_a_marker_split_is_put_back(self):
+        self.split()
+        text = (self.root / "examples/bad/uv.lock").read_text()
+        guard = LockGuard(self.manifest(), self.manifest().locked(), None, {"baz"}, None, {"baz": "2.0"})
+        with mock.patch.object(dependency_caps.CommandRunner, "run", return_value=0):  # uv changes nothing
+            guard.lift(self.log, set())
+
+        self.assertEqual(guard.lifts[0]["outcome"], "blocked")
+        self.assertIn("below 2.0", guard.lifts[0]["reason"])
+        self.assertEqual((self.root / "examples/bad/uv.lock").read_text(), text)
+
+    def test_the_report_counts_the_old_version_of_a_marker_split_as_open(self):
+        self.split()
+        self.assertNotIn("no longer in the repo", self.open_reason("baz", "examples/bad/uv.lock", "2.0"))
+
+    def test_a_pull_back_that_takes_the_old_version_of_a_marker_split_below_its_fix_is_put_back(self):
+        same = {"baz": "2.1"}
+        reason = Bounds.conflict("foo", same, same, {"baz": "2.0"}, ({"baz": "2.1"}, {"baz": "1.4"}))
+        self.assertIn("below a security fix", reason)
+
+    # ---- a downgrade a lift brings along ----
+
+    def test_a_lift_that_takes_a_package_down_onto_a_known_vulnerability_is_put_back(self):
+        self.advisories.side_effect = lambda package, version: ["GHSA-xxxx"] if package == "bar" else []
+        guard = self.lift(FakeUv(also={"baz": {"bar": "3.0"}}))
+
+        self.assertEqual(self.manifest().locked()["baz"], "1.4")
+        self.assertIn("bar 3.0 (GHSA-xxxx)", guard.lifts[0]["reason"])
+        self.advisories.assert_called_with("bar", "3.0")
+
+    def test_a_lift_whose_downgrade_cannot_be_checked_is_put_back(self):
+        self.advisories.return_value = None
+        guard = self.lift(FakeUv(also={"baz": {"bar": "3.0"}}))
+
+        self.assertEqual(self.manifest().locked()["baz"], "1.4")
+        self.assertIn("could not be checked", guard.lifts[0]["reason"])
+
+    def test_a_lift_with_a_clean_downgrade_stands_and_upgrades_are_not_looked_up(self):
+        guard = self.lift(FakeUv(also={"baz": {"bar": "3.0", "foo": "3.5"}}))
+
+        self.assertEqual(guard.lifts[0]["outcome"], "lifted")
+        self.assertEqual([c.args for c in self.advisories.call_args_list], [("bar", "3.0")])
+
+    # ---- a lift's moves are reported only when they ship ----
+
+    def test_a_move_a_later_step_undid_is_not_reported(self):
+        guard = self.lift(FakeUv(also={"baz": {"bar": "4.0"}}))
+        guard.reconcile({"baz": "2.1", "bar": "2.5"})  # the pull-back took bar back inside its bound
+
+        self.assertEqual(guard.lifts[0]["moves"], [])
+        guard.lifts[0]["moves"] = ["bar 3.2 -> 4.0"]
+        guard.reconcile({"baz": "2.1", "bar": "4.0"})
+        self.assertEqual(guard.lifts[0]["moves"], ["bar 3.2 -> 4.0"])
 
     def test_the_report_keeps_fixes_waiting_for_a_release_apart_from_code_changes(self):
         self.state.save(

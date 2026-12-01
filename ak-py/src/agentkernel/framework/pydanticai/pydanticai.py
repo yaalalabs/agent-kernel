@@ -889,10 +889,21 @@ class PydanticAIAgent(BaseAgent):
         try:
             instructions = getattr(self.agent, "_instructions", None) or []
             # Newer pydantic-ai wraps each instruction in a SourcedInstruction; older ones keep plain strings.
-            texts = (getattr(i, "instruction", i) for i in instructions)
-            return " ".join(t for t in texts if isinstance(t, str))
+            texts = (self._static_text(getattr(i, "instruction", i)) for i in instructions)
+            return " ".join(t for t in texts if t)
         except Exception:
             return ""
+
+    @staticmethod
+    def _static_text(instruction: Any) -> str:
+        """The text of a static instruction: a plain string, or an ``InstructionPart`` that is not dynamic.
+        A function, or a part built per run, has no fixed text to describe the agent with."""
+        if isinstance(instruction, str):
+            return instruction
+        content = getattr(instruction, "content", None)
+        if isinstance(content, str) and not getattr(instruction, "dynamic", False):
+            return content
+        return ""
 
     def override_system_prompt(self, prompt: str) -> None:
         """

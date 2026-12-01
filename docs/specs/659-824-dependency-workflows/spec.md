@@ -72,8 +72,11 @@ the checked-out code (`actions/cache-poisoning/poisonable-step`).
   `uv lock --upgrade-package "<package>>=<patched>"`, and the packages uv moves for it may leave their line. The lock
   is put back, and the reason kept for the report, when uv finds no solution (its last "cannot be used" requirement
   is the reason), the fix stays out of reach, a package a failed check held back would move, a package not already
-  on a pre-release would go to one, or another alerted package would fall below a fix it had. Outcomes go to
-  `lifted.json`; the PR lists each move with the fix it serves.
+  on a pre-release would go to one, another alerted package would fall below a fix it had, or a package would go
+  down onto a version with a known vulnerability (from OSV, which needs no token; a downgrade it cannot check also
+  puts the lock back). A package locked at two versions (a marker split) counts as patched only when its lowest
+  version is, here, in the bounds pull-back and in the report. Outcomes go to `lifted.json`, keeping only the
+  moves still in the final lock after the pull-back; the PR lists each move with the fix it serves.
 - **Sync:** `uv sync --frozen --all-extras`, leaving out all but one member of each `[tool.uv] conflicts` set (the
   one that brings pytest).
 - **Bounds:** an example resolves `agentkernel` from PyPI, whose metadata is the last release, so a limit `cap`
