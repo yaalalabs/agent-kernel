@@ -64,7 +64,7 @@ graph LR
 - Existing config decides; no enable flag.
   - Lambda: `enable_api_gateway` and `length(var.gateway_endpoints) > 0`.
   - ECS: `length(var.gateway_endpoints) > 0`, `var.enable_mcp_server` or `var.create_dynamodb_thread_table`.
-  - Neither declared: plans exactly as today.
+  - None declared: plans exactly as today.
 - Drop the `gateway_endpoints` `async` validation (`serverless/variables.tf:302-305`;
   `containerized/variables.tf:85-88` (#978)).
 - Never expose the chat endpoint in `async`; chat stays on the WebSocket.
@@ -178,7 +178,7 @@ graph LR
 ### Behavioural changes
 
 - Lambda `async`: a REST event is routed, not a 500; `register` with a method works; `LambdaWebhookHost` builds.
-- `async` stacks with no `gateway_endpoints` and no MCP: unchanged.
+- `async` stacks with no `gateway_endpoints`, no MCP and (ECS) no `create_dynamodb_thread_table`: unchanged.
 - Lambda `async`: `create_*_response_store` creates a store, unused until #932.
 - ECS `async` queue mode with a `thread` block: WebSocket chat now records threads.
 - ECS `async` with a `thread` block: the thread read routes are mounted; with `create_dynamodb_thread_table`, a
@@ -187,7 +187,8 @@ graph LR
 ### Tests, docs and skills
 
 - Terraform `plan`, one case per configuration, both stacks unless named:
-  - `async`, no `gateway_endpoints`, no MCP: no REST API, no response store, no authorizer; plan matches today's.
+  - `async`, no `gateway_endpoints`, no MCP, (ECS) no `create_dynamodb_thread_table`: no REST API, no response
+    store, no authorizer; plan matches today's.
   - `async` with `gateway_endpoints`: REST API with only the declared routes; no chat or poll route.
     - Lambda: authorizer only when `authorizer` is set; store only when a `create_*_response_store` is set.
     - ECS: response store table, IAM and env present.
