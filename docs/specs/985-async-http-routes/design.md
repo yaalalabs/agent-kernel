@@ -179,6 +179,8 @@ graph LR
 
 - Lambda `async`: a REST event is routed, not a 500; `register` with a method works; `LambdaWebhookHost` builds.
 - `async` stacks with no `gateway_endpoints`, no MCP and (ECS) no `create_dynamodb_thread_table`: unchanged.
+  - Exception, Lambda: `create_*_response_store` set without endpoints now creates its store, where today the plan
+    fails validation (`serverless/variables.tf:133-136`). Stacks that plan today are unaffected.
 - Lambda `async`: `create_*_response_store` creates a store, unused until #932.
 - ECS `async` queue mode with a `thread` block: WebSocket chat now records threads.
 - ECS `async` with a `thread` block: the thread read routes are mounted; with `create_dynamodb_thread_table`, a
@@ -187,8 +189,9 @@ graph LR
 ### Tests, docs and skills
 
 - Terraform `plan`, one case per configuration, both stacks unless named:
-  - `async`, no `gateway_endpoints`, no MCP, (ECS) no `create_dynamodb_thread_table`: no REST API, no response
-    store, no authorizer; plan matches today's.
+  - `async`, no `gateway_endpoints`, no MCP, (ECS) no `create_dynamodb_thread_table`, (Lambda) no
+    `create_*_response_store`: no REST API, no response store, no authorizer; plan matches today's.
+  - Lambda `async` with a `create_*_response_store` only: the store, no REST API.
   - `async` with `gateway_endpoints`: REST API with only the declared routes; no chat or poll route.
     - Lambda: authorizer only when `authorizer` is set; store only when a `create_*_response_store` is set.
     - ECS: response store table, IAM and env present.
