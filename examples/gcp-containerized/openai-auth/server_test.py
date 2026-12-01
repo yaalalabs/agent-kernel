@@ -87,15 +87,17 @@ async def http_client():
 @pytest.mark.order(1)
 async def test_history_agent_with_valid_token(http_client):
     """Test agent with a valid Google Identity Token — API Gateway allows the request."""
-    response = await http_client.send("Who won the 1996 cricket world cup?, answer with only the country name")
-    Test.compare(response, ["Sri Lanka"])
+    prompt = "Who won the 1996 cricket world cup?, answer with only the country name"
+    response = await http_client.send(prompt)
+    Test.compare(response, ["Sri Lanka"], user_input=prompt)
 
 
 @pytest.mark.asyncio
 @pytest.mark.order(2)
 async def test_history_agent_followup_with_valid_token(http_client):
-    response = await http_client.send("Who captained that team? Answer with only the captain's name.")
-    Test.compare(response, ["Arjuna Ranatunga"])
+    prompt = "Who captained that team? Answer with only the captain's name."
+    response = await http_client.send(prompt)
+    Test.compare(response, ["Arjuna Ranatunga"], user_input=prompt)
 
 
 @pytest.mark.asyncio

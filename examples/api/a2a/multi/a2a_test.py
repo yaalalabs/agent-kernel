@@ -28,8 +28,10 @@ async def a2a_client():
 
 @pytest.mark.asyncio
 async def test_call_api(a2a_client):
-    response = await a2a_client.send("Who won the 1996 cricket world cup?, answer with only the country name")
-    Test.compare(response, ["Sri Lanka"])
+    prompt = "Who won the 1996 cricket world cup?, answer with only the country name"
+    response = await a2a_client.send(prompt)
+    Test.compare(response, ["Sri Lanka"], user_input=prompt)
 
-    response = await a2a_client.send("Who captained that team? Answer with only the captain's name.")
-    Test.compare(response, ["Arjuna Ranatunga"])
+    prompt = "Who captained that team? Answer with only the captain's name."
+    response = await a2a_client.send(prompt)
+    Test.compare(response, ["Arjuna Ranatunga"], user_input=prompt)

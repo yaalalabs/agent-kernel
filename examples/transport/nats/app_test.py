@@ -101,10 +101,12 @@ def client(pipeline):
 async def test_support_agent_over_nats(client):
     """A rest_sync request: published to a partition subject on AGENT_REQUESTS, answered from
     AGENT_REPLIES via Valkey."""
-    response = await client.send("I am Andy Dufresne. I did some deposits.")
+    prompt = "I am Andy Dufresne. I did some deposits."
+    response = await client.send(prompt)
     Test.compare(
         response,
         ["Hello Andy! I see you made a deposit of $250."],
+        user_input=prompt,
         threshold=0.1,
         criteria=(
             "The reply must greet Andy and mention the $250 deposit. "
@@ -117,15 +119,16 @@ async def test_support_agent_over_nats(client):
 async def test_session_continues_across_turns(client):
     """A session's turns hash to one partition subject, so they stay ordered behind each other."""
     await client.send("I am Andy Dufresne. I did some deposits.")
-    response = await client.send("I was extremely happy")
+    prompt = "I was extremely happy"
+    response = await client.send(prompt)
     Test.compare(
         response,
-        ["That's great to hear!"],
-        threshold=0.1,
+        ["That's great to hear, Andy! What did you like most about your deposit?"],
+        user_input=prompt,  # the judge needs the turn it is grading: alone, the reply's "Andy" looks unprompted
         criteria=(
-            "The reply must carry on the feedback conversation about the customer's "
-            "banking activity. Acknowledging their answer, asking a follow-up question "
-            "about their experience, or both, are all correct and must not be penalized."
+            "The input does not name the customer or the banking activity; only the earlier turn did. "
+            "The reply passes when it carries on that conversation: it refers to Andy or to the deposit. "
+            "Its exact wording, a thank-you and any follow-up question are all fine and must not be penalized."
         ),
     )
 

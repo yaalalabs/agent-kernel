@@ -58,10 +58,12 @@ async def http_client():
 @pytest.mark.asyncio
 async def test_support_agent(http_client):
     print("test_support_agent")
-    response = await http_client.send("I am Andy Dufresne. I did some deposits.")
+    prompt = "I am Andy Dufresne. I did some deposits."
+    response = await http_client.send(prompt)
     Test.compare(
         response,
         ["Hello Andy! I see you made a deposit of $250."],
+        user_input=prompt,
         threshold=0.1,
         criteria=(
             "The reply must greet Andy and mention the $250 deposit. "
@@ -69,15 +71,16 @@ async def test_support_agent(http_client):
         ),
     )
 
-    response = await http_client.send("I was extremely happy")
+    prompt = "I was extremely happy"
+    response = await http_client.send(prompt)
     Test.compare(
         response,
-        ["That's great to hear!"],
-        threshold=0.1,
+        ["That's great to hear, Andy! What did you like most about your deposit?"],
+        user_input=prompt,  # the judge needs the turn it is grading: alone, the reply's "Andy" looks unprompted
         criteria=(
-            "The reply must carry on the feedback conversation about the customer's "
-            "banking activity. Acknowledging their answer, asking a follow-up question "
-            "about their experience, or both, are all correct and must not be penalized."
+            "The input does not name the customer or the banking activity; only the earlier turn did. "
+            "The reply passes when it carries on that conversation: it refers to Andy or to the deposit. "
+            "Its exact wording, a thank-you and any follow-up question are all fine and must not be penalized."
         ),
     )
 
@@ -85,11 +88,12 @@ async def test_support_agent(http_client):
     Test.compare(response, ["Deposited $200 over the counter"])
 
     # Test additional_context parameter passed through prehook for RAG
+    prompt = "In which movie my bank agent's name appeared in? Just give me the name of the movie"
     response = await http_client.send(
-        "In which movie my bank agent's name appeared in? Just give me the name of the movie",
+        prompt,
         additional_context={"bank_agent": "Ellis Boyd Red Redding"},
     )
-    Test.compare(response, ["the movie 'The Shawshank Redemption'."], threshold=0.2)
+    Test.compare(response, ["the movie 'The Shawshank Redemption'."], threshold=0.2, user_input=prompt)
 
 
 @pytest.mark.asyncio
@@ -114,6 +118,7 @@ async def test_image_support(http_client):
             "The image is a grayscale illustration of a group of diverse, stylized people. The individuals have different hairstyles and clothing, and they are positioned in a way that creates a sense of depth and variety. It appears to represent a community or gathering of people.",
             "I'm unable to describe or analyze images of people. If there's anything else you'd like to discuss or other types of images you need help with, feel free to let me know!",
         ],
+        user_input=body["prompt"],
     )
 
 
@@ -140,6 +145,7 @@ async def test_pdf_support(http_client):
             "The new deadline for submitting Grade 06 applications following the re-survey of the Grade 05 Scholarship Examination results is 12 December 2025.",
             "The new deadline for submitting Grade 06 applications is **12 December 2025**. This extension was announced by the Education Ministry due to the current disaster situation, and it follows the initial deadline of **5 December 2025**. Applications from students whose scholarship results had changed started being accepted from **26 November 2025**",
         ],
+        user_input=body["prompt"],
     )
 
 
@@ -168,6 +174,7 @@ async def test_image_multipart(http_client):
             "The image is a grayscale illustration of a group of diverse, stylized people. The individuals have different hairstyles and clothing, and they are positioned in a way that creates a sense of depth and variety. It appears to represent a community or gathering of people.",
             "I'm unable to describe or analyze images of people. If there's anything else you'd like to discuss or other types of images you need help with, feel free to let me know!",
         ],
+        user_input=data["prompt"],
     )
 
 
@@ -194,4 +201,5 @@ async def test_pdf_multipart(http_client):
         [
             "The new deadline for submitting Grade 06 applications following the re-survey of the Grade 05 Scholarship Examination results is 12 December 2025."
         ],
+        user_input=data["prompt"],
     )
