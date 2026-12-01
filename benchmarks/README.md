@@ -41,7 +41,7 @@ Global options (before the command):
 |---|---|---|
 | `--config` | `$AK_BENCH_CONFIG_PATH_OVERRIDE`, else `./ak-bench.yaml` | Benchmark config file |
 | `--results-dir` | `./results` | Where results go: `results/<run-id>/...`, plus `run.log` per run |
-| `--deploy-root` | `benchmarks/app/deploy/` | Folder holding the deployment folders (`<host>-<mode>-<message-type>/`) |
+| `--deploy-root` | `benchmarks/app/deploy/` | Folder holding the deployment folders (`<platform>/<host>/<mode>-<message-type>/`) |
 
 One command at a time per deployment: `deploy`, `step`, `plot`, `finish` and `post-run` each hold the deployment's
 lock in `state.json` while they work, and another command on the same deployment is refused until it ends. A lock

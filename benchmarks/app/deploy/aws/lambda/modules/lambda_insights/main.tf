@@ -18,7 +18,7 @@ output "layer_arn" {
 
   precondition {
     condition     = !var.enabled || contains(keys(local.insights_layers), var.region)
-    error_message = "region ${var.region} has no Lambda Insights layer in benchmarks/app/deploy/modules/lambda_insights/main.tf; set host_settings.lambda.lambda_insights: false to deploy without it."
+    error_message = "region ${var.region} has no Lambda Insights layer in benchmarks/app/deploy/aws/lambda/modules/lambda_insights/main.tf; set host_settings.lambda.lambda_insights: false to deploy without it."
   }
 }
 

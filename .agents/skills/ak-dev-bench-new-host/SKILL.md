@@ -23,7 +23,7 @@ A host is three things:
 
 1. the fetchers it needs (existing ones, or new ones via `ak-dev-bench-new-fetcher`);
 2. its bundle in `benchmarks/ak_bench/hosts/<platform>.py`, registered in `HostRegistry`;
-3. one deployment folder per mode × message type in `benchmarks/app/deploy/<host>-<mode>-<message-type>/`.
+3. one deployment folder per mode × message type in `benchmarks/app/deploy/<platform>/<host>/<mode>-<message-type>/`.
 
 ## Step 0: Research the platform (before any code)
 
@@ -132,9 +132,11 @@ Rules:
   still be a check (it is asked for the latest minutes); give it a delay-clipped read (see the fetcher skill).
 - A fetcher that's written but not yet trusted can stay out of every list; leave a one-line comment in the bundle.
 
-## Step 2: The deployment folder (`app/deploy/<host>-<mode>-<message-type>/`)
+## Step 2: The deployment folder (`app/deploy/<platform>/<host>/<mode>-<message-type>/`)
 
-One folder per host × mode × message type, e.g. `ecs-async-complete/`. Without it, `deploy` is refused before
+One folder per host × mode × message type, e.g. `aws/ecs/async-complete/` (`<platform>` is the `Host`'s `platform`). Files
+shared by a host's folders go in `<platform>/<host>/` (e.g. `aws/lambda/modules/lambda_insights`), files shared by every
+host on a platform in `<platform>/modules/`. Without the folder, `deploy` is refused before
 anything runs. The full contract is `benchmarks/app/deploy/README.md`; follow it exactly.
 
 | File | Purpose |

@@ -76,7 +76,7 @@ class Command:
             state.path.parent,
         )
         try:
-            DeploymentFolder(self.deploy_root, data["host"], data["mode"], data["message_type"]).destroy(env)
+            DeploymentFolder(self.deploy_root, data["platform"], data["host"], data["mode"], data["message_type"]).destroy(env)
         except ScriptFailed as e:
             run_log.error(f"{e}: resources may be left running")
             raise
@@ -94,7 +94,7 @@ class Deploy(Command):
         DriverFactory.driver_class(mode, message_type)
         self.config.fetchers.check_names({f.name for f in host_obj.fetchers.all()})
         delays = self.config.mock_agent.delays() if self.config.mock_agent else None
-        folder = DeploymentFolder(self.deploy_root, host, mode, message_type)
+        folder = DeploymentFolder(self.deploy_root, host_obj.platform, host, mode, message_type)
         folder.check()
         return host_obj, delays, folder
 

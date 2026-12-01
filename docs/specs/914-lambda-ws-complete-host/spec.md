@@ -1,7 +1,7 @@
 # #914: AWS Lambda benchmark host (`lambda`, WebSocket complete) — Implementation Spec
 
 How the approved [design.md](design.md) is built: the deployment folder
-`benchmarks/app/deploy/lambda-async-complete/`, the shared AWS code under `benchmarks/ak_bench/fetchers/aws/`, the
+`benchmarks/app/deploy/aws/lambda/async-complete/`, the shared AWS code under `benchmarks/ak_bench/fetchers/aws/`, the
 `lambda` host bundle in `benchmarks/ak_bench/hosts/aws.py` (with the billed cost from Cost Explorer in its
 `after_teardown` list), and the one harness fix (the chat route in the WebSocket
 frame). The design is the requirements source; this document says how each requirement is met. Everything plugs in
@@ -46,14 +46,15 @@ benchmarks/
 │   ├── README.md                          # mock delays reach every component that imports agent
 │   └── deploy/
 │       ├── README.md                      # lambda folder named; mock delay wording
-│       ├── modules/lambda_insights/       # NEW, shared by every Lambda folder
-│       │   └── main.tf                    # region -> Lambda Insights layer ARN; output layer_arn
-│       └── lambda-async-complete/         # NEW
-│           ├── README.md
-│           ├── providers.tf  variables.tf  main.tf  outputs.tf  .terraform.lock.hcl
-│           ├── deploy.sh  destroy.sh
-│           ├── terraform_env.sh           # TF_VAR_* from the AK_BENCH_* inputs, sourced by both scripts
-│           └── request_handler.py  agent_runner.py  response_handler.py  ws_connection_handler.py
+│       └── aws/lambda/
+│           ├── modules/lambda_insights/   # NEW, shared by every Lambda folder
+│           │   └── main.tf                # region -> Lambda Insights layer ARN; output layer_arn
+│           └── async-complete/            # NEW
+│               ├── README.md
+│               ├── providers.tf  variables.tf  main.tf  outputs.tf  .terraform.lock.hcl
+│               ├── deploy.sh  destroy.sh
+│               ├── terraform_env.sh           # TF_VAR_* from the AK_BENCH_* inputs, sourced by both scripts
+│               └── request_handler.py  agent_runner.py  response_handler.py  ws_connection_handler.py
 └── tests/
     ├── fetchers/aws/...                   # one test file per fetcher / helper (see Testing),
     │                                      # incl. cost/test_aws_cost_cost_explorer.py
@@ -68,7 +69,7 @@ Terraform inputs of `deploy.sh` and `destroy.sh` the same, the second holds the 
 deployment folder (decided 2026-12-01). No pre-Terraform check
 script (decided 2026-11-29): a bad input fails in Terraform or AWS, and `destroy.sh` cleans up.
 
-### Deployment folder `benchmarks/app/deploy/lambda-async-complete/`
+### Deployment folder `benchmarks/app/deploy/aws/lambda/async-complete/`
 
 #### Working files
 
@@ -129,14 +130,14 @@ Same shape as the examples' `deploy.sh` (`examples/aws-serverless/openai/deploy/
    uv picks wheels for the Lambda runtime, not the machine running the script (no `--only-binary`, like the
    serverless examples, decided 2026-11-29).
 2. `create_deployment_package <entry>` for `request_handler`, `agent_runner`, `response_handler`,
-   `ws_connection_handler`; each, from `benchmarks/app/` (`pushd ../..`):
+   `ws_connection_handler`; each, from `benchmarks/app/` (`pushd ../../../..`):
    - `rm -rf` and `mkdir -p "$W/dist_<entry>"`;
    - `uv export --no-hashes --no-dev --no-editable > "$W/requirements.txt"` (the app's dependencies as they are, like
      the examples' export; `--no-editable` writes the app's local `ak-py` as `../../ak-py` instead of `-e ../../ak-py`,
      so it is copied into the zip, not linked to the source);
    - `uv pip install -r "$W/requirements.txt" "../../ak-py[aws]" --target="$W/dist_<entry>" "${LAMBDA_TARGET[@]}"`:
      agentkernel built (not editable) from the branch's `ak-py`, everything else as Lambda wheels;
-   - copy `agent.py mock_agent.py identity.py config.yaml` and `deploy/lambda-async-complete/<entry>.py` into the dist,
+   - copy `agent.py mock_agent.py identity.py config.yaml` and `deploy/aws/lambda/async-complete/<entry>.py` into the dist,
      zip it to `$W/dist_<entry>.zip`, print the zipped and unzipped size (first-run check "Zip size"; record only).
    Then `rm -f "$W/requirements.txt"`.
 3. `export TF_VAR_auth_secret="$AK_BENCH_AUTH_SECRET" TF_VAR_openai_api_key="${OPENAI_API_KEY:-}"` (stored only

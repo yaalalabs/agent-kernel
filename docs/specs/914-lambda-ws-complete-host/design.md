@@ -1,6 +1,6 @@
 # #914: AWS Lambda benchmark host (`lambda`, WebSocket complete)
 
-Adds the first real host to `ak-bench`: the deployment folder `benchmarks/app/deploy/lambda-async-complete/`, which
+Adds the first real host to `ak-bench`: the deployment folder `benchmarks/app/deploy/aws/lambda/async-complete/`, which
 deploys the benchmark app on AWS Lambda + SQS in queue mode with WebSocket complete delivery; the shared AWS fetcher
 code (`fetchers/aws/`) that reads queue depth, trace lines, worker counts, memory and the billed cost (Cost Explorer);
 and the `lambda` entry in the host registry. Built on the #912 harness; everything plugs in through the deployment folder script contract, the
@@ -84,7 +84,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 
 ## Requirements
 
-### Deployment folder `benchmarks/app/deploy/lambda-async-complete/`
+### Deployment folder `benchmarks/app/deploy/aws/lambda/async-complete/`
 
 - Files: Terraform (`main.tf`, `variables.tf`, `outputs.tf`, `providers.tf`), `deploy.sh`, `destroy.sh`, one entry
   file per function, and a `README.md` (prerequisites: Terraform, uv, zip, AWS credentials).
@@ -190,7 +190,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   - FIFO stays on (AK default), recorded in `settings`; no DLQ (AK default).
 - **Lambda Insights** (`host_settings.lambda.lambda_insights`, default `true` when the key is absent):
   - `true`: the layer ARN for the region (x86_64, one pinned extension version) goes into `layers` of all four
-    functions. A Terraform module shared by every Lambda folder (`benchmarks/app/deploy/modules/lambda_insights`,
+    functions. A Terraform module shared by every Lambda folder (`benchmarks/app/deploy/aws/lambda/modules/lambda_insights`,
     decided 2026-12-01) holds a region → ARN map copied from AWS's table for that version; a region not in the map
     fails the plan, naming the region and the setting to switch it off.
   - `false`: no layer.
@@ -421,7 +421,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
     needs to deploy) and the cost allocation tag prerequisite.
   - `benchmarks/README.md:58`: the `deploy --host ecs` example → `--host lambda`.
   - `benchmarks/app/deploy/README.md:5`: "There are none yet: they come with the host issues" → names
-    `lambda-async-complete/`.
+    `aws/lambda/async-complete/`.
   - `benchmarks/ak_bench/hosts/registry.py:8` docstring: "ecs / lambda are added by the AWS issues" → "ecs comes with
     #915". The `(none)` branch of the unknown-host error stays (it is generic).
   - `changelog.d/912.added.md`: drop "No built-in host ships yet" (#912 is unreleased, not in `CHANGELOG.md`).

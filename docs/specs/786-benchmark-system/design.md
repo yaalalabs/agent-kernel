@@ -96,8 +96,8 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
 
   | Host | Platform | Deploy source | Transport | Log backend |
   |---|---|---|---|---|
-  | `ecs` | `aws` | deployment folder `ecs-async-complete/` (Terraform `ak-aws/containerized`) | SQS | CloudWatch Logs |
-  | `lambda` | `aws` | deployment folder `lambda-async-complete/` (Terraform `ak-aws/serverless`) | SQS | CloudWatch Logs |
+  | `ecs` | `aws` | deployment folder `aws/ecs/async-complete/` (Terraform `ak-aws/containerized`) | SQS | CloudWatch Logs |
+  | `lambda` | `aws` | deployment folder `aws/lambda/async-complete/` (Terraform `ak-aws/serverless`) | SQS | CloudWatch Logs |
 
 - Kubernetes, GCP, Azure and NATS are out of scope, but the interfaces must allow them.
 - Build order: AWS with WebSocket complete comes first.
@@ -346,7 +346,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   | `aws.lambda_report_memory` (`REPORT` `Max Memory Used`) | memory per environment | `lambda`: `after_step` |
   | `aws.lambda_insights` (Lambda Insights extension) | memory per environment | `lambda`: `after_step`, on by default |
 
-- Lambda Insights: the `lambda-*` deployment folders add the layer to the zip functions when on (the `layers`
+- Lambda Insights: the `aws/lambda/*` deployment folders add the layer to the zip functions when on (the `layers`
   variable exists on every function, `ak-aws/serverless/variables.tf:309,328,349`, ...) and install the extension in
   the agent runner's image (its Dockerfile); `host_settings.lambda.lambda_insights: false` switches it off on all of
   them (applied at `deploy`).
@@ -831,8 +831,8 @@ flowchart TD
 ### Deployment folders
 
 - **No deployer class** (decided 2026-11-23, #912; replaces the `Deployer` ABC and `TerraformDeployer`): each host ×
-  mode × message type has a deployment folder, `benchmarks/app/deploy/<host>-<mode>-<message-type>/` (e.g.
-  `lambda-async-complete/`), with its Terraform files, `deploy.sh` and `destroy.sh`.
+  mode × message type has a deployment folder, `benchmarks/app/deploy/<platform>/<host>/<mode>-<message-type>/`
+  (e.g. `aws/lambda/async-complete/`; decided 2026-12-01), with its Terraform files, `deploy.sh` and `destroy.sh`.
   - `deploy` runs the folder's `deploy.sh`; `finish` runs its `destroy.sh`. A missing folder or script is refused
     before anything runs, naming the path.
 - Script contract, the same for every folder:

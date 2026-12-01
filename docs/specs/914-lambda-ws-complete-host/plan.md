@@ -104,7 +104,7 @@ acceptance run, not in CI.
 - **Verify:** `uv run pytest -q tests/hosts tests/test_registries.py tests/test_config.py` (`test_config.py` loads
   the example file, `:49`).
 
-## Iteration 7: Deployment folder `benchmarks/app/deploy/lambda-async-complete/`
+## Iteration 7: Deployment folder `benchmarks/app/deploy/aws/lambda/async-complete/`
 
 - **Goal:** `deploy.sh` / `destroy.sh` follow the script contract; bad inputs fail in Terraform (validations, output
   precondition) or AWS.
@@ -142,7 +142,7 @@ acceptance run, not in CI.
   `ak-bench-run-id` tag) and the billed cost graph; R7 answered.
 - **Files:** new `ak_bench/fetchers/aws/cost/{__init__,cost_explorer}.py`; `ak_bench/hosts/aws.py`; new
   `tests/fetchers/aws/cost/test_aws_cost_cost_explorer.py`; `tests/hosts/test_aws_hosts.py`;
-  `app/deploy/lambda-async-complete/README.md`; `benchmarks/README.md`; `changelog.d/914.added.md`.
+  `app/deploy/aws/lambda/async-complete/README.md`; `benchmarks/README.md`; `changelog.d/914.added.md`.
 - **Steps:**
   1. `CostExplorerCostFetcher`: request, every page, Logs Insights usage dropped, rows per day × service (spec:
      `CostExplorerCostFetcher`).
@@ -196,12 +196,12 @@ Everything in design.md "Docs, skills, changelog and config". Every #914 change 
     `logs:GetQueryResults`, `cloudwatch:GetMetricData`, plus what Terraform needs).
   - `benchmarks/README.md:58`: the `deploy --host ecs` example → `--host lambda`.
   - `benchmarks/app/deploy/README.md:5`: "There are none yet: they come with the host issues" → names
-    `lambda-async-complete/`.
+    `aws/lambda/async-complete/`.
   - `benchmarks/ak_bench/hosts/registry.py:8` docstring: already changed in iteration 6.
   - `changelog.d/912.added.md`: drop "No built-in host ships yet" (#912 is unreleased).
   - `.agents/skills/ak-dev-bench-new-host/SKILL.md:194-196` and `:212`: the "once `_BUILTINS` holds real hosts" and
     "once the first host lands" notes are done; describe today's registry tests (`built-ins: lambda, mock`,
-    `_BUILTINS` patched to `{}` for `(none)`) and point to `hosts/aws.py` / `lambda-async-complete/` as the
+    `_BUILTINS` patched to `{}` for `(none)`) and point to `hosts/aws.py` / `aws/lambda/async-complete/` as the
     reference host.
 - **Other docs:**
   - `benchmarks/app/deploy/README.md:30` and `benchmarks/app/README.md:6-10`: the mock delays go unchanged to every

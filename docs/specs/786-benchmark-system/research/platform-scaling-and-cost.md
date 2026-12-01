@@ -12,7 +12,7 @@ Azure Monitor; AWS Cost Explorer vs. GCP BigQuery billing export vs. Azure Cost 
 are coming later, so the platform-specific parts are kept behind interfaces and everything else is shared:
 
 Deploying isn't part of the host: each host × mode × message type has a deployment folder
-(`benchmarks/app/deploy/<host>-<mode>-<message-type>/`, Terraform + `deploy.sh` / `destroy.sh`; no `Deployer` class,
+(`benchmarks/app/deploy/<platform>/<host>/<mode>-<message-type>/`, Terraform + `deploy.sh` / `destroy.sh`; no `Deployer` class,
 decided 2026-11-23, #912). `deploy.sh` writes `deployment.json`, read into the `Deployment` the fetchers get:
 `endpoint` (URL only), `resources: {tier: resource id}`, `queues: {"input": ids, "output": ids}`,
 `logs: {component: log source}`, `settings` (autoscaling settings + worker size, saved in run metadata).
@@ -441,7 +441,7 @@ Worker counts (from → to), recorded per tier, count type (desired / running) a
     AK's `SQSConsumer` handles the records of a batch **one after another**, so one invocation with 10 messages and a
     2 s agent delay runs ~20 s. The agent runner timeout is 45 s by default (`ak-aws/serverless/variables.tf`, `agent_runner`),
     and `batch_size × maximum agent delay` has to stay under it: 10 × a 5 s maximum delay (e.g. `max_delay: 5`) is 50 s. So the
-    benchmark's `lambda-*` deployment folders set the agent runner timeout to **60 s** (decided 2026-11-04, PR #893 review). It also sets the
+    benchmark's `aws/lambda/*` deployment folders set the agent runner timeout to **60 s** (decided 2026-11-04, PR #893 review). It also sets the
     input queue visibility timeout to **360 s** and the output queue visibility timeout to **300 s**: AWS recommends
     at least 6× the function timeout (plus the batching window, 0 s here) for an SQS event source, so Lambda can retry
     a throttled batch; 6 × 60 s = 360 s for the agent runner, 6 × 45 s = 270 s for the response handler (AK's default

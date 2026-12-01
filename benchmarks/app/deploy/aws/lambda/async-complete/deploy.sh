@@ -22,15 +22,15 @@ except Exception: print(True)' "${AK_BENCH_HOST_SETTINGS:-}")"
 create_deployment_package() {
 	local entrypoint="$1" dist="$W/dist_$1"
 	echo "Creating $entrypoint deployment package..."
-	pushd ../.. # benchmarks/app
+	pushd ../../../.. # benchmarks/app
 	rm -rf "$dist" "$dist.zip"
 	mkdir -p "$dist"
 	uv export --extra "$entrypoint" --no-hashes --no-dev --no-editable >"$W/requirements.txt"
 	uv pip install -r "$W/requirements.txt" --target="$dist" "${LAMBDA_TARGET[@]}"
-	cp identity.py config.yaml "deploy/lambda-async-complete/$entrypoint.py" "$dist/" # config.yaml names identity.py
+	cp identity.py config.yaml "deploy/aws/lambda/async-complete/$entrypoint.py" "$dist/" # config.yaml names identity.py
 	if [ "$entrypoint" = agent_runner ]; then cp agent.py mock_agent.py "$dist/"; fi
 	if [ "${2:-}" = image ]; then
-		cp deploy/lambda-async-complete/Dockerfile "$dist/"
+		cp deploy/aws/lambda/async-complete/Dockerfile "$dist/"
 		if [ "$LAMBDA_INSIGHTS" = True ]; then : >"$dist/.lambda_insights"; fi # the Dockerfile installs the extension
 		echo "  dist_$entrypoint: $(du -sm "$dist" | cut -f1) MB, before the base image"
 	else

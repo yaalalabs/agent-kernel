@@ -1,10 +1,10 @@
-# lambda-async-complete
+# lambda async-complete
 
-The `lambda` host's deployment folder: deploys [the benchmark app](../../) on AWS Lambda + SQS in queue mode, with
+The `lambda` host's deployment folder: deploys [the benchmark app](../../../../) on AWS Lambda + SQS in queue mode, with
 WebSocket (API Gateway) complete delivery, through the repo's own serverless module
-([`ak-deployment/ak-aws/serverless`](../../../../ak-deployment/ak-aws/serverless/)). `ak-bench deploy --host lambda`
+([`ak-deployment/ak-aws/serverless`](../../../../../../ak-deployment/ak-aws/serverless/)). `ak-bench deploy --host lambda`
 runs `deploy.sh`; `ak-bench finish` (or a failed deploy) runs `destroy.sh`. The script contract is in
-[../README.md](../README.md).
+[../README.md](../../../README.md).
 
 ## Prerequisites
 
@@ -36,7 +36,7 @@ runs `deploy.sh`; `ak-bench finish` (or a failed deploy) runs `destroy.sh`. The 
   source mappings with batch size 10 and batching window 0 s.
 - AK config on every function (environment, none secret): `AK_EXECUTION__QUEUES__TYPE=sqs`,
   `AK_SECRET__PROVIDER__TYPE=aws_ssm`; `AK_SECRET__PREFIX` comes from the module on three functions and from this
-  folder on the connection handler. Everything else comes from [`config.yaml`](../../config.yaml).
+  folder on the connection handler. Everything else comes from [`config.yaml`](../../../../config.yaml).
 - The mock delays (`AK_BENCH_MOCK_AGENT_MIN_DELAY_S` / `MAX_DELAY_S`) go unchanged to all four functions; only the
   agent runner imports `agent.py` and reads them.
 - Secrets: `AK_BENCH_AUTH_SECRET` as the SSM `SecureString` `/ak/<id>/ak_bench_auth_secret`, and for the real agent
@@ -44,7 +44,7 @@ runs `deploy.sh`; `ak-bench finish` (or a failed deploy) runs `destroy.sh`. The 
   environment variable on a function, and are also kept in the Terraform state (encrypted S3 backend). The folder
   grants the connection handler the same `ssm:GetParameter` on `/ak/<id>/*` the module gives the other three.
 - One package per function, built like the examples' `dist_*` packages: the function's extra from the app's
-  [pyproject.toml](../../pyproject.toml) (`uv export --extra <entry file>`), with `agentkernel` built from this
+  [pyproject.toml](../../../../pyproject.toml) (`uv export --extra <entry file>`), with `agentkernel` built from this
   branch's `ak-py/`, as Lambda Python 3.12 x86_64 wheels. Only the agent runner gets `agent.py` / `mock_agent.py` and
   the `openai` extra; only the request handler gets the `api` extra (FastAPI). `deploy.sh` prints each package's size.
   - Agent runner: an **image** (`package_type = "Image"`). `deploy.sh` leaves the folder `dist_agent_runner` with
