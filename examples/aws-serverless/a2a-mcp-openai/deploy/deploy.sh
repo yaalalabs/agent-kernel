@@ -6,11 +6,7 @@ set -eo pipefail # exit if any command in this script fails
 # the agents it registers), which does not fit inside Lambda's 250 MB unzipped zip limit. Terraform builds and pushes
 # the images from ../dist_request_handler and ../dist_agent_runner, so Docker must be running.
 #
-# Pass `local` as the first argument to use the branch you are on:
-#   - install agentkernel from ../../../ak-py/dist instead of PyPI, and
-#   - use the Terraform module from ../../../../ak-deployment/ak-aws/serverless instead of the registry's. The
-#     enable_a2a_server and enable_mcp_server inputs this example uses ship with the module release after 0.10.2,
-#     so until it is published the registry module has no such input.
+# Pass `local` as the first argument to install agentkernel from ../../../ak-py/dist instead of PyPI.
 LAMBDA_TARGET=(--python-platform x86_64-manylinux_2_34 --python-version 3.12 --only-binary :all:)
 
 install_lambda_dependencies() {
@@ -67,20 +63,6 @@ report_zip_size() {
 }
 
 LOCAL_BUILD=${1-}
-
-# `local` points the module at this checkout through an override file (gitignored), so main.tf keeps the registry
-# source and version the release process bumps. Without `local` the override is removed.
-if [[ $LOCAL_BUILD == "local" ]]; then
-	cat >zz_local_module_override.tf <<'OVERRIDE'
-# Written by deploy.sh local: use the Terraform module from this checkout instead of the registry's.
-module "serverless_agents" {
-  source  = "../../../../ak-deployment/ak-aws/serverless"
-  version = null
-}
-OVERRIDE
-else
-	rm -f zz_local_module_override.tf
-fi
 
 create_image_deployment_package request_handler "lambda_request_handler.py lambda_agents.py" dist_request_handler "aws,openai,a2a,mcp" Dockerfile.request_handler
 create_image_deployment_package agent_runner "lambda_agent_runner.py lambda_agents.py" dist_agent_runner "aws,openai" Dockerfile.agent_runner

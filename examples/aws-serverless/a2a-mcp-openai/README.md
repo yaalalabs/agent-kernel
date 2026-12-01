@@ -107,13 +107,14 @@ deploy. Docker must be running: the request handler and the agent runner deploy 
 
 ```bash
 cd deploy
-./deploy.sh         # packages from PyPI, Terraform module from the registry
-./deploy.sh local   # packages from ../../../ak-py/dist, Terraform module from this checkout
+./deploy.sh         # packages from PyPI
+./deploy.sh local   # packages from ../../../ak-py/dist
 ```
 
 > `enable_a2a_server` and `enable_mcp_server` ship with the `ak-serverless` module release after 0.10.2. Until it is
-> published the registry module has no such input, so deploy with `./deploy.sh local`: it writes `deploy/zz_local_module_override.tf`
-> (not committed), which points the module at `../../../../ak-deployment/ak-aws/serverless` for that deployment.
+> published the registry module has no such input. To deploy against the module in this checkout, run
+> `python3 scripts/deploy/inject_dependencies.py` from the repository root first (it points `deploy/main.tf` at
+> `ak-deployment/ak-aws/serverless`, as CI does), and `python3 scripts/deploy/inject_dependencies.py --revert` afterwards.
 
 `demo_auth_token` is the one credential the static identity provider in `config.yaml` accepts. It reaches the authorizer and
 the request-handler Lambda as an environment variable (this is a demo; use `oidc`, `cognito`, `entra` or `firebase` for real
