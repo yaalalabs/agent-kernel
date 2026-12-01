@@ -15,7 +15,7 @@ LAMBDA_LISTS = {
         "aws.lambda_report_memory",
     ],
     "after_all_steps": [],
-    "after_teardown": [],
+    "after_teardown": ["aws.cost_explorer"],
 }
 
 

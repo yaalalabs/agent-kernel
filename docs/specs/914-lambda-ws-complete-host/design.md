@@ -2,14 +2,14 @@
 
 Adds the first real host to `ak-bench`: the deployment folder `benchmarks/app/deploy/lambda-async-complete/`, which
 deploys the benchmark app on AWS Lambda + SQS in queue mode with WebSocket complete delivery; the shared AWS fetcher
-code (`fetchers/aws/`) that reads queue depth, trace lines, worker counts and memory; and the `lambda` entry in the
-host registry. Built on the #912 harness; everything plugs in through the deployment folder script contract, the
+code (`fetchers/aws/`) that reads queue depth, trace lines, worker counts, memory and the billed cost (Cost Explorer);
+and the `lambda` entry in the host registry. Built on the #912 harness; everything plugs in through the deployment folder script contract, the
 `InfoFetcher` families and `HostRegistry`. **One harness fix is needed, against the issue's "adds no harness change":**
 the WebSocket complete driver must send `"route": "chat"` in each frame, or API Gateway never routes it to the chat
 handler (see Motivation and "Harness fix").
 
 The system design is `docs/specs/786-benchmark-system/design.md` (PR #893): sections "Hosts", "Deployment folders",
-"Scaling", "Resource usage", "Throughput and latency" and "Check on the first runs". This document cites them instead
+"Scaling", "Resource usage", "Cost", "Throughput and latency" and "Check on the first runs". This document cites them instead
 of restating them and pins down what the Lambda build needs. Script contract: `benchmarks/app/deploy/README.md`.
 Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/platform-scaling-and-cost.md` and
 `research/resource-usage.md`.
@@ -74,6 +74,11 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   [May 2026 limits](https://aws.amazon.com/about-aws/whats-new/2026/05/cloudwatch-logs-query-results/)). A steady
   1000-client step sends about 100,000 requests (1000 clients × 300 s ÷ 3 s average gap), about 8 trace lines each,
   so the trace read must split its time range too, not only the resource reads.
+- **Billed cost has a home but no AWS fetcher.** The `CostFetcher` family and its `store()` writing `cost.csv` exist
+  (`benchmarks/ak_bench/fetchers/core/cost.py:24-32`); `post-run` runs the host's `after_teardown` list for (deploy
+  start, teardown) and re-plots (`run/commands.py:269-275`); `finish` prints whether post-run is needed
+  (`:253-254`); the cost graph draws `cost.csv` (`results/graphs/cost_graph.py:10-18`). The `lambda` host's
+  `after_teardown` is empty (`hosts/aws.py:28`, "Cost Explorer comes with #916"), so a Lambda run has no billed cost.
 - The example config sets `fetchers.aws.ecs_api` (`benchmarks/ak-bench.example.yaml:25`), and `deploy` refuses a
   `fetchers.<name>` key that the deployed host doesn't have, so the example can't deploy `lambda` until `ecs` exists.
 
@@ -321,6 +326,43 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - Time-range splitting through `LogsInsights`.
 - In no list of the `lambda` host; a comment in `hosts/aws.py` says how to bind it.
 
+### Billed cost: `CostExplorerCostFetcher` (`aws.cost_explorer`, `cost/cost_explorer.py`)
+
+#786 "Cost" is the source; this pins down the Lambda host's part. No harness change: `post-run`, `cost.csv`, the
+`CostFetcher` contract and the cost graph exist (see Motivation).
+
+- A `CostFetcher` in `benchmarks/ak_bench/fetchers/aws/cost/cost_explorer.py`; `name = "aws.cost_explorer"`; takes
+  the shared `AwsClients`.
+- **Query:** AWS Cost Explorer `GetCostAndUsage`:
+  - filter: tag `ak-bench-run-id` = the deployment id (`<run-id>-<host>-<mode>-<message-type>`, `run.deployment_id`),
+    so only this deployment's charges come back;
+  - metric **`UnblendedCost`** (no discounts or credits); **daily** granularity; grouped by service (and by usage
+    type, only to drop the Logs Insights charge below);
+  - window: the UTC days from deploy start to teardown, both included, so every day the deployment was up is read.
+- **Rows:** one `CostItem` per day × service (`period_start` / `period_end` = the day, `metric = "UnblendedCost"`).
+  The run's billed cost is the sum of the rows.
+- **Works from the deployment id alone:** nothing is read from `deployment`, so an empty deployment record (deploy
+  stopped before `deployment.json`) still gets its bill. Cost Explorer has one endpoint (`us-east-1`), so no region
+  is needed either.
+- **Every page is read** (`NextPageToken`).
+- **Logs Insights query charges excluded:** charges for CloudWatch Logs Insights queries (data scanned) are dropped,
+  even if Cost Explorer attributes them to the tag: they are the benchmark's own fetchers measuring, not AK running
+  (#786 Cost).
+- Constructing it makes no cloud call, so `hosts/aws.py` still imports without a region or credentials.
+- Errors are raised, never swallowed (`FetcherInvoker` logs them; `cost.csv` isn't written).
+- **When it runs:** only through `ak-bench post-run`, which the person runs about a day after `finish`, once Cost
+  Explorer has the bill. `finish` then says post-run is needed for the `lambda` host (`post-run needed:
+  aws.cost_explorer`). `post-run` writes `cost.csv` in the deployment folder and draws the billed cost graph; it can
+  be run again.
+- **Whole deployment only:** every step together, never per step (one tag value per deployment, #786 Cost).
+- **Prerequisites and permissions** (in the folder README and `benchmarks/README.md`):
+  - `ak-bench-run-id` activated once as a cost allocation tag in the billing / management account; without it the
+    filter returns nothing;
+  - the harness caller needs `ce:GetCostAndUsage`.
+- **Cost notes:** Cost Explorer bills $0.01 per API request (each page is a request); a post-run reads one or two
+  pages per deployment. The `/aws/lambda-insights` log group is shared and untagged, so its ingestion isn't in
+  `cost.csv` (see "Left after teardown"; checked under R7).
+
 ### `lambda` host (`benchmarks/ak_bench/hosts/aws.py`)
 
 - `HOSTS = {"lambda": Host(platform="aws", fetchers=StageFetchers(...))}`, merged into `HostRegistry._BUILTINS`.
@@ -332,7 +374,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   | `cooldown_checks` | `sqs` (`settle_window_s = 60`), `aws.cloudwatch_metric.ConcurrentExecutions` |
   | `after_step` | trace collector, `aws.cloudwatch_metric.ConcurrentExecutions`, `aws.lambda_insights`, `aws.lambda_report_memory` |
   | `after_all_steps` | none |
-  | `after_teardown` | none until #916 adds Cost Explorer |
+  | `after_teardown` | `aws.cost_explorer` |
 
 - `aws.lambda_insights` before `aws.lambda_report_memory`, so the resource graph draws it first.
 - `ConcurrentExecutions`: `CloudWatchMetricScalingInfoFetcher("AWS/Lambda", "ConcurrentExecutions", "FunctionName")`.
@@ -358,11 +400,14 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   - `aws.lambda_report_memory`: `mem_mb` / `mem_pct` maths, bin-end `ts`, worker = log stream;
   - `aws.lambda_insights`: per-stream and `per_log_stream=false` grouping, events without `function_name`, no
     events;
+  - `aws.cost_explorer` (stubbed Cost Explorer responses): the request (tag key and value, `UnblendedCost`, `DAILY`,
+    grouping, the window's first and last day), the mapping to `CostItem` rows, pagination, the excluded Logs Insights
+    charges, an empty deployment record, and `fetch_and_store` writing `cost.csv`;
   - `LogsInsights`: a cut-off result split by `recordsMatched`, split points on `align_s`, the half-open
     `@timestamp` filter on every sub-query, recursion, the smallest-range limit, failed status raises;
   - `AwsClients`: one client per (service, region) under concurrent calls.
-- Host: `HostRegistry.get("lambda")` passes `validate()`; the lists hold the names in the table above, in order; no
-  two distinct fetcher objects share a name.
+- Host: `HostRegistry.get("lambda")` passes `validate()`; the lists hold the names in the table above, in order
+  (`aws.cost_explorer` in `after_teardown`); no two distinct fetcher objects share a name.
 - `tests/test_registries.py`: the built-in list now includes `lambda` (`:13`, `:19`, `:28` assume none).
 - The deployment folder isn't run in CI. The by-hand check is the acceptance run below.
 
@@ -372,7 +417,8 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - **Harness-only wording, written for #912 when no host existed; #914 replaces it** (the first host):
   - `benchmarks/README.md:7`: "no built-in host yet; ... come with the AWS issues (#917)" → the `lambda` host and
     its folder (`ecs` comes with #915); plus the harness caller's IAM permissions (`sqs:GetQueueAttributes`,
-    `logs:StartQuery`, `logs:GetQueryResults`, `cloudwatch:GetMetricData`, plus what Terraform needs to deploy).
+    `logs:StartQuery`, `logs:GetQueryResults`, `cloudwatch:GetMetricData`, `ce:GetCostAndUsage`, plus what Terraform
+    needs to deploy) and the cost allocation tag prerequisite.
   - `benchmarks/README.md:58`: the `deploy --host ecs` example → `--host lambda`.
   - `benchmarks/app/deploy/README.md:5`: "There are none yet: they come with the host issues" → names
     `lambda-async-complete/`.
@@ -390,7 +436,8 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
     Gateway routes on `$request.body.route`).
   - `ak-dev-bench-architecture`: no change (its code map is already generic).
 - **Changelog:** `changelog.d/914.added.md`: `ak-bench`'s first built-in host, `lambda` (AWS Lambda + SQS,
-  WebSocket complete), with its deployment folder and AWS fetchers. No `fixed` fragment for the chat route: the
+  WebSocket complete), with its deployment folder and AWS fetchers, including the billed cost from Cost Explorer
+  through `post-run`. No `fixed` fragment for the chat route: the
   harness is unreleased, so no user ever had the bug.
 - #786 `design.md` and `Scratches/25.Benchmarking-Design` (done 2026-11-27, with both artifacts): the decisions in this
   document
@@ -402,8 +449,10 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   first run.
 - `Scratches/25.Benchmarking-Design/testing-checklist.md` (done 2026-11-27): Lambda runs set `step_run.after_step_wait_s ≥
   metric_delay_s` (see `CloudWatchMetricScalingInfoFetcher`).
-- The folder's `README.md` prerequisites also list access to the state bucket, and `OPENAI_API_KEY` in the shell for
-  a real-agent run.
+- The folder's `README.md` prerequisites also list access to the state bucket, `OPENAI_API_KEY` in the shell for
+  a real-agent run, and for the billed cost: `ak-bench-run-id` activated as a cost allocation tag and
+  `ce:GetCostAndUsage` for the caller. Its "Running a benchmark" `post-run` line says it writes the billed cost about a
+  day after `finish` (today: "re-plots only until cost (#916)").
 - `benchmarks/app/README.md` / `app/deploy/README.md`: the mock delay variables go to every component that imports
   `agent`, not only the agent runner.
 
@@ -412,11 +461,12 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - As in the issue: deploy / `finish`; tag on every resource; secret only in SSM and the tokens accepted; steady and
   burst steps fill every Lambda column (queue depth both queues, trace stages, `ConcurrentExecutions` per tier,
   memory from both fetchers; CPU empty); the cool-down check order; `lambda_insights: false` path; cloud-free tests;
-  first real run answers R1-R4.
+  first real run answers R1-R4; `post-run` about a day after `finish` writes `cost.csv` and the billed cost graph, and
+  answers R7.
 
 ## Non-goals
 
-- Cost and the Cost Explorer fetcher (#916); ECS and its fetchers (#915).
+- ECS, its fetchers and its billed cost (#915). Custom / estimated cost (done by hand).
 - WebSocket delta, `rest_async`; container-image packaging.
 - Any change to the harness (`run/`, `load/`, `results/`, `fetchers/core/`) other than the chat route in the driver
   frame, or to `ak-deployment/` (the connection handler's SSM grant is added by the folder, not the module).
@@ -445,3 +495,6 @@ until R2; FIFO queues; the OpenAI key through Terraform; Terraform state in S3; 
 - REPORT memory unit: `@memorySize` reads `<memory> × 10⁶` (e.g. `128000000` for 128 MB), so `mem_mb` = ÷ 10⁶ matches the
   configured size and Lambda Insights' `used_memory_max` (AWS's Lambda Operator Guide converts with `/1000/1000`).
 - R1-R4 as in #786.
+- R7 (#786) for the Lambda host: the `ak-bench-run-id` tag reaches every billed resource (anything untagged or shared,
+  such as the account-wide `/aws/lambda-insights` log group, is listed), and Cost Explorer returns the cost of
+  torn-down resources when `post-run` reads it after teardown.

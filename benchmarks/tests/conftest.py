@@ -1,7 +1,18 @@
+import os
+
 import pytest
 
 from ak_bench.config import BenchConfig
 from ak_bench.hosts.host import Deployment, RunInfo
+
+
+@pytest.fixture(autouse=True)
+def no_local_config(monkeypatch):
+    """BenchConfig reads ak-bench.yaml from the working directory and AK_BENCH_* variables even in model_validate:
+    a developer's own file or shell must not reach the tests."""
+    for name in [n for n in os.environ if n.startswith("AK_BENCH_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("AK_BENCH_CONFIG_PATH_OVERRIDE", "/nonexistent/ak-bench.yaml")
 
 
 @pytest.fixture

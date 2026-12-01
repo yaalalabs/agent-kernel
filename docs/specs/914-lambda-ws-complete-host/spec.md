@@ -2,7 +2,8 @@
 
 How the approved [design.md](design.md) is built: the deployment folder
 `benchmarks/app/deploy/lambda-async-complete/`, the shared AWS code under `benchmarks/ak_bench/fetchers/aws/`, the
-`lambda` host bundle in `benchmarks/ak_bench/hosts/aws.py`, and the one harness fix (the chat route in the WebSocket
+`lambda` host bundle in `benchmarks/ak_bench/hosts/aws.py` (with the billed cost from Cost Explorer in its
+`after_teardown` list), and the one harness fix (the chat route in the WebSocket
 frame). The design is the requirements source; this document says how each requirement is met. Everything plugs in
 through the existing seams: the deployment folder script contract (`benchmarks/app/deploy/README.md`), the five
 `InfoFetcher` families (`benchmarks/ak_bench/fetchers/core/`) and `HostRegistry`
@@ -19,7 +20,7 @@ File layout follows `Scratches/25.Benchmarking-Design/implementation/code-layout
 benchmarks/
 ├── pyproject.toml                         # + boto3 dependency
 ├── ak-bench.example.yaml                  # - fetchers.aws.ecs_api
-├── README.md                              # lambda host, caller IAM
+├── README.md                              # lambda host, caller IAM (incl. ce:GetCostAndUsage), cost tag
 ├── ak_bench/
 │   ├── hosts/
 │   │   ├── aws.py                         # NEW: HOSTS = {"lambda": ...}
@@ -36,6 +37,7 @@ benchmarks/
 │       ├── scaling/
 │       │   ├── cloudwatch_metric.py       # CloudWatchMetricScalingInfoFetcher
 │       │   └── lambda_log_streams.py      # LambdaLogStreamsScalingInfoFetcher (not bound)
+│       ├── cost/cost_explorer.py          # CostExplorerCostFetcher
 │       └── resources/
 │           ├── memory_bins.py             # MemoryBinsResourceFetcher (shared base of the two below)
 │           ├── lambda_report_memory.py    # LambdaReportMemoryResourceFetcher
@@ -53,7 +55,8 @@ benchmarks/
 │           ├── terraform_env.sh           # TF_VAR_* from the AK_BENCH_* inputs, sourced by both scripts
 │           └── request_handler.py  agent_runner.py  response_handler.py  ws_connection_handler.py
 └── tests/
-    ├── fetchers/aws/...                   # one test file per fetcher / helper (see Testing)
+    ├── fetchers/aws/...                   # one test file per fetcher / helper (see Testing),
+    │                                      # incl. cost/test_aws_cost_cost_explorer.py
     ├── hosts/test_aws_hosts.py            # NEW
     ├── load/test_ws_complete_driver.py    # route asserted
     ├── mocks/ws_server.py                 # refuses frames without the chat route
@@ -373,6 +376,21 @@ settings), the `host_settings.lambda.lambda_insights` key, the `batch_size × ma
 (each stage by hand, the teardown check by the `ak-bench-run-id` tag, and `ak-bench run`), and what's **left after teardown**: the account-wide `/aws/lambda-insights` log group (created by the
 extension, shared, untagged).
 
+Billed cost (added with `aws.cost_explorer`):
+
+- Prerequisites: `ak-bench-run-id` activated once as a cost allocation tag in the billing / management account
+  (Billing console → Cost allocation tags; without it Cost Explorer's tag filter returns nothing, and costs show only
+  from activation on); `ce:GetCostAndUsage` for the harness caller.
+- "Running a benchmark": the `post-run` line becomes `# about a day after finish: billed cost (cost.csv + graph)`,
+  replacing "re-plots only until cost (#916)"; a sentence says it can be run again (a later run picks up late
+  charges) and that the cost covers the whole deployment, never one step.
+- No `cost.csv` after `post-run`: check the tag activation, wait for Cost Explorer (up to a day or more), and run
+  `post-run` again.
+- "Left after teardown": the `/aws/lambda-insights` log group's charges aren't in `cost.csv` (untagged, shared).
+
+`benchmarks/README.md` (with the caller IAM list the design adds there): `ce:GetCostAndUsage` and the cost allocation
+tag prerequisite.
+
 ### Shared AWS code (`fetchers/aws/common/`)
 
 Four helpers, none a contract. All take explicit parameters; none reads `ak-bench.yaml`.
@@ -603,6 +621,48 @@ filter function_name in ["<fn1>", "<fn2>", "<fn3>"]
   error caught, and only that code: matched on `ClientError.response["Error"]["Code"]`.
 - Events without `function_name`, or the layer off, simply match nothing → empty result.
 
+#### `CostExplorerCostFetcher` (`cost/cost_explorer.py`, `name = "aws.cost_explorer"`)
+
+```python
+class CostExplorerCostFetcher(CostFetcher):
+    """Billed cost of one deployment per UTC day x service, from Cost Explorer, by the ak-bench-run-id tag."""
+
+    name = "aws.cost_explorer"
+    TAG = "ak-bench-run-id"
+    METRIC = "UnblendedCost"
+    REGION = "us-east-1"                # Cost Explorer's one endpoint
+    EXCLUDED_USAGE = "DataScanned-Bytes"  # Logs Insights query charge: the benchmark measuring, not AK running
+
+    def __init__(self, clients: AwsClients, **kwargs): ...   # no client made here
+    def fetch(self, run: RunInfo, deployment: Deployment, start: datetime, end: datetime) -> CostInfo: ...
+```
+
+- **The exception to the empty-deployment rule above:** it reads nothing from `deployment` (neither `resources` nor
+  `settings["region"]`), only `run.deployment_id`, so an empty `Deployment("", {}, {}, {}, {})` still gets the bill.
+  The client is `clients.get("ce", REGION)`.
+- **Request** (`get_cost_and_usage`), one per page:
+  - `TimePeriod`: `Start` = `start.astimezone(UTC).date()`, `End` = `end.astimezone(UTC).date() + 1 day`, as
+    `YYYY-MM-DD` (Cost Explorer's `End` is exclusive, so the teardown day is included). `start` / `end` are the
+    deploy start and teardown time `post-run` passes (`run/commands.py:272`).
+  - `Granularity="DAILY"`, `Metrics=["UnblendedCost"]`.
+  - `Filter={"Tags": {"Key": "ak-bench-run-id", "Values": [run.deployment_id], "MatchOptions": ["EQUALS"]}}`.
+  - `GroupBy=[{"Type": "DIMENSION", "Key": "SERVICE"}, {"Type": "DIMENSION", "Key": "USAGE_TYPE"}]`: grouped by
+    service, and by usage type only so the Logs Insights charge can be dropped (Cost Explorer's `Not` dimension
+    filter matches exact values only, and the usage type carries a region prefix the fetcher doesn't know, e.g.
+    `USE2-DataScanned-Bytes`; `us-east-1` has none).
+  - `NextPageToken` from the previous page while the response has one; every page is read.
+- **Mapping:** for each `ResultsByTime[]` entry and each of its `Groups[]` (`Keys = [service, usage_type]`): skip a
+  group whose usage type ends with `DataScanned-Bytes`; else add `float(Metrics["UnblendedCost"]["Amount"])` to
+  (day, service). One `CostItem(period_start, period_end, service, usd, "UnblendedCost")` per (day, service), with
+  `period_start` / `period_end` = the entry's `TimePeriod.Start` / `End` as UTC midnight datetimes. Days with no
+  groups give no rows; zero amounts are kept as 0. Pages may repeat a day (Cost Explorer pages by group), so the sum
+  is over every page before the rows are made.
+- **Rows on re-run:** `store()` upserts on (`period_start`, `period_end`, `service`, `metric`, `fetcher`)
+  (`fetchers/core/cost.py:28-32`), so a second `post-run` replaces each day × service with the newer amount.
+- **Errors:** every `ClientError` (missing `ce:GetCostAndUsage`, `DataUnavailableException`, throttling) raises;
+  nothing is caught. A wrong amount type raises `ValueError`. `cost.csv` is then not written.
+- Stateless: per-call state (the page token, the sums) in locals.
+
 ### `lambda` host (`hosts/aws.py`)
 
 ```python
@@ -612,6 +672,7 @@ traces = CloudWatchLogsTraceCollector(clients)
 concurrent = CloudWatchMetricScalingInfoFetcher(clients, "AWS/Lambda", "ConcurrentExecutions", "FunctionName")
 lambda_insights = LambdaInsightsResourceFetcher(clients)
 report_memory = LambdaReportMemoryResourceFetcher(clients)
+cost = CostExplorerCostFetcher(clients)
 # Written, not bound: LambdaLogStreamsScalingInfoFetcher(clients) can replace or join `concurrent` in cooldown_checks /
 # after_step once R1/R2 favour it; it gives "running" per tier, so validate() accepts it there.
 
@@ -623,7 +684,7 @@ HOSTS: dict[str, Host] = {
             cooldown_checks=[sqs, concurrent],
             after_step=[traces, concurrent, lambda_insights, report_memory],
             after_all_steps=[],
-            after_teardown=[],          # Cost Explorer comes with #916
+            after_teardown=[cost],      # run by `ak-bench post-run`, about a day after finish
         ),
     ),
 }
@@ -670,6 +731,9 @@ HOSTS: dict[str, Host] = {
 3. **`HostRegistry.names()` returns `["lambda"]`** instead of `[]`; `ak-bench run` with no `--host` and no `hosts`
    in the config now deploys `lambda` (intentional: first built-in host). The unknown-host error lists `lambda`.
 4. **`ak-bench.example.yaml` no longer configures `aws.ecs_api`** (intentional: the example deploys `lambda`).
+5. **`finish` on a `lambda` deployment prints `post-run needed: aws.cost_explorer` and returns `True`** instead of
+   "post-run not needed"; `post-run` on it writes `cost.csv` and the billed cost graph (intentional: the billed cost,
+   #786 Cost). The `finish` / `post-run` code is unchanged (`run/commands.py:253-255,269-275`).
 
 **Non-changes:** the `deployment.json` / `state.json` / CSV layouts; the script contract; `InfoFetcher` and family
 signatures; `app/` code and `config.yaml`; every `ak-py` and `ak-deployment` file.
@@ -689,7 +753,9 @@ signatures; `app/` code and `config.yaml`; every `ak-py` and `ak-deployment` fil
 | Logs Insights query `Failed` / `Cancelled` / `Timeout` | `RuntimeError` → same as above |
 | Row limit on a range that can't be split | `LogsInsightsLimitError` → same as above |
 | `/aws/lambda-insights` doesn't exist | `aws.lambda_insights` returns no samples (the one caught error) |
-| `deployment.settings` without `region` (old or hand-written state) | `KeyError` → logged as a fetcher failure |
+| `deployment.settings` without `region` (old or hand-written state) | `KeyError` → logged as a fetcher failure (not `aws.cost_explorer`, which needs no region) |
+| Cost Explorer refuses or fails (no `ce:GetCostAndUsage`, `DataUnavailableException`, throttling) | raised; logged as `fetcher aws.cost_explorer in after_teardown failed: ...`; no `cost.csv`; `post-run` can be run again |
+| Tag not activated as a cost allocation tag, or post-run too early | no error: Cost Explorer returns no groups, so no `cost.csv` is written (`KeyedCsv.upsert` writes nothing for no rows, `results/common/keyed_csv.py:37-38`) and no cost graph is drawn; the README says to check the activation and re-run later |
 | No credentials / region at import time | none: `AwsClients` makes no client until a fetcher runs |
 
 **Concurrency:** `AwsClients.get` is lock-guarded; boto3 clients are shared across threads (thread-safe per boto3).
@@ -699,7 +765,8 @@ per-call state in locals only. `LogsInsights` / `MetricData` objects are created
 **Per-operation cost:** `sqs` makes 2 `GetQueueAttributes` per poll (each `poll_interval_s`, default 5 s) and per
 cool-down poll. Each after-step read runs one Logs Insights query for traces, 3 for REPORT memory and 1 for Lambda
 Insights (more when split), billed per GB scanned; one `GetMetricData` per `concurrent` read. Accepted: record and
-report only; the first-run check measures the trace split for the 1000 step.
+report only; the first-run check measures the trace split for the 1000 step. `aws.cost_explorer`: one
+`GetCostAndUsage` per page, $0.01 each, once per `post-run` (one or two pages per deployment); not on any step path.
 
 ## Testing
 
@@ -722,7 +789,8 @@ returns them; `LogsInsights(poll_s=0)` in tests; the metric fetcher's clock thro
 | `tests/fetchers/aws/scaling/test_aws_scaling_lambda_log_streams.py` | rows per bin = running count; the same missing-period cases with `log_delay_s`; `period_s=120` queries `bin(2m)`; a bin off the grid raises; `period_s` 30, 90 and 3660 refused |
 | `tests/fetchers/aws/resources/test_aws_resources_lambda_report_memory.py` | `mem_mb` = value ÷ 10⁶, `mem_pct` maths for max and avg, bin-end `ts`, worker = log stream, `fetch_and_store` writes `resource-usage.csv` |
 | `tests/fetchers/aws/resources/test_aws_resources_lambda_insights.py` | per-stream grouping; `per_log_stream=False` drops `@logStream` from the query and gives `worker=None`; `function_name` → tier; no rows → empty; `ResourceNotFoundException` → empty; another `ClientError` raises |
-| `tests/hosts/test_aws_hosts.py` | `HostRegistry.get("lambda")` passes `validate()`; per list, the fetcher names equal the design table in order; no two distinct fetcher objects share a name; importing `ak_bench.hosts.aws` with `AWS_REGION` / credentials unset works |
+| `tests/fetchers/aws/cost/test_aws_cost_cost_explorer.py` | the request (Stubber `expected_params`): tag `ak-bench-run-id` = `run.deployment_id` with `EQUALS`, `UnblendedCost`, `DAILY`, `GroupBy` SERVICE + USAGE_TYPE, `Start` = deploy day and `End` = teardown day + 1 (a run across UTC midnight covers both days); client asked for `("ce", "us-east-1")`; groups → one `CostItem` per day × service with usage types summed and `metric == "UnblendedCost"`; two pages read through `NextPageToken`, a day split over both pages summed; `USE2-DataScanned-Bytes` and `DataScanned-Bytes` groups dropped; an empty `Deployment("", {}, {}, {}, {})` gives the same request; no groups → empty `CostInfo`; a `ClientError` raises; `fetch_and_store` writes `cost.csv` with the `aws.cost_explorer` fetcher column; constructing it makes no client |
+| `tests/hosts/test_aws_hosts.py` | `HostRegistry.get("lambda")` passes `validate()`; per list, the fetcher names equal the design table in order (`after_teardown == ["aws.cost_explorer"]`); no two distinct fetcher objects share a name; importing `ak_bench.hosts.aws` with `AWS_REGION` / credentials unset works |
 
 Changed tests:
 

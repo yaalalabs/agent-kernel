@@ -10,7 +10,9 @@ acceptance run, not in CI.
 - Fetcher chain, in order: 2 (`boto3` + `common/`) → 3 (sqs, trace) → 4 (scaling) → 5 (memory) → 6 (`lambda`
   host).
 - 1 (route fix) and 7 (deployment folder) depend on nothing else and can be done at any point before 8.
-- Then 8 (tests) → 9 (acceptance run, needs 1-7) → 10 (docs, skills, changelog).
+- Then 8 (tests) → 9 (billed cost, needs 2 and 6) → 10 (acceptance run, needs 1-7 and 9) → 11 (docs, skills,
+  changelog).
+- 9's real `post-run` (its steps 6-7) runs about a day after iteration 10's `finish`.
 
 ## Iteration 1: Chat route in the WebSocket frame
 
@@ -134,7 +136,40 @@ acceptance run, not in CI.
   2. Check test file names are unique across `tests/` (no `__init__.py` in the test folders).
 - **Verify:** `cd benchmarks && uv run pytest -q && uv run ruff check . && uv run ruff format --check .`
 
-## Iteration 9: Acceptance run (by hand, real AWS)
+## Iteration 9: Billed cost (`aws.cost_explorer`)
+
+- **Goal:** `post-run` on a `lambda` deployment writes `cost.csv` (UnblendedCost per day × service, by the
+  `ak-bench-run-id` tag) and the billed cost graph; R7 answered.
+- **Files:** new `ak_bench/fetchers/aws/cost/{__init__,cost_explorer}.py`; `ak_bench/hosts/aws.py`; new
+  `tests/fetchers/aws/cost/test_aws_cost_cost_explorer.py`; `tests/hosts/test_aws_hosts.py`;
+  `app/deploy/lambda-async-complete/README.md`; `benchmarks/README.md`; `changelog.d/914.added.md`.
+- **Steps:**
+  1. `CostExplorerCostFetcher`: request, every page, Logs Insights usage dropped, rows per day × service (spec:
+     `CostExplorerCostFetcher`).
+  2. `hosts/aws.py`: `cost = CostExplorerCostFetcher(clients)` in `after_teardown`, replacing the "#916" comment
+     (spec: `lambda` host).
+  3. Tests:
+     - new `tests/fetchers/aws/cost/test_aws_cost_cost_explorer.py` per the spec's Testing row: the request filter
+       (tag key and value, metric, granularity, grouping, window), the mapping to `CostItem` rows, pagination, the
+       excluded Logs Insights charges, an empty deployment record, `fetch_and_store` writing `cost.csv`; no
+       `__init__.py` in the new test folder;
+     - `tests/hosts/test_aws_hosts.py`: `LAMBDA_LISTS["after_teardown"] = ["aws.cost_explorer"]`.
+  4. Folder README: cost prerequisites (tag activation, `ce:GetCostAndUsage`), the `post-run` line, no-`cost.csv`
+     advice, the untagged log group (spec: Folder `README.md`); `benchmarks/README.md`: `ce:GetCostAndUsage` and the
+     tag prerequisite; the changelog fragment mentions the billed cost.
+  5. Activate `ak-bench-run-id` as a cost allocation tag before iteration 10's deploy, if not yet.
+  6. By hand, about a day after iteration 10's `finish` (which prints `post-run needed: aws.cost_explorer`):
+     `ak-bench post-run --deployment $DEP`; check `cost.csv` (rows per day × service, the deploy-to-teardown days,
+     no Logs Insights `DataScanned-Bytes` charge) and `graphs/cost-by-service.png`; run it again and check the rows
+     are replaced, not doubled.
+  7. Answer R7: compare the tagged services with what the deployment creates (Lambda, SQS, API Gateway, CloudWatch
+     Logs, SSM, ECR, ...), list anything untagged or shared (the `/aws/lambda-insights` log group), and confirm the
+     torn-down resources' cost is returned. Record it in #786 `design.md` and `Scratches/25.Benchmarking-Design/`
+     (both artifacts), and confirm the Logs Insights usage type name seen in the bill.
+- **Verify:** `uv run pytest -q tests/fetchers/aws/cost tests/hosts`, then the full suite and lint as in iteration 8;
+  steps 6-7 by hand.
+
+## Iteration 10: Acceptance run (by hand, real AWS)
 
 - **Goal:** the design's Acceptance list holds and the first-run checks are answered.
 - **Steps:**
@@ -148,9 +183,9 @@ acceptance run, not in CI.
      count and time for the 1000 step, the `toMillis(@timestamp)` filter and `bin()` alignment,
      128 MB request handler, the REPORT `@memorySize` unit (÷ 10⁶), R1-R4. From R2, replace the 120 s constructor defaults of `metric_delay_s` and `log_delay_s`;
      from R4, set `per_log_stream` in `hosts/aws.py`. Update the matching tests and re-run iteration 8's verify.
-- **Verify:** results folder holds the CSVs and graphs with the columns above; findings recorded in iteration 10.
+- **Verify:** results folder holds the CSVs and graphs with the columns above; findings recorded in iteration 11.
 
-## Iteration 10: Sync docs, skills and changelog
+## Iteration 11: Sync docs, skills and changelog
 
 Everything in design.md "Docs, skills, changelog and config". Every #914 change to a benchmark doc is also made in
 #786 `design.md` and `Scratches/25.Benchmarking-Design/` in the same turn (both artifacts republished).
@@ -181,8 +216,15 @@ Everything in design.md "Docs, skills, changelog and config". Every #914 change 
     none mention `ak-bench`, no change.
   - Confirm with `ak-dev-sync-docs-from-branch` and `ak-dev-sync-skills-from-branch` before merge.
 - **Design folders:** #786 `design.md` and `Scratches/25.Benchmarking-Design/` get the R1-R4 answers, the first-run
-  findings and the chosen `metric_delay_s` / `per_log_stream` from iteration 9. The #914 decisions are already
+  findings and the chosen `metric_delay_s` / `per_log_stream` from iteration 10. The #914 decisions are already
   there (done 2026-11-27).
 - **Changelog** (with `ak-dev-sync-changelog-from-branch`): `changelog.d/914.added.md`, `ak-bench`'s first built-in
   host `lambda` (behavioural changes 3 and 4). No `fixed` fragment for the chat route (behavioural change 1): the
   harness is unreleased, so no user had the bug.
+
+## Final verification
+
+- `cd benchmarks && uv run pytest -q && uv run ruff check . && uv run ruff format --check .`
+- Iteration 10's acceptance list holds.
+- Billed cost: `finish` printed `post-run needed: aws.cost_explorer`; `post-run` about a day later wrote `cost.csv`
+  and the cost graph for the deployment; R7 recorded.

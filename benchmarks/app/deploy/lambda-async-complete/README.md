@@ -14,6 +14,11 @@ runs `deploy.sh`; `ak-bench finish` (or a failed deploy) runs `destroy.sh`. The 
   CloudWatch Logs, ECR) and to read and write the state bucket `agent-kernel-terraform-state-bucket-dev`
   (ap-southeast-2).
 - `OPENAI_API_KEY` in the shell for a real-agent run (no `mock_agent` in `ak-bench.yaml`).
+- For the billed cost (`post-run`): `ak-bench-run-id` activated once as a cost allocation tag in the billing /
+  management account (Billing console → Cost allocation tags), and `ce:GetCostAndUsage` for the caller. Without the
+  activation Cost Explorer's tag filter returns nothing. The key is listed there only once a resource has carried it
+  (up to 24 hours after the first deploy), and costs show from activation on; for a deployment that ran before it,
+  request a cost allocation tag backfill (up to 12 months back, one request per 24 hours).
 
 ## What it deploys
 
@@ -87,8 +92,13 @@ uv run ak-bench step --deployment $DEP --test-type burst  --step 10
 
 uv run ak-bench plot --deployment $DEP                                      # any time, as often as you like
 uv run ak-bench finish --deployment $DEP                                    # after-all-steps fetchers, then destroy.sh
-uv run ak-bench post-run --deployment $DEP                                  # re-plots only until cost (#916)
+uv run ak-bench post-run --deployment $DEP                                  # about a day after finish: billed cost (cost.csv + graph)
 ```
+
+`post-run` reads the deployment's billed cost from Cost Explorer (UnblendedCost per UTC day × service, by the
+`ak-bench-run-id` tag), for the whole deployment, never one step. It can be run again: a later run picks up late
+charges and replaces the earlier rows. No `cost.csv` after `post-run`: check the tag activation, wait for Cost Explorer
+(up to a day or more), and run `post-run` again.
 
 Check that teardown left nothing behind (empty list; deleted resources can show for a few minutes):
 
@@ -113,4 +123,4 @@ after one `init` has filled it.
 
 The account-wide `/aws/lambda-insights` log group: the Lambda Insights extension creates it, every function in the
 account that uses Lambda Insights writes to it, and it carries no run tag. Everything else is removed by
-`terraform destroy`.
+`terraform destroy`. The log group's charges aren't in `cost.csv` (untagged and shared).

@@ -16,6 +16,10 @@ uv run ak-bench --help
 
 Copy [ak-bench.example.yaml](ak-bench.example.yaml) to `ak-bench.yaml` and edit it.
 
+Billed cost on AWS (`post-run`): the caller needs `ce:GetCostAndUsage`, and `ak-bench-run-id` must be activated once as
+a cost allocation tag in the billing / management account (Billing console → Cost allocation tags); without it Cost
+Explorer returns no cost and `post-run` writes no `cost.csv`.
+
 ## Commands
 
 A benchmark run is split into commands you can run one at a time (deploy once, run single steps when you choose,
