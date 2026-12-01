@@ -80,6 +80,10 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
 - **Only exception (phase 1):** at the end of each step, if any request got no response within the client timeout,
   the run log gets a `WARNING`: "responses for `<count>` requests were not received within the timeout of
   `<client timeout>`". Log only; the run carries on.
+- **Progress logging:** every command writes its progress to the run log and prints the same lines to the console:
+  deploy / destroy scripts, each step's stages, the sent / ok / error / timeout / awaiting-a-reply counts every 10 s
+  during the load, each cool-down poll (what each check saw, how long it has held), each fetcher read, graphs drawn,
+  the deployment lock and a failed step. `INFO` lines (failures `ERROR`); they change nothing in the run.
 - A collector or fetcher that fails (API error, missing permission, source switched off) leaves its columns empty and
   writes a run-log entry. The run carries on.
 - Phase 2 adds an after-run SLA pass/fail check (see [Phase 2](#phase-2-sla-numbers-and-tuning)).
@@ -967,7 +971,8 @@ flowchart TD
     `deploy`), so a step's folder name stays the same for the whole deployment even if `ak-bench.yaml` changes (a
     single `step` command doesn't know which steps will follow; PR #893 review).
   - Only what ran gets a folder.
-- Per run: `run.log` (incl. the missing-responses warnings); every command appends to it.
+- Per run: `run.log` (incl. the missing-responses warnings and every command's progress); every command appends
+  to it.
 - Per host × mode × message type: `run-metadata.json`, `state.json` (the deployment and what has run on it, read by
   the separate commands), `cost.csv` (AWS: whole-run billed cost by service, written by
   `post-run`). A host whose cost fetcher is in `after_step` writes a `cost.csv` per step instead.

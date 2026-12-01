@@ -228,3 +228,15 @@ def test_run_steps_subset(bench, monkeypatch):
     bench.config.test_types = ["burst"]
     bench(Run).execute(["mock"], ["async"], ["complete"], [2])
     assert calls == [("burst", 2)]
+
+
+def test_failed_step_is_written_to_the_run_log(bench, monkeypatch):
+    deploy(bench)
+
+    async def broken(*args):
+        raise RuntimeError("socket gone")
+
+    monkeypatch.setattr("ak_bench.run.commands.StepRunner.run", broken)
+    with pytest.raises(RuntimeError):
+        bench(Step).execute(DEPLOYMENT_ID, "burst", 1, False)
+    assert f"ERROR step step burst 1 of {DEPLOYMENT_ID} failed: RuntimeError: socket gone" in bench.run_log()

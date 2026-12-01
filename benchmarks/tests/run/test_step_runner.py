@@ -126,3 +126,25 @@ async def test_max_cooldown_ends_the_step(fast_config, run_info, run_log, tmp_pa
     record = await run_step(fast_config, run_info, run_log, tmp_path, StageFetchers(cooldown_checks=[busy]), test_type="burst")
     assert record.cooldown_max_reached
     assert (record.ended - record.t_load_down).total_seconds() >= 0.3
+
+
+@pytest.mark.asyncio
+async def test_progress_lines_in_order(fast_config, run_info, run_log, tmp_path, monkeypatch):
+    monkeypatch.setattr(StepRunner, "PROGRESS_INTERVAL_S", 0.1)
+    await run_step(fast_config, run_info, run_log, tmp_path, StageFetchers(cooldown_checks=[IdleTransport("transport")]))
+    lines = [line.split(" step ", 1)[1] for line in run_log.path.read_text().splitlines()]
+    wanted = [
+        "connecting 2 clients to",
+        "before window:",
+        "cool-down check transport: starting value read",
+        "load steady started for",
+        "load: ",
+        "load done: ",
+        "cool-down done: ",
+        "waiting ",
+    ]
+    found = [next(i for i, line in enumerate(lines) if line.startswith(w)) for w in wanted]
+    assert found == sorted(found), lines
+    done = next(line for line in lines if line.startswith("cool-down done: "))
+    sent = int(done.removeprefix("cool-down done: ").split("/", 1)[0])
+    assert done.startswith(f"cool-down done: {sent}/{sent} sent, {sent} ok, 0 error, 0 timeout, 0 awaiting a reply; transport: settled")

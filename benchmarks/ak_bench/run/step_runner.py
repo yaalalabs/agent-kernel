@@ -38,6 +38,7 @@ class StepRunner:
     """Runs one step: connect → before → load → cool-down → wait + fetch (#786 Step timeline)."""
 
     STOP_TIMEOUT_S = 30
+    PROGRESS_INTERVAL_S = 10
 
     def __init__(self, config: BenchConfig, host: Host, invoker: FetcherInvoker, run_log: RunLog):
         self.config = config
@@ -53,7 +54,9 @@ class StepRunner:
         )
         stop, trackers = asyncio.Event(), {}
         try:
+            self.run_log.info(f"connecting {step} clients to {deployment.endpoint}")
             await gen.connect()
+            self.run_log.info(f"before window: {cfg.before_window_s} s")
             started = self._now()
             trackers = {asyncio.create_task(self._track(f, started, stop, step_dir)): f for f in fetchers.during_step}
             await asyncio.sleep(cfg.before_window_s)
@@ -64,10 +67,18 @@ class StepRunner:
             await asyncio.to_thread(check.start, before_end)
 
             seed, schedule = self._schedule(test_type)
-            load = await gen.run(schedule, test_type)
+            self.run_log.info(f"load {test_type} started" + (f" for {self.config.steady_traffic.load_time_s} s" if seed is not None else ""))
+            progress = asyncio.create_task(self._report_load(gen))
+            try:
+                load = await gen.run(schedule, test_type)
+            finally:
+                progress.cancel()
+            self.run_log.info(f"load done: {gen.summary()}; cool-down started")
 
-            while (end := await asyncio.to_thread(check.poll, self._now(), load.t_load_down)) is None:
+            while (end := await asyncio.to_thread(check.poll, now := self._now(), load.t_load_down)) is None:
+                self.run_log.info(f"cool-down {(now - load.t_load_down).total_seconds():.0f} s: {gen.summary()}; {check.status}")
                 await asyncio.sleep(cfg.cooldown_poll_interval_s)
+            self.run_log.info(f"cool-down done: {gen.summary()}; {check.status}")
             await self._stop_tracking(stop, trackers)
         finally:
             # Only does anything when the step failed or was interrupted before the tracking stopped.
@@ -76,6 +87,7 @@ class StepRunner:
             await asyncio.gather(*trackers, return_exceptions=True)
             await gen.close()
 
+        self.run_log.info(f"waiting {cfg.after_step_wait_s} s, then running the after_step fetchers")
         await asyncio.sleep(cfg.after_step_wait_s)
         for f in fetchers.after_step:
             await asyncio.to_thread(self.invoker.fetch_and_store, f, "after_step", started, end.at, step_dir)
@@ -84,6 +96,11 @@ class StepRunner:
         if timed_out:
             self.run_log.warning(f"responses for {timed_out} requests were not received within the timeout of {cfg.client_timeout_s} s")
         return StepRecord(test_type, step, started, before_end, load.t_load_up, load.t_load_down, end.at, end.max_reached, load, timed_out, seed)
+
+    async def _report_load(self, gen: LoadGenerator) -> None:
+        while True:
+            await asyncio.sleep(self.PROGRESS_INTERVAL_S)
+            self.run_log.info(f"load: {gen.summary()}")
 
     async def _track(self, f: InfoFetcher, started: datetime, stop: asyncio.Event, step_dir: Path) -> None:
         """Polls (last poll, now) every poll interval; once stopped, one last poll, so nothing is fetched twice or missed."""

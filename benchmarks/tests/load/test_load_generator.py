@@ -133,3 +133,20 @@ async def test_late_send_does_not_shift_later_sends(run_log):
     assert sent[2] == pytest.approx(0.4, abs=0.03)
     assert sent[3] == pytest.approx(0.6, abs=0.03)
     assert all(r.status == RequestStatus.OK and r.latency_s >= 0 for r in result.records)
+
+
+@pytest.mark.asyncio
+async def test_summary_counts_sent_replied_and_awaiting(run_log, monkeypatch):
+    monkeypatch.setattr(LoadGenerator, "TIMEOUT_CHECK_S", 0.05)
+    async with MockWsServer(SECRET, delay_s=0.2, drop={"bench-2"}, fail_connect_for={"bench-3"}) as server:
+        gen = generator(server, run_log, 4, client_timeout_s=0.5)
+        await gen.connect()
+        assert gen.summary() == "0/0 sent, 0 ok, 0 error, 0 timeout, 0 awaiting a reply"
+        task = asyncio.create_task(gen.run(BurstSchedule(), "burst"))
+        await asyncio.sleep(0.1)  # sent, no reply yet; bench-3's request settled as a connect error without a send
+        assert gen.summary() == "3/4 sent, 0 ok, 1 error, 0 timeout, 3 awaiting a reply"
+        await asyncio.sleep(0.2)  # bench-1 and bench-4 replied
+        assert gen.summary() == "3/4 sent, 2 ok, 1 error, 0 timeout, 1 awaiting a reply"
+        await task
+        await gen.close()
+    assert gen.summary() == "3/4 sent, 2 ok, 1 error, 1 timeout, 0 awaiting a reply"

@@ -1,3 +1,4 @@
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -17,8 +18,10 @@ class FetcherInvoker:
         self.run_log = run_log
 
     def fetch_and_store(self, f: InfoFetcher, list_name: str, start: datetime, end: datetime, results: Path) -> bool:
+        began = time.monotonic()
         try:
             f.fetch_and_store(self.run, self.deployment, start, end, results)
+            self.run_log.info(f"fetcher {f.name} in {list_name}: stored {start:%H:%M:%S}-{end:%H:%M:%S} in {time.monotonic() - began:.1f} s")
             return True
         except Exception as e:  # noqa: BLE001 - any fetcher failure is logged, never stops the run
             self._log_failure(f, list_name, e)

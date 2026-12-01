@@ -1,3 +1,4 @@
+import logging
 import os
 from pathlib import Path
 
@@ -198,3 +199,11 @@ def test_cli_config_flag_sets_the_path(tmp_path):
     assert BenchCli().run(["--config", str(path), "--results-dir", str(tmp_path), "plot", "--run-id", "r"]) == 1
     assert BenchConfig.get().step_run.time_window_s
     assert os.environ["AK_BENCH_CONFIG_PATH_OVERRIDE"] == str(path)
+
+
+def test_repeated_cli_runs_add_one_console_handler(tmp_path):
+    from ak_bench.cli import BenchCli
+
+    for _ in range(3):
+        BenchCli().run(["--config", str(tmp_path / "missing.yaml"), "--results-dir", str(tmp_path), "plot", "--run-id", "r"])
+    assert len(logging.getLogger("ak_bench").handlers) == 1

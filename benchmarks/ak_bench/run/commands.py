@@ -75,11 +75,14 @@ class Command:
             data.get("host_settings") or {},
             state.path.parent,
         )
+        folder = DeploymentFolder(self.deploy_root, data["platform"], data["host"], data["mode"], data["message_type"])
+        run_log.info(f"running destroy.sh in {folder.path}")
         try:
-            DeploymentFolder(self.deploy_root, data["platform"], data["host"], data["mode"], data["message_type"]).destroy(env)
+            folder.destroy(env)
         except ScriptFailed as e:
             run_log.error(f"{e}: resources may be left running")
             raise
+        run_log.info("destroy.sh done")
         with state.update() as d:
             d["teardown_at"] = KeyedCsv.cell(self._now())
             d.pop("auth_secret", None)
@@ -131,6 +134,7 @@ class Deploy(Command):
             },
         )
         run_log = self._run_log(run_id, "deploy")
+        run_log.info(f"deploying {deployment_id} into {deployment_dir}")
         env = ScriptEnv(deployment_id, state.read()["auth_secret"], delays, host_settings, deployment_dir)
         with DeploymentLock(state, run_log, "deploy"):
             self._deploy(state, folder, env, run_log, started, delays)
@@ -142,11 +146,14 @@ class Deploy(Command):
         self, state: DeploymentState, folder: DeploymentFolder, env: ScriptEnv, run_log: RunLog, started: datetime, delays: tuple[float, float] | None
     ) -> None:
         try:
+            run_log.info(f"running deploy.sh in {folder.path}")
             deployment = folder.deploy(env)
+            run_log.info(f"deploy.sh done in {(self._now() - started).total_seconds():.0f} s; endpoint {deployment.endpoint}")
             with state.update() as d:
                 d["deployment"] = deployment.to_json()
                 d["deploy_finished"] = KeyedCsv.cell(self._now())
             RunMetadataWriter().write(state.path.parent, state.run_info(), started, deployment, delays)
+            run_log.info(f"wrote run metadata to {state.path.parent}")
         except Exception as e:  # not on Ctrl-C: state.json already holds what `finish` needs to run destroy.sh
             run_log.error(f"deploy failed: {type(e).__name__}: {e}; running destroy.sh for what it may have created")
             try:
@@ -184,9 +191,14 @@ class Step(Command):
             if not replace:
                 raise StepRefused(f"{step_dir} already exists; use --replace to run the step again")
             shutil.rmtree(step_dir)
-        run_log.info(f"step {test_type} {step} of {run.deployment_id} started")
+            run_log.info(f"removed the existing {step_dir} (--replace)")
+        run_log.info(f"step {test_type} {step} of {run.deployment_id} started; results in {step_dir}")
         runner = StepRunner(self.config, host, FetcherInvoker(run, deployment, run_log), run_log)
-        record = asyncio.run(runner.run(run, deployment, data["auth_secret"], test_type, step, step_dir))
+        try:
+            record = asyncio.run(runner.run(run, deployment, data["auth_secret"], test_type, step, step_dir))
+        except Exception as e:  # Ctrl-C is logged by DeploymentLock
+            run_log.error(f"step {test_type} {step} of {run.deployment_id} failed: {type(e).__name__}: {e}")
+            raise
         with state.update() as d:
             d["steps"][f"{test_type}/{step}"] = {
                 "started": KeyedCsv.cell(record.started),
@@ -196,6 +208,7 @@ class Step(Command):
                 "ended": KeyedCsv.cell(record.ended),
                 "cooldown_max_reached": record.cooldown_max_reached,
             }
+        run_log.info(f"writing the per-request and per-window CSVs and step metadata of {len(record.load.records)} requests")
         PerRequestWriter(DriverFactory.driver_class(run.mode, run.message_type)).write(step_dir, record.load.records)
         PerWindowWriter(self.config, host, deployment).write(step_dir, record)
         StepMetadataWriter().write(step_dir, self.config, host, run, record)
@@ -228,8 +241,13 @@ class Plot(Command):
         for test_type in TestType:
             for step_dir in sorted((deployment_dir / test_type).glob("step-*")):
                 if (step_dir / "per-request.csv").exists():  # a step stopped before its CSVs has nothing to draw
+                    run_log.info(f"drawing the graphs of {step_dir}")
                     StepPlots(run_log).draw(step_dir, test_type, host, deployment)
+                else:
+                    run_log.info(f"skipped {step_dir}: no per-request.csv")
+        run_log.info(f"drawing the cost graph of {deployment_dir} (if cost.csv exists)")
         CostReport(run_log).draw(deployment_dir)
+        run_log.info(f"graphs of {data['deployment_id']} done")
 
 
 class Finish(Command):
@@ -245,9 +263,11 @@ class Finish(Command):
         host = HostRegistry.get(data["host"])
         invoker = FetcherInvoker(state.run_info(), self._deployment(data), run_log)
         start, end = self._time(data["deploy_started"]), self._now()
+        run_log.info(f"finishing {data['deployment_id']}: {len(host.fetchers.after_all_steps)} after_all_steps fetchers")
         stored = [invoker.fetch_and_store(f, "after_all_steps", start, end, state.path.parent) for f in host.fetchers.after_all_steps]
         if any(stored):
             Plot(self.config, self.results_root, self.deploy_root).draw(state)
+        run_log.info(f"tearing down {data['deployment_id']}")
         self._destroy(state, run_log)
         run_log.info(f"tore down {data['deployment_id']}")
         names = [f.name for f in host.fetchers.after_teardown]
@@ -270,6 +290,8 @@ class PostRun(Command):
         data = state.read()
         invoker = FetcherInvoker(state.run_info(), self._deployment(data), run_log)
         start, end = self._time(data["deploy_started"]), self._time(data["teardown_at"])
+        names = [f.name for f in HostRegistry.get(data["host"]).fetchers.after_teardown]
+        run_log.info(f"post-run of {data['deployment_id']}: after_teardown fetchers {', '.join(names) or 'none'}")
         for f in HostRegistry.get(data["host"]).fetchers.after_teardown:
             invoker.fetch_and_store(f, "after_teardown", start, end, state.path.parent)
         Plot(self.config, self.results_root, self.deploy_root).draw(state)
@@ -299,17 +321,24 @@ class Run(Command):
         run_id = self._new_run_id()
         run_log = self._run_log(run_id, "run")
         selected = [n for n in self.config.load_steps if not steps or n in steps]
-        for combination in combinations:
+        run_log.info(
+            f"run {run_id}: deployments {['-'.join(c) for c in combinations]}, "
+            f"steps {selected}, test types {[str(t) for t in self.config.test_types]}"
+        )
+        for i, combination in enumerate(combinations, 1):
+            run_log.info(f"deployment {i}/{len(combinations)}: {'-'.join(combination)}")
             deployment_id = self.deploy.execute(*combination, run_id)
             try:
-                for n in selected:
-                    for test_type in self.config.test_types:
-                        self.step.execute(deployment_id, test_type, n, False)
+                planned = [(test_type, n) for n in selected for test_type in self.config.test_types]
+                for k, (test_type, n) in enumerate(planned, 1):
+                    run_log.info(f"step {k}/{len(planned)} of {deployment_id}: {test_type} {n}")
+                    self.step.execute(deployment_id, test_type, n, False)
                 self.plot.execute(deployment_id, None)
             except Exception:  # Ctrl-C stops the run at once and tears nothing down
                 self._finish_after_error(deployment_id, run_log)
                 raise
             self.finish.execute(deployment_id)
+        run_log.info(f"run {run_id} done")
 
     def _finish_after_error(self, deployment_id: str, run_log: RunLog) -> None:
         """Tears down after a failed step or plot; the step's or plot's error is the one raised."""
