@@ -59,7 +59,5 @@ async def test_history_agent(http_client):
 @pytest.mark.asyncio
 @pytest.mark.order(2)
 async def test_history_agent_followup(http_client):
-    response = await http_client.send(
-        "Which countries hosted the tournament? Answer with only the country names, and include all host countries."
-    )
-    Test.compare(response, ["Sri Lanka, India and Pakistan"])
+    response = await http_client.send("Who captained that team? Answer with only the captain's name.")
+    Test.compare(response, ["Arjuna Ranatunga"])

@@ -94,10 +94,8 @@ async def test_history_agent_with_valid_token(http_client):
 @pytest.mark.asyncio
 @pytest.mark.order(2)
 async def test_history_agent_followup_with_valid_token(http_client):
-    response = await http_client.send(
-        "Which countries hosted the tournament?, answer with only the country names and make sure to mention all the contries that hosted this tournament"
-    )
-    Test.compare(response, ["Sri Lanka, India and Pakistan"])
+    response = await http_client.send("Who captained that team? Answer with only the captain's name.")
+    Test.compare(response, ["Arjuna Ranatunga"])
 
 
 @pytest.mark.asyncio
