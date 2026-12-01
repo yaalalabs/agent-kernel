@@ -1,10 +1,12 @@
 # #985: HTTP routes in async (WebSocket) mode on AWS
 
-An `async` AWS deployment gets an API Gateway REST API beside its WebSocket API, so webhooks, A2A, MCP and AG-UI
-reach it over HTTP while chat stays on the WebSocket. No new `AKConfig` fields or Terraform variables.
+An `async` AWS deployment gets an API Gateway REST API beside its WebSocket API, so webhooks, A2A, MCP, AG-UI and
+thread reads reach it over HTTP while chat stays on the WebSocket. On ECS, WebSocket chat also records threads. No
+new `AKConfig` fields or Terraform variables.
 
-_Evidence at `develop` @ `696fb287`; ECS points marked "(#978)" are at `feature/978-ecs-rest-api-sse` @ `e8fed3ae`.
-Paths are relative to `ak-py/src/agentkernel/` unless they start with a top-level folder._
+_Evidence at `develop` @ `696fb287`; ECS points marked "(#978)" are at `feature/978-ecs-rest-api-sse` @ `e8fed3ae`;
+thread points marked "(dev)" are at `develop` @ `d54e8ba3`. Paths are relative to `ak-py/src/agentkernel/` unless
+they start with a top-level folder._
 
 ## Motivation
 
@@ -23,6 +25,12 @@ Paths are relative to `ak-py/src/agentkernel/` unless they start with a top-leve
   - `LambdaWebhookGuard` refuses `async` (`deployment/aws/serverless/core/webhook_host.py:121-125`).
   - Both APIs already call one request-handler Lambda (`serverless/state.tf:247-248`, `:272-276`).
 - Lambda has only messaging webhooks today: A2A/MCP wait on #932; AG-UI and threads have no Lambda routes.
+- ECS WebSocket chat never records a thread (moved here from #967, closed: #962 delivered REST-mode threads).
+  - `_enqueue_chat` sends to SQS with no user-message record and no `thread` attribute
+    (`deployment/aws/containerized/core/api/websocket_api.py:375` (dev)).
+  - So the runner skips the reply too (`pipeline/agent_runner.py:329` (dev)).
+  - REST records through `ThreadRequestHandler` (`integration/thread/thread_chat.py:312-337` (dev)); the WebSocket
+    API has no `request_handler` to swap in.
 - Already in place: Lambda's CloudWatch account role (`serverless/state.tf:228-229`; ECS via #978) and both startup
   store checks (`pipeline/io_handler.py:244-255`, `integration/agui/queue_handler.py:87-91`).
 
@@ -35,7 +43,7 @@ Dashed boxes are new or changed.
 ```mermaid
 graph LR
     WSC[Browser chat] -->|wss| WS[WebSocket API]
-    HC[Slack, A2A, MCP, AG-UI] -->|https| REST[REST API]
+    HC[Slack, A2A, MCP, AG-UI, threads] -->|https| REST[REST API]
     WS --> BE[Lambda: router per event<br/>ECS: IO service]
     REST --> BE
     BE --> Q[Queue] --> AR[Agent runner] --> RH[Response handler]
@@ -106,7 +114,27 @@ graph LR
   `:184-185`, `:217-218` (#978)).
   - No NLB; the WebSocket path keeps its V1 link and NLB (`containerized/api_gateway_ws.tf:32-35`).
   - The CloudWatch account role is already mode-free in #978 (`containerized/api_gateway_ws.tf:73-99` (#978)).
-- No Python change: `AWSWebsocketAPI.run(handlers=[...])` already serves HTTP handlers.
+- HTTP routes need no Python change: `AWSWebsocketAPI.run(handlers=[...])` already serves HTTP handlers.
+  - Thread reads: pass `ThreadRESTRequestHandler` and list the `threads` paths in `gateway_endpoints`
+    (`integration/thread/thread_chat.py:390` (dev)).
+
+### Threads on ECS WebSocket chat
+
+- Reads and writes land together, so no thread is recorded that nobody can read.
+- The WebSocket chat route records the user message before enqueueing, in queue mode only.
+  - Not in WS direct mode (`_process_chat_direct`, `websocket_api.py:395` (dev)), which is being removed.
+  - Skip deferred (`schedule`) requests, as REST does (`thread_chat.py:309`, `:337` (dev)).
+- Pull the core of `ThreadRequestHandler._record_user_message` (`thread_chat.py:355-381` (dev)) into one shared
+  helper that raises plain errors (`ValueError`, `PermissionError`), not `HTTPException`.
+  - The REST route maps them to 400/403 as today; the WebSocket route maps them to its own error response.
+  - The principal is already on the body before enqueue (`websocket_api.py:459` (dev)).
+- Add a `thread` custom attribute to the SQS message.
+  - It reaches the runner as `QueueMessage.attributes` (`pipeline/transport/sqs.py:248`), so the runner needs no
+    change (`pipeline/agent_runner.py:302-329` (dev)).
+- Recording turns on when a `thread` block is configured; no new parameter.
+  - Follows the house rule that a `thread` block's presence is its own enablement.
+  - Differs from REST, where the app opts in by passing `request_handler=ThreadRequestHandler()`;
+    `AWSWebsocketAPI.run` has no such parameter.
 
 ### Outputs
 
@@ -119,24 +147,39 @@ graph LR
 
 ### Configuration
 
-- No new `AKConfig` fields; `config.yaml` selects `execution.response_store.type`.
+- No new `AKConfig` fields. Existing blocks reused as they are:
+  - `execution.response_store` (`_ResponseStoreConfig`, `core/config.py:673`, `:941`): its `type` picks the store,
+    as in the REST modes. Nothing enables it implicitly; Terraform only injects connection detail.
+  - `execution.mode` and `execution.message_type`: unchanged; `async` still means WebSocket chat.
+  - `thread` (`_ThreadStoreConfig`, `core/config.py:1701`): selects the thread store, and its presence turns on
+    WebSocket thread recording on ECS.
 - No new Terraform variables; `gateway_endpoints`, `enable_mcp_server` (ECS), `authorizer` and
   `create_*_response_store` (Lambda) now apply in `async`.
+  - `gateway_endpoints` (and `enable_mcp_server` on ECS) implicitly creates the REST API in `async`.
 
 ### Behavioural changes
 
 - Lambda `async`: a REST event is routed, not a 500; `register` with a method works; `LambdaWebhookHost` builds.
 - `async` stacks with no `gateway_endpoints` and no MCP: unchanged.
 - Lambda `async`: `create_*_response_store` creates a store, unused until #932.
+- ECS `async` queue mode with a `thread` block: WebSocket chat now records threads.
 
 ### Tests, docs and skills
 
-- Terraform: `plan` cases for `async` with and without `gateway_endpoints`, both stacks: REST API, store and
-  authorizer present, chat route absent.
-- Python: router by event shape, `register` with a method, `RESTLambdaRouter` in `async` (route served, chat 400),
-  `LambdaWebhookGuard` in `async`.
+- Terraform `plan`, one case per configuration, both stacks unless named:
+  - `async`, no `gateway_endpoints`, no MCP: no REST API, no response store, no authorizer; plan matches today's.
+  - `async` with `gateway_endpoints`: REST API with only the declared routes; no chat or poll route.
+    - Lambda: authorizer only when `authorizer` is set; store only when a `create_*_response_store` is set.
+    - ECS: response store table, IAM and env present.
+  - ECS `async` with `enable_mcp_server` only: REST API with the MCP route; store present.
+- Python:
+  - Lambda: router by event shape, `register` with a method, `RESTLambdaRouter` in `async` (route served,
+    chat 400), `LambdaWebhookGuard` in `async`.
+  - Shared recording helper: plain errors; the REST route still answers 400/403.
+  - ECS WebSocket chat: user message recorded and `thread` attribute set; skipped for `schedule`; nothing recorded
+    when the helper rejects.
 - Example: `async` Lambda with a Slack webhook beside WebSocket chat.
-- Docs and `ak-dev-architecture`: Lambda router selection, `LambdaWebhookGuard` modes.
+- Docs and `ak-dev-architecture`: Lambda router selection, `LambdaWebhookGuard` modes, threads in ECS `async`.
 
 ## Non-goals
 
@@ -145,11 +188,12 @@ graph LR
 - SSE on Lambda (#894) or ECS (#978).
 - Kubernetes (already serves both), GCP, Azure.
 - Outbound-connecting platforms (Slack Socket Mode) and pollers: no inbound HTTP.
-- Threads on ECS (#967).
+- Thread recording in WS direct mode.
 
 ## Open questions
 
-- None. Settled: one Lambda for both APIs; ECS store only with the REST API; Lambda store ban lifted now.
+- None. Settled: one Lambda for both APIs; ECS store only with the REST API; Lambda store ban lifted now;
+  WebSocket thread recording turns on with the `thread` block.
 
 ## Verified, and what needs a live stack
 
