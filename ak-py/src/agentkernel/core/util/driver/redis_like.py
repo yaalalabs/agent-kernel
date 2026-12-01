@@ -8,6 +8,7 @@ the client library via ``_from_url``, ``_error_class``, and ``_backend_name``.
 from __future__ import annotations
 
 import math
+import time
 from abc import abstractmethod
 from typing import Any
 from urllib.parse import urlsplit
@@ -29,7 +30,7 @@ class _RedisLikeDriver(BaseDriver):
 
     _UNPARSEABLE_LOCATION = "<unparseable connection URL>"
 
-    # Longest single BLPOP; kept well under any socket read deadline the client may carry.
+    # Longest single BLPOP; assumes the client's socket read deadline is longer than this.
     _BLPOP_SLICE_SECONDS = 1.0
 
     # subclasses set these
@@ -329,7 +330,8 @@ class _RedisLikeDriver(BaseDriver):
 
         The wait is issued as consecutive BLPOPs of at most ``_BLPOP_SLICE_SECONDS`` each rather
         than one block for the whole timeout. A single long block outlives the client's socket read
-        deadline, and the expiry then surfaces as the client's timeout error instead of None.
+        deadline, and the expiry then surfaces as the client's timeout error instead of None. The budget is a
+        monotonic deadline, so time spent inside each command counts against it.
 
         :param key: The list key.
         :param timeout: Maximum seconds to block. Clamped above zero, because redis reads a
@@ -338,15 +340,15 @@ class _RedisLikeDriver(BaseDriver):
         """
         self._log.debug(f"BLPOP {key} within {timeout} s")
         client = self.client
-        remaining = max(timeout, 0.001)
-        while remaining > 0:
-            wait = min(remaining, self._BLPOP_SLICE_SECONDS)
-            item = client.blpop([key], timeout=wait)
+        deadline = time.monotonic() + max(timeout, 0.001)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            item = client.blpop([key], timeout=min(remaining, self._BLPOP_SLICE_SECONDS))
             if item is not None:
                 value = item[1]
                 return value.decode() if isinstance(value, (bytes, bytearray)) else value
-            remaining -= wait
-        return None
 
     def llen(self, key: str) -> int:
         """
