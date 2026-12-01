@@ -9,8 +9,6 @@ import asyncio
 import json
 import logging
 import re
-import subprocess
-import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -217,18 +215,6 @@ class TestProtocolPaths:
     def test_anything_else_is_not(self, app_path):
         """A prefix has to end at a path segment: ``/a2ax`` is not ``/a2a``."""
         assert not ProtocolPaths.matches(app_path)
-
-    def test_importing_it_loads_no_fastapi(self):
-        """The module holds only constants: reading the routes pulls in no web framework."""
-        code = (
-            "import sys\n"
-            "from agentkernel.deployment.aws.serverless.core.protocol_paths import ProtocolPaths\n"
-            "assert 'fastapi' not in sys.modules and 'starlette' not in sys.modules, 'loaded fastapi or starlette'\n"
-        )
-
-        result = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
-
-        assert result.returncode == 0, result.stderr
 
 
 class TestProtocolPathRoutes:

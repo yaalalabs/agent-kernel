@@ -21,8 +21,8 @@ module "serverless_agents" {
   agent_endpoint = "chat"
 
   # Serve A2A and MCP: the API gateway gets /a2a, /a2a/{proxy+}, /mcp and /mcp/{proxy+}, all routed to the request
-  # handler Lambda. They are the keys the application registers with Lambda.register
-  # (ProtocolPaths.ROUTES in lambda_request_handler.py), so the flags and the code must agree.
+  # handler Lambda. They are the keys lambda_request_handler.py registers with @Lambda.register, so the flags and the
+  # code must agree.
   enable_a2a_server = true
   enable_mcp_server = true
 
@@ -56,21 +56,14 @@ module "serverless_agents" {
     memory_size          = 2048
     timeout              = 30
     security_group_id    = var.request_handler_security_group_id
-    environment_variables = merge(
-      {
-        # MCP and A2A authenticate the bearer token in this Lambda (see config.yaml `identity`).
-        DEMO_AUTH_TOKEN = var.demo_auth_token
-        # This Lambda registers the agents (the cards and tools are built from them) but never runs one, so it holds no
-        # session: the agent runner owns them in DynamoDB. In queue mode the module gives this Lambda no session table, and
-        # registering an agent builds the runtime's session store, which with config.yaml's `dynamodb` would fail at start.
-        AK_SESSION__TYPE = "in_memory"
-      },
-      # a2a.url and mcp.url: public, stage and base path included. Empty on the first apply (the API does not exist yet).
-      var.public_base_url == "" ? {} : {
-        AK_A2A__URL = "${var.public_base_url}/a2a"
-        AK_MCP__URL = "${var.public_base_url}/mcp"
-      },
-    )
+    environment_variables = {
+      # MCP and A2A authenticate the bearer token in this Lambda (see config.yaml `identity`).
+      DEMO_AUTH_TOKEN = var.demo_auth_token
+      # This Lambda registers the agents (the cards and tools are built from them) but never runs one, so it holds no
+      # session: the agent runner owns them in DynamoDB. In queue mode the module gives this Lambda no session table, and
+      # registering an agent builds the runtime's session store, which with config.yaml's `dynamodb` would fail at start.
+      AK_SESSION__TYPE = "in_memory"
+    }
   }
 
   agent_runner = {

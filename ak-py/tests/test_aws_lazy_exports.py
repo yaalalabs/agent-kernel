@@ -122,7 +122,7 @@ def test_the_protocol_paths_export_is_the_class_the_router_tests_and_the_host_re
 
 
 def test_the_protocol_paths_load_neither_fastapi_nor_the_protocol_host():
-    """The authorizer's package reads the hosted paths, so they must not drag the host in."""
+    """The paths module holds only constants: importing it loads no web framework and not the host."""
     loaded = _isolated_import(
         "agentkernel.deployment.aws.serverless.core.protocol_paths",
         drop_prefixes=("fastapi", "starlette"),

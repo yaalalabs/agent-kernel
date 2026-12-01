@@ -20,12 +20,6 @@ variable "demo_auth_token" {
   sensitive   = true
 }
 
-variable "public_base_url" {
-  description = "Public URL of the API up to and including the version, e.g. https://<id>.execute-api.<region>.amazonaws.com/agents/api/v1. The agent card advertises it, so the request handler injects it as a2a.url and mcp.url. It is known only once the API exists: deploy.sh sets it from the first apply's output and applies again. Empty on the first apply"
-  type        = string
-  default     = ""
-}
-
 variable "vpc_id" {
   description = "VPC ID for Lambda deployment"
   type        = string

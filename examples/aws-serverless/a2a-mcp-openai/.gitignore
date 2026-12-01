@@ -3,5 +3,3 @@ requirements.txt
 dist*
 *.tfstate
 *.tfstate.backup
-# Written by deploy/deploy.sh: the public URL from the first apply
-public_url.auto.tfvars

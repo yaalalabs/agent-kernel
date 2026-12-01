@@ -685,8 +685,9 @@ Platform --poll-----> PollerRunner ---------------> (same adapter surface) -----
 - **A2A and MCP on AWS Lambda (#932)**: the request-handler Lambda serves both through
   `deployment/aws/serverless/core/protocol_host.py::LambdaProtocolHost`, the mirror of `LambdaWebhookHost`
   (queue mode, `rest_sync`/`rest_async`, `sqs`). The application builds `LambdaProtocolHost()` at module scope and
-  registers `handle` for every `(path, method)` in `core/protocol_paths.py::ProtocolPaths.ROUTES` with `Lambda.register`
-  (the router looks a route up by the API Gateway resource template, e.g. `/api/v1/a2a/{proxy+}`). The host runs the
+  registers `handle` with one stacked `@Lambda.register` per `(path, method)`, the set `core/protocol_paths.py::ProtocolPaths.ROUTES`
+  defines and the tests pin against the Terraform verbs (the router looks a route up by the API Gateway resource template,
+  e.g. `/api/v1/a2a/{proxy+}`). The host runs the
   `RESTAPI.build_app(handlers=[])` app that `IOHandler` serves, through `LambdaEventTranslator.call_app` (the ASGI
   `receive()` blocks until the response is complete, so the buffered MCP SSE body is not empty); the queue workers are
   unchanged. `AppLifespan` starts the app's lifespan once per execution environment. `LambdaProtocolGuard` fails the

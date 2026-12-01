@@ -77,12 +77,5 @@ echo "  dist_agent_runner: $(du -sh ../dist_agent_runner | cut -f1) image build 
 
 rm -f ../requirements.txt
 
-# The agent card advertises the API's public URL, and MCP's login metadata names it, so the request handler needs it as
-# a2a.url / mcp.url. It contains the API's id, which exists only once the API does: apply once without it, read it from
-# the output, and apply again (the second apply changes the request handler's environment only). It is kept in
-# public_url.auto.tfvars so a later plain `terraform apply` does not lose it; a fresh deployment starts without one.
 terraform init
-terraform apply
-echo "public_base_url = \"$(terraform output -raw public_base_url)\"" >public_url.auto.tfvars
-echo "Telling the request handler its public URL ($(terraform output -raw public_base_url))..."
 terraform apply

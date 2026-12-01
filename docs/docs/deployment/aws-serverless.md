@@ -1597,8 +1597,7 @@ MCP (FastMCP) refuses a missing or bad token.
 
 - **The request handler's `config.yaml` must carry the `identity` block.** Without one, every caller is the anonymous
   principal, exactly as on ECS. An authorizer Lambda on the same API protects the chat route only.
-- **A2A:** a call with **no token** reaches the agent as the anonymous principal (API Gateway used to answer such a call with a
-  401 when an authorizer sat in front); a call with a **bad token** gets a 401 from the app.
+- **A2A:** a call with **no token** reaches the agent as the anonymous principal; a call with a **bad token** gets a 401 from the app.
 - **MCP:** with an `identity` block, a call with **no token or a bad one** gets a 401 from FastMCP.
 - Authenticated-only A2A access is a feature for both deployments (ECS and Lambda), not a Lambda setting.
 
@@ -1612,9 +1611,10 @@ MCP (FastMCP) refuses a missing or bad token.
 ### Public URL
 
 The agent card advertises `a2a.url`, and MCP names `mcp.url` in its login metadata. Both have to be the API's public URL,
-stage and base path included (`https://<id>.execute-api.<region>.amazonaws.com/<stage>/api/v1/a2a`). Set both: they default to `localhost`,
-which the host does not check, so a missed second apply leaves the card advertising an address no client can reach. The API id exists only after the API does, so deploy twice: the second apply passes the
-first one's URL to the request handler as `AK_A2A__URL` and `AK_MCP__URL`. With a custom domain you know the URL up front.
+stage and base path included (`https://<id>.execute-api.<region>.amazonaws.com/<stage>/api/v1/a2a`). They default to `localhost`,
+which the host does not check, so until you set them the card advertises an address no client can reach. Set them as on any
+other deployment: `AK_A2A__URL` and `AK_MCP__URL` in the request handler's `environment_variables`, once you know the API's
+URL (after the first deploy, or up front with a custom domain).
 
 ### Session store
 

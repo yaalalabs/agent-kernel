@@ -1,4 +1,4 @@
-# Agent Kernel A2A and MCP on AWS Lambda
+# Open Agent Kernel A2A and MCP on AWS Lambda
 
 This package serves an agent over **A2A** (other agents call it) and **MCP** (AI tools call it) from AWS Lambda, next to
 the usual chat route. A2A and MCP reach the agent through the same queue pipeline as chat: the request-handler Lambda
@@ -31,8 +31,8 @@ A2A / MCP client --> API Gateway (no authorizer on these routes)
 - **Authorizer Lambda**: `lambda_auth.py`, for the chat route only; A2A and MCP are authenticated in the request handler.
 
 The request handler imports the agents because the A2A cards and MCP tools are built from the agent registry when the host
-is constructed (the default in-memory registry). That is why it deploys as a container image with 2 GB of memory, like the
-agent runner, and why it carries the OpenAI Agents SDK. It never runs a model, and it holds no session: the agent runner
+is constructed (the default in-memory registry). That is why it deploys as a container image, like the
+agent runner, with 2 GB of memory, and why it carries the OpenAI Agents SDK. It never runs a model, and it holds no session: the agent runner
 owns them in DynamoDB. Registering an agent builds the runtime's session store, and in queue mode the Terraform module gives
 the request handler no session table, so `deploy/main.tf` sets `AK_SESSION__TYPE=in_memory` on it.
 
@@ -73,16 +73,26 @@ An MCP server that exposes no agents enqueues nothing, so the request handler sk
 checks at cold start; `mcp.stateless_http: true` is still required. `lambda_test.py` covers both protocols, so its tests for
 the one you turn off fail.
 
-## The public URL, and the second apply
+## The public URL
 
-The agent card advertises `a2a.url`, and MCP names `mcp.url` in its login metadata. Both must be the API's **public URL**,
-stage and base path included, for example `https://<id>.execute-api.<region>.amazonaws.com/agents/api/v1/a2a`. It contains
-the API's id, which exists only after the API does, so `deploy.sh` runs `terraform apply` twice: the second apply passes the
-first one's `public_base_url` output to the request handler as `AK_A2A__URL` and `AK_MCP__URL`. It changes that Lambda's
-environment only. The value is kept in `deploy/public_url.auto.tfvars` (not committed), so a later plain `terraform apply`
-keeps it. With a custom domain you know the URL up front: set `public_base_url` yourself.
+The agent card advertises `a2a.url`, and MCP names `mcp.url` in its login metadata. Both default to `localhost`, so until
+you set them the card advertises an address no client can reach. Nothing checks them, and this example leaves them unset,
+as the other deployments do (ECS, Kubernetes, GCP). The calls themselves work either way: a client that calls the routes
+directly, like `lambda_test.py`, does not read the card's URL.
 
-Until `a2a.url` and `mcp.url` are public (they default to `localhost`), the agent card advertises an address no client can reach. Nothing checks them.
+To advertise the real address, set them on the request handler in `deploy/main.tf`, stage and base path included
+(`terraform output a2a_agent_card_url` shows the API's address after a deploy, or use your custom domain):
+
+```hcl
+request_handler = {
+  # ...
+  environment_variables = {
+    # ...
+    AK_A2A__URL = "https://<id>.execute-api.<region>.amazonaws.com/agents/api/v1/a2a"
+    AK_MCP__URL = "https://<id>.execute-api.<region>.amazonaws.com/agents/api/v1/mcp"
+  }
+}
+```
 
 ## Build
 
@@ -140,7 +150,7 @@ With `-s` every test prints the real status it got, which is the record that the
 |---|---|
 | two A2A messages, one session | A2A works through the queue and the session holds across Lambda invocations |
 | two MCP tool calls, one session | the same for MCP |
-| agent card with no token | 200, and the card advertises the public `a2a.url` |
+| agent card with no token | 200, and the card names the agent |
 | catalog with no token | 200 |
 | A2A `message:send` with no token | runs as the anonymous principal (200), as on ECS |
 | A2A `message:send` / task route with a wrong token | the app's own 401 (not the gateway's) |
