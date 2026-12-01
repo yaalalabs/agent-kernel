@@ -63,7 +63,7 @@ graph LR
 
 - Existing config decides; no enable flag.
   - Lambda: `enable_api_gateway` and `length(var.gateway_endpoints) > 0`.
-  - ECS: `length(var.gateway_endpoints) > 0` or `var.enable_mcp_server`.
+  - ECS: `length(var.gateway_endpoints) > 0`, `var.enable_mcp_server` or `var.create_dynamodb_thread_table`.
   - Neither declared: plans exactly as today.
 - Drop the `gateway_endpoints` `async` validation (`serverless/variables.tf:302-305`;
   `containerized/variables.tf:85-88` (#978)).
@@ -78,7 +78,8 @@ graph LR
 - The user picks the store; Terraform provisions it and injects connection detail, never the store type.
   - Lambda: drop the three `async` validations and the `!local.is_websocket_mode` term
     (`serverless/variables.tf:133-136`, `:148-151`, `:159-162`; `serverless/state.tf:48-51`).
-  - ECS: create the DynamoDB table and IAM only when the REST API exists in `async`
+  - ECS: create the DynamoDB table and IAM only when `gateway_endpoints` or `enable_mcp_server` creates the REST
+    API in `async`; thread routes alone need no response store
     (`containerized/dynamodb.tf:5`, `iam.tf:41`, `:117`, `rest_service.tf:55`).
   - ECS: widen #978's store env block from `queue_mode && !websocket_mode` to also cover `async` with the REST API.
     It injects the DynamoDB table name and the Redis/Valkey URL (`containerized/modules/rest-service/main.tf:40-52`
@@ -87,6 +88,10 @@ graph LR
     Redis for sessions (`containerized/modules/rest-service/main.tf:4-9`).
 - A mismatched store fails at startup through existing checks (`pipeline/io_handler.py:244-255`,
   `integration/agui/queue_handler.py:87-91`, which tests `supports_chunk_streaming()`, not the type name).
+  - AG-UI with a DynamoDB store: the service refuses to start with an `AKConfigError` naming redis or valkey
+    (`integration/agui/queue_handler.py:67`, `:87-91`).
+  - `terraform plan` cannot catch it: whether the app mounts AG-UI lives in app code. The ECS deployment docs
+    state that AG-UI in `async` needs a Redis or Valkey response store.
 - Chat replies are still pushed, never stored (`pipeline/response_handler.py:83-87`,
   `deployment/aws/serverless/akresponsehandler.py:155-157`).
 
@@ -115,12 +120,18 @@ graph LR
   - No NLB; the WebSocket path keeps its V1 link and NLB (`containerized/api_gateway_ws.tf:32-35`).
   - The CloudWatch account role is already mode-free in #978 (`containerized/api_gateway_ws.tf:73-99` (#978)).
 - HTTP routes need no Python change: `AWSWebsocketAPI.run(handlers=[...])` already serves HTTP handlers.
-  - Thread reads: pass `ThreadRESTRequestHandler` and list the `threads` paths in `gateway_endpoints`
-    (`integration/thread/thread_chat.py:390` (dev)).
+- Thread reads are exposed without the user listing them, so recording never runs with no read route.
+  - Python: `AWSWebsocketAPI.run` mounts `ThreadRESTRequestHandler` when a `thread` block is configured
+    (`core/config.py:1701`), unless the app already passes one (`integration/thread/thread_chat.py:390` (dev)).
+  - Terraform: in `async`, `create_dynamodb_thread_table` adds the two read routes, `GET threads` and
+    `GET threads/{session_id}` (`thread_chat.py:418`, `:439` (dev)), the way `enable_mcp_server` adds `/mcp`
+    (`containerized/state.tf:59`). That creates the REST API (rule above).
+  - A thread store Terraform does not create (Redis/Valkey `thread.type`) is invisible to it: the user lists the
+    `threads` routes in `gateway_endpoints`, and the ECS docs say so.
 
 ### Threads on ECS WebSocket chat
 
-- Reads and writes land together, so no thread is recorded that nobody can read.
+- Reads and writes land together, so no thread is recorded that nobody can read (reads: ECS section above).
 - The WebSocket chat route records the user message before enqueueing, in queue mode only.
   - Not in WS direct mode (`_process_chat_direct`, `websocket_api.py:395` (dev)), which is being removed.
   - Skip deferred (`schedule`) requests, as REST does (`thread_chat.py:309`, `:337` (dev)).
@@ -135,6 +146,12 @@ graph LR
   - Follows the house rule that a `thread` block's presence is its own enablement.
   - Differs from REST, where the app opts in by passing `request_handler=ThreadRequestHandler()`;
     `AWSWebsocketAPI.run` has no such parameter.
+- Record first, enqueue second, as REST does (`thread_chat.py:337-339` (dev)).
+  - Enqueueing first could let the runner record the reply before the user message lands, out of order.
+  - Failure behaviour, same as REST today: if the enqueue fails after recording, the thread keeps a user message
+    with no reply, and a client retry records it again. Thread stores append with no `request_id` key
+    (`integration/thread/recorder.py:64`).
+  - Making recording idempotent on `request_id` is a follow-up for REST and WebSocket together (Non-goals).
 
 ### Outputs
 
@@ -155,7 +172,8 @@ graph LR
     WebSocket thread recording on ECS.
 - No new Terraform variables; `gateway_endpoints`, `enable_mcp_server` (ECS), `authorizer` and
   `create_*_response_store` (Lambda) now apply in `async`.
-  - `gateway_endpoints` (and `enable_mcp_server` on ECS) implicitly creates the REST API in `async`.
+  - `gateway_endpoints` (and on ECS, `enable_mcp_server` or `create_dynamodb_thread_table`) implicitly creates the
+    REST API in `async`.
 
 ### Behavioural changes
 
@@ -163,6 +181,8 @@ graph LR
 - `async` stacks with no `gateway_endpoints` and no MCP: unchanged.
 - Lambda `async`: `create_*_response_store` creates a store, unused until #932.
 - ECS `async` queue mode with a `thread` block: WebSocket chat now records threads.
+- ECS `async` with a `thread` block: the thread read routes are mounted; with `create_dynamodb_thread_table`, a
+  REST API carrying them is created.
 
 ### Tests, docs and skills
 
@@ -172,14 +192,18 @@ graph LR
     - Lambda: authorizer only when `authorizer` is set; store only when a `create_*_response_store` is set.
     - ECS: response store table, IAM and env present.
   - ECS `async` with `enable_mcp_server` only: REST API with the MCP route; store present.
+  - ECS `async` with `create_dynamodb_thread_table` only: REST API with the two thread read routes; no response
+    store.
 - Python:
   - Lambda: router by event shape, `register` with a method, `RESTLambdaRouter` in `async` (route served,
     chat 400), `LambdaWebhookGuard` in `async`.
   - Shared recording helper: plain errors; the REST route still answers 400/403.
   - ECS WebSocket chat: user message recorded and `thread` attribute set; skipped for `schedule`; nothing recorded
     when the helper rejects.
+  - `AWSWebsocketAPI.run`: thread read routes mounted with a `thread` block, once even if the app passes them too.
 - Example: `async` Lambda with a Slack webhook beside WebSocket chat.
 - Docs and `ak-dev-architecture`: Lambda router selection, `LambdaWebhookGuard` modes, threads in ECS `async`.
+- ECS deployment docs: AG-UI in `async` needs a Redis or Valkey response store; DynamoDB fails at startup.
 
 ## Non-goals
 
@@ -189,6 +213,7 @@ graph LR
 - Kubernetes (already serves both), GCP, Azure.
 - Outbound-connecting platforms (Slack Socket Mode) and pollers: no inbound HTTP.
 - Thread recording in WS direct mode.
+- Idempotent thread recording keyed on `request_id`: a follow-up issue, since REST has the same gap.
 
 ## Open questions
 
