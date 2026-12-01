@@ -151,7 +151,7 @@ graph LR
   - Failure behaviour, same as REST today: if the enqueue fails after recording, the thread keeps a user message
     with no reply, and a client retry records it again. Thread stores append with no `request_id` key
     (`integration/thread/recorder.py:64`).
-  - Making recording idempotent on `request_id` is a follow-up for REST and WebSocket together (Non-goals).
+  - Making recording idempotent is #1032, for REST and WebSocket together (Non-goals).
 
 ### Outputs
 
@@ -213,7 +213,7 @@ graph LR
 - Kubernetes (already serves both), GCP, Azure.
 - Outbound-connecting platforms (Slack Socket Mode) and pollers: no inbound HTTP.
 - Thread recording in WS direct mode.
-- Idempotent thread recording keyed on `request_id`: a follow-up issue, since REST has the same gap.
+- Idempotent thread recording (#1032), since REST has the same gap.
 
 ## Open questions
 
