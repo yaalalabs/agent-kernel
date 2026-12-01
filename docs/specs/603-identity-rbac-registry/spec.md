@@ -2434,26 +2434,51 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
 #### 10.3 `casbin`
 
 - `CasbinAuthorizer(EngineAuthorizer)` (`identity/authz/casbin.py`), `name = "casbin"`, built by
-  `from_config` from `authorization.casbin` (`_CasbinAuthorizerConfig(_EngineAuthorizerConfig)`):
-  `model` (path; default the packaged `identity/authz/casbin_model.conf`), `policy` (path, required),
-  `tools`, `mapping`.
-- One `casbin.SyncedEnforcer(model, policy)` built at construction (the synchronized enforcer, safe
-  to share across threads); a missing or unparsable file is an `AKConfigError` naming the setting.
+  `from_config(config, *, system_tiers=None, tags=None)` from `authorization.casbin`
+  (`_CasbinAuthorizerConfig(_EngineAuthorizerConfig)`): `model` (path; default the packaged
+  `identity/authz/casbin_model.conf`), `policy` (path, required; a relative one is read from the
+  working directory), `tools`, `mapping`.
+- One `casbin.SyncedEnforcer` built at construction from the two files (the synchronized enforcer,
+  safe to share across threads). The files are read once: a change needs a restart.
 - The packaged model: request `r = sub, obj, act`; policy `p = sub, obj, act`; roles `g = _, _` (an
-  operator maps one subject to another, `g, group:sre, role:operator`) and `g2 = _, _` (the level
-  order); effect `some(where (p.eft == allow))`; matcher
-  `g(r.sub, p.sub) && r.obj == p.obj && g2(p.act, r.act)`. With the packaged model the authorizer adds
-  one `g2` link from each mapped level to the next lower one at construction (`g2, admin, write` and
-  `g2, write, read` under the default names), so a row `p, group:support, agent:support-triage, write`
-  grants `write` and therefore `read`. A `model` of the operator's own states its own order, and
-  nothing is added.
-- `_allowed`: true when `enforce(subject.value, question.resource, question.action)` is true for any
-  of the question's subjects; in process, with no I/O, so on the calling loop.
+  operator maps one subject to another, `g, group:sre, role:operator`); effect
+  `some(where (p.eft == allow))`; matcher `r.obj == p.obj && r.act == p.act && g(r.sub, p.sub)`, the
+  two comparisons first so a rule for another resource costs no role lookup.
+  - As built (iteration 31, refinement 29): no level order. This section first gave the model a
+    `g2` order, linked at construction (`g2, admin, write`, `g2, write, read`), so that a `write`
+    rule would also answer `read`. It changes no answer: `agent_level` asks every mapped level and
+    takes the highest yes (10.2a), and nothing asks about one level alone. So a `write` rule needs
+    no `read` rule beside it without any order in the model, nothing is added to the enforcer, and
+    the packaged model and one of the operator's own are treated alike.
+- `_allowed_many`: one `asyncio.to_thread` hop for the batch; in it, for each question,
+  `enforce(subject.value, question.resource, question.action)` for each of the question's subjects
+  until one is true. `_allowed` is the batch of one.
+  - As built (refinement 29): off the event loop, where this section said on it. Casbin scans its
+    policy on every `enforce`. Measured with the packaged model (pycasbin 1.43): a miss costs
+    0.1 ms over 50 rules, 0.3 ms over 200 and 3 ms over 2000, and a level is one scan per subject,
+    level and resource (7.6 ms for a caller with seven subjects over 200 rules, 65 ms over 2000).
+- One yes among the subjects is enough, so in a model of the operator's own a deny rule refuses only
+  the subject it names: another subject of the same caller may still be allowed. Stated in the
+  class's docstring and owed to the user docs (iteration 35).
+- Checked at construction, each an `AKConfigError` naming the setting, since Casbin itself loads most
+  of these and fails, or drops the rule without a word, only when it is asked:
+  - a `model` or `policy` path that is not a file ("`authorization.casbin.policy`: '<path>' is not a
+    file");
+  - a model Casbin cannot load, and a policy Casbin cannot load with the model (its own error text
+    follows: these are the operator's files, shown at startup);
+  - a policy line whose rule type the model does not define, named by its line number ("line 3:
+    'x' is not a rule type of the model; it has p and g"). Casbin drops such a line, and with it the
+    grant, or in a model with deny rules the refusal;
+  - a `p` rule with another number of values than the model's policy definition takes, shown;
+  - one question asked of the loaded files (a subject, a resource and an action no rule names),
+    which finds a request of another shape, a matcher that is no expression and a model with no
+    matcher: all three raise only on `enforce`.
 - A model whose request is not (subject, resource, action), such as one with domains, is outside this
-  backend (design 13.5, non-goals).
+  backend (design 13.5, non-goals); the question asked at construction refuses it.
 - `visible_agents` is the base class's; `capabilities` the default (`lists_resources=False`).
-- Extra `casbin` (`casbin`, with develop's bounds); the import inside
-  `require_extra("casbin", "authorization.type: casbin")`.
+- Extra `casbin` (`casbin>=1.43.0,<2.0.0`, which brings `simpleeval`); the import inside
+  `require_extra("casbin", "authorization.type: casbin")`. `build.sh` installs every extra but
+  `crewai`, so CI runs the backend's tests once the lock file holds it.
 
 #### 10.4 `openfga`
 
@@ -2562,6 +2587,11 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
   `_EngineAuthorizerConfig` with `extra="forbid"`, 10.2a, with the mapping models it brings); `_check_authorizer_settings` requires the section
   `type` names and lists all four in its unknown-key message; the `type` description names the four
   built-ins and `cedar` as reserved.
+  - As built (iteration 31): `_AuthorizationConfig._SECTIONS` lists the built-in backends
+    (`static`, `casbin` so far). The validator requires the section `type` names for each of them
+    and builds its unknown-key message from the list ("it takes type, static and casbin"). A section
+    of a backend that is not selected is left alone, so a deployment can keep both while it moves
+    from one to the other. `openfga` and `authzen` join the list with their iterations.
 - `_ExchangerConfig` gains `rfc8693: _RFC8693ExchangerConfig | None`; its `type` description names
   `rfc8693`.
 - Every new field has a description; existing YAML and `AK_*` variables load unchanged.
@@ -4082,3 +4112,12 @@ Mechanism changes found while detailing, each inside a settled decision and mirr
    and the engines share an `EngineAuthorizer` that a proprietary system subclasses with one method
    (section 10.2a). `TieredAuthorizer` stays the default path, a departure from house pattern 1 that
    design 13.5 records.
+29. **The packaged Casbin model has no level order, and Casbin is asked off the event loop** (found
+   building iteration 31, 2026-12-01). Section 10.3 gave the packaged model a `g2` order between the
+   levels, linked at construction, and ran `enforce` on the calling loop as work with no I/O. The
+   order changes no answer, since a level is the highest yes over every mapped level, so it is left
+   out and nothing is written into the enforcer. And `enforce` scans the policy, once per subject,
+   level and resource: tens of milliseconds for a level over a policy of a few thousand rules, which
+   the event loop must not wait out, so a batch runs in one worker-thread hop. Casbin also loads a
+   line of an unknown rule type by dropping it and reports a rule, a request or a matcher it cannot
+   use only when it enforces; each is checked when the authorizer is built.

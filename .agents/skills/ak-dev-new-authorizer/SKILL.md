@@ -2,8 +2,8 @@
 name: ak-dev-new-authorizer
 description: >
   Step-by-step guide for adding a new built-in authorizer to Open Agent Kernel's authorization layer
-  (beyond static). Use this skill when a policy engine (Casbin, OpenFGA, Cedar, an AuthZEN service)
-  needs a short `authorization.type` name of its own; the four reserved names are where those
+  (beyond static and casbin). Use this skill when a policy engine (OpenFGA, Cedar, an AuthZEN service)
+  needs a short `authorization.type` name of its own; the three reserved names are where those
   land. It starts with the check that a policy held somewhere else is a dotted-path Authorizer
   first. Covers the Authorizer contract (agent levels, tool decisions, the list forms, validate),
   the EngineAuthorizer base an engine adapter extends (one question, asked in the names a mapping
@@ -18,9 +18,11 @@ metadata:
 # Adding a New Authorizer
 
 This guide walks through adding a built-in backend to the authorization layer
-(`ak-py/src/agentkernel/identity/authz/`). Use `StaticAuthorizer` (`identity/authz/static.py`), the one
-backend that ships, as the reference: it reads its policy from the `authorization.static` section,
-resolves `tag:` entries against the agent registry, and checks its policy when agents load. The
+(`ak-py/src/agentkernel/identity/authz/`). Two backends ship. `CasbinAuthorizer`
+(`identity/authz/casbin.py`) is the reference for a policy engine: an `EngineAuthorizer` that loads its
+files at construction and answers one question. `StaticAuthorizer` (`identity/authz/static.py`) is the
+reference for a backend that holds its policy itself: it reads it from the `authorization.static`
+section, resolves `tag:` entries against the agent registry, and checks its policy when agents load. The
 `ak-dev-architecture` skill's *Identity and Access* section covers the principal, the access gate and
 the surfaces this guide builds on; `ak-dev-new-identity-provider` covers who the principal is, which an
 authorizer never decides.
@@ -30,8 +32,9 @@ authorizer never decides.
 | Backend | `type` value | Policy lives in | Extra |
 |---|---|---|---|
 | Static | `static` | `authorization.static`: `grants` (subjects, agents, level) and `tools` (tiers, allow, deny per agent) | none |
+| Casbin | `casbin` | a Casbin policy file (`authorization.casbin.policy`) under the packaged model or one of the operator's own (`model`); `tools` and `mapping` in the section | `casbin` |
 | Bring-your-own | dotted path, e.g. `myapp.authz.TeamAuthorizer` | wherever the subclass keeps it; its own settings in the block's `model_extra`. A policy engine of the application's own is an `EngineAuthorizer` subclass with one method | the user's own |
-| Reserved | `casbin`, `openfga`, `cedar`, `authzen` | refused with `AKConfigError` ("not shipped yet; use a dotted path") until a branch lands | |
+| Reserved | `openfga`, `cedar`, `authzen` | refused with `AKConfigError` ("not shipped yet; use a dotted path") until a branch lands | |
 
 ## Do You Need a Built-in?
 
@@ -49,7 +52,7 @@ and `block.model_extra.get("tools", [])` to `super().__init__` with `section="au
 `AcmeAuthorizer` in `ak-py/tests/test_authorizer_engine.py` is the whole of one.
 
 Add a built-in only for an engine broadly used enough to deserve a short name, tests and docs. The
-four engines the design names already have their names reserved in `_RESERVED_ENGINES`
+engines the design names and that have not shipped already have their names reserved in `_RESERVED_ENGINES`
 (`identity/authz/factory.py`); a built-in for one of them replaces its reserved entry with a branch. A
 fifth engine adds its name the same way.
 
@@ -156,6 +159,19 @@ that passes `section="authorization.<name>"` and the section's `mapping` and `to
 for a file or a value that cannot be used) and hold nothing bound to an event loop. Override
 `visible_agents`, and set `capabilities`, when the engine lists objects natively.
 
+Two things `CasbinAuthorizer` does that every engine adapter needs an answer for:
+
+- **Find at construction what the engine would only report when asked.** Read the engine library's
+  loader before trusting it: pycasbin drops a policy line of an unknown rule type without a word, and
+  raises for a malformed rule, a request of another shape or a broken matcher only on `enforce`.
+  `CasbinAuthorizer._load` checks the lines and the rules itself and then asks the loaded files one
+  question no rule names, so each is an `AKConfigError` naming the setting at startup, not a grant that
+  silently does nothing or a failure on every request.
+- **Measure what a question costs before deciding where it runs.** `_allowed_many` is called for every
+  level and listing, with one question per level and resource and several subjects in each. Work that
+  blocks (a network call, or CPU: Casbin scans its policy per subject) goes through
+  `asyncio.to_thread`, one hop for the whole batch, with a client that is safe across threads.
+
 A backend that is not a policy engine (it holds its policy itself, as `static` does) subclasses
 `TieredAuthorizer` (`identity/authz/tiered.py`) with `agent_level` instead, and still gets the tool
 policy. A bring-your-own authorizer may subclass `Authorizer` directly and decide everything itself.
@@ -211,7 +227,10 @@ dependency with.
   never OAK's. Then subclass `EngineToolContract` for the engine-decided tool path, built with a
   `mapping` that has a `tool` block, `system_tiers=self.system_tiers` and its own `policy_rows(mapping)`.
   `ak-py/tests/test_authorizer_engine.py` does all of it over a table of rows (`TableAuthorizer`), and
-  is the reference for an engine's test file. A subject form the mapping never sends writes no row, so
+  `ak-py/tests/test_authorizer_casbin.py` over real policy files; the two are the reference for an
+  engine's test file. A file that needs the engine's SDK starts with `pytest.importorskip`, and what
+  needs no SDK (the config section, the factory naming the missing extra) lives in `test_config.py` and
+  beside `TestAuthorizerFactory`. A subject form the mapping never sends writes no row, so
   an engine that expresses it its own way loads that in the fixture.
 - **Backend-specific:** the engine's own corners, the way `TestStaticAgentLevels`,
   `TestStaticToolDecisions`, `TestSystemToolTiers` and `TestStaticFromConfig` cover the static backend:

@@ -970,7 +970,7 @@ class TestAuthorizationConfig:
 
         assert (authorization.type, authorization.static.grants, authorization.static.tools) == ("static", [], [])
 
-    @pytest.mark.parametrize("name", ["casbin", "acme.authz.PolicyServer"])
+    @pytest.mark.parametrize("name", ["openfga", "acme.authz.PolicyServer"])
     def test_another_type_needs_no_static_section(self, name):
         assert _AuthorizationConfig(type=name).static is None
 
@@ -1006,7 +1006,9 @@ class TestAuthorizationConfig:
     @pytest.mark.parametrize("key", ["grants", "tools", "statc"])
     def test_a_key_the_block_does_not_take_is_rejected_for_a_built_in_backend(self, key):
         # A policy written beside `type`, or under a misspelt `static`, would otherwise be dropped without a word.
-        with pytest.raises(AKConfigError, match=rf"authorization\.{key} is not a setting of the authorization block; it takes type and static"):
+        with pytest.raises(
+            AKConfigError, match=rf"authorization\.{key} is not a setting of the authorization block; it takes type, static and casbin"
+        ):
             _AuthorizationConfig.model_validate({"type": "static", "static": {}, key: []})
 
     def test_grants_written_beside_the_type_are_named_before_the_missing_section(self):
@@ -1104,6 +1106,68 @@ class TestAuthorizationConfig:
         # The static backend holds its policy in OAK's own terms: there is no other system's names to map to.
         with pytest.raises(ValueError, match=r"static\.mapping"):
             _AuthorizationConfig.model_validate({"static": {"mapping": {}}})
+
+    @pytest.mark.parametrize("block", [{"type": "casbin"}, {"type": "Casbin"}, {"type": "casbin", "casbin": None}, {"type": "casbin", "static": {}}])
+    def test_the_casbin_type_requires_its_section(self, block):
+        with pytest.raises(AKConfigError, match=r"authorization\.type casbin requires the authorization\.casbin block"):
+            _AuthorizationConfig.model_validate(block)
+
+    def test_a_casbin_section_names_its_policy_file_and_takes_the_packaged_model_by_default(self):
+        casbin = _AuthorizationConfig.model_validate({"type": "casbin", "casbin": {"policy": "/etc/ak/policy.csv"}}).casbin
+
+        assert (casbin.policy, casbin.model, casbin.tools) == ("/etc/ak/policy.csv", None, [])
+        assert casbin.mapping.subject.user == "user:{subject}" and casbin.mapping.tool is None
+
+    def test_a_casbin_section_takes_a_model_a_tool_policy_and_a_mapping(self):
+        casbin = _AuthorizationConfig.model_validate(
+            {
+                "type": "casbin",
+                "casbin": {
+                    "model": "model.conf",
+                    "policy": "policy.csv",
+                    "tools": [{"agent": "billing", "deny": ["purge"]}],
+                    "mapping": {"subject": {"group": "team:{name}"}, "levels": {"read": "viewer"}},
+                },
+            }
+        ).casbin
+
+        assert (casbin.model, casbin.tools[0].deny) == ("model.conf", ["purge"])
+        assert (casbin.mapping.subject.group, casbin.mapping.levels.read) == ("team:{name}", "viewer")
+
+    def test_a_casbin_section_requires_its_policy(self):
+        with pytest.raises(ValueError, match=r"casbin\.policy"):
+            _AuthorizationConfig.model_validate({"type": "casbin", "casbin": {}})
+
+    @pytest.mark.parametrize("key", ["polcy", "grants", "enforcer"])
+    def test_a_key_the_casbin_section_does_not_take_is_rejected(self, key):
+        with pytest.raises(ValueError, match=rf"casbin\.{key}"):
+            _AuthorizationConfig.model_validate({"type": "casbin", "casbin": {"policy": "policy.csv", key: []}})
+
+    def test_the_casbin_section_refuses_a_tool_policy_beside_a_tool_mapping(self):
+        with pytest.raises(AKConfigError, match=r"tools and mapping\.tool both decide tools; keep one"):
+            _AuthorizationConfig.model_validate(
+                {"type": "casbin", "casbin": {"policy": "policy.csv", "tools": [{"agent": "billing"}], "mapping": {"tool": {}}}}
+            )
+
+    def test_a_section_of_a_backend_that_is_not_selected_is_left_alone(self):
+        # Kept beside the active one while a deployment moves from one backend to the other.
+        authorization = _AuthorizationConfig.model_validate({"type": "static", "static": {}, "casbin": {"policy": "policy.csv"}})
+
+        assert authorization.type == "static" and authorization.casbin.policy == "policy.csv"
+
+    def test_the_casbin_section_is_read_from_the_environment(self, monkeypatch):
+        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
+        monkeypatch.setenv("AK_AUTHORIZATION__TYPE", "casbin")
+        monkeypatch.setenv("AK_AUTHORIZATION__CASBIN__POLICY", "/etc/ak/policy.csv")
+        monkeypatch.setenv("AK_AUTHORIZATION__CASBIN__MAPPING__LEVELS__READ", "viewer")
+
+        authorization = AKConfig.get().authorization
+
+        assert (authorization.type, authorization.casbin.policy, authorization.casbin.mapping.levels.read) == (
+            "casbin",
+            "/etc/ak/policy.csv",
+            "viewer",
+        )
 
 
 class TestRemovedAgentLists:

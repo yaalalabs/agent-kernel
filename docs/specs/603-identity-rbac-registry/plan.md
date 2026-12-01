@@ -1797,6 +1797,42 @@ to 28. Built on `feature/603-tests-docs-skills`, after phase G's iterations, at 
 - **Steps:** spec 10.3, 10.8.
 - **Verify:** `test_authorizer_casbin.py` (the contract twice, `EngineToolContract`, own cases),
   `test_config.py`.
+- **As built (2026-12-01):**
+  - `identity/authz/casbin.py` (`CasbinAuthorizer`), the packaged `casbin_model.conf` (in the wheel:
+    `uv_build` ships every file under the package), `_CasbinAuthorizerConfig` and
+    `_AuthorizationConfig.casbin`, the factory branch behind `require_extra`, the lazy export, the
+    `casbin` extra (`casbin>=1.43.0,<2.0.0`). `uv lock` added `casbin 1.43.0` and `simpleeval 1.0.8`
+    and changed no other pin; uv 0.11.26 also rewrote the markers of about twenty existing entries.
+  - Three departures from spec 10.3, written back into it (refinement 29, design 13.1):
+    - No `g2` level order in the packaged model. A level is the highest yes over every mapped level,
+      so the order changed no answer; without it nothing is added to the enforcer at construction
+      and the packaged model is not a special case.
+    - A batch runs in one `asyncio.to_thread` hop, not on the calling loop. Measured: an `enforce`
+      that matches nothing costs 0.1 ms over 50 rules, 0.3 ms over 200, 3 ms over 2000, and a level
+      is one per subject, level and resource (65 ms for seven subjects over 2000 rules).
+    - Startup checks beyond "missing or unparsable": Casbin drops a line of an unknown rule type
+      without a word, and raises for a rule of the wrong length, a request with a domain, a matcher
+      that is no expression or a model with no matcher only on `enforce`. Each is an `AKConfigError`
+      when the authorizer is built (the line by its number, the rule shown, the rest by one question
+      asked of the loaded files).
+  - A property to document in iteration 35: one yes among a caller's subjects is enough, so a deny
+    rule in an operator's own model refuses only the subject it names.
+  - Tests: `test_authorizer_casbin.py` (140: `AuthorizerContract` three times, handed over, through
+    `from_config` and with every name remapped; `EngineToolContract` twice; the packaged model, an
+    operator's model, each refused file, where the enforcer runs), `test_config.py` (+13),
+    `test_authorizer_static.py` (the factory: the reserved names without `casbin`, the missing extra
+    named). 30 of 30 mutations caught (`iter31/mutate.py`). The venv has no `casbin` until it is
+    synced, so the file is skipped in a plain run and was run through an overlay:
+    `uv run --no-sync --with "casbin>=1.43.0,<2.0.0" pytest tests/test_authorizer_casbin.py`.
+    Full suite in the venv: 8700 passed, 136 skipped (the casbin file among the skipped).
+  - User docs: only the sentences that had become false were corrected (the reserved names in the
+    identity page, the README's `authorization.type` and the skills table). The `casbin` subsection,
+    the README's fields and the changelog fragment stay iteration 35's.
+  - Open point for iteration 32, before a remote engine ships: a run asks for the level once to be
+    admitted (`core/runtime.py:501`), again inside `filter_tools`, and once more inside `check_tool`
+    for each tool refused by its tier (`identity/authz/gate.py:199-207`). That is free for `static`
+    and a scan for `casbin`; for `openfga` and `authzen` each is a round trip. Decide there whether
+    the gate hands the level it already holds to the tool questions.
 
 ### Iteration 32: `openfga`
 

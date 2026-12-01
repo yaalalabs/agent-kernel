@@ -751,10 +751,19 @@ class TestAuthorizerFactory:
             assert await authorizer.agent_level(ALICE, "billing") == WRITE
             assert await authorizer.agent_level(ALICE, "faq") is None
 
-    @pytest.mark.parametrize("name", ["casbin", "openfga", "cedar", "authzen"])
+    @pytest.mark.parametrize("name", ["openfga", "cedar", "authzen"])
     def test_a_reserved_engine_name_says_it_is_not_shipped_yet(self, name):
         with pytest.raises(AKConfigError, match=f"authorization.type: {name} is not shipped yet; use a dotted path"):
             AuthorizerFactory.create(_AuthorizationConfig(type=name))
+
+    def test_the_casbin_type_without_its_library_names_the_extra_that_ships_it(self, monkeypatch):
+        import sys
+
+        monkeypatch.setitem(sys.modules, "agentkernel.identity.authz.casbin", None)  # as if `casbin` were not installed
+        block = _AuthorizationConfig.model_validate({"type": "casbin", "casbin": {"policy": "policy.csv"}})
+
+        with pytest.raises(ImportError, match="authorization.type: casbin requires the 'casbin' extra"):
+            AuthorizerFactory.create(block)
 
     def test_a_dotted_path_builds_that_authorizer_with_the_whole_block(self):
         block = _AuthorizationConfig.model_validate({"type": f"{__name__}.RecordingAuthorizer", "endpoint": "https://pdp.acme.test"})
@@ -774,7 +783,7 @@ class TestAuthorizerFactory:
             AuthorizerFactory.create(_AuthorizationConfig(type="acme.authz.Missing"))
 
     def test_an_unknown_short_name_lists_what_is_available(self):
-        with pytest.raises(AKConfigError, match="unknown authorization type 'rbac'.*static.*dotted path"):
+        with pytest.raises(AKConfigError, match=r"unknown authorization type 'rbac'; expected one of \['static', 'casbin'\] or a dotted path"):
             AuthorizerFactory.create(_AuthorizationConfig(type="rbac"))
 
     def test_an_unusable_policy_fails_when_the_authorizer_is_built(self):

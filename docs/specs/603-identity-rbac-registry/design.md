@@ -1060,6 +1060,11 @@ registry:
   each section takes the same `tools` list as `static`.
   - `casbin`: `model` (path to a model file; a shipped default expresses the mapping above) and
     `policy` (path to a policy file). Extra `casbin`.
+    - Refined while building (2026-12-01, spec refinement 29): the shipped model orders no levels
+      (the highest allowed level is the answer either way); the files are checked when the process
+      starts, since Casbin drops or defers what it cannot use; a question scans the policy, so it
+      runs off the event loop; and one yes among a caller's subjects is enough, so a deny rule in an
+      operator's own model refuses only the subject it names.
   - `openfga`: `api_url`, `store_id`, optional `authorization_model_id`, optional `api_token_key`
     (a secret name, through the `secret` capability). Extra `openfga`; its synchronous client,
     called off the event loop, since one authorizer serves more than one loop.

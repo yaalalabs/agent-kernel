@@ -46,6 +46,7 @@ _LAZY_EXPORTS = {
     "Decision": ".authz.base",
     "AuthorizerFactory": ".authz.factory",
     "StaticAuthorizer": ".authz.static",
+    "CasbinAuthorizer": ".authz.casbin",
     "EngineAuthorizer": ".authz.engine",
     "EngineQuestion": ".authz.engine",
     "AuthorizerMapping": ".authz.mapping",
@@ -57,6 +58,7 @@ __all__ = sorted(_LAZY_EXPORTS)
 # Not executed at runtime (preserves laziness); lets type checkers and IDEs resolve the names.
 if TYPE_CHECKING:
     from .authz.base import Authorizer, AuthorizerCapabilities, Decision
+    from .authz.casbin import CasbinAuthorizer
     from .authz.engine import EngineAuthorizer, EngineQuestion
     from .authz.factory import AuthorizerFactory
     from .authz.mapping import AuthorizerMapping, Subject

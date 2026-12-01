@@ -1102,8 +1102,18 @@ deleted).
   declared tier and any other tool is one question to the engine (`tools` beside `mapping.tool`
   is an `AKConfigError`). Only an answer that is `True` approves, and an engine that cannot
   answer raises `AuthorizerError` (`identity/errors.py`), which names the engine and the kind of
-  failure and never carries the engine's own exception; the gate does not catch it. No engine
-  section is wired into the block yet: `casbin`, `openfga` and `authzen` land on this base.
+  failure and never carries the engine's own exception; the gate does not catch it.
+  `CasbinAuthorizer(EngineAuthorizer)` (`casbin.py`, spec 10.3, the `casbin` extra) is the first
+  engine: `authorization.casbin` names a `policy` file and optionally a `model`
+  (`_CasbinAuthorizerConfig`), read once into a `casbin.SyncedEnforcer` at construction. The
+  packaged model (`casbin_model.conf`, shipped in the wheel) takes `p, <subject>, <resource>,
+  <action>` rules and `g` rules that give one subject what another holds; it orders no levels,
+  since the highest yes is the level. The one question is `enforce(subject, resource, action)`
+  per subject until one is allowed, run for a whole batch in one `asyncio.to_thread` hop because
+  Casbin scans its policy on every call. Construction refuses, naming the setting, what Casbin
+  would drop or only report when asked: a line of an unknown rule type, a rule of the wrong
+  length, and (by one probe question) a request of another shape or a matcher that does not
+  evaluate. `openfga` and `authzen` land on the same base.
   `StaticAuthorizer(TieredAuthorizer)` (`static.py`) evaluates the policy in its own section of the block,
   `authorization.static` (`grants` and `tools`; the shape `identity.provider.static` has, so a
   later engine adds a sibling section and no key of the block belongs to one backend). A grant is
@@ -1136,8 +1146,9 @@ deleted).
   registry lookups default together: a caller that hands in its own `descriptor_lookup` and no
   `hosted_descriptor` is answered from that lookup alone. `AuthorizerFactory` (`factory.py`)
   is the `core/util/factory.py` shape and builds **every backend from the block alone**:
-  `create(authorization_config)` resolves `static` through its `from_config`, refuses the reserved
-  engine names (`casbin`, `openfga`, `cedar`, `authzen`: "not shipped yet; use a dotted path"),
+  `create(authorization_config)` resolves `static` and `casbin` (behind `require_extra`) through
+  their `from_config`, refuses the reserved engine names (`openfga`, `cedar`, `authzen`: "not
+  shipped yet; use a dotted path"),
   and hands a dotted-path `Authorizer` subclass the whole block (its own settings in
   `model_extra`). A new built-in backend follows the static one: a section named after it on
   `_AuthorizationConfig`, a `from_config` that reads it and finds whatever else it needs itself,

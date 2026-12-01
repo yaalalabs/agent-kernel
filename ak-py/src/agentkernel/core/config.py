@@ -1839,22 +1839,46 @@ class _EngineAuthorizerConfig(_TieredAuthorizerConfig):
         return self
 
 
+class _CasbinAuthorizerConfig(_EngineAuthorizerConfig):
+    """Settings of the `casbin` authorizer: a Casbin model and policy file, read once when the process starts (#603, spec 10.3)."""
+
+    model: str | None = Field(
+        default=None,
+        description=(
+            "Path to a Casbin model file, for a policy with rules of its own shape; its request must be (subject, resource, action). "
+            "Omitted, the model Open Agent Kernel packages: `p, <subject>, <resource>, <action>` rules, and `g, <subject>, <subject>` "
+            "to give one subject what another holds"
+        ),
+    )
+    policy: str = Field(
+        description="Path to the Casbin policy file (CSV rules), read once at startup. A relative path is read from the working directory"
+    )
+
+
 class _AuthorizationConfig(BaseModel):
     """Authorization capability: which authorizer decides, and each built-in backend's settings. Presence enables it.
 
-    A built-in backend keeps its settings in a section named after it (``static``), and the block refuses
-    any other key for one: a policy written beside ``type``, or under a misspelt section, would be dropped
-    without a word. A bring-your-own authorizer (a dotted-path type) reads the settings of its own from
-    ``model_extra``, and owns its policy.
+    A built-in backend keeps its settings in a section named after it (``static``, ``casbin``), and the block
+    refuses any other key for one: a policy written beside ``type``, or under a misspelt section, would be
+    dropped without a word. A bring-your-own authorizer (a dotted-path type) reads the settings of its own
+    from ``model_extra``, and owns its policy.
     """
 
     model_config = ConfigDict(extra="allow")
 
+    # The built-in backends, each with a section of its own name that its type requires.
+    _SECTIONS: ClassVar[tuple[str, ...]] = ("static", "casbin")
+
     type: str = Field(
         default="static",
-        description="Authorizer: static, or a dotted path to an Authorizer subclass. casbin, openfga, cedar and authzen are reserved names, not shipped yet",
+        description=(
+            "Authorizer: static, casbin, or a dotted path to an Authorizer subclass. openfga, cedar and authzen are reserved names, not shipped yet"
+        ),
     )
     static: _StaticAuthorizerConfig | None = Field(default=None, description="Settings of the static authorizer: its grants and tool policy")
+    casbin: _CasbinAuthorizerConfig | None = Field(
+        default=None, description="Settings of the casbin authorizer: its model and policy files, its tool policy and the names its policy uses"
+    )
 
     @model_validator(mode="after")
     def _check_authorizer_settings(self) -> "_AuthorizationConfig":
@@ -1865,9 +1889,11 @@ class _AuthorizationConfig(BaseModel):
         unknown = sorted(self.model_extra or {})
         if unknown and "." not in self.type:
             names = ", ".join(f"authorization.{key}" for key in unknown)
-            raise AKConfigError(f"{names} is not a setting of the authorization block; it takes type and static")
-        if self.type.lower() == "static" and self.static is None:
-            raise AKConfigError("authorization.type static requires the authorization.static block")
+            takes = f"type, {', '.join(self._SECTIONS[:-1])} and {self._SECTIONS[-1]}"
+            raise AKConfigError(f"{names} is not a setting of the authorization block; it takes {takes}")
+        backend = self.type.lower()
+        if backend in self._SECTIONS and getattr(self, backend) is None:
+            raise AKConfigError(f"authorization.type {backend} requires the authorization.{backend} block")
         return self
 
 
