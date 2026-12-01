@@ -182,9 +182,7 @@ class TestConnectionLogging:
         with caplog.at_level("DEBUG", logger="ak.core.util.driver.redis"):
             _ = driver.client
 
-        assert (
-            seen["url"] == "rediss://ak-user:s3cr3t-p4ss@cache.internal:6380/2"
-        )  # the client still gets the URL as configured
+        assert seen["url"] == "rediss://ak-user:s3cr3t-p4ss@cache.internal:6380/2"  # the client still gets the URL as configured
         logged = " ".join(record.getMessage() for record in caplog.records)
         assert "cache.internal:6380" in logged
         assert "s3cr3t-p4ss" not in logged and "ak-user" not in logged
