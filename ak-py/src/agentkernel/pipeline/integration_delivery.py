@@ -2,7 +2,11 @@ import logging
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from ..core.model import AgentReplyText
+from pydantic import ValidationError
+
+from ..core.event import PausedInterruption
+from ..core.logger import TRACE, TraceStage
+from ..core.model import AgentPausedReplyAny, AgentReplyText
 from ..core.util.async_bridge import run_async_sync
 from .envelope import ATTR_INTEGRATION, ATTR_REQUEST_ID, REPLY_CONTEXT_PREFIX
 
@@ -96,13 +100,47 @@ class IntegrationDelivery:
 
         if status_code >= 400:
             self._log.error(
-                f"[OUTPUT ERROR] integration={integration}, session_id={session_id}, "
+                f"Output error: integration={integration}, session_id={session_id}, "
                 f"request_id={request_id}, status_code={status_code}, error={body.get('error')}"
             )
+            self._log.log(TRACE, "[%s] request_id=%s", TraceStage.RESPONSE_DELIVERED, request_id)
             run_async_sync(adapter.deliver_error(adapter.ERROR_MESSAGE, reply_context))
             return
+
+        if body.get("status") == "PAUSED":
+            paused = self._paused_reply(body, session_id, integration)
+            if paused is not None:
+                self._log.log(TRACE, "[%s] request_id=%s", TraceStage.RESPONSE_DELIVERED, request_id)
+                run_async_sync(adapter.deliver_paused(paused, reply_context))
+                self._log.info(f"Output paused: delivered a pause to {integration}: session_id={session_id}, request_id={request_id}")
+                return
+
+        self._log.log(TRACE, "[%s] request_id=%s", TraceStage.RESPONSE_DELIVERED, request_id)
         run_async_sync(adapter.deliver(AgentReplyText(response=str(body.get("result", ""))), reply_context))
-        self._log.info(f"[OUTPUT DONE] Delivered to {integration}: session_id={session_id}, request_id={request_id}")
+        self._log.info(f"Output done: delivered to {integration}: session_id={session_id}, request_id={request_id}")
+
+    def _paused_reply(self, body: dict, session_id: str | None, integration: str) -> AgentPausedReplyAny | None:
+        """Rebuild the paused reply from the pause keys ``ResponseBuilder`` promoted onto the body.
+
+        Rebuilt rather than passed through as a dict, so every host delivers the same pause.
+        Returns ``None`` rather than raising, so the caller can fall back to text.
+
+        :param body: The decoded output body, carrying ``run_id``, ``agent`` and ``interruptions``.
+        :param session_id: The session, for a body that carries none of its own.
+        :param integration: The adapter name, for the warning.
+        :return: The paused reply, or None when the body does not reconstruct.
+        """
+        try:
+            return AgentPausedReplyAny(
+                run_id=body["run_id"],
+                session_id=body.get("session_id") or session_id or "",
+                agent=body["agent"],
+                interruptions=[PausedInterruption(**interruption) for interruption in body["interruptions"]],
+                answer_together=bool(body.get("answer_together")),
+            )
+        except (KeyError, TypeError, ValidationError) as e:
+            self._log.warning(f"Body for {integration} claims status=PAUSED but does not reconstruct ({e}); delivering it as text instead")
+            return None
 
     def deliver_permanent_failure(self, integration: str, attributes: Mapping[str, Any], session_id: str | None = None) -> None:
         """Tell the platform user that their message failed for good.

@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from ......core.chat_service import ChatService
 from ......core.config import AKConfig
+from ......core.logger import TRACE, TraceStage
 from ......core.model import BaseRequest, Principal, StreamChunk
 from ......core.util.async_bridge import run_async_sync
 from ......core.util.factory import AKConfigError
@@ -70,7 +71,7 @@ class LambdaWSHandler(AWSWebSocketHandler):
             raise ValueError("WebSocket event missing requestContext.connectionId")
         return connection_id
 
-    def _parse_event_to_wsmessage(self, event: dict[str, Any]) -> "LambdaWSHandler.WSMessageInfo":
+    def _parse_event_to_wsmessage(self, event: dict[str, Any], request: BaseRequest | None = None) -> "LambdaWSHandler.WSMessageInfo":
         """
         Parse WebSocket event to WSMessageInfo object.
 
@@ -78,13 +79,16 @@ class LambdaWSHandler(AWSWebSocketHandler):
         dropped anything the frame named.
 
         :param event: WebSocket event dictionary
+        :param request: The event's body, when the caller has already parsed it
         :return: WSMessageInfo object with the principal, its subject as user_id, and the request
         :raises ValueError: If connection_id is missing or no principal is stored for it
         """
-        request = self._parse_body(event)
+        request = request or self._parse_body(event)
         principal = self._connection_principal(event)
         if request.body is not None:
             request.body.principal = principal
+            # A chat frame is a REST-family request: only an agent on `rest` is served to it.
+            request.body.surface = "rest"
         return self.WSMessageInfo(user_id=principal.subject, request=request, principal=principal)
 
     def _connection_principal(self, event: dict[str, Any]) -> Principal:
@@ -98,6 +102,10 @@ class LambdaWSHandler(AWSWebSocketHandler):
         principal = self.get_principal(connection_id)
         if principal is None:
             raise ValueError(f"No principal found for connection_id: {connection_id}")
+        # Each frame keeps the connection's credential alive, when its token has no expiry of its own (#603).
+        from ......identity.credential.manager import CredentialManager
+
+        CredentialManager.renew_for(principal)
         return principal
 
     def _handle_msg_and_brdcst(
@@ -173,6 +181,11 @@ class ConnectionRoutesHandler(LambdaWSHandler):
         self._authenticator = RequestAuthenticator.from_config()
         if self._authenticator.provider is None:
             raise AKConfigError("the WebSocket connection routes require an identity block: the connection is keyed by the authenticated subject")
+        if self._authenticator.credentials is not None:
+            from ......identity.credential.manager import CredentialManager
+
+            # $connect keeps the credential in one Lambda; the frames that use it run in others.
+            CredentialManager.require_shared_store(AKConfig.get(), "on the AWS Lambda WebSocket routes")
 
     def _extract_auth_token(self, event: dict[str, Any]) -> str | None:
         """
@@ -224,8 +237,18 @@ class ConnectionRoutesHandler(LambdaWSHandler):
             if principal.is_anonymous:
                 # Unreachable with the provider the constructor demanded; refused rather than keyed on "anonymous".
                 return 401, self._build_lambda_response(msg="Authentication failed", success=False)
+            credentials = self._authenticator.credentials
+            if credentials is not None:
+                # Kept for the connection (a conn: reference), renewed by each frame and forgotten at $disconnect.
+                principal = run_async_sync(credentials.retain(principal, token, connection=True))
 
-            self.on_connect(connection_id=connection_id, principal=principal)
+            try:
+                self.on_connect(connection_id=connection_id, principal=principal)
+            except Exception:
+                # No connection row names the reference, so no $disconnect would forget it.
+                if credentials is not None:
+                    credentials.forget(principal)
+                raise
 
             return 200, self._build_lambda_response(user_id=principal.subject, msg="WebSocket connection established", success=True)
 
@@ -395,9 +418,12 @@ class SystemRoutesHandler(LambdaWSHandler):
         """
         user_id = None
         try:
-            ws_message_info = self._parse_event_to_wsmessage(event)
+            request = self._parse_body(event)
+            if request.request_id:
+                # Before the principal lookup, so that read is inside the traced request.
+                self._log.log(TRACE, "[%s] request_id=%s", TraceStage.REQUEST_HANDLER_START, request.request_id)
+            ws_message_info = self._parse_event_to_wsmessage(event, request)
             user_id = ws_message_info.user_id
-            request = ws_message_info.request
             request_body = request.body
             if request_body is None:
                 raise ValueError("body is required")
@@ -412,6 +438,7 @@ class SystemRoutesHandler(LambdaWSHandler):
 
             endpoint_url = LambdaWSHandler.construct_endpoint_url(event)
 
+            self._log.log(TRACE, "[%s] request_id=%s", TraceStage.INPUT_ENQUEUED, request.request_id)
             response = SQSHandler.send_message_to_input_queue(
                 message_body=request_body.model_dump(exclude_none=True),
                 attributes={"message_deduplication_id": request.request_id},

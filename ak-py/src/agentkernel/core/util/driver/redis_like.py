@@ -7,8 +7,10 @@ the client library via ``_from_url``, ``_error_class``, and ``_backend_name``.
 
 from __future__ import annotations
 
+import math
 from abc import abstractmethod
 from typing import Any
+from urllib.parse import urlsplit
 
 from .base import BaseDriver
 
@@ -24,6 +26,8 @@ class _RedisLikeDriver(BaseDriver):
     part of the driver contract for consumers whose data operations exceed the
     generic surface.
     """
+
+    _UNPARSEABLE_LOCATION = "<unparseable connection URL>"
 
     # subclasses set these
     _backend_name: str = "RedisLike"
@@ -92,12 +96,35 @@ class _RedisLikeDriver(BaseDriver):
         """Connects using the configured URL, with retries on the backend's error class."""
 
         def connect():
-            self._log.debug("Connecting to %s using URL %s", self._backend_name, self._url)
+            self._log.debug("Connecting to %s at %s", self._backend_name, self._location(self._url))
             client = self._from_url(self._url, decode_responses=self._decode_responses, socket_connect_timeout=5)
             client.ping()
             return client
 
         self._client = self._connect_with_retries(connect, self._error_class)
+
+    @staticmethod
+    def _location(url: str) -> str:
+        """
+        Returns where a connection URL points, for a log line: the URL without its user, password and query.
+
+        A URL may carry the password (``redis://user:password@host``, or ``?password=`` on a socket URL), and
+        the client is handed the URL as configured, so only what is logged leaves them out. A value that does
+        not parse as a URL with a scheme and a host is never echoed: it fails on the first connection attempt,
+        so the log line would be its only trace, and it may be a credential-bearing URL with a typo in it.
+
+        :param url: The connection URL as configured.
+        :return: The scheme, host, port and path, or a fixed placeholder when the value has no scheme or no
+            host (a ``unix://`` socket URL has a path in place of a host).
+        """
+        try:
+            parts = urlsplit(url)
+            host = parts.netloc.rpartition("@")[2]
+        except ValueError:
+            return _RedisLikeDriver._UNPARSEABLE_LOCATION
+        if not parts.scheme or (not host and not (parts.scheme == "unix" and parts.path)):
+            return _RedisLikeDriver._UNPARSEABLE_LOCATION
+        return f"{parts.scheme}://{host}{parts.path}"
 
     def key(self, suffix: str) -> str:
         """
@@ -125,6 +152,25 @@ class _RedisLikeDriver(BaseDriver):
         if nx:
             kwargs["nx"] = True
         return bool(self.client.set(key, value, **kwargs))
+
+    def set_with_expiry(self, key: str, value: Any, ttl: float) -> None:
+        """
+        SET a key with an expiry of its own, in one command (``SET ... PX``), ignoring the configured TTL.
+
+        For a value whose lifetime is its own rather than the store's, such as a credential that expires with
+        its token. One command, not SET followed by ``expire_in``: anything that interrupted the pair would
+        leave the value alive forever. The expiry is sent in milliseconds, so a fractional lifetime is kept.
+
+        :param key: The key to set.
+        :param value: The value to store.
+        :param ttl: Seconds until the key expires; fractions are kept, and anything above zero lasts at least 1 ms.
+        :raises ValueError: If ``ttl`` is not positive. A plain SET would keep forever a value meant to expire.
+        """
+        if ttl <= 0:
+            raise ValueError(f"set_with_expiry needs a positive ttl; got {ttl}")
+        milliseconds = math.ceil(ttl * 1000)  # at least 1 for any positive ttl
+        self._log.debug(f"SET {key} PX {milliseconds}")
+        self.client.set(key, value, px=milliseconds)
 
     def get(self, key: str) -> Any:
         """

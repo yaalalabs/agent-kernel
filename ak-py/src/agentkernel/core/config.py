@@ -4,7 +4,7 @@ from typing import Any, ClassVar, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .model import ExecutionMode, ReplyMessageType
+from .model import AccessLevel, AgentIdentitySpec, AgentSurface, ExecutionMode, ReplyMessageType
 from .util.config_yaml_util import YamlBaseSettingsModified
 from .util.factory import AKConfigError
 
@@ -138,26 +138,48 @@ class _WebSocketAPIConfig(BaseModel):
     )
 
 
-class _A2AConfig(BaseModel):
+class _SurfaceConfig(BaseModel):
+    """Base for the protocol surface blocks (``a2a``, ``mcp``, ``agui``) that used to carry an ``agents`` allow-list.
+
+    Which surfaces serve an agent is part of the agent's descriptor now (``registry.agents.<id>.surfaces``,
+    every surface when unset). A block that still sets the removed list is refused at load: ignoring it
+    would leave every agent on the surface the list was written to narrow.
+    """
+
+    SURFACE: ClassVar[str]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_removed_agents(cls, data: Any) -> Any:
+        """Fail the removed ``agents`` list with where the setting went, instead of dropping it silently."""
+        if isinstance(data, dict) and "agents" in data:
+            raise AKConfigError(f"{cls.SURFACE}.agents was removed: set registry.agents.<id>.surfaces instead")
+        return data
+
+
+class _A2AConfig(_SurfaceConfig):
+    SURFACE: ClassVar[str] = "a2a"
+
     enabled: bool = Field(default=False, description="Enable A2A")
-    agents: list[str] = Field(default=["*"], description="List of agent names to enable A2A")
     url: str = Field(default="http://localhost:8000/a2a", description="A2A URL")
     task_store_type: str = Field(default="in_memory", pattern="^(in_memory|redis)$")
 
 
-class _MCPConfig(BaseModel):
+class _MCPConfig(_SurfaceConfig):
+    SURFACE: ClassVar[str] = "mcp"
+
     enabled: bool = Field(default=False, description="Enable MCP")
     expose_agents: bool = Field(default=False, description="Expose agents as MCP tools")
-    agents: list[str] = Field(default=["*"], description="List of agent names to expose as MCP tool")
     url: str = Field(
         default="http://localhost:8000/mcp",
         description="Public URL of the MCP endpoint; with an OpenID identity provider it is the protected resource the RFC 9728 metadata names",
     )
     stateless_http: bool = Field(
         default=False,
-        description="Run MCP in stateless HTTP mode. Each request is independent (no Mcp-Session-Id). "
-        "Useful for debugging with MCP Inspector and clients that don't support sessions. "
-        "Trade-off: server-side session features (sampling, mid-call notifications) are unavailable.",
+        description="Serve older (2025-11-25) MCP clients statelessly: each request is independent "
+        "(no Mcp-Session-Id), so any replica can answer it. Set it when more than one replica serves /mcp. "
+        "2026-07-28 clients are always stateless and are not affected. "
+        "Trade-off for older clients: server-side session features (sampling, mid-call notifications) are unavailable.",
     )
 
 
@@ -389,7 +411,7 @@ class _GmailConfig(BaseModel):
 
 
 class _LiveKitConfig(BaseModel):
-    """LiveKit realtime voice gateway settings.
+    """LiveKit realtime voice edge settings.
 
     Bound like every other block, from YAML or ``AK_LIVEKIT__<FIELD>`` env vars (e.g.
     ``AK_LIVEKIT__URL``, ``AK_LIVEKIT__API_KEY``, ``AK_LIVEKIT__API_SECRET``).
@@ -855,8 +877,8 @@ class _QueuesConfig(BaseModel):
 class _LogLevelConfig(BaseModel):
     level: str | None = Field(
         default=None,
-        pattern="^(INFO|DEBUG|ERROR|WARNING|CRITICAL)$",
-        description="Log level. Options: INFO, DEBUG, ERROR, WARNING, CRITICAL",
+        pattern="^(TRACE|INFO|DEBUG|ERROR|WARNING|CRITICAL)$",
+        description="Log level. Options: TRACE, DEBUG, INFO, WARNING, ERROR, CRITICAL",
     )
 
 
@@ -899,7 +921,7 @@ class _ExecutionConfig(BaseModel):
         description=(
             "Invocation mode: rest_sync (REST, wait for the reply), rest_async (REST, submit then "
             "poll), async (WebSocket only), realtime (persistent realtime sockets, e.g. the LiveKit voice "
-            "gateway). Unset runs as rest_sync."
+            "edge). Unset runs as rest_sync."
         ),
     )
     message_type: ReplyMessageType | None = Field(
@@ -1523,12 +1545,306 @@ class _RoleMapperConfig(BaseModel):
     )
 
 
+class _CredentialStoreBackendConfig(BaseModel):
+    """What the credential store's backend blocks share: an entry expires with the token it holds.
+
+    The connection models these blocks reuse carry a ``ttl``. A store-wide expiry would keep a credential past
+    its token's own expiry, or drop it while the run that needs it is still going, so a value is refused at
+    load. How long an inbound credential is kept is ``identity.credentials.inbound_ttl``.
+    """
+
+    STORE: ClassVar[str]
+
+    @field_validator("ttl", check_fields=False)
+    @classmethod
+    def _reject_ttl(cls, value: int) -> int:
+        """Fail a configured TTL with why the credential store takes none."""
+        if value:
+            raise AKConfigError(
+                f"identity.credentials.store.{cls.STORE}.ttl is not supported: each credential expires with the token it "
+                "holds. Remove the setting; identity.credentials.inbound_ttl caps how long an inbound credential is kept"
+            )
+        return value
+
+
+class _CredentialRedisConfig(_CredentialStoreBackendConfig, _RedisConfig):
+    STORE: ClassVar[str] = "redis"
+    ttl: int = Field(default=0, description="Not supported for the credential store: each entry expires with its token. Must stay 0")
+    prefix: str = Field(default="ak:cred:", description="Key prefix for Redis credential storage")
+
+
+class _CredentialValkeyConfig(_CredentialStoreBackendConfig, _ValkeyConfig):
+    STORE: ClassVar[str] = "valkey"
+    ttl: int = Field(default=0, description="Not supported for the credential store: each entry expires with its token. Must stay 0")
+    prefix: str = Field(default="ak:cred:", description="Key prefix for Valkey credential storage")
+
+
+class _CredentialDynamoDBConfig(_CredentialStoreBackendConfig, _DynamoDBConfig):
+    STORE: ClassVar[str] = "dynamodb"
+    table_name: str = Field(
+        default="ak-credentials",
+        description=(
+            "DynamoDB table name for the credential store. Table should have a partition key named 'credential_key' (S), "
+            "no sort key, and TTL enabled on the 'expiry_time' attribute"
+        ),
+    )
+    ttl: int = Field(default=0, description="Not supported for the credential store: each entry expires with its token. Must stay 0")
+
+
+class _CredentialStoreConfig(BaseModel):
+    """Where credentials are kept between the surface that receives them and the run that uses them."""
+
+    # A bring-your-own store (a dotted-path type) reads its own settings from ``model_extra``.
+    model_config = ConfigDict(extra="allow")
+
+    type: str = Field(
+        default="in_memory",
+        description="Credential store backend: a built-in short name (in_memory, redis, valkey, dynamodb) or a dotted path to a CredentialStore subclass",
+    )
+    redis: _CredentialRedisConfig | None = None
+    valkey: _CredentialValkeyConfig | None = None
+    dynamodb: _CredentialDynamoDBConfig | None = None
+
+
+class _ExchangerConfig(BaseModel):
+    """One token exchanger: how the inbound credential becomes a token for one downstream audience."""
+
+    # A bring-your-own exchanger (a dotted-path type) reads its own settings from ``model_extra``.
+    model_config = ConfigDict(extra="allow")
+
+    audience: str = Field(description="The downstream audience this exchanger issues tokens for, matched exactly")
+    type: str = Field(
+        default="passthrough",
+        description="Exchanger: passthrough (forwards the inbound token unchanged; development only), or a dotted path to a TokenExchanger subclass",
+    )
+    scopes: list[str] = Field(default_factory=list, description="Scopes requested for the audience when a tool names none")
+
+
+class _CredentialsConfig(BaseModel):
+    """Credentials capability: the inbound credential of a run, kept encrypted for the run's tools. Presence enables it.
+
+    Unknown keys are refused: a misspelt ``encryption_key`` silently ignored would keep credentials in plaintext.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    store: _CredentialStoreConfig = Field(default_factory=_CredentialStoreConfig, description="Where credentials are kept")
+    encryption_key: str | None = Field(
+        default=None,
+        description=(
+            "Secret key name (resolved through the secret capability) of the base64url-encoded 32-byte AES-GCM key credentials "
+            "are encrypted with. Required by every store but in_memory"
+        ),
+    )
+    inbound_ttl: int = Field(
+        default=300,
+        gt=0,
+        description="Seconds an inbound credential is kept for its run, at most; one that expires sooner is kept until it expires",
+    )
+    exchangers: list[_ExchangerConfig] = Field(default_factory=list, description="Token exchangers, one per downstream audience")
+
+
 class _IdentityConfig(BaseModel):
     """Identity capability: the provider that authenticates callers and the role mapper. Presence enables it."""
 
     provider: _IdentityProviderConfig = Field(default_factory=_IdentityProviderConfig, description="The identity provider and its settings")
     role_mapper: _RoleMapperConfig | None = Field(
         default=None, description="Derives Principal.roles from the provider's facts; absent means no roles"
+    )
+    credentials: _CredentialsConfig | None = Field(
+        default=None, description="Keeps the inbound credential of a run, encrypted, for the run's tools; absent keeps none"
+    )
+
+
+class _GrantConfig(BaseModel):
+    """One grant of the static authorizer: every subject it names holds ``level`` on every agent it names.
+
+    Unknown keys are refused: ``agent:`` written for ``agents:`` has to fail where it is written.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    subjects: list[str] = Field(
+        description=(
+            "Who the grant applies to, one entry or a list: '*' (everyone, anonymous callers included), 'authenticated', "
+            "'user:<subject>', 'group:<name>', 'role:<name>', or 'provider:<name>' (a name ending in ':' matches by prefix, "
+            "so 'provider:messaging:' is every messaging sender)"
+        )
+    )
+    agents: list[str] = Field(
+        description="The agents the grant applies to, one entry or a list: an agent id, '*' (every agent), or 'tag:<name>' (the agents carrying the tag)"
+    )
+    level: AccessLevel = Field(description="The access level granted: read, write or admin. A principal holds the highest level its grants give")
+
+    @field_validator("subjects", "agents", mode="before")
+    @classmethod
+    def _one_entry_is_a_list(cls, value: Any) -> Any:
+        """Accept a bare string for a single subject or agent, the common case in a hand-written grant."""
+        return [value] if isinstance(value, str) else value
+
+
+class _ToolPolicyConfig(BaseModel):
+    """The static authorizer's tool policy for one agent: the tier of each tool, and the tools it allows or denies.
+
+    Unknown keys are refused: a misspelt ``deny`` or ``tiers`` silently ignored would leave a tool more
+    reachable than the configuration reads.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent: str = Field(description="The id of the agent the policy applies to")
+    tiers: dict[str, AccessLevel] = Field(
+        default_factory=dict,
+        description=(
+            "Tool name -> the lowest level that may call it (read, write or admin). A tool not listed keeps the tier it "
+            "declares when it is one of Agent Kernel's own tools, and is read otherwise"
+        ),
+    )
+    allow: list[str] | None = Field(
+        default=None, description="When set, the only tools the agent offers, whatever the level; omitted, every tool the level reaches"
+    )
+    deny: list[str] = Field(default_factory=list, description="Tools the agent never offers, at any level; deny wins over allow")
+
+
+class _StaticAuthorizerConfig(BaseModel):
+    """Settings of the `static` authorizer: its policy, as grants and a per-agent tool policy.
+
+    Unknown keys are refused: ``tool:`` written for ``tools:`` would drop every tier and deny list beneath
+    it without a word.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    grants: list[_GrantConfig] = Field(
+        default_factory=list, description="Who holds which level on which agents. With none, every agent is denied to every principal"
+    )
+    tools: list[_ToolPolicyConfig] = Field(
+        default_factory=list, description="The tool policy, one entry per agent: tiers, an allow-list and a deny list"
+    )
+
+
+class _AuthorizationConfig(BaseModel):
+    """Authorization capability: which authorizer decides, and each built-in backend's settings. Presence enables it.
+
+    A built-in backend keeps its settings in a section named after it (``static``), and the block refuses
+    any other key for one: a policy written beside ``type``, or under a misspelt section, would be dropped
+    without a word. A bring-your-own authorizer (a dotted-path type) reads the settings of its own from
+    ``model_extra``, and owns its policy.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    type: str = Field(
+        default="static",
+        description="Authorizer: static, or a dotted path to an Authorizer subclass. casbin, openfga, cedar and authzen are reserved names, not shipped yet",
+    )
+    static: _StaticAuthorizerConfig | None = Field(default=None, description="Settings of the static authorizer: its grants and tool policy")
+
+    @model_validator(mode="after")
+    def _check_authorizer_settings(self) -> "_AuthorizationConfig":
+        """Fail at load time for a key the block does not take, or a built-in backend whose section is missing.
+
+        A dotted-path authorizer is there to read the keys of its own, and validates them in its constructor.
+        """
+        unknown = sorted(self.model_extra or {})
+        if unknown and "." not in self.type:
+            names = ", ".join(f"authorization.{key}" for key in unknown)
+            raise AKConfigError(f"{names} is not a setting of the authorization block; it takes type and static")
+        if self.type.lower() == "static" and self.static is None:
+            raise AKConfigError("authorization.type static requires the authorization.static block")
+        return self
+
+
+class _RegistryStoreConfig(BaseModel):
+    """What the registry's store blocks share: a descriptor does not expire.
+
+    The connection models these blocks reuse carry a ``ttl``. The registry cannot honour one: nothing
+    registers a hosted agent again while its process runs, so an expiry would drop running agents from the
+    catalog, A2A, MCP and AG-UI. A value is refused at load rather than accepted and left to do that.
+    """
+
+    STORE: ClassVar[str]
+
+    @field_validator("ttl", check_fields=False)
+    @classmethod
+    def _reject_ttl(cls, value: int) -> int:
+        """Fail a configured TTL with why the registry takes none, instead of expiring the agents it lists."""
+        if value:
+            raise AKConfigError(
+                f"registry.{cls.STORE}.ttl is not supported: agent descriptors do not expire, since nothing registers "
+                "a running agent again. Remove the setting; an agent that was retired is deleted from the store by its id"
+            )
+        return value
+
+
+class _RegistryRedisConfig(_RegistryStoreConfig, _RedisConfig):
+    STORE: ClassVar[str] = "redis"
+    ttl: int = Field(default=0, description="Not supported for the agent registry: descriptors do not expire. Must stay 0")
+    prefix: str = Field(default="ak:registry:", description="Key prefix for Redis agent registry storage")
+
+
+class _RegistryValkeyConfig(_RegistryStoreConfig, _ValkeyConfig):
+    STORE: ClassVar[str] = "valkey"
+    ttl: int = Field(default=0, description="Not supported for the agent registry: descriptors do not expire. Must stay 0")
+    prefix: str = Field(default="ak:registry:", description="Key prefix for Valkey agent registry storage")
+
+
+class _RegistryDynamoDBConfig(_RegistryStoreConfig, _DynamoDBConfig):
+    STORE: ClassVar[str] = "dynamodb"
+    table_name: str = Field(
+        default="ak-agent-registry",
+        description="DynamoDB table name for the agent registry. Table should have a partition key named 'agent_id' (S) and no sort key",
+    )
+    ttl: int = Field(default=0, description="Not supported for the agent registry: descriptors do not expire. Must stay 0")
+
+
+class _RegistryAgentOverlayConfig(BaseModel):
+    """The catalog fields a deployment sets for one agent, over what the agent's code declares.
+
+    Every field is optional; one left out keeps the value the adapter or `Module.describe` gave it.
+    Unknown keys are refused rather than ignored: a misspelt `surfaces` or `visibility` would
+    otherwise leave an agent more exposed than the configuration reads.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: str | None = Field(default=None, description="The agent's version, as its catalog entry and A2A card report it")
+    description: str | None = Field(default=None, description="Catalog text for people and other agents; never the agent's instructions")
+    owner: str | None = Field(default=None, description="The subject that owns the agent")
+    tags: list[str] | None = Field(default=None, description="Free-form labels; a grant's 'tag:<name>' selects the agents carrying one")
+    visibility: Literal["private", "internal", "public"] | None = Field(default=None, description="Who may see the agent in the catalog")
+    surfaces: list[AgentSurface] | None = Field(
+        default=None,
+        description=(
+            "The protocol surfaces the agent is served on (rest, a2a, mcp, agui); [] is no surface. Omitted keeps what the "
+            "agent's code declared with Module.describe, which is every surface when it declared none"
+        ),
+    )
+    identity: AgentIdentitySpec | None = Field(default=None, description="How the agent identifies itself when it acts as a principal")
+
+
+class _RegistryConfig(BaseModel):
+    """Agent registry: where agent descriptors are kept, and the per-agent catalog overlay.
+
+    Absent, or with the default type, descriptors live in the memory of the process that hosts the
+    agents. A store-backed type shares them, so a process lists agents another process hosts.
+
+    Unknown keys are refused, as they are under an agent: ``agent:`` written for ``agents:`` would
+    otherwise drop every restriction beneath it without a word. A bring-your-own registry is built with
+    no arguments, so nothing else reads a key of its own here.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: str = Field(
+        default="in_memory",
+        description="Agent registry backend: a built-in short name (in_memory, redis, valkey, dynamodb) or a dotted path to an AgentRegistry subclass",
+    )
+    redis: _RegistryRedisConfig | None = None
+    valkey: _RegistryValkeyConfig | None = None
+    dynamodb: _RegistryDynamoDBConfig | None = None
+    agents: dict[str, _RegistryAgentOverlayConfig] = Field(
+        default_factory=dict, description="Catalog fields set per agent id, over the ones the agent's code declares"
     )
 
 
@@ -1549,11 +1865,12 @@ class _AGUIClientContextConfig(BaseModel):
     agents: list[str] | None = Field(default=None, description="Agent names the tools attach to; omitted = all agents")
 
 
-class _AGUIConfig(BaseModel):
+class _AGUIConfig(_SurfaceConfig):
     """Parameterizes a mounted AGUIRequestHandler. Mounting the handler is what enables AG-UI;
     this block never switches the surface on. The two nested blocks do switch on agent-facing tools."""
 
-    agents: list[str] | None = Field(default=None, description="Agent names reachable over AG-UI; omitted = all streaming-capable agents")
+    SURFACE: ClassVar[str] = "agui"
+
     prefix: str = Field(default="/agui", description="Route prefix for the AG-UI surface")
     default_agent: str | None = Field(default=None, description="Agent served on the bare prefix route")
     state: _AGUIStateConfig = Field(default_factory=_AGUIStateConfig)
@@ -1606,6 +1923,14 @@ class AKConfig(YamlBaseSettingsModified):
     identity: _IdentityConfig | None = Field(
         default=None,
         description="Identity capability configurations (the provider that authenticates callers, the role mapper). Absent = every request is the anonymous principal.",
+    )
+    authorization: _AuthorizationConfig | None = Field(
+        default=None,
+        description="Authorization capability configurations (the authorizer that decides who may use which agent and tool, and the settings of each built-in backend). Absent = nothing is restricted.",
+    )
+    registry: _RegistryConfig | None = Field(
+        default=None,
+        description="Agent registry configurations (the backend that keeps agent descriptors, the per-agent catalog overlay). Absent = an in-memory registry with no overlay.",
     )
     a2ui: _A2UIConfig = Field(description="A2UI labelling capability configurations", default_factory=_A2UIConfig)
     execution: _ExecutionConfig = Field(description="Execution mode and queue related configurations", default_factory=_ExecutionConfig)

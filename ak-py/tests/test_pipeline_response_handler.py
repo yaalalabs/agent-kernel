@@ -3,6 +3,7 @@ import json
 import pytest
 
 from agentkernel.core.config import _ExecutionConfig
+from agentkernel.core.logger import TRACE, TraceStage
 from agentkernel.core.model import ExecutionMode
 from agentkernel.core.util.factory import AKConfigError
 from agentkernel.integration.adapter.base import OutboundAdapter
@@ -37,7 +38,7 @@ class _FakeWSHandler:
         self.broadcasts = []
 
     def broadcast(self, endpoint_url=None, message=None, user_id=None, connection_ids=None, message_type=None):
-        self.broadcasts.append({"message": message, "user_id": user_id, "message_type": message_type})
+        self.broadcasts.append({"endpoint_url": endpoint_url, "message": message, "user_id": user_id, "message_type": message_type})
 
 
 def _handler():
@@ -155,6 +156,21 @@ class TestWebSocketDeltaDelivery:
         with pytest.raises(TimeoutError):  # nothing was routed into the SSE chunk store
             next(store.stream("r1", chunk_timeout=0.1))
 
+    def test_only_the_last_chunk_is_traced(self, monkeypatch, caplog):
+        """#911 L2: one trace line per stage per request, however many chunks it has."""
+        _use_mode(monkeypatch, ExecutionMode.ASYNC, "delta")
+        handler, _, ws = _ws_handler()
+        attributes = {"request_id": "r1", "user_id": "u1"}
+        with caplog.at_level(TRACE, logger="ak"):
+            handler.process(_output_msg({"delta": "x", "done": False, "session_id": "s1"}, attributes=attributes))
+            handler.process(_output_msg({"done": True, "session_id": "s1"}, attributes=attributes))
+
+        assert len(ws.broadcasts) == 2
+        assert [record.args for record in caplog.records if record.levelno == TRACE] == [
+            (TraceStage.OUTPUT_RECEIVED, "r1"),
+            (TraceStage.RESPONSE_DELIVERED, "r1"),
+        ]
+
     def test_a_chunk_without_user_id_raises_for_retry_instead_of_reaching_the_store(self, monkeypatch):
         _use_mode(monkeypatch, ExecutionMode.ASYNC, "delta")
         handler, store, ws = _ws_handler()
@@ -219,6 +235,26 @@ class TestAsyncDelivery:
         handler, _, ws = _ws_handler()
         handler.on_permanent_failure(_output_msg({"result": "never"}, attributes={"request_id": "r1"}))
         assert ws.broadcasts == []
+
+    @pytest.mark.parametrize("deliver", ["process", "on_permanent_failure"])
+    def test_the_messages_endpoint_url_is_passed_to_the_ws_handler(self, monkeypatch, deliver):
+        """ECS's API Gateway handler posts to the return address the message carries (#870)."""
+        _use_mode(monkeypatch, ExecutionMode.ASYNC)
+        handler, _, ws = _ws_handler()
+        attributes = {"request_id": "r1", "user_id": "u1", "endpoint_url": "https://gw.example/prod"}
+        getattr(handler, deliver)(_output_msg({"result": "ok"}, attributes=attributes))
+
+        [call] = ws.broadcasts
+        assert call["endpoint_url"] == "https://gw.example/prod"
+
+    def test_no_endpoint_url_passes_none(self, monkeypatch):
+        """Pod push ignores the value, so a message without one still broadcasts."""
+        _use_mode(monkeypatch, ExecutionMode.ASYNC)
+        handler, _, ws = _ws_handler()
+        handler.process(_output_msg({"result": "ok"}, attributes={"request_id": "r1", "user_id": "u1"}))
+
+        [call] = ws.broadcasts
+        assert call["endpoint_url"] is None
 
 
 class TestIntegrationDispatch:
@@ -310,3 +346,52 @@ class TestIntegrationDispatch:
         handler.process(_output_msg({"result": "hi", "session_id": "s1"}))
         assert _adapter.delivered == []
         assert store.get_record("r1")["body"] == {"result": "hi", "session_id": "s1"}
+
+
+class TestRealtimeTrailingOutput:
+    """Chunks still on their way to an edge that has just ended are acked and dropped, not retried."""
+
+    @staticmethod
+    def _message(session_id="s1"):
+        from agentkernel.core.model import StreamChunk
+        from agentkernel.pipeline.envelope import ATTR_REALTIME
+
+        body = json.dumps(StreamChunk(done=True).model_dump(exclude_none=True))
+        attributes = {"request_id": "r1", ATTR_INTEGRATION: "livekit", ATTR_REALTIME: "true", "reply_session_id": session_id}
+        return QueueMessage(body=body, attributes=attributes, group_id=session_id, dedup_id="d1")
+
+    class _Edge:
+        ERROR_MESSAGE = "sorry"
+
+        def __init__(self):
+            self.chunks = []
+            self.errors = []
+
+        async def deliver_chunk(self, chunk, reply_context):
+            self.chunks.append(chunk)
+
+        async def deliver_error(self, message, reply_context):
+            self.errors.append(message)
+
+    def _handler(self):
+        handler = ResponseHandler(transport=InMemoryTransport())
+        handler._integration_delivery = None  # the webhook path must not be reached
+        return handler
+
+    def test_a_chunk_for_an_edge_that_never_existed_still_raises_for_retry(self):
+        from agentkernel.integration.adapter.registry import StatefulEdgeRegistry
+
+        StatefulEdgeRegistry.reset()
+
+        with pytest.raises(ValueError, match="No active realtime edge"):
+            self._handler().process(self._message())
+
+    def test_a_live_edge_still_receives_its_chunks(self, monkeypatch):
+        from agentkernel.integration.adapter.registry import StatefulEdgeRegistry
+
+        edge = self._Edge()
+        monkeypatch.setattr(StatefulEdgeRegistry, "get", classmethod(lambda cls, session_id: edge))
+
+        self._handler().process(self._message())
+
+        assert len(edge.chunks) == 1
