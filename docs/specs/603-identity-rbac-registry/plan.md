@@ -1756,6 +1756,38 @@ to 28. Built on `feature/603-tests-docs-skills`, after phase G's iterations, at 
 - **Verify:** `test_authorizer_mapping.py`, `test_authorizer_engine.py` (new: the contract twice over a
   table-backed engine, `EngineToolContract`, a dotted-path subclass through the factory),
   `test_config.py`; `test_authorizer_static.py` still unchanged.
+- **As built (2026-12-01):**
+  - `identity/authz/mapping.py` (`Subject`, `AuthorizerMapping`), `identity/authz/engine.py`
+    (`EngineQuestion`, `EngineAuthorizer`), `AuthorizerError`, six config models
+    (`_SubjectMappingConfig`, `_ResourceMappingConfig`, `_LevelMappingConfig`, `_ToolMappingConfig`,
+    `_AuthorizerMappingConfig`, `_EngineAuthorizerConfig`), five lazy exports. No engine section is
+    wired into `_AuthorizationConfig` yet and the factory is unchanged: iteration 31 adds the first.
+  - Found while building, each written back into spec 10.2a (and design 13.5 where it is a rule):
+    - `EngineQuestion` carries the `principal` beside its subjects. Spec 10.5 has `authzen` send
+      groups, roles, namespace and `anonymous` as subject properties, which the subjects alone do
+      not hold, and a proprietary system deciding on claims needs the same.
+    - The constructor refuses `tools` beside `mapping.tool` as well as the config model: a
+      bring-your-own engine reads both from `model_extra`, where no model checks them, and the deny
+      list would then be dropped without a word.
+    - Only an answer that is `True` approves, and a batch answered with the wrong number of answers
+      is an `AuthorizerError`: an engine's response object is truthy whatever it says.
+    - The engine's exception is neither the cause nor the context of the `AuthorizerError` (raised
+      outside the handler), so a traceback cannot print a token held in its text.
+    - `require_typed` wants the type as literal text before the first colon; a brace outside a
+      placeholder and an empty `tool.names` value are refused; a subclass with no `name` is a
+      `TypeError` at construction.
+    - A question two candidates share (a tag both carry) is asked once in a listing.
+    - `AuthorizerMapping.subject(form, principal=None)` is public: `subjects` is built on it and
+      `PolicyRows` (new, `identity/authz/testing.py`) writes the contracts' rows with it.
+  - `EngineToolContract` states its own policy (`GRANTS`, `TOOL_RULES`, `SYSTEM_TIERS` over one
+    agent) and gives `policy_rows(mapping)` and `system_tiers` for the fixture. An engine fixture
+    in iterations 31 to 33 loads `policy_rows(...)` and nothing else; for `openfga`, whose mapping
+    never sends `everyone`, the `*` grants write no row and the fixture adds the public tuples.
+  - Tests: `test_authorizer_mapping.py` (70), `test_authorizer_engine.py` (162: `AuthorizerContract`
+    three times, in OAK's names, with every name remapped and with tags left out; `EngineToolContract`
+    twice), `test_config.py` (+12). 57 of 57 mutations caught
+    (`iter30b/mutate.py`). `test_authorizer_static.py` and `test_authorizer_tiered.py` unchanged.
+    Full suite: 8687 passed, 135 skipped (8443 before, plus these 244).
 
 ### Iteration 31: `casbin`
 

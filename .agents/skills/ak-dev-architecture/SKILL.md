@@ -1087,6 +1087,23 @@ deleted).
   is the subject grammar, and `SubjectMatcher.forms(principal)` lists exactly the forms that
   match a principal, which an engine is asked about. The section's config model subclasses
   `_TieredAuthorizerConfig` (`tools`).
+  `EngineAuthorizer(TieredAuthorizer)` (`engine.py`, spec 10.2a) is what the policy engines share
+  and what a policy system of an application's own subclasses by dotted path: a subclass sets
+  `name` and answers one question, `_allowed(EngineQuestion)` (may any of these `subjects` do
+  this `action` on this `resource`; the question carries the `principal` too, for attributes),
+  with `_allowed_many` for a batch API. The names are the section's `mapping`
+  (`AuthorizerMapping`, `mapping.py`, from `_AuthorizerMappingConfig` on
+  `_EngineAuthorizerConfig(_TieredAuthorizerConfig)`): a template per subject form, for an agent
+  and for a tag, a name per level, each with a fixed set of placeholders checked at construction
+  and rendered in one pass with no `str.format`. The defaults are OAK's own names; null leaves a
+  form, the tags or a level out. `agent_level` and `visible_agents` are one batch each (every
+  mapped level over the agent and its tags, the highest yes). Tools stay `TieredAuthorizer`'s
+  unless the mapping has a `tool` block: then the level is asked first, a system tool keeps its
+  declared tier and any other tool is one question to the engine (`tools` beside `mapping.tool`
+  is an `AKConfigError`). Only an answer that is `True` approves, and an engine that cannot
+  answer raises `AuthorizerError` (`identity/errors.py`), which names the engine and the kind of
+  failure and never carries the engine's own exception; the gate does not catch it. No engine
+  section is wired into the block yet: `casbin`, `openfga` and `authzen` land on this base.
   `StaticAuthorizer(TieredAuthorizer)` (`static.py`) evaluates the policy in its own section of the block,
   `authorization.static` (`grants` and `tools`; the shape `identity.provider.static` has, so a
   later engine adds a sibling section and no key of the block belongs to one backend). A grant is

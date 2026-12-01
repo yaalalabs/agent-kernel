@@ -2343,37 +2343,58 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
 - `AuthorizerMapping` (`identity/authz/mapping.py`), built from an `_AuthorizerMappingConfig`, or from
   the plain mapping one validates from, and the section's name:
   - Construction checks every template: an empty one, a `{...}` that is not one of its placeholders,
-    or all three levels null is an `AKConfigError` naming the setting
-    (`authorization.openfga.mapping.subject.user`). Rendering replaces exactly those tokens, with no
-    `str.format`, so a template reaches no attribute or index; a brace cannot be escaped.
+    a brace outside a placeholder, an empty `tool.names` value, or all three levels null is an
+    `AKConfigError` naming the setting (`authorization.openfga.mapping.subject.user`); a key the
+    mapping does not take is one naming `<section>.mapping`. Rendering replaces exactly those tokens
+    in one pass over the template, with no `str.format`, so a template reaches no attribute or index
+    and a value is never read as a template; a brace cannot be escaped.
   - `subjects(principal) -> tuple[Subject, ...]`: each form of `SubjectMatcher.forms(principal)`
     rendered through the template of its kind, in that order, a null kind left out, a repeated value
-    kept once. `Subject` is a frozen model: `kind` and `value`. For `provider`, `{name}` is what
-    follows `provider:` in the form, so the prefix forms (`provider:messaging:`) render too.
+    kept once (under the first kind). `Subject` is a frozen model: `kind` and `value`. For
+    `provider`, `{name}` is what follows `provider:` in the form, so the prefix forms
+    (`provider:messaging:`) render too.
+  - `subject(form, principal=None) -> Subject | None`: one form in the engine's names, what
+    `subjects` is built on and what a policy row is written from. Only a `user` template reads the
+    principal (`{namespace}`, `{provider}`), which render empty without one. A form that is not a
+    subject is a `ValueError`.
   - `agent(agent_id) -> str`; `tag(name) -> str | None` (None when `resource.tag` is null);
     `levels() -> tuple[tuple[AccessLevel, str], ...]`, highest first, the null ones left out.
   - `tool(agent_id, tool) -> tuple[str, str] | None`: the resource and the action for a tool, `{tool}`
     being `names.get(tool, tool)`; None when `mapping.tool` is absent.
+  - Properties: `maps_tags` (whether `resource.tag` is set), `decides_tools` (whether `mapping.tool`
+    is present) and `tool_names` (the `names` map, empty without the block).
   - `typed(value) -> tuple[str, str]` splits a rendered `type:id` at its first colon, for an engine
-    that takes the two apart. Such an engine calls `require_typed(*settings)` at construction, which
-    raises `AKConfigError` naming a template with no colon.
-- `EngineQuestion` (frozen model): `subjects: tuple[Subject, ...]`, `action: str`, `resource: str`.
+    that takes the two apart; a name with no type is a `ValueError`. Such an engine calls
+    `require_typed(*settings)` at construction, which raises `AKConfigError` naming a template that
+    does not begin with a literal type and a colon: the type is literal text, since a placeholder
+    there would let a value choose the type it is checked as. A null setting is skipped.
+- `EngineQuestion` (frozen model): `principal: Principal`, `subjects: tuple[Subject, ...]`,
+  `action: str`, `resource: str`. Who the principal is to the engine is `subjects`; the principal
+  itself travels for an engine that decides on attributes (10.5 sends its groups, roles, namespace
+  and whether it is anonymous). Added while building (2026-12-01): 10.5 could not be built from
+  the subjects alone.
 - `EngineAuthorizer(TieredAuthorizer)` (`identity/authz/engine.py`), what the engines share:
-  - `name: ClassVar[str]`, the engine as errors and refusal reasons name it.
-  - Constructor: `section`, `mapping` (the model or a plain mapping), `tools`, `system_tiers` (default
-    `TieredAuthorizer._system_tool_tiers`), `tags: AgentTags | None` (default
-    `AgentTags.of_current_runtime()`).
+  - `name: ClassVar[str]`, the engine as errors and refusal reasons name it; a subclass that sets
+    none cannot be built (`TypeError`).
+  - Constructor, keyword-only: `section`, `mapping` (the model or a plain mapping), `tools`,
+    `system_tiers` (default `TieredAuthorizer._system_tool_tiers`), `tags: AgentTags | None` (default
+    `AgentTags.of_current_runtime()`). It refuses a non-empty `tools` beside `mapping.tool` itself,
+    naming the section ("`<section>.tools` and `<section>.mapping.tool` both decide tools; keep
+    one"), since a bring-your-own engine has no config model to refuse it.
   - Abstract `async _allowed(question: EngineQuestion) -> bool`. `async _allowed_many(questions)
-    -> list[bool]` asks each in turn by default; an engine with a batch call overrides it.
+    -> list[bool]` asks each in turn by default; an engine with a batch call overrides it. Only an
+    answer that is `True` approves: an engine's response object is truthy whatever it says.
   - `agent_level`: one `_allowed_many` over every mapped level and over the agent's resource and, when
     `resource.tag` is mapped, each of its tags (read through `AgentTags`); the highest level with a
-    yes, else `None`.
+    yes, else `None`. With `resource.tag` null the tags are not read at all.
   - `visible_agents`: the candidates' tags in one `AgentTags.of(candidates)`, then one `_allowed_many`
-    over every candidate, level and resource; a candidate with any yes is visible, in the order
-    given. An engine with a native listing overrides it.
+    over every candidate, level and resource, a question two candidates share (a tag both carry)
+    asked once; a candidate with any yes is visible, in the order given. An engine with a native
+    listing overrides it.
   - `check_tool` and `filter_tools` without `mapping.tool` are `TieredAuthorizer`'s. With it:
     - a principal with no level on the agent is refused every tool, the contract's rule, so the level
-      is asked first, once per call;
+      is asked first, once per call; the reason is "Tool '<tool>' requires a level on agent
+      '<agent>'; the current principal has none";
     - a tool the agent's system tools declare a tier for is decided by that tier against the level
       (Q27);
     - any other tool is one question, `mapping.tool(agent_id, tool)`; a no is
@@ -2381,10 +2402,14 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
     - `filter_tools` asks the level once and the remaining tools in one `_allowed_many`.
   - `validate`: `TieredAuthorizer`'s. With `mapping.tool` and `descriptors` given, a `names` key that
     no descriptor lists among its tools is a finding: "`<section>.mapping.tool.names` names tool
-    '<tool>', which no registered agent has". A finding and not an error, since the map is not per
-    agent and another process may host the tool (design 13.5 said an error; refined here).
+    '<tool>', which no registered agent has: it renames nothing unless another process hosts the
+    tool". A finding and not an error, since the map is not per agent and another process may host
+    the tool (design 13.5 said an error; refined here).
   - An exception from `_allowed` or `_allowed_many` that is not an `AuthorizerError` is raised as
-    `AuthorizerError("<name> could not answer: <type>")`, not chained (10.6).
+    `AuthorizerError("<name> could not answer: <type>")`, not chained (10.6): it is raised outside
+    the handler, so the engine's exception is neither its cause nor its context. A batch answered
+    with a different number of answers than questions is one too ("<name> could not answer: <n>
+    answers to <m> questions"), and decides nothing.
 - A proprietary system: a dotted-path subclass whose constructor takes the whole `authorization` block
   (the factory's bring-your-own branch), passes `block.model_extra.get("mapping")` and
   `block.model_extra.get("tools", [])` to `super().__init__` with `section="authorization"`, and
@@ -2394,10 +2419,17 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
   - `AuthorizerContract.policy_rows(mapping=None) -> list[tuple[str, str, str]]`: the contract's
     `GRANTS` as (subject, action, resource) rows in a mapping's names, a grant's level implying the
     lower ones and `*` agents expanded over `AGENT_IDS`, for a fixture to load into an engine.
-  - `EngineToolContract`, with an `authorizer` fixture holding its own small policy: a tool the engine
-    allows is allowed; one it refuses, or holds no rule for, is refused with a reason naming the tool
-    and the engine; a principal with no level is refused every tool; `filter_tools` equals the walk and
-    keeps the order; a system tool is decided by its declared tier.
+  - `PolicyRows(mapping, descriptors, principals)`, what both contracts build their rows with
+    (`of_grants`, `of_tool_rules`): a `user:` subject is rendered for each contract principal it
+    names, since a `user` template may read a namespace and a provider; a `tag:` entry under a
+    mapping with no tags becomes the agents carrying the tag; a subject form the mapping never sends
+    writes no row, for an engine that expresses it its own way (OpenFGA's public tuples).
+  - `EngineToolContract`, with an `authorizer` fixture holding its own small policy (`GRANTS`,
+    `TOOL_RULES` and `SYSTEM_TIERS` over one agent, loaded through its own `policy_rows` and
+    `system_tiers`): a tool the engine allows is allowed; one it allows someone else, or holds no
+    rule for, is refused with a reason naming the tool and the engine; a principal with no level is
+    refused every tool though the engine holds a rule for it; `filter_tools` equals the walk and
+    keeps the order; a system tool is decided by its declared tier, in both directions.
 
 #### 10.3 `casbin`
 
@@ -2564,6 +2596,11 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
   one `_allowed_many` per level question and per listing, `EngineToolContract`, a system tool by its
   tier, the `names` finding, an error wrapped as `AuthorizerError`, and a dotted-path subclass built by
   the factory reading `mapping` from `model_extra`.
+  - As built (iteration 30b): the contract runs a third time with `resource.tag` null (tag grants
+    loaded as the agents carrying the tag, the registry never read), `EngineToolContract` runs in
+    both sets of names, and the file also pins that only `True` approves, a miscounted batch, the
+    engine's exception being neither cause nor context, a question shared by two candidates asked
+    once, and the constructor's refusals.
 - `test_authorizer_casbin.py`, `test_authorizer_openfga.py`, `test_authorizer_authzen.py` (new): each
   runs `AuthorizerContract` twice (default names and remapped) and `EngineToolContract` with the
   policy loaded through `policy_rows` (casbin from files written by the fixture; openfga through a fake

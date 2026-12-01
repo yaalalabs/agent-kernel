@@ -1729,6 +1729,116 @@ class _StaticAuthorizerConfig(_TieredAuthorizerConfig):
     )
 
 
+class _SubjectMappingConfig(BaseModel):
+    """How a policy engine names who is asking: one template per subject form (#603, spec 10.2a).
+
+    The defaults are Open Agent Kernel's own subject forms. Null says the engine has no such subject, and the
+    form is never sent. Unknown keys are refused: a misspelt form would keep its default name without a word.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    everyone: str | None = Field(
+        default="*", description="The engine's name for everyone, anonymous callers included. Takes no placeholder. Null never sends it"
+    )
+    authenticated: str | None = Field(
+        default="authenticated",
+        description="The engine's name for any caller a provider or a messaging platform identified. Takes no placeholder. Null never sends it",
+    )
+    user: str | None = Field(
+        default="user:{subject}",
+        description=(
+            "The engine's name for a user an identity provider authenticated. Placeholders: {subject}, {namespace} and {provider}. "
+            "Never sent for a messaging or realtime sender. Null never sends it"
+        ),
+    )
+    group: str | None = Field(
+        default="group:{name}", description="The engine's name for a group the caller is in. Placeholder: {name}. Null never sends groups"
+    )
+    role: str | None = Field(
+        default="role:{name}", description="The engine's name for a role the caller holds. Placeholder: {name}. Null never sends roles"
+    )
+    provider: str | None = Field(
+        default="provider:{name}",
+        description="The engine's name for the identity provider that vouched for the caller. Placeholder: {name}. Null never sends it",
+    )
+
+
+class _ResourceMappingConfig(BaseModel):
+    """How a policy engine names what is asked about: an agent, and a tag agents carry (#603, spec 10.2a)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent: str = Field(default="agent:{id}", description="The engine's name for an agent. Placeholder: {id}")
+    tag: str | None = Field(
+        default="tag:{name}",
+        description="The engine's name for a tag, asked about for every tag an agent carries. Placeholder: {name}. Null when the engine holds no policy on tags",
+    )
+
+
+class _LevelMappingConfig(BaseModel):
+    """What a policy engine calls each access level: the action, relation or permission asked about (#603, spec 10.2a)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    read: str | None = Field(default="read", description="The engine's name for the read level. Null when the engine has none, and it is never asked")
+    write: str | None = Field(
+        default="write", description="The engine's name for the write level. Null when the engine has none, and it is never asked"
+    )
+    admin: str | None = Field(
+        default="admin", description="The engine's name for the admin level. Null when the engine has none, and it is never asked"
+    )
+
+
+class _ToolMappingConfig(BaseModel):
+    """How a policy engine that decides tools itself is asked about one (#603, spec 10.2a)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    resource: str = Field(default="tool:{agent}/{tool}", description="The engine's name for a tool of an agent. Placeholders: {agent} and {tool}")
+    action: str = Field(default="call", description="The engine's name for calling a tool. Placeholders: {agent} and {tool}")
+    names: dict[str, str] = Field(
+        default_factory=dict, description="Tool name -> the name the engine knows the tool by, used for {tool}. A tool not listed keeps its own name"
+    )
+
+
+class _AuthorizerMappingConfig(BaseModel):
+    """The names a policy engine knows subjects, resources, levels and tools by (#603, spec 10.2a).
+
+    The defaults are Open Agent Kernel's own, so an engine loaded with a policy written for OAK needs no mapping.
+    New fields because the names are facts about an external system: nothing already configured can stand in
+    for them. Their reader is ``AuthorizerMapping``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    subject: _SubjectMappingConfig = Field(default_factory=_SubjectMappingConfig, description="How the engine names who is asking")
+    resource: _ResourceMappingConfig = Field(default_factory=_ResourceMappingConfig, description="How the engine names an agent and a tag")
+    levels: _LevelMappingConfig = Field(default_factory=_LevelMappingConfig, description="What the engine calls the read, write and admin levels")
+    tool: _ToolMappingConfig | None = Field(
+        default=None,
+        description=(
+            "Present, the engine decides each tool call itself and is asked about a tool under these names. "
+            "Absent, the engine answers levels and the section's tools policy decides tools"
+        ),
+    )
+
+
+class _EngineAuthorizerConfig(_TieredAuthorizerConfig):
+    """What the section of every policy-engine authorizer takes: the tool policy, and the engine's names (#603, spec 10.2a)."""
+
+    mapping: _AuthorizerMappingConfig = Field(
+        default_factory=_AuthorizerMappingConfig, description="The names the engine knows subjects, resources, levels and tools by"
+    )
+
+    @model_validator(mode="after")
+    def _one_decider_for_tools(self) -> "_EngineAuthorizerConfig":
+        """Refuse a tool policy beside ``mapping.tool``: once the engine is asked, a deny list here would be dropped without a word."""
+        if self.tools and self.mapping.tool is not None:
+            raise AKConfigError("tools and mapping.tool both decide tools; keep one")
+        return self
+
+
 class _AuthorizationConfig(BaseModel):
     """Authorization capability: which authorizer decides, and each built-in backend's settings. Presence enables it.
 

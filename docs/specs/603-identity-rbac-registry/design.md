@@ -1168,6 +1168,9 @@ registry:
   - One template form for every engine, `type:id`, split at the first colon where an engine takes a
     type and an id apart (`openfga`, `authzen`).
   - An unknown placeholder, an empty template or no level at all is an `AKConfigError` at load.
+  - Refined while building (2026-12-01, spec 10.2a): a brace outside a placeholder is refused too,
+    since it cannot be escaped, and the type of a `type:id` template is literal text, so a value
+    never chooses the type it is checked as.
 - Engine-decided tools, opt-in (Q26, settled): a `mapping.tool` block hands tool decisions to the
   engine, for that section only.
   - `resource` and `action` templates with `{agent}` and `{tool}`; defaults `tool:{agent}/{tool}`
@@ -1192,6 +1195,9 @@ registry:
     walk over subjects and resources, the engine-decided tool path and `AuthorizerError` on
     failure. An engine implements one question (may this subject do this action on this resource)
     and a batch form where its API has one.
+    - Refined while building (2026-12-01, spec 10.2a): the question carries the principal as well
+      as its subjects in the engine's names, for an engine that decides on attributes (`authzen`
+      sends them as subject properties, 13.1); only an answer that is true approves.
   - A proprietary system is a dotted-path `EngineAuthorizer` subclass with that one method. It reads
     `mapping` and its own settings from the block (`model_extra`).
 - Configuration: `_AuthorizerMappingConfig` (new) on `_EngineAuthorizerConfig(_TieredAuthorizerConfig)`

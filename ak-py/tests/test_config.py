@@ -9,11 +9,13 @@ from agentkernel.core.config import (
     _A2AConfig,
     _AGUIConfig,
     _AuthorizationConfig,
+    _AuthorizerMappingConfig,
     _CredentialDynamoDBConfig,
     _CredentialRedisConfig,
     _CredentialsConfig,
     _CredentialStoreConfig,
     _CredentialValkeyConfig,
+    _EngineAuthorizerConfig,
     _ExchangerConfig,
     _ExecutionConfig,
     _GrantConfig,
@@ -1038,6 +1040,70 @@ class TestAuthorizationConfig:
         [grant] = AKConfig.get().authorization.static.grants
 
         assert (grant.subjects, grant.agents, grant.level) == (["*"], ["faq"], AccessLevel.READ)
+
+    def test_an_engine_section_takes_the_tool_policy_and_a_mapping_that_is_oaks_names_by_default(self):
+        # What every policy engine's section shares (spec 10.2a): with no `mapping`, an engine is asked in OAK's names.
+        section = _EngineAuthorizerConfig()
+
+        assert section.tools == []
+        assert section.mapping.subject.model_dump() == {
+            "everyone": "*",
+            "authenticated": "authenticated",
+            "user": "user:{subject}",
+            "group": "group:{name}",
+            "role": "role:{name}",
+            "provider": "provider:{name}",
+        }
+        assert section.mapping.resource.model_dump() == {"agent": "agent:{id}", "tag": "tag:{name}"}
+        assert section.mapping.levels.model_dump() == {"read": "read", "write": "write", "admin": "admin"}
+        assert section.mapping.tool is None
+
+    def test_a_tool_mapping_takes_its_defaults_once_it_is_present(self):
+        mapping = _AuthorizerMappingConfig.model_validate({"tool": {}})
+
+        assert mapping.tool.model_dump() == {"resource": "tool:{agent}/{tool}", "action": "call", "names": {}}
+
+    def test_a_name_of_the_mapping_may_be_null(self):
+        # Null is how a mapping says the engine has no such thing: the form is never sent, the level never asked.
+        mapping = _AuthorizerMappingConfig.model_validate(
+            {"subject": {"everyone": None, "provider": None}, "resource": {"tag": None}, "levels": {"read": None}}
+        )
+
+        assert (mapping.subject.everyone, mapping.subject.provider, mapping.resource.tag, mapping.levels.read) == (None, None, None, None)
+        assert mapping.subject.user == "user:{subject}"
+
+    def test_an_agent_resource_cannot_be_null(self):
+        with pytest.raises(ValueError, match="agent"):
+            _AuthorizerMappingConfig.model_validate({"resource": {"agent": None}})
+
+    def test_a_tool_policy_beside_a_tool_mapping_is_refused(self):
+        # Two deciders for a tool: the deny list would be dropped without a word once the engine is asked.
+        with pytest.raises(AKConfigError, match=r"tools and mapping\.tool both decide tools; keep one"):
+            _EngineAuthorizerConfig.model_validate({"tools": [{"agent": "billing", "deny": ["purge"]}], "mapping": {"tool": {}}})
+
+    def test_an_empty_tool_policy_beside_a_tool_mapping_is_accepted(self):
+        section = _EngineAuthorizerConfig.model_validate({"tools": [], "mapping": {"tool": {"names": {"refund": "payments.refund"}}}})
+
+        assert section.mapping.tool.names == {"refund": "payments.refund"}
+
+    @pytest.mark.parametrize(
+        ("mapping", "where"),
+        [
+            ({"subjects": {}}, "subjects"),
+            ({"subject": {"team": "team:{name}"}}, "subject.team"),
+            ({"resource": {"tool": "tool:{tool}"}}, "resource.tool"),
+            ({"levels": {"owner": "owner"}}, "levels.owner"),
+            ({"tool": {"name": {}}}, "tool.name"),
+        ],
+    )
+    def test_a_misspelt_key_of_the_mapping_is_rejected(self, mapping, where):
+        with pytest.raises(ValueError, match=rf"mapping\.{where}"):
+            _EngineAuthorizerConfig.model_validate({"mapping": mapping})
+
+    def test_a_mapping_under_the_static_section_is_refused(self):
+        # The static backend holds its policy in OAK's own terms: there is no other system's names to map to.
+        with pytest.raises(ValueError, match=r"static\.mapping"):
+            _AuthorizationConfig.model_validate({"static": {"mapping": {}}})
 
 
 class TestRemovedAgentLists:

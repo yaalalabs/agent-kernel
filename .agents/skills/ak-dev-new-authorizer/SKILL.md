@@ -6,8 +6,9 @@ description: >
   needs a short `authorization.type` name of its own; the four reserved names are where those
   land. It starts with the check that a policy held somewhere else is a dotted-path Authorizer
   first. Covers the Authorizer contract (agent levels, tool decisions, the list forms, validate),
-  what the access gate does with the answers, the config section, replacing a reserved name with a
-  factory branch, the AuthorizerContract test suite, and docs.
+  the EngineAuthorizer base an engine adapter extends (one question, asked in the names a mapping
+  gives), what the access gate does with the answers, the config section, replacing a reserved name
+  with a factory branch, the AuthorizerContract and EngineToolContract test suites, and docs.
 license: Apache-2.0
 metadata:
   author: yaalalabs
@@ -29,7 +30,7 @@ authorizer never decides.
 | Backend | `type` value | Policy lives in | Extra |
 |---|---|---|---|
 | Static | `static` | `authorization.static`: `grants` (subjects, agents, level) and `tools` (tiers, allow, deny per agent) | none |
-| Bring-your-own | dotted path, e.g. `myapp.authz.TeamAuthorizer` | wherever the subclass keeps it; its own settings in the block's `model_extra` | the user's own |
+| Bring-your-own | dotted path, e.g. `myapp.authz.TeamAuthorizer` | wherever the subclass keeps it; its own settings in the block's `model_extra`. A policy engine of the application's own is an `EngineAuthorizer` subclass with one method | the user's own |
 | Reserved | `casbin`, `openfga`, `cedar`, `authzen` | refused with `AKConfigError` ("not shipped yet; use a dotted path") until a branch lands | |
 
 ## Do You Need a Built-in?
@@ -40,6 +41,12 @@ whole `authorization` block, which keeps keys it does not define (`_Authorizatio
 `extra="allow"`, and its validator refuses unknown keys only for a built-in type), so the subclass reads
 its own settings from `config.model_extra`. That path is documented for users under *Bring your own
 authorizer* in `docs/docs/advanced/identity-and-access.md` and needs no core change.
+
+When that somewhere else is a policy engine (it answers "may this subject do this action on this
+resource"), the dotted path names an `EngineAuthorizer` subclass (`identity/authz/engine.py`), not a
+bare `Authorizer`: it sets `name`, implements `_allowed`, and passes `block.model_extra.get("mapping")`
+and `block.model_extra.get("tools", [])` to `super().__init__` with `section="authorization"`.
+`AcmeAuthorizer` in `ak-py/tests/test_authorizer_engine.py` is the whole of one.
 
 Add a built-in only for an engine broadly used enough to deserve a short name, tests and docs. The
 four engines the design names already have their names reserved in `_RESERVED_ENGINES`
@@ -103,31 +110,66 @@ fifth engine adds its name the same way.
   client to the loop it was first awaited on: no `httpx.AsyncClient` (or an SDK's async client) held on
   the instance. Use a synchronous client off the loop (`asyncio.to_thread`) or one opened per call.
 
+## What an Engine Adapter Inherits
+
+`EngineAuthorizer(TieredAuthorizer)` (`identity/authz/engine.py`) is what the engines share, so an
+adapter is its client and little else. Do not re-implement any of this in a backend:
+
+- **One question.** `async _allowed(question: EngineQuestion) -> bool`: may any of
+  `question.subjects` do `question.action` on `question.resource`. Every name is already the engine's
+  own. `question.principal` is there for an engine that decides on attributes (claims, the namespace);
+  who the principal is to the engine is `subjects`, which already leaves out what must not be sent (an
+  edge sender has no `user` subject, the anonymous principal is everyone and nothing more).
+  `_allowed_many(questions)` asks each in turn; override it when the engine has a batch call.
+- **The names are the section's `mapping`** (`AuthorizerMapping`, `identity/authz/mapping.py`, built
+  from `_AuthorizerMappingConfig`): a template per subject form, for an agent and for a tag, a name per
+  level, and an optional `tool` block. The defaults are OAK's own (`user:{subject}`, `agent:{id}`,
+  `read`), so an engine loaded with a policy written for OAK needs no mapping, and one that already
+  holds a policy is asked in that policy's names. Null leaves a form, the tags or a level out. An engine
+  that takes a name apart into a type and an id calls `self._mapping.require_typed("subject.user", ...)`
+  in its constructor and `AuthorizerMapping.typed(value)` when it asks.
+- **Levels and listings are one batch each.** `agent_level` asks every mapped level over the agent
+  and each tag it carries (read through `AgentTags`, not at all when the mapping has no tags) and
+  answers the highest yes. `visible_agents` reads the candidates' tags once and asks one batch, a
+  question two candidates share asked once. Override `visible_agents` only for a native listing.
+- **Tools stay OAK's unless the mapping hands them over.** Without `mapping.tool`, `check_tool` and
+  `filter_tools` are `TieredAuthorizer`'s: the section's `tools` list (tiers, allow, deny, the tier a
+  system tool declares) applied to the level. An engine cannot express those defaults: a relationship
+  store denies an object it holds nothing about, which would refuse every tool with no tier. With
+  `mapping.tool`, the level is asked first (no level refuses every tool), a system tool keeps its
+  declared tier, and any other tool is one question, refused as "Tool '<tool>' is refused by the
+  <name> policy". The two never combine: `tools` beside `mapping.tool` is an `AKConfigError`.
+- **Failure approves nothing.** Only an answer that is `True` approves. Raise `AuthorizerError`
+  (`identity/errors.py`) naming the engine and the kind of failure; any other exception from
+  `_allowed` or `_allowed_many` is raised as `AuthorizerError("<name> could not answer: <type>")`
+  with the original neither its cause nor its context, so a token in an SDK's error text never reaches
+  a traceback. The gate does not catch it: the run does not start.
+
 ## Step-by-Step
 
 ### 1. Create the Backend File
 
-`identity/authz/<name>.py`, a subclass of `TieredAuthorizer` (`identity/authz/tiered.py`) with
-`agent_level` and a `from_config` classmethod; pass the section's `tools` and its name
-(`section="authorization.<name>"`) to `super().__init__`, with `system_tiers=TieredAuthorizer._system_tool_tiers`.
-The base class owns the tool policy: `check_tool`, `filter_tools` and the tool half of `validate` apply the
-`tools` list (tiers, allow, deny, and the tier a system tool declares) to the level `agent_level` answers, so
-the engine is asked about agents only. It cannot express those defaults itself: a relationship store denies
-an object it holds nothing about, which would refuse every tool with no tier. Ask the engine about the
-principal's subject forms (`SubjectMatcher.forms(principal)`, `identity/authz/subjects.py`) and about the
-agent and its tags, read through `AgentTags.of_current_runtime()` (`identity/authz/tags.py`: the hosted
-agent's own descriptor first, the registry once and off the loop for an agent hosted elsewhere). Ask
-`admin`, `write`, `read` in that order and answer the first one allowed. Override `visible_agents` when the
-engine lists objects natively. A bring-your-own authorizer may subclass `Authorizer` directly and decide
-tools itself.
+`identity/authz/<name>.py`, a subclass of `EngineAuthorizer` that sets `name = "<name>"`, implements
+`_allowed` (and `_allowed_many` when the engine's API has a batch), and has a `from_config` classmethod
+that passes `section="authorization.<name>"` and the section's `mapping` and `tools` to
+`super().__init__`. Build the engine's client in the constructor (an `AKConfigError` naming the setting
+for a file or a value that cannot be used) and hold nothing bound to an event loop. Override
+`visible_agents`, and set `capabilities`, when the engine lists objects natively.
+
+A backend that is not a policy engine (it holds its policy itself, as `static` does) subclasses
+`TieredAuthorizer` (`identity/authz/tiered.py`) with `agent_level` instead, and still gets the tool
+policy. A bring-your-own authorizer may subclass `Authorizer` directly and decide everything itself.
 
 ### 2. Configuration
 
 In `ak-py/src/agentkernel/core/config.py`:
 
-- Add a `_<Name>AuthorizerConfig(_TieredAuthorizerConfig)` (which brings `tools`) with the engine's settings, every field with a real
+- Add a `_<Name>AuthorizerConfig(_EngineAuthorizerConfig)` (which brings `tools`, `mapping` and the
+  refusal of the two deciding tools together) with the engine's settings, every field with a real
   `description` and defaults that keep existing YAML working, and a `<name>:
-  _<Name>AuthorizerConfig | None` field on `_AuthorizationConfig`, beside `static`.
+  _<Name>AuthorizerConfig | None` field on `_AuthorizationConfig`, beside `static`. Subclass
+  `_AuthorizerMappingConfig` only to change a default the engine cannot take (a name it has no form
+  for), never to add fields.
 - Extend `_check_authorizer_settings`: the section is required when `type` names the backend (as
   `static` requires `authorization.static`), and the unknown-key message names the block's settings
   ("it takes type and static"), so add the new section to it.
@@ -161,6 +203,16 @@ dependency with.
   network) and leave the assertions as they are. `ak-py/tests/test_authorizer_static.py` runs it twice
   (`TestStaticAuthorizerContract` with the policy handed over, `TestStaticAuthorizerContractFromConfig`
   through `from_config`); a new backend's file does the same.
+- **An engine loads the policy as rows.** `AuthorizerContract.policy_rows(mapping)` returns `GRANTS` as
+  (subject, action, resource) rows in the mapping's names (a level implying the lower ones, `*` and an
+  unmapped tag expanded to agents); the fixture writes them wherever the engine keeps a policy and builds
+  the authorizer with `tools=self.TOOLS` and tags read from `DESCRIPTORS`. Run the contract twice: in
+  OAK's names, and with every name remapped, so the adapter is shown to send the mapping's names and
+  never OAK's. Then subclass `EngineToolContract` for the engine-decided tool path, built with a
+  `mapping` that has a `tool` block, `system_tiers=self.system_tiers` and its own `policy_rows(mapping)`.
+  `ak-py/tests/test_authorizer_engine.py` does all of it over a table of rows (`TableAuthorizer`), and
+  is the reference for an engine's test file. A subject form the mapping never sends writes no row, so
+  an engine that expresses it its own way loads that in the fixture.
 - **Backend-specific:** the engine's own corners, the way `TestStaticAgentLevels`,
   `TestStaticToolDecisions`, `TestSystemToolTiers` and `TestStaticFromConfig` cover the static backend:
   how a registry read happens (once, off the loop, none for a hosted agent), each refusal reason, and
@@ -195,9 +247,14 @@ dependency with.
 
 ## Gotchas
 
-- **Fail closed.** When the engine cannot answer, raise; never fall back to an approval. A run whose
-  level or tool filter cannot be decided does not start (`Runtime` asks before the pre-hooks), and a
-  tool gate that cannot read the run's filter refuses the call (`tool gate failed: <type>`).
+- **Fail closed.** When the engine cannot answer, raise `AuthorizerError`; never fall back to an
+  approval, and never return an SDK's response object from `_allowed` (it is truthy whatever it says,
+  and only `True` approves). A run whose level or tool filter cannot be decided does not start
+  (`Runtime` asks before the pre-hooks), and a tool gate that cannot read the run's filter refuses the
+  call (`tool gate failed: <type>`).
+- **Send the mapping's names, not OAK's.** An adapter that spells `"read"`, `"agent:"` or `"user:"`
+  itself works in every test that uses the default names and fails for the deployment that remapped
+  them. The remapped run of the contract is what catches it.
 - **The policy sees declared tools only.** A tool that exists only inside a run (an MCP server's, a
   toolset resolved per run) has no name a policy could offer; what each framework does with such a call
   under the block is the adapters' business (the identity page's *Tool policy* section lists it). Do not
@@ -212,12 +269,12 @@ dependency with.
 ## Checklist
 
 - [ ] A dotted-path `Authorizer` ruled out first
-- [ ] `identity/authz/<name>.py`: a `TieredAuthorizer` asking about `SubjectMatcher.forms` and `AgentTags`; `agent_level` returns `None` for no level, list overrides equal the walk, `capabilities` declared
+- [ ] `identity/authz/<name>.py`: an `EngineAuthorizer` with `name`, `_allowed` (and `_allowed_many` for a batch API) and nothing of the level walk, the subjects or the tags re-implemented; `require_typed` called when names are split; a native `visible_agents` equals the walk and `capabilities` says so
 - [ ] `from_config` builds from the block; the constructor raises `AKConfigError` on unusable settings; no client bound to an event loop
 - [ ] `validate` raises for what cannot work for a hosted agent and returns findings for what matches nothing yet
-- [ ] Config: `_<Name>AuthorizerConfig` and its field on `_AuthorizationConfig`, `_check_authorizer_settings` and the `type` description updated (`core/config.py`)
+- [ ] Config: `_<Name>AuthorizerConfig(_EngineAuthorizerConfig)` and its field on `_AuthorizationConfig`, `_check_authorizer_settings` and the `type` description updated (`core/config.py`)
 - [ ] Factory branch behind `require_extra(...)`, name moved from `_RESERVED_ENGINES` to `_BUILTIN_AUTHORIZERS`, lazy export in `identity/__init__.py`
-- [ ] `AuthorizerContract` subclass on a fake engine, backend-specific tests, factory and config tests
+- [ ] `AuthorizerContract` twice on a fake engine loaded through `policy_rows` (OAK's names, and every name remapped), `EngineToolContract`, backend-specific tests (each `AuthorizerError`), factory and config tests
 - [ ] Docs: `identity-and-access.md`, `configuration.md`, `ak-py/README.md`, architecture skill, bundled skills and evals, landing inventories
 - [ ] `cd ak-py && uv run pytest tests/test_authorizer_*.py tests/test_access_gate.py tests/test_config.py` and `make lint-check-all` clean
 - [ ] Changelog fragment `changelog.d/<issue>.added.md` (`+<short-slug>.added.md` when the PR has no issue), written for users with `ak-dev-sync-changelog-from-branch`
