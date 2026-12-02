@@ -3,6 +3,8 @@ LLMGatewayContract suite run against a fake gateway over httpx.MockTransport."""
 
 import asyncio
 import logging
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import MagicMock
@@ -313,6 +315,16 @@ class TestGatewayHTTP:
         assert "HTTP Request" in caplog.text  # httpx's own line is there, redacted
         assert "secret-user" not in caplog.text
         assert "sk-secret" not in caplog.text
+
+    def test_redaction_runs_before_litellms_filter_whatever_the_import_order(self):
+        # litellm's own httpx filter drops `record.args`; ours must see them first. A fresh interpreter fixes the order.
+        script = (
+            "import logging, litellm\n"
+            "from agentkernel.cost.gateway import http\n"
+            "assert logging.getLogger('httpx').filters[0] is http._REDACTOR\n"
+        )
+
+        subprocess.run([sys.executable, "-c", script], check=True)
 
     @pytest.mark.asyncio
     async def test_a_mixed_case_base_url_is_still_redacted(self, caplog):

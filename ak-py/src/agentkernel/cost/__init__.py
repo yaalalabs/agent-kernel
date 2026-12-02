@@ -58,7 +58,8 @@ _LAZY_EXPORTS = {
     "LedgerSpendFlow": ".ledger.flow",
     "SpendLedger": ".ledger.base",
     "SpendLedgerFactory": ".ledger.factory",
-    # gateway
+    # gateway and its client
+    "GatewayLiteLLM": ".client",
     "LLMGateway": ".gateway.base",
     "LLMGatewayFactory": ".gateway.factory",
     # errors
@@ -76,6 +77,7 @@ __all__ = sorted(_LAZY_EXPORTS)
 if TYPE_CHECKING:  # pragma: no cover: static resolution only, preserves laziness at runtime
     from .attribution import AttributionContext, Attributor, AttributorFactory, DefaultAttributor
     from .budget import BudgetPolicy, BudgetPolicyFactory, NoBudgetPolicy, SpendReader, StaticBudgetPolicy
+    from .client import GatewayLiteLLM
     from .errors import (
         CostError,
         LedgerBehindError,

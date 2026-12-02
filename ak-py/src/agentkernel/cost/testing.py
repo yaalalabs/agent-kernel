@@ -110,6 +110,17 @@ class LLMGatewayContract:
 
         assert all("\r" not in text and "\n" not in text for item in headers.items() for text in item)
 
+    def test_contract_ak_headers_overwrite_a_callers_same_key(self, gateway):
+        from .client import GatewayLiteLLM  # lazy: the client imports litellm, which the other contract cases don't need
+
+        attribution = Attribution(user_id=_USER, agent_id="agent", session_id="session", request_id="request")
+        ours = gateway.attribution_headers(attribution)
+        caller = {**{key: "spoofed" for key in ours}, "x-caller-own": "kept"}
+
+        headers = GatewayLiteLLM(gateway).headers(attribution, extra_headers=caller)
+
+        assert headers == {**ours, "x-caller-own": "kept"}
+
     @pytest.mark.asyncio
     async def test_contract_awkward_user_ids_round_trip_through_rows(self, gateway):
         self._require(gateway, "usage_retrieval")
