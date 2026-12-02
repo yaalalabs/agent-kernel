@@ -48,6 +48,7 @@ _LAZY_EXPORTS = {
     "StaticAuthorizer": ".authz.static",
     "CasbinAuthorizer": ".authz.casbin",
     "OpenFGAAuthorizer": ".authz.openfga",
+    "AuthZENAuthorizer": ".authz.authzen",
     "EngineAuthorizer": ".authz.engine",
     "EngineQuestion": ".authz.engine",
     "AuthorizerMapping": ".authz.mapping",
@@ -58,6 +59,7 @@ __all__ = sorted(_LAZY_EXPORTS)
 
 # Not executed at runtime (preserves laziness); lets type checkers and IDEs resolve the names.
 if TYPE_CHECKING:
+    from .authz.authzen import AuthZENAuthorizer
     from .authz.base import Authorizer, AuthorizerCapabilities, Decision
     from .authz.casbin import CasbinAuthorizer
     from .authz.engine import EngineAuthorizer, EngineQuestion

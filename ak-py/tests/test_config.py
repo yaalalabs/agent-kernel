@@ -10,6 +10,7 @@ from agentkernel.core.config import (
     _AGUIConfig,
     _AuthorizationConfig,
     _AuthorizerMappingConfig,
+    _AuthZENSubjectPropertiesConfig,
     _CredentialDynamoDBConfig,
     _CredentialRedisConfig,
     _CredentialsConfig,
@@ -971,7 +972,7 @@ class TestAuthorizationConfig:
 
         assert (authorization.type, authorization.static.grants, authorization.static.tools) == ("static", [], [])
 
-    @pytest.mark.parametrize("name", ["authzen", "acme.authz.PolicyServer"])
+    @pytest.mark.parametrize("name", ["cedar", "acme.authz.PolicyServer"])
     def test_another_type_needs_no_static_section(self, name):
         assert _AuthorizationConfig(type=name).static is None
 
@@ -1008,7 +1009,8 @@ class TestAuthorizationConfig:
     def test_a_key_the_block_does_not_take_is_rejected_for_a_built_in_backend(self, key):
         # A policy written beside `type`, or under a misspelt `static`, would otherwise be dropped without a word.
         with pytest.raises(
-            AKConfigError, match=rf"authorization\.{key} is not a setting of the authorization block; it takes type, static, casbin and openfga"
+            AKConfigError,
+            match=rf"authorization\.{key} is not a setting of the authorization block; it takes type, static, casbin, openfga and authzen",
         ):
             _AuthorizationConfig.model_validate({"type": "static", "static": {}, key: []})
 
@@ -1262,6 +1264,132 @@ class TestAuthorizationConfig:
             "viewer",
         )
         assert authorization.openfga.mapping.subject.everyone is None
+
+    def test_the_type_is_described_by_every_built_in_and_the_name_still_reserved(self):
+        # The description is what the generated configuration reference shows.
+        description = _AuthorizationConfig.model_fields["type"].description
+
+        assert all(f" {name}," in description for name in _AuthorizationConfig._SECTIONS)
+        assert "cedar is a reserved name, not shipped yet" in description
+
+    AUTHZEN = {"pdp_url": "https://pdp.internal"}
+
+    @pytest.mark.parametrize(
+        "block", [{"type": "authzen"}, {"type": "AuthZEN"}, {"type": "authzen", "authzen": None}, {"type": "authzen", "static": {}}]
+    )
+    def test_the_authzen_type_requires_its_section(self, block):
+        with pytest.raises(AKConfigError, match=r"authorization\.type authzen requires the authorization\.authzen block"):
+            _AuthorizationConfig.model_validate(block)
+
+    def test_an_authzen_section_names_the_decision_point_and_defaults_the_rest(self):
+        authzen = _AuthorizationConfig.model_validate({"type": "authzen", "authzen": self.AUTHZEN}).authzen
+
+        assert (authzen.pdp_url, authzen.token_key) == ("https://pdp.internal", None)  # no token is sent
+        assert (authzen.timeout, authzen.batch_size, authzen.tools) == (5.0, 50, [])
+        assert authzen.mapping.tool is None
+        # Its names are Open Agent Kernel's own: a decision point takes any string for a name a caller goes by.
+        assert authzen.mapping.model_dump() == _AuthorizerMappingConfig().model_dump()
+
+    def test_the_subject_properties_default_to_the_names_of_the_facts(self):
+        properties = _AuthorizationConfig.model_validate({"type": "authzen", "authzen": self.AUTHZEN}).authzen.subject_properties
+
+        assert properties.model_dump() == {
+            "subjects": "subjects",
+            "groups": "groups",
+            "roles": "roles",
+            "provider": "provider",
+            "namespace": "namespace",
+            "anonymous": "anonymous",
+        }
+
+    def test_an_authzen_section_takes_a_token_a_batch_size_property_names_a_tool_policy_and_a_mapping(self):
+        authzen = _AuthorizationConfig.model_validate(
+            {
+                "type": "authzen",
+                "authzen": {
+                    **self.AUTHZEN,
+                    "token_key": "PDP_TOKEN",
+                    "timeout": 2,
+                    "batch_size": 20,
+                    "subject_properties": {"roles": "cerbos.roles", "subjects": None},
+                    "tools": [{"agent": "billing", "deny": ["purge"]}],
+                    "mapping": {"subject": {"user": "employee:{subject}"}, "levels": {"read": "view"}},
+                },
+            }
+        ).authzen
+
+        assert (authzen.token_key, authzen.timeout, authzen.batch_size) == ("PDP_TOKEN", 2.0, 20)
+        assert (authzen.subject_properties.roles, authzen.subject_properties.subjects) == ("cerbos.roles", None)
+        assert authzen.subject_properties.groups == "groups"  # a default the section did not replace
+        assert (authzen.tools[0].deny, authzen.mapping.subject.user, authzen.mapping.levels.read) == (["purge"], "employee:{subject}", "view")
+
+    def test_an_authzen_section_requires_the_decision_point(self):
+        with pytest.raises(ValueError, match=r"authzen\.pdp_url"):
+            _AuthorizationConfig.model_validate({"type": "authzen", "authzen": {}})
+
+    @pytest.mark.parametrize("key", ["url", "token", "grants", "properties"])
+    def test_a_key_the_authzen_section_does_not_take_is_rejected(self, key):
+        # `token` among them: the token is named by a secret, never written into the configuration.
+        with pytest.raises(ValueError, match=rf"authzen\.{key}"):
+            _AuthorizationConfig.model_validate({"type": "authzen", "authzen": {**self.AUTHZEN, key: "x"}})
+
+    @pytest.mark.parametrize("timeout", [0, -3])
+    def test_an_authzen_timeout_is_more_than_no_time(self, timeout):
+        with pytest.raises(ValueError, match=r"authzen\.timeout"):
+            _AuthorizationConfig.model_validate({"type": "authzen", "authzen": {**self.AUTHZEN, "timeout": timeout}})
+
+    @pytest.mark.parametrize("batch_size", [0, -1, 2.5])
+    def test_an_authzen_batch_size_is_a_whole_number_of_at_least_one(self, batch_size):
+        with pytest.raises(ValueError, match=r"authzen\.batch_size"):
+            _AuthorizationConfig.model_validate({"type": "authzen", "authzen": {**self.AUTHZEN, "batch_size": batch_size}})
+
+    def test_a_subject_property_the_section_does_not_have_is_rejected(self):
+        with pytest.raises(ValueError, match=r"authzen\.subject_properties\.department"):
+            _AuthorizationConfig.model_validate({"type": "authzen", "authzen": {**self.AUTHZEN, "subject_properties": {"department": "dept"}}})
+
+    def test_a_subject_property_with_an_empty_name_is_rejected(self):
+        with pytest.raises(ValueError, match=r"authzen\.subject_properties\.roles"):
+            _AuthorizationConfig.model_validate({"type": "authzen", "authzen": {**self.AUTHZEN, "subject_properties": {"roles": ""}}})
+
+    def test_two_subject_properties_under_one_name_are_rejected(self):
+        with pytest.raises(ValueError, match=r"groups and roles would both be sent as 'memberOf': a property holds one of them"):
+            _AuthorizationConfig.model_validate(
+                {"type": "authzen", "authzen": {**self.AUTHZEN, "subject_properties": {"groups": "memberOf", "roles": "memberOf"}}}
+            )
+
+    def test_subject_properties_left_out_may_be_several(self):
+        properties = _AuthZENSubjectPropertiesConfig.model_validate({"groups": None, "roles": None, "namespace": None})
+
+        assert (properties.groups, properties.roles, properties.namespace, properties.provider) == (None, None, None, "provider")
+
+    def test_the_authzen_section_refuses_a_tool_policy_beside_a_tool_mapping(self):
+        with pytest.raises(AKConfigError, match=r"tools and mapping\.tool both decide tools; keep one"):
+            _AuthorizationConfig.model_validate(
+                {"type": "authzen", "authzen": {**self.AUTHZEN, "tools": [{"agent": "billing"}], "mapping": {"tool": {}}}}
+            )
+
+    def test_a_key_the_authzen_mapping_does_not_take_is_rejected(self):
+        with pytest.raises(ValueError, match=r"authzen\.mapping\.subject\.groups"):
+            _AuthorizationConfig.model_validate({"type": "authzen", "authzen": {**self.AUTHZEN, "mapping": {"subject": {"groups": "team:{name}"}}}})
+
+    def test_a_section_of_a_backend_that_is_not_selected_is_left_alone_beside_authzen(self):
+        # A deployment moving from one backend to the other keeps both sections for a while.
+        authorization = _AuthorizationConfig.model_validate({"type": "static", "static": {}, "authzen": self.AUTHZEN})
+
+        assert (authorization.type, authorization.authzen.pdp_url) == ("static", "https://pdp.internal")
+
+    def test_the_authzen_section_is_read_from_the_environment(self, monkeypatch):
+        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
+        monkeypatch.setenv("AK_AUTHORIZATION__TYPE", "authzen")
+        monkeypatch.setenv("AK_AUTHORIZATION__AUTHZEN__PDP_URL", "https://pdp.internal")
+        monkeypatch.setenv("AK_AUTHORIZATION__AUTHZEN__BATCH_SIZE", "25")
+        monkeypatch.setenv("AK_AUTHORIZATION__AUTHZEN__SUBJECT_PROPERTIES__ROLES", "cerbos.roles")
+        monkeypatch.setenv("AK_AUTHORIZATION__AUTHZEN__MAPPING__LEVELS__READ", "view")
+
+        authorization = AKConfig.get().authorization
+
+        assert (authorization.type, authorization.authzen.pdp_url, authorization.authzen.batch_size) == ("authzen", "https://pdp.internal", 25)
+        assert (authorization.authzen.subject_properties.roles, authorization.authzen.mapping.levels.read) == ("cerbos.roles", "view")
 
 
 class TestRemovedAgentLists:

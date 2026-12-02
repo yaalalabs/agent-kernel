@@ -1136,7 +1136,21 @@ deleted).
   is an `AuthorizerError`, never a no, and the error carries the HTTP status and OpenFGA's code
   but none of its text. A listing is the base class's batch of checks, not `list_objects`, which
   stops at a server-side maximum without saying so. The reference model ships as
-  `openfga_model.fga` and `openfga_model.json`. `authzen` lands on the same base.
+  `openfga_model.fga` and `openfga_model.json`.
+  `AuthZENAuthorizer` (`authzen.py`, the `auth` extra for `httpx`) asks a policy decision point over
+  the OpenID Authorization API 1.0, whatever its product (`authorization.authzen.pdp_url`, the API's
+  default paths under it). A question is an access evaluation and the questions of one decision one
+  batch (`/access/v1/evaluations`), sent in requests of `batch_size` (50) since a decision point
+  limits a request in its own way; one that answers the batch with 404, 405 or 501 is asked one
+  evaluation at a time from then on. The subject is the caller's user (the type and id of the `user`
+  template), and what else the caller is travels as the subject's properties under the names
+  `subject_properties` gives (`subjects`, every name it goes by; `groups`; `roles`; `provider`;
+  `namespace`; `anonymous`; null leaves one out, and Cerbos reads roles from `cerbos.roles`). A
+  caller with no user is asked as the same reserved placeholder (`<type>:%no-user`) and its own
+  subject is never sent. Only a 200 with a boolean `decision` is an answer; anything else is an
+  `AuthorizerError` with the status and none of the body. One synchronous `httpx.Client` is kept
+  and asked on a worker thread; the decision point's metadata and a decision's `context` are not
+  read.
   `StaticAuthorizer(TieredAuthorizer)` (`static.py`) evaluates the policy in its own section of the block,
   `authorization.static` (`grants` and `tools`; the shape `identity.provider.static` has, so a
   later engine adds a sibling section and no key of the block belongs to one backend). A grant is
@@ -1169,9 +1183,9 @@ deleted).
   registry lookups default together: a caller that hands in its own `descriptor_lookup` and no
   `hosted_descriptor` is answered from that lookup alone. `AuthorizerFactory` (`factory.py`)
   is the `core/util/factory.py` shape and builds **every backend from the block alone**:
-  `create(authorization_config)` resolves `static`, `casbin` and `openfga` (the last two behind
-  `require_extra`) through their `from_config`, refuses the reserved engine names (`cedar`,
-  `authzen`: "not shipped yet; use a dotted path"),
+  `create(authorization_config)` resolves `static`, `casbin`, `openfga` and `authzen` (the last
+  three behind `require_extra`) through their `from_config`, refuses the reserved engine name
+  (`cedar`: "not shipped yet; use a dotted path"),
   and hands a dotted-path `Authorizer` subclass the whole block (its own settings in
   `model_extra`). A new built-in backend follows the static one: a section named after it on
   `_AuthorizationConfig`, a `from_config` that reads it and finds whatever else it needs itself,

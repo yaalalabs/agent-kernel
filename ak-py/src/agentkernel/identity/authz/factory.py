@@ -11,10 +11,10 @@ from .base import Authorizer
 if TYPE_CHECKING:
     from ...core.config import _AuthorizationConfig
 
-_BUILTIN_AUTHORIZERS = ["static", "casbin", "openfga"]
+_BUILTIN_AUTHORIZERS = ["static", "casbin", "openfga", "authzen"]
 # Engines the design names. Each gets its branch when its adapter lands; until then the name is refused
 # with where to go, instead of being read as a misspelt type.
-_RESERVED_ENGINES = ("cedar", "authzen")
+_RESERVED_ENGINES = ("cedar",)
 
 
 class AuthorizerFactory:
@@ -54,6 +54,11 @@ class AuthorizerFactory:
                 from .openfga import OpenFGAAuthorizer
 
             return OpenFGAAuthorizer.from_config(authorization_config)
+        if key == "authzen":
+            with require_extra("auth", "authorization.type: authzen"):
+                from .authzen import AuthZENAuthorizer
+
+            return AuthZENAuthorizer.from_config(authorization_config)
         if key in _RESERVED_ENGINES:
             raise AKConfigError(f"authorization.type: {key} is not shipped yet; use a dotted path")
         if "." in authorizer_type:

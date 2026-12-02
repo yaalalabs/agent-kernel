@@ -769,8 +769,8 @@ Everything else has a default built on those two: `filter_tools` and `visible_ag
 per item, and a backend that can answer a whole list at once overrides them. `validate` is where a
 backend checks its own policy at startup. An authorizer can be awaited from more than one event loop,
 so it must not tie a connection to the first one. `agentkernel.identity.authz.testing.AuthorizerContract`
-is a reusable pytest suite for an implementation. `cedar` and `authzen` are reserved type names
-for engines that are not shipped yet.
+is a reusable pytest suite for an implementation. `cedar` is a reserved type name for an engine
+that is not shipped yet.
 
 ## What each surface does
 

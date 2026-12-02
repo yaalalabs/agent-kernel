@@ -1035,6 +1035,9 @@ registry:
       a check each is exact.
   - `authzen`: one HTTP client for the Authorization API 1.0 (an OpenID Final Specification since
     January 2026), reaching any decision point that conforms to it.
+    - Refined while building (2026-12-02, spec refinement 31): it reaches a decision point at the
+      API's default paths; the decision point's own metadata is not read, since a decision point
+      behind a proxy names another address than the one it was reached at and would be discarded.
 - Each one, the shape `static` set (`ak-dev-new-authorizer`):
   - an `Authorizer` subclass in `identity/authz/<name>.py`, built by `from_config` from its own
     section `authorization.<name>`; the section is required when `type` names it;
@@ -1087,6 +1090,21 @@ registry:
       - `timeout` (seconds) joins the settings; a reference model is packaged as DSL and as JSON.
   - `authzen`: `pdp_url`, optional `token_key` (a secret name), `timeout`. Extra `auth`, which
     holds `httpx` (section 5's "no extra" for `authzen` is corrected here).
+    - Refined while building (2026-12-02, spec refinement 31):
+      - the caller's user is the subject, and what else it is travels as the subject's properties:
+        every name it goes by, its groups, roles, provider and namespace, and whether it is
+        anonymous. `subject_properties` gives each the name the decision point's policy reads it by
+        (Cerbos reads roles from `cerbos.roles`), null for one that is not sent. New fields for the
+        reason `mapping` has them (13.5);
+      - a caller with no user (anonymous, a messaging sender) is asked as the reserved placeholder
+        subject `openfga` uses, and its own subject is never sent: a policy that names a user by id
+        must not reach a sender whose platform id is that user's;
+      - the questions of one decision are one batch, sent in requests of `batch_size` (default 50),
+        since a decision point limits a request in its own way; one with no batch endpoint is asked
+        one evaluation at a time;
+      - one HTTP client is kept, synchronous and asked off the event loop, in place of one per call;
+      - `tag:` grants are asked as resources of their own (`tag:<name>`), like every engine since
+        13.5, and not sent as properties of the agent, which the bullet below first said.
 - `validate`: every engine refuses a tool policy naming a tool its hosted agent lacks (the static
   rule, in the shared base class), since the tool policy is Open Agent Kernel's.
 - An engine that cannot answer raises, never approves: the run does not start, the tool is refused.

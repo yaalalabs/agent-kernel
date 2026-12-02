@@ -1916,6 +1916,60 @@ to 28. Built on `feature/603-tests-docs-skills`, after phase G's iterations, at 
 - **Steps:** spec 10.5, 10.8.
 - **Verify:** `test_authorizer_authzen.py` (the contract twice and `EngineToolContract` over an
   `httpx.MockTransport` decision point, the batch and its 404 fallback).
+- **As built (2026-12-02):**
+  - `identity/authz/authzen.py` (`AuthZENAuthorizer`, and `SubjectProperties`, which renders the
+    properties of a subject), `_AuthZENAuthorizerConfig` and `_AuthZENSubjectPropertiesConfig`,
+    `_AuthorizationConfig.authzen`, the factory branch behind `require_extra("auth", ...)`, the lazy
+    export. No new dependency: `httpx` is in the `auth` extra already, so `uv.lock` is untouched.
+    `cedar` is the one name still reserved.
+  - Checked against the specification's own text (the final Authorization API 1.0 of 11 January 2026,
+    sections 5 to 7, 9 and 10) and against Cerbos's source (`internal/svc/authzen_svc.go` and
+    `internal/server/conf.go` at `f8b73175ed`), since Cerbos is the decision point of the example
+    (Q25). No decision point was started in the session, and the test file has no classes that need
+    one: a decision point cannot be loaded with a policy through the API, so a live run is specific
+    to a product, and iteration 37's example is that run.
+  - Departures from spec 10.5, written back into it (refinement 31, design 13.1):
+    - **A caller with no user is asked as a placeholder subject**, `<user type>:%no-user`, and its own
+      subject is never sent. The spec rendered the `user` template for every principal and left a
+      policy to tell a sender from a user by its forms, which fails open for a policy that names a
+      user by id. The id is reserved, not enforced.
+    - **`subject_properties`** (new setting): the name each fact about the caller is sent under as a
+      property of the subject (`subjects`, which the spec called `forms`; `groups`; `roles`;
+      `provider`; `namespace`; `anonymous`), null for one that is not sent. Cerbos reads a caller's
+      roles from `cerbos.roles` alone, and gives a caller that sends none the one role of its subject
+      type.
+    - **`batch_size`** (new setting, default 50): a decision is sent in requests of that many
+      evaluations. Cerbos refuses a request naming more than 50 resources by default, so a listing
+      over a larger registry would have been refused whole.
+    - **One HTTP client is kept**, where the spec had one per call: building one costs 3 to 14 ms and
+      a new connection a handshake, for every decision. It is synchronous, so it belongs to no event
+      loop.
+    - 405 and 501 are read like 404 for a batch endpoint that is not served; an answer with no
+      boolean decision is an error and not a no; a status other than 200 is an error; a redirect is
+      not followed; a `pdp_url` carrying credentials is refused; each request carries an
+      `X-Request-ID`.
+  - Not built, and why (spec 10.5): reading the decision point's metadata (the API is asked at its
+    default paths; a decision point behind a proxy names another address than it was reached at, and
+    such metadata must be discarded), a decision's `context`, the search endpoints, and tags as
+    properties of the agent (design 13.1's first wording; they are resources of their own, as for
+    every engine).
+  - Tests: `test_authorizer_authzen.py` (262: `AuthorizerContract` four times, handed over, through
+    `from_config`, in an existing policy's names where the policy works out the caller from the
+    attributes alone, and with no batch endpoint; `EngineToolContract` twice; who a caller is; the
+    batch; the missing endpoint; each failure; each refused setting; the client; the factory),
+    `test_config.py` (+26), `test_authorizer_static.py` (+2). 123 of 123 mutations caught
+    (`iter33/mutate.py`); two survived a first run and each got its test (the default subject of a
+    batch about two callers, and the `type` description naming `authzen`). The file runs in the plain
+    venv, which has `httpx`. Full suite in the venv: 9052 passed, 137 skipped (8762 before, plus these
+    290); with the `casbin` and `openfga` overlays the authorizer files are 1475 passed, 92 skipped.
+  - User docs: only the sentences that had become false (the reserved names in the identity page, the
+    README's `authorization.type`, the skills table). Owed to iteration 35 beside what its entry
+    lists: the `authzen` subsection (the subject and its properties, the placeholder, `batch_size`,
+    the default paths, HTTPS and the token, what is not read).
+  - For iteration 37: the Cerbos example sets `subject_properties: {roles: cerbos.roles}` when its
+    policy is written on roles, or matches `P.attr.subjects` in a condition under the role every
+    caller holds (`user`, the subject type); its policy has a resource kind for `agent` and one for
+    `tag`.
 
 ### Iteration 34: `rfc8693` and the agent's identity
 

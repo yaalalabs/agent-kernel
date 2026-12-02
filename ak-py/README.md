@@ -489,7 +489,7 @@ authorization:
 - **Field**: `authorization.type`
 - **Type**: string
 - **Default**: `static`
-- **Description**: `static`, `casbin`, `openfga`, or a dotted path to an `Authorizer` subclass, which is handed the whole block and reads its own settings from `model_extra`. `cedar` and `authzen` are reserved names, not shipped yet
+- **Description**: `static`, `casbin`, `openfga`, `authzen`, or a dotted path to an `Authorizer` subclass, which is handed the whole block and reads its own settings from `model_extra`. `cedar` is a reserved name, not shipped yet
 - **Environment Variable**: `AK_AUTHORIZATION__TYPE`
 
 - **Field**: `authorization.static.grants`

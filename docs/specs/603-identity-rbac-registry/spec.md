@@ -2596,27 +2596,118 @@ is noted where it changed.
 
 #### 10.5 `authzen`
 
-- `AuthZENAuthorizer(EngineAuthorizer)` (`identity/authz/authzen.py`), `name = "authzen"`, built from
-  `authorization.authzen` (`_AuthZENAuthorizerConfig(_EngineAuthorizerConfig)`): `pdp_url` (required),
-  `token_key` (optional secret name, sent as `Authorization: Bearer`), `timeout` (seconds, default 5),
-  `tools`, `mapping`. It calls `require_typed` for `subject.user`, `resource.agent`, `resource.tag`
-  and `tool.resource`.
-- The Authorization API 1.0 (OpenID Final Specification, January 2026). An evaluation is
+As built in iteration 33 (2026-12-02, refinement 31). What this section first said and no longer holds
+is noted where it changed.
+
+- `AuthZENAuthorizer(EngineAuthorizer)` (`identity/authz/authzen.py`), `name = "authzen"`, built by
+  `from_config(config, *, system_tiers=None, tags=None, secrets=None, transport=None)` from
+  `authorization.authzen` (`_AuthZENAuthorizerConfig(_EngineAuthorizerConfig)`): `pdp_url` (required,
+  the decision point's base address), `token_key` (optional secret name, read through `SecretManager`
+  and sent as `Authorization: Bearer`), `timeout` (seconds, default 5, more than 0), `batch_size`
+  (default 50, at least 1), `subject_properties`, `tools`, `mapping`.
+  - The `mapping` is the generic one (`_AuthorizerMappingConfig`): a decision point takes any string
+    for a name, so the default names are Open Agent Kernel's own.
+  - Construction calls `require_typed` for `subject.user`, `resource.agent`, `resource.tag` and
+    `tool.resource`, the names that are taken apart into a type and an id. The other subject forms
+    travel as strings and need no type. `subject.user` set to null is refused: the API requires a
+    subject, and the placeholder below takes its type from that template.
+- The Authorization API 1.0 (OpenID Final Specification, 11 January 2026). An evaluation is
   `POST {pdp_url}/access/v1/evaluation` with:
-  - `subject`: `type` and `id` split from the `user` template rendered for the principal, whether or
-    not it holds the `user` form, since the API requires a subject; `properties`: `forms` (the values
-    of the subjects it does hold), `groups`, `roles`, `provider`, `namespace`, `anonymous`. A policy
-    that must not treat an edge sender as a user reads `forms`;
-  - `resource`: `type` and `id` split from the question's resource;
+  - `subject`: the `type` and the `id` of the caller's `user` subject, split at its first colon, and
+    `properties` (below);
+  - `resource`: the `type` and the `id` of the question's resource, split the same way;
   - `action`: `name`, the question's action.
-  The answer's `decision` is the result.
-- `_allowed_many`: one `POST {pdp_url}/access/v1/evaluations`, the subject as the default. A decision
-  point that answers the batch endpoint with 404 is asked one evaluation at a time from then on
-  (logged once).
-- `visible_agents` is the base class's, which is one batch.
-- A short-lived `httpx.Client` per call, run through `asyncio.to_thread`, the `JWKSCache` pattern
-  (`identity/provider/oidc.py`), so nothing is bound to a loop.
+  No `context` is sent. The answer's `decision` is the result, and it must be a JSON boolean.
+- Who a caller is to a decision point:
+  - **The placeholder subject.** A caller with no `user` subject (the anonymous principal, a messaging
+    or realtime sender) is asked as `<type of the user template>:%no-user`
+    (`AuthZENAuthorizer.PLACEHOLDER_ID`, the id `openfga` uses), and its own subject is not sent at
+    all. Who it is, a policy reads from the properties.
+    - This section first rendered the `user` template for every principal ("whether or not it holds
+      the `user` form") and left a policy to read the forms to tell a sender from a user. That fails
+      open for the policy most likely to be written, one that names a user by its id: the anonymous
+      principal's subject is the string `anonymous`, and a platform id, which a platform may not have
+      verified, can be the subject a provider issued (an email address, for the Gmail poller). It is
+      the collision `static` closes by never matching `user:` for such a caller, and `openfga` by its
+      own placeholder.
+    - The id is reserved, not enforced: an id is sent as it is, so a provider could issue it, and a
+      policy that grants it grants every caller with no user.
+  - **The properties.** `subject_properties` (`_AuthZENSubjectPropertiesConfig`, new) gives the
+    property each fact about the caller is sent as, the fact's own name by default and null for one
+    that is not sent:
+    - `subjects`: every name the caller goes by, in the mapping's names (`*`, `authenticated`,
+      `user:alice`, `group:support`, `role:operator`, `provider:oidc`). What a policy written like
+      `static` grants matches on. This section first called it `forms`;
+    - `groups` and `roles`, as the principal holds them, an empty name left out;
+    - `provider`, `namespace` (left out for a caller that has none: a null property is never sent,
+      the specification's own recommendation, section 11.5) and `anonymous`, a boolean.
+    - Two facts under one name are refused, and with every fact null the subject has no `properties`.
+    - New fields because the names of a policy's attributes are facts about an external system, the
+      reason `mapping` exists (design 13.5), and one of them is not a matter of taste: Cerbos, the
+      decision point of the Phase I example (Q25), takes a caller's roles from the property
+      `cerbos.roles` and from nowhere else, and gives a caller that sends none the one role of its
+      subject type (`internal/svc/authzen_svc.go`, `toPrincipal`, read at `f8b73175ed`).
+- `_allowed_many`: one worker-thread hop for the whole decision, sent in requests of `batch_size`.
+  - A request of more than one question is `POST {pdp_url}/access/v1/evaluations`: the subject once at
+    the top level, as the default of every evaluation; each evaluation its `action` and `resource`,
+    and a `subject` of its own only when it is another caller's; and `options.evaluations_semantic`
+    stated as `execute_all`, since a decision point that stopped at the first yes or no would leave
+    answers out. One question, and the one left over by the batch size, is a single evaluation.
+  - `batch_size` is new. The specification sets no limit and each decision point has its own, which
+    nothing here can read: Cerbos refuses, with a 400, a request naming more than 50 resources or more
+    than 50 actions on one (its defaults, `server.requestLimits`). Fifty evaluations cannot name more
+    than fifty resources, so the default is safe there, and a listing over 21 agents is two requests.
+  - The answers are read in the order asked (section 7.2). A top-level `decision` beside them is
+    ignored, as that section allows.
+  - **No batch endpoint.** A decision point that answers the batch with 404, 405 or 501 is asked one
+    evaluation at a time from then on, for the life of the process, and that is logged once, at
+    warning level. The endpoint is optional in the specification (section 9.1.1), which does not say
+    what a decision point without it answers, so each way a server says "no such endpoint" is read
+    so. Any other refusal is an error, and the batch is tried again on the next decision. This section
+    first named 404 alone.
+- What is not read, and why:
+  - A decision's `context`. An evaluation a decision point could not make comes back as a no with the
+    error beside it (section 7.2.1, in a shape the specification does not fix), and is taken as a no:
+    closed, and never a yes.
+  - The decision point's metadata (`/.well-known/authzen-configuration`). The API is asked at its
+    default paths, which is what section 10.1 has a client do when no metadata names another; a
+    decision point that serves it elsewhere is not reached. Not read because the metadata must name
+    the very address it was fetched from or be discarded (section 9.2.3), and a decision point works
+    that address out from the request it sees: Cerbos from the `Host` and `X-Forwarded-Proto` headers,
+    so behind a proxy that ends TLS it names an `http` address and would be discarded anyway.
+  - The search endpoints: `visible_agents` is the base class's one batch over the candidates.
+- One synchronous `httpx.Client`, built at construction (nothing is sent) and kept for the life of the
+  authorizer, asked through `asyncio.to_thread`.
+  - This section first said a short-lived client per call, the `JWKSCache` pattern. Measured with
+    httpx 0.28: building a client costs 3 to 14 ms (its TLS context), and a new one opens a new
+    connection, a handshake for every decision, where a level is asked for every run. A synchronous
+    client belongs to no event loop, which is what the rule is for, and its connection pool is locked
+    for use from several threads.
+  - A redirect is not followed (the token would travel with it). Each request carries an
+    `X-Request-ID` of its own (section 10.1.3), which the debug log repeats beside a refusal.
+- A failure (10.6): `authzen could not answer: HTTP <status>` for any status but 200, the exception's
+  type for a request that got no answer, `an answer that is not a JSON object`, `an answer with no
+  decision` (missing, or anything but a boolean: such an answer is not a no), `an answer with no
+  evaluations` and `<n> answers to <m> evaluations`. Never the body, which may repeat what was asked:
+  its first 500 characters are logged at debug level (`ak.identity.authz.authzen`).
+- Checked at construction, each an `AKConfigError` naming the setting, with nothing sent: a `pdp_url`
+  that is not an http or https address with a host, or has a query or a fragment; one that carries
+  credentials (refused without repeating it); a `timeout` of 0 or less; a `batch_size` below 1; a
+  token secret that is missing, empty or not a secret's name; a property name that is empty, unknown
+  or used twice.
 - Extra `auth` (holds `httpx`); `require_extra("auth", "authorization.type: authzen")`.
+- How it was checked:
+  - `DecisionPoint` (`tests/test_authorizer_authzen.py`) is a decision point behind an
+    `httpx.MockTransport`. It reads a request the way sections 5 to 7 and 10.1 of the specification
+    say one is read (the required strings, the defaults of a batch, a batch with no evaluations as a
+    single evaluation, the answers in order) and refuses what a conformant one refuses.
+  - The contract runs over it four times: with the policy matched on `subjects`; through
+    `from_config`; in an existing policy's names, where `subjects` is not sent at all and the policy
+    works out who the caller is from the subject and the renamed attributes alone; and against a
+    decision point with no batch endpoint.
+  - What Cerbos does with a request was read from its source (the role property, the request limits,
+    how it computes its metadata), not run: no decision point was started in the building session.
+    The first run against a real one is the Phase I example (iteration 37).
 
 #### 10.6 Engine errors
 
@@ -2676,6 +2767,11 @@ is noted where it changed.
     unknown-key message reads "it takes type, static, casbin and openfga"), with
     `_OpenFGAAuthorizerConfig`, `_OpenFGAMappingConfig` and `_OpenFGASubjectMappingConfig`. The `type`
     description names `cedar` and `authzen` as reserved.
+  - As built (iteration 33): `authzen` joined (`_SECTIONS` is `static`, `casbin`, `openfga`,
+    `authzen`; the unknown-key message reads "it takes type, static, casbin, openfga and authzen"),
+    with `_AuthZENAuthorizerConfig` and `_AuthZENSubjectPropertiesConfig`. Two fields beyond what this
+    section planned, each with its reason in 10.5: `batch_size` and `subject_properties`. The `type`
+    description names the four built-ins and `cedar` as the one reserved name.
 - `_ExchangerConfig` gains `rfc8693: _RFC8693ExchangerConfig | None`; its `type` description names
   `rfc8693`.
 - Every new field has a description; existing YAML and `AK_*` variables load unchanged.
@@ -2731,6 +2827,14 @@ is noted where it changed.
     real server (`AK_TEST_OPENFGA_URL`). `check_tools` is covered in `test_authorizer_static.py` (the
     default), `test_authorizer_tiered.py`, `test_authorizer_engine.py`, `test_access_gate.py` and
     `test_runtime_principal.py` (a run asks for the level once), and by both contracts.
+  - As built (iteration 33): `test_authorizer_authzen.py` runs `AuthorizerContract` four times (the
+    policy handed over, through `from_config`, in an existing policy's names with its own attribute
+    names, and against a decision point with no batch endpoint) and `EngineToolContract` twice, over
+    `DecisionPoint`, an `httpx.MockTransport` that reads a request as the specification has it read;
+    then who a caller is to a decision point (the subject, the placeholder, each property and its
+    name), the batch (its shape, the batch size, the single evaluation), the missing batch endpoint,
+    each failure, each refused setting, the client and the factory. The config cases are in
+    `test_config.py` and the factory's in `test_authorizer_static.py`, since neither needs `httpx`.
 - `test_identity_credentials.py`: `RFC8693TokenExchanger` through `TokenExchangerContract` on an
   `httpx.MockTransport` token endpoint (the form fields, both client auth modes, the agent's client
   over the default, a refusal carrying only `error`, the expiry fallbacks), the broker passing the
@@ -4231,3 +4335,21 @@ Mechanism changes found while detailing, each inside a settled decision and mirr
      batch) are settled there. No server could be started in the building session, so they were
      settled from OpenFGA's source and in its own engine through `fga model test`, and the test file
      carries classes that run against a real server when one is named.
+31. **A decision point is never asked about a sender as a user, and is told a caller's facts under
+   its own names** (found building iteration 33, 2026-12-02). Four things, all in section 10.5.
+   - It had the `user` template rendered for every principal, a messaging sender and the anonymous
+     principal included, and left a policy to read the forms to tell them from a user. A policy that
+     names a user by id, the one most likely to be written, would then reach a sender whose platform
+     id is that user's subject. Such a caller is asked as a placeholder subject, as `openfga` does it,
+     and its own subject is not sent.
+   - The properties of the subject had fixed names. A decision point's policy has names of its own for
+     a caller's attributes, and Cerbos, the decision point of the example (Q25), reads roles from
+     `cerbos.roles` alone. `subject_properties` names each fact, and leaves out the ones set to null.
+   - A batch had no size. A decision point limits a request in a way the API does not expose (Cerbos
+     at 50 resources by default), so a listing over a larger registry would have been refused whole.
+     `batch_size` splits a decision into requests, 50 evaluations by default.
+   - It had a short-lived HTTP client per call. That is a TLS context and a handshake for every
+     decision, where a level is asked for every run, so one synchronous client is kept: it belongs to
+     no event loop, which is what the per-call client was for.
+   - Also settled there: 405 and 501 are read like 404 for a batch endpoint that is not served; the
+     decision point's metadata is not read; an answer with no boolean decision is an error, not a no.

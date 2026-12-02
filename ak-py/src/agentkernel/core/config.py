@@ -1912,11 +1912,99 @@ class _OpenFGAAuthorizerConfig(_EngineAuthorizerConfig):
     )
 
 
+class _AuthZENSubjectPropertiesConfig(BaseModel):
+    """The name each fact about a caller is sent under, as a property of an AuthZEN subject (#603, spec 10.5).
+
+    A decision point decides on attributes, and its policy has names of its own for them (Cerbos reads a
+    caller's roles from ``cerbos.roles``). The defaults are the facts' own names. Null leaves a fact out. New
+    fields because the names are facts about an external system: nothing already configured can stand in for
+    them. Unknown keys are refused: a misspelt fact would keep its default name without a word.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    subjects: str | None = Field(
+        default="subjects",
+        min_length=1,
+        description=(
+            "The property holding every name the caller goes by, in the names of the mapping (user:alice, group:support, ...): what a "
+            "policy written like static grants matches on. Null never sends it"
+        ),
+    )
+    groups: str | None = Field(
+        default="groups",
+        min_length=1,
+        description="The property holding the groups the caller is in, as its provider reported them. Null never sends it",
+    )
+    roles: str | None = Field(
+        default="roles", min_length=1, description="The property holding the roles the configured role mapper gave the caller. Null never sends it"
+    )
+    provider: str | None = Field(
+        default="provider",
+        min_length=1,
+        description="The property holding the identity provider that vouched for the caller, such as oidc or messaging:slack. Null never sends it",
+    )
+    namespace: str | None = Field(
+        default="namespace",
+        min_length=1,
+        description=(
+            "The property holding the scope the caller's subject is unique within (an OIDC issuer, a Slack team id). Left out for an "
+            "anonymous caller, which has none. Null never sends it"
+        ),
+    )
+    anonymous: str | None = Field(
+        default="anonymous", min_length=1, description="The property saying whether nothing authenticated the caller, a boolean. Null never sends it"
+    )
+
+    @model_validator(mode="after")
+    def _one_fact_per_name(self) -> "_AuthZENSubjectPropertiesConfig":
+        """Refuse two facts under one name: the second would replace the first in the subject sent."""
+        named: dict[str, str] = {}
+        for fact, name in self.model_dump().items():
+            if name is None:
+                continue
+            if name in named:
+                raise ValueError(f"{named[name]} and {fact} would both be sent as '{name}': a property holds one of them")
+            named[name] = fact
+        return self
+
+
+class _AuthZENAuthorizerConfig(_EngineAuthorizerConfig):
+    """Settings of the `authzen` authorizer: the decision point it asks, and the names that decision point's policy uses (#603, spec 10.5)."""
+
+    pdp_url: str = Field(
+        description=(
+            "Base address of the policy decision point, such as https://pdp.internal: the Authorization API 1.0 is asked under it, at "
+            "/access/v1/evaluation and /access/v1/evaluations"
+        )
+    )
+    token_key: str | None = Field(
+        default=None,
+        description=(
+            "Name of the secret holding the token sent with each request as a bearer token, resolved through SecretManager (the environment, "
+            "then the configured secret provider). Omitted, no token is sent"
+        ),
+    )
+    timeout: float = Field(default=5.0, gt=0, description="Seconds to wait for the decision point to answer one request")
+    batch_size: int = Field(
+        default=50,
+        ge=1,
+        description=(
+            "The most evaluations one request carries. A decision that needs more (a catalog listing over many agents) is asked in several "
+            "requests. A decision point limits a request in its own way, which nothing here can read"
+        ),
+    )
+    subject_properties: _AuthZENSubjectPropertiesConfig = Field(
+        default_factory=_AuthZENSubjectPropertiesConfig,
+        description="The name each fact about the caller is sent under, as a property of the subject; null leaves a fact out",
+    )
+
+
 class _AuthorizationConfig(BaseModel):
     """Authorization capability: which authorizer decides, and each built-in backend's settings. Presence enables it.
 
-    A built-in backend keeps its settings in a section named after it (``static``, ``casbin``, ``openfga``), and the block
-    refuses any other key for one: a policy written beside ``type``, or under a misspelt section, would be
+    A built-in backend keeps its settings in a section named after it (``static``, ``casbin``, ``openfga``, ``authzen``),
+    and the block refuses any other key for one: a policy written beside ``type``, or under a misspelt section, would be
     dropped without a word. A bring-your-own authorizer (a dotted-path type) reads the settings of its own
     from ``model_extra``, and owns its policy.
     """
@@ -1924,12 +2012,12 @@ class _AuthorizationConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     # The built-in backends, each with a section of its own name that its type requires.
-    _SECTIONS: ClassVar[tuple[str, ...]] = ("static", "casbin", "openfga")
+    _SECTIONS: ClassVar[tuple[str, ...]] = ("static", "casbin", "openfga", "authzen")
 
     type: str = Field(
         default="static",
         description=(
-            "Authorizer: static, casbin, openfga, or a dotted path to an Authorizer subclass. cedar and authzen are reserved names, not shipped yet"
+            "Authorizer: static, casbin, openfga, authzen, or a dotted path to an Authorizer subclass. cedar is a reserved name, not shipped yet"
         ),
     )
     static: _StaticAuthorizerConfig | None = Field(default=None, description="Settings of the static authorizer: its grants and tool policy")
@@ -1938,6 +2026,10 @@ class _AuthorizationConfig(BaseModel):
     )
     openfga: _OpenFGAAuthorizerConfig | None = Field(
         default=None, description="Settings of the openfga authorizer: the store it asks, its tool policy and the names the store's model uses"
+    )
+    authzen: _AuthZENAuthorizerConfig | None = Field(
+        default=None,
+        description="Settings of the authzen authorizer: the decision point it asks, its tool policy and the names the decision point's policy uses",
     )
 
     @model_validator(mode="after")

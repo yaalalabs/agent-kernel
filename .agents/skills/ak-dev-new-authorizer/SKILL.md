@@ -2,13 +2,14 @@
 name: ak-dev-new-authorizer
 description: >
   Step-by-step guide for adding a new built-in authorizer to Open Agent Kernel's authorization layer
-  (beyond static, casbin and openfga). Use this skill when a policy engine (Cedar, an AuthZEN service)
-  needs a short `authorization.type` name of its own; the two reserved names are where those
-  land. It starts with the check that a policy held somewhere else is a dotted-path Authorizer
-  first. Covers the Authorizer contract (agent levels, tool decisions, the list forms, validate),
-  the EngineAuthorizer base an engine adapter extends (one question, asked in the names a mapping
-  gives), what the access gate does with the answers, the config section, replacing a reserved name
-  with a factory branch, the AuthorizerContract and EngineToolContract test suites, and docs.
+  (beyond static, casbin, openfga and authzen). Use this skill when a policy engine (Cedar, say)
+  needs a short `authorization.type` name of its own; `cedar` is the one name still reserved. It
+  starts with the check that a policy held somewhere else is a dotted-path Authorizer first, and
+  that a decision point speaking the Authorization API is already reached by `authzen`. Covers the
+  Authorizer contract (agent levels, tool decisions, the list forms, validate), the EngineAuthorizer
+  base an engine adapter extends (one question, asked in the names a mapping gives), what the access
+  gate does with the answers, the config section, replacing a reserved name with a factory branch,
+  the AuthorizerContract and EngineToolContract test suites, and docs.
 license: Apache-2.0
 metadata:
   author: yaalalabs
@@ -18,12 +19,15 @@ metadata:
 # Adding a New Authorizer
 
 This guide walks through adding a built-in backend to the authorization layer
-(`ak-py/src/agentkernel/identity/authz/`). Three backends ship. `CasbinAuthorizer`
+(`ak-py/src/agentkernel/identity/authz/`). Four backends ship. `CasbinAuthorizer`
 (`identity/authz/casbin.py`) is the reference for a policy engine that runs in the process: an
 `EngineAuthorizer` that loads its files at construction and answers one question.
 `OpenFGAAuthorizer` (`identity/authz/openfga.py`) is the reference for one that is a service: a client
 built at construction, one batch request per decision, and names the service cannot take encoded by
-the adapter. `StaticAuthorizer` (`identity/authz/static.py`) is the
+the adapter. `AuthZENAuthorizer` (`identity/authz/authzen.py`) is the reference for one reached over
+plain HTTP with no SDK: one `httpx` client kept for the life of the authorizer, the caller's facts sent
+as attributes under names the section gives, and a batch endpoint the service may not have.
+`StaticAuthorizer` (`identity/authz/static.py`) is the
 reference for a backend that holds its policy itself: it reads it from the `authorization.static`
 section, resolves `tag:` entries against the agent registry, and checks its policy when agents load. The
 `ak-dev-architecture` skill's *Identity and Access* section covers the principal, the access gate and
@@ -38,7 +42,8 @@ authorizer never decides.
 | Casbin | `casbin` | a Casbin policy file (`authorization.casbin.policy`) under the packaged model or one of the operator's own (`model`); `tools` and `mapping` in the section | `casbin` |
 | OpenFGA | `openfga` | tuples in an OpenFGA store (`authorization.openfga.api_url`, `store_id`) under the packaged reference model or the store's own, named through `mapping`; `tools` and `mapping` in the section | `openfga` |
 | Bring-your-own | dotted path, e.g. `myapp.authz.TeamAuthorizer` | wherever the subclass keeps it; its own settings in the block's `model_extra`. A policy engine of the application's own is an `EngineAuthorizer` subclass with one method | the user's own |
-| Reserved | `cedar`, `authzen` | refused with `AKConfigError` ("not shipped yet; use a dotted path") until a branch lands | |
+| AuthZEN | `authzen` | a policy decision point that serves the OpenID Authorization API 1.0 (`authorization.authzen.pdp_url`), whatever its product; `subject_properties`, `tools` and `mapping` in the section | `auth` (for `httpx`) |
+| Reserved | `cedar` | refused with `AKConfigError` ("not shipped yet; use a dotted path") until a branch lands | |
 
 ## Do You Need a Built-in?
 
@@ -55,9 +60,13 @@ bare `Authorizer`: it sets `name`, implements `_allowed`, and passes `block.mode
 and `block.model_extra.get("tools", [])` to `super().__init__` with `section="authorization"`.
 `AcmeAuthorizer` in `ak-py/tests/test_authorizer_engine.py` is the whole of one.
 
+A policy service that already speaks the OpenID Authorization API (AuthZEN: Cerbos, Topaz and
+others) needs neither: `authorization.type: authzen` reaches it, with `mapping` and
+`subject_properties` for the names its policy uses.
+
 Add a built-in only for an engine broadly used enough to deserve a short name, tests and docs. The
-engines the design names and that have not shipped already have their names reserved in `_RESERVED_ENGINES`
-(`identity/authz/factory.py`); a built-in for one of them replaces its reserved entry with a branch. A
+one engine the design names that has not shipped has its name reserved in `_RESERVED_ENGINES`
+(`identity/authz/factory.py`); a built-in for it replaces its reserved entry with a branch. A
 further engine adds its name the same way.
 
 ## The Contract
@@ -208,6 +217,25 @@ Four more that `OpenFGAAuthorizer` answers, for an engine that is a service:
   request (that the model has the names the mapping uses) is left to the first question, where the
   engine says so itself.
 
+Four more that `AuthZENAuthorizer` answers, for an engine that decides on attributes over HTTP:
+
+- **Never send a sender as a user.** An engine that takes one subject per question is tempted to
+  render the `user` template for every caller. A policy that names a user by id would then reach a
+  messaging sender whose platform id is that user's subject, and the anonymous principal's subject is
+  the string `anonymous`. Send the placeholder, and say who the caller is in the attributes.
+- **The names of attributes are the engine's too.** `mapping` names subjects, resources and levels.
+  An engine that reads facts about the caller (groups, roles, the provider) reads them under names
+  its policy already has (Cerbos takes roles from `cerbos.roles` alone), so the section names each
+  fact (`subject_properties`) and null leaves one out. These are new fields for the reason `mapping`
+  has them, and they live in the engine's own section, not in the shared mapping model.
+- **Read a batch's limits from the service's source, and split.** An API with no stated limit still
+  has one per product (Cerbos refuses more than 50 resources in a request). A listing is one decision
+  over every candidate, so it is sent in requests of a size the section sets. An endpoint the API
+  makes optional is tried once and, when the service says it is not there, never again.
+- **Keep one client when the transport has no event loop.** A client per call is a TLS context and a
+  handshake for every decision, and a level is asked for every run. A synchronous client is bound to
+  no loop and its pool is shared safely between worker threads; an async one is neither.
+
 A backend that is not a policy engine (it holds its policy itself, as `static` does) subclasses
 `TieredAuthorizer` (`identity/authz/tiered.py`) with `agent_level` instead, and still gets the tool
 policy. A bring-your-own authorizer may subclass `Authorizer` directly and decide everything itself.
@@ -266,7 +294,11 @@ dependency with.
   `ak-py/tests/test_authorizer_casbin.py` over real policy files, and
   `ak-py/tests/test_authorizer_openfga.py` over a fake of the SDK's client that applies the service's
   own rules, with `...Live` classes that run the same contracts against a real server when an
-  environment variable names one; the three are the reference for an engine's test file. A file that needs the engine's SDK starts with `pytest.importorskip`, and what
+  environment variable names one, and `ak-py/tests/test_authorizer_authzen.py` over a decision point
+  behind an `httpx.MockTransport` that reads a request the way the API's specification says one is
+  read; the four are the reference for an engine's test file. Where the engine decides on attributes,
+  run the contract once more with the policy working out who the caller is from the attributes alone
+  (`ByAttributes` there), so each fact is shown to arrive under its name. A file that needs the engine's SDK starts with `pytest.importorskip`, and what
   needs no SDK (the config section, the factory naming the missing extra) lives in `test_config.py` and
   beside `TestAuthorizerFactory`. A subject form the mapping never sends writes no row, so
   an engine that expresses it its own way loads that in the fixture.

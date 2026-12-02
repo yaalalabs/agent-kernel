@@ -786,10 +786,15 @@ class TestAuthorizerFactory:
             assert await authorizer.agent_level(ALICE, "billing") == WRITE
             assert await authorizer.agent_level(ALICE, "faq") is None
 
-    @pytest.mark.parametrize("name", ["cedar", "authzen"])
+    @pytest.mark.parametrize("name", ["cedar", "Cedar"])
     def test_a_reserved_engine_name_says_it_is_not_shipped_yet(self, name):
-        with pytest.raises(AKConfigError, match=f"authorization.type: {name} is not shipped yet; use a dotted path"):
+        with pytest.raises(AKConfigError, match="authorization.type: cedar is not shipped yet; use a dotted path"):
             AuthorizerFactory.create(_AuthorizationConfig(type=name))
+
+    def test_cedar_is_the_one_name_still_reserved(self):
+        from agentkernel.identity.authz import factory
+
+        assert factory._RESERVED_ENGINES == ("cedar",)
 
     def test_the_casbin_type_without_its_library_names_the_extra_that_ships_it(self, monkeypatch):
         import sys
@@ -811,6 +816,15 @@ class TestAuthorizerFactory:
         with pytest.raises(ImportError, match="authorization.type: openfga requires the 'openfga' extra"):
             AuthorizerFactory.create(block)
 
+    def test_the_authzen_type_without_httpx_names_the_extra_that_ships_it(self, monkeypatch):
+        import sys
+
+        monkeypatch.setitem(sys.modules, "agentkernel.identity.authz.authzen", None)  # as if `httpx` were not installed
+        block = _AuthorizationConfig.model_validate({"type": "authzen", "authzen": {"pdp_url": "https://pdp.internal"}})
+
+        with pytest.raises(ImportError, match="authorization.type: authzen requires the 'auth' extra"):
+            AuthorizerFactory.create(block)
+
     def test_a_dotted_path_builds_that_authorizer_with_the_whole_block(self):
         block = _AuthorizationConfig.model_validate({"type": f"{__name__}.RecordingAuthorizer", "endpoint": "https://pdp.acme.test"})
 
@@ -830,7 +844,7 @@ class TestAuthorizerFactory:
 
     def test_an_unknown_short_name_lists_what_is_available(self):
         with pytest.raises(
-            AKConfigError, match=r"unknown authorization type 'rbac'; expected one of \['static', 'casbin', 'openfga'\] or a dotted path"
+            AKConfigError, match=r"unknown authorization type 'rbac'; expected one of \['static', 'casbin', 'openfga', 'authzen'\] or a dotted path"
         ):
             AuthorizerFactory.create(_AuthorizationConfig(type="rbac"))
 
