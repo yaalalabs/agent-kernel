@@ -108,9 +108,13 @@ class LangfuseGateway(LLMGateway):
         return False  # Langfuse enforces no budgets
 
     def model_base_url(self, model: str) -> str:
-        """Langfuse serves each provider's native API and does not translate between them."""
+        """Langfuse serves each provider's native API and does not translate between them.
+
+        Each base is what that provider's clients expect: Anthropic clients add ``/v1/messages`` themselves, OpenAI
+        clients add only ``/chat/completions``.
+        """
         base = self.config.base_url.rstrip("/")
-        return f"{base}/anthropic/v1" if model.split("/", 1)[0] == "anthropic" else f"{base}/openai/v1"
+        return f"{base}/anthropic" if model.split("/", 1)[0] == "anthropic" else f"{base}/openai/v1"
 
     async def fetch_usage(self, query: UsageQuery) -> UsageResult:
         self._require_filters(query)

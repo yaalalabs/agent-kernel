@@ -764,8 +764,9 @@ depends on (moved from design.md).
 
 **`model_base_url(model)`**
 
-- The provider prefix of a LiteLLM model name decides the base: `anthropic/...` → `{base_url}/anthropic/v1`, and
-  everything else → `{base_url}/openai/v1`.
+- The provider prefix of a LiteLLM model name decides the base: `anthropic/...` → `{base_url}/anthropic`, and
+  everything else → `{base_url}/openai/v1`. Each is the base that provider's clients expect: LiteLLM and the Claude CLI
+  add `/v1/messages` to an Anthropic base, and an OpenAI client adds only `/chat/completions`.
 - `GatewayLiteLLM` sends to that base with `custom_llm_provider` set to match. Langfuse does not translate between
   formats.
 
