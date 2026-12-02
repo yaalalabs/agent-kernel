@@ -16,15 +16,16 @@ concurrent = CloudWatchMetricScalingInfoFetcher(clients, "AWS/Lambda", "Concurre
 lambda_insights = LambdaInsightsResourceFetcher(clients)
 report_memory = LambdaReportMemoryResourceFetcher(clients)
 cost = CostExplorerCostFetcher(clients)
-# Written, not bound: LambdaLogStreamsScalingInfoFetcher(clients) can replace or join `concurrent` in cooldown_checks /
-# after_step once R1/R2 favour it; it gives "running" per tier, so validate() accepts it there.
+# Written, not bound: LambdaLogStreamsScalingInfoFetcher(clients) can replace or join `concurrent` in after_step once
+# R1/R2 favour it.
 
 HOSTS: dict[str, Host] = {
     "lambda": Host(
         platform="aws",
         fetchers=StageFetchers(
             during_step=[sqs],
-            cooldown_checks=[sqs, concurrent],
+            # no worker check: an SQS-fed invocation holds its message in flight until it returns, so empty queues mean 0 running
+            cooldown_checks=[sqs],
             after_step=[traces, concurrent, lambda_insights, report_memory],  # lambda_insights first: drawn first
             after_all_steps=[],
             after_teardown=[cost],  # run by `ak-bench post-run`, about a day after finish

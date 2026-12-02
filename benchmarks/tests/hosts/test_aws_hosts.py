@@ -7,7 +7,7 @@ from ak_bench.hosts.registry import HostRegistry
 # The #914 design's "lambda host" table: fetcher names per list, in order
 LAMBDA_LISTS = {
     "during_step": ["sqs"],
-    "cooldown_checks": ["sqs", "aws.cloudwatch_metric.ConcurrentExecutions"],
+    "cooldown_checks": ["sqs"],
     "after_step": [
         "aws.cloudwatch_logs",
         "aws.cloudwatch_metric.ConcurrentExecutions",

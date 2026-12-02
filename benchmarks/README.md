@@ -107,9 +107,11 @@ Example, one step whose load ends at 11:31:20:
 - 11:31 to 11:32: 5 workers busy. CloudWatch stores it as one number, saved as 11:32:00 (`period_s = 60`).
 - About 11:34: that number can be read (`metric_delay_s = 120`). Before that, the newest number readable is from before
   the load.
-- So the cool-down check waits until it reads a minute from after the load ended (`has_data_after()`), or it would
-  compare two "before the load" numbers and end the step early.
-- And `step_run.after_step_wait_s` must be at least `metric_delay_s` (120 s) on Lambda, or the last minutes of the step
+- So a cool-down check on such a fetcher waits until it reads a minute from after the load ended
+  (`has_data_after()`), or it would compare two "before the load" numbers and end the step early. The Lambda host
+  has no such check: its cool-down ends on the requests and the SQS queues alone (an invocation fed by SQS holds its
+  message in flight until it returns, so empty queues mean nothing is running).
+- `step_run.after_step_wait_s` must be at least `metric_delay_s` (120 s) on Lambda, or the last minutes of the step
   are not published yet when the after-step fetch runs, and they are blank in the graphs. Use 300 s: Logs Insights
   can also miss log lines ingested a couple of minutes before the query.
 

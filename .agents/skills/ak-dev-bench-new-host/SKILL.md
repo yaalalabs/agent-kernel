@@ -66,7 +66,7 @@ platform's official docs):
 | Where do the app's `TRACE` lines go? | trace | `after_step` |
 | What is the transport, and how is queue depth read? | transport | `during_step` + `cooldown_checks` |
 | How is cost read, and when is it final? | cost | `after_teardown` (billed later) or `after_all_steps` |
-| Which fetcher tells the cool-down the workers are back to their starting count? | scaling with `"running"` | `cooldown_checks` |
+| Which fetcher tells the cool-down the workers are back to their starting count? Skip it when workers are idle as soon as the queues are empty (Lambda: an SQS-fed invocation keeps its message in flight until it returns) | scaling with `"running"` | `cooldown_checks` (and `after_step` to record the counts) |
 
 Reuse before writing: fetchers are grouped by the system they call, so an EKS host reuses Kubernetes scaling
 fetchers, AWS cost and the SQS collector; a GKE host reuses the same Kubernetes fetchers with GCP cost. Write a new
@@ -221,7 +221,8 @@ and in `benchmarks/ak-bench.example.yaml`. No harness change is needed.
 - [ ] Each family's source decided and written in the #786 design
 - [ ] Missing fetchers written (fetcher skill); shared ones reused, one object each
 - [ ] Bundle in `hosts/<platform>.py`, name has no `-`, merged into `HostRegistry._BUILTINS`; import is offline
-- [ ] `cooldown_checks` has the transport collector and a `"running"` scaling fetcher
+- [ ] `cooldown_checks` has the transport collector, and a `"running"` scaling fetcher unless workers are idle as soon as
+      the queues are empty (Lambda has none)
 - [ ] Deployment folder per mode × message type: `deploy.sh` writes all five `deployment.json` keys; `destroy.sh`
       handles partial deploys; resources and Terraform state named / tagged by `AK_BENCH_DEPLOYMENT_ID`; auth secret
       only in the secret store
