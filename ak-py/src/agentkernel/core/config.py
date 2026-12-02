@@ -1189,6 +1189,7 @@ class _SandboxDaytonaConfig(_SandboxProviderPackageConfig, _SandboxProviderRunti
 class _SandboxBoxdConfig(_SandboxProviderPackageConfig, _SandboxProviderRuntimeConfig):
     api_key_env: str = Field(
         default="BOXD_API_KEY",
+        pattern=r"^[A-Z][A-Z0-9_]*$",  # the SecretManager key contract, checked when the profile loads
         description="Secret key (an environment-variable-style name) holding the boxd API key, resolved through SecretManager: "
         "the environment first, then the configured secret provider",
     )

@@ -2,7 +2,7 @@
 
 See [../README.md](../README.md) for the full set of sandbox examples. This one is the
 `basic` example switched to a **micro-VM** cloud provider: the `boxd` provider from the `boxd`
-extra. The agent's code runs in its own [boxd](https://boxd.sh/?ref=agent-kernel) machine, a
+extra. The agent's code runs in its own boxd machine, a
 full Ubuntu VM, not on your machine and with no local daemon.
 
 ## How the provider works
@@ -21,7 +21,9 @@ Closing a session leaves the machine so it can be reattached; destroying the ses
 it. A session idle for longer than the profile's `idle_timeout` is reset on its next use, as
 with every provider. The same `idle_timeout` becomes the machine's `auto_suspend_timeout`, so a
 machine whose session is never destroyed (for example when the CLI exits) goes to standby and
-uses no compute; it is not deleted. A stopped machine is started again on the next turn.
+uses no compute, and twice it becomes the machine's `auto_destroy_timeout`, so boxd deletes that
+machine after twice `idle_timeout` without use. A stopped machine is started again on the next
+turn.
 
 Because each sandbox is its own VM, policy is **actually enforced**, not merely declared
 ([../policy/](../policy/) explores the policy envelope and the fail-closed `strict` model in
@@ -31,7 +33,7 @@ depth):
 |---|---|
 | `network_egress: deny` | egress allowlist `none` |
 | `network_egress: allowlist` | the machine's egress allowlist (hostnames, public IPv4 addresses and CIDRs) |
-| `cpu` / `memory_mb` | the smallest machine size covering both (1 vCPU/4 GiB, 2/8, 4/16, 8/32) |
+| `cpu` / `memory_mb` | the smallest machine size covering both (1 vCPU/4 GiB, 2/8, 4/16, 8/32); under `strict` only a size's own values pass |
 
 The `config.yaml` defines three profiles: `default` (a per-session workspace that permits
 `python` package installs and sets an `APP_ENV` variable for every execution), `offline`
@@ -40,7 +42,7 @@ allowlist, so only the PyPI hosts are reachable).
 
 ## Prerequisites
 
-A boxd account and API key (sign up at https://boxd.sh/?ref=agent-kernel, then
+A boxd account and API key (sign up at https://boxd.sh, then
 `boxd auth keys create agent-kernel`). Export it before running:
 
     export BOXD_API_KEY=bxd_...
@@ -76,9 +78,9 @@ Things to try in the CLI:
 
     uv run pytest -s
 
-The tests require a boxd API key (`BOXD_API_KEY`) and `OPENAI_API_KEY`. They use fuzzy
-comparison mode (`test-config.yaml`): the sandbox executes real code and the prompts pin
-sentinel replies, so every expected answer is exact ("42", "hello sandbox", "XLII",
-"OFFLINE", "BLOCKED") and no LLM judge is involved. The two network tests assert the enforced
-side of the policy story: the `offline` profile's request fails, and the `pinned` profile
-cannot reach a host that is not on its allowlist.
+The tests require a boxd API key (`BOXD_API_KEY`) and `OPENAI_API_KEY`. They use score mode
+with normalized exact matching (`test-config.yaml`): the sandbox executes real code and the
+prompts pin sentinel replies, so every expected answer is exact ("42", "hello sandbox",
+"XLII", "OFFLINE", "OK BLOCKED") and no LLM judge is involved. The two network tests assert the
+enforced side of the policy story: the `offline` profile's request fails, and the `pinned`
+profile reaches PyPI but not a host that is not on its allowlist.

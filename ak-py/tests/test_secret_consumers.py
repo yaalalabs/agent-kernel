@@ -147,7 +147,7 @@ def _boxd(monkeypatch) -> str:
     provider = boxd.BoxdSandboxProvider(_SandboxBoxdConfig())
 
     async def client() -> str:
-        return provider._client()
+        return await provider._client()
 
     return asyncio.run(client())
 

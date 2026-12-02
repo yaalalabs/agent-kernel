@@ -156,7 +156,7 @@ class SandboxProviderFactory:
             with require_extra("boxd", "sandbox provider 'boxd'"):
                 from .providers.boxd import BoxdSandboxProvider
 
-            # Native idle handling: idle_timeout maps onto the machine's auto_suspend_timeout.
+            # Native idle handling: idle_timeout maps onto the machine's auto_suspend_timeout, twice that onto auto_destroy_timeout.
             return BoxdSandboxProvider(config_block, idle_timeout=profile.idle_timeout)
 
         if "." not in type_name:

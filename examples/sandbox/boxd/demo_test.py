@@ -55,11 +55,13 @@ async def test_offline_profile_blocks_network(test_client):
 
 @pytest.mark.order(5)
 async def test_pinned_profile_blocks_unlisted_hosts(test_client):
-    # The pinned profile admits only the PyPI hosts: example.com is not on the machine's egress
-    # allowlist, so the request fails. The sentinel keeps the assertion deterministic.
+    # The pinned profile admits only the PyPI hosts: pypi.org answers, while example.com is not on
+    # the machine's egress allowlist, so that request fails. Asking for both tells an allowlist
+    # apart from a machine with no network at all. The sentinels keep the assertion deterministic.
     await test_client.send(
         "Start a new sandbox session named 'pin-check' on the pinned profile. In that session, "
-        "run Python code that fetches https://example.com with a 5 second timeout and prints the "
-        "HTTP status code. If the request fails for any reason, reply with only the single word: BLOCKED"
+        "run Python code that fetches https://pypi.org/simple/requests/ and then https://example.com, each "
+        "with a 5 second timeout, and prints one word per request: OK if it returned an HTTP status, "
+        "BLOCKED if it failed for any reason. Reply with only the two words, separated by a space."
     )
-    await test_client.expect(["BLOCKED"])
+    await test_client.expect(["OK BLOCKED"])
