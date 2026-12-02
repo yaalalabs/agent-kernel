@@ -204,7 +204,7 @@ class SpendTotal(BaseModel):
     by_model: dict[str, ModelSpend]      # key: f"{provider}/{model}" ("" for None)
     def merge(self, other: "SpendTotal") -> "SpendTotal": ...   # ledger aggregate + unsettled rows (§12.3)
     @classmethod
-    def from_rows(cls, rows: Iterable[ModelUsage], currency: str) -> "SpendTotal": ...
+    def from_rows(cls, rows: Iterable[ModelUsage], currency: str) -> "SpendTotal": ...   # input counted as max(input, cached) per row (§10)
 
 class UsageWindow(BaseModel): start: datetime; end: datetime
 
@@ -971,6 +971,9 @@ class PricingSource(ABC):
     - `None` when every token count is `None`, or when the model has no rate and `provider_cost` is `None`.
     - When the model has a rate: `((input − cached) × input_rate + cached × (cached_input_rate or input_rate) +
       output × output_rate) / 1e6 × markup`, with `None` counts read as 0. A cached token is never charged twice.
+      `input − cached` is clamped at 0 per row, for gateways that count input without the cache. `SpendTotal.from_rows`
+      counts each row's input as `max(input, cached)`, so `bill_total` over an aggregate equals the sum of the per-row
+      bills.
     - When the model has no rate: `provider_cost × markup`.
   - `bill_total` applies the same formula per `ModelSpend` and sums the results. For a model with no rate it uses
     `provider_cost × markup`.
@@ -1497,13 +1500,16 @@ public, and the dependency direction holds.
 **Ledger `ttl` semantics.** The inherited `ttl` defaults to `0`, which means expiry is derived from the budget
 periods (§12.2). A value above 0 overrides that. This gives the field a reader instead of leaving it dead.
 
-**Validators**, each raising `AKConfigError` at config load:
+**Validators**, each failing at config load. The checks below raise `AKConfigError`; field constraints (`amount > 0`,
+rates `>= 0`, `markup > 0`, `extra="forbid"` on the static pricing models) raise pydantic's `ValidationError`, which
+names the field:
 
 - `_CostGatewayConfig`: `type` and `base_url` are required (missing → pydantic error naming the field, wrapped by
   the `mode="after"` validator into `AKConfigError`). `type == "agentgateway"` without `database` is an error.
   `litellm.api == "customer_management"` without `customer_org_alias` is an error.
-- `_CostBudgetsConfig`: every `users` key is a non-empty string after `strip()`, and none equals `ak-system`. The
-  error names the key.
+- `_CostBudgetsConfig`: every `users` key is non-empty, has no surrounding whitespace (it could never match a
+  subject), and is not `ak-system`. The error names the key. `BudgetLimit.currency` is upper-cased, as usage rows and
+  spend totals are.
 - `_CostStaticPricingConfig`: field constraints above.
 
 Capability-dependent checks need the gateway class, so they run in `CostManager` construction (§15) and raise
@@ -1527,7 +1533,7 @@ loudly, rather than enabling the feature silently.
 
 | Extra | Contents | Reason |
 |---|---|---|
-| `cost` (new) | `httpx>=0.27.0,<0.29.0`, `litellm>=1.95.0,<1.96` | gateway HTTP and the client. Both ranges match the existing extras (`pyproject.toml:26`, `:56`, `:134`), so `cost` co-installs with `langgraph` and `adk` |
+| `cost` (new) | `httpx>=0.27.0,<0.29.0`, `litellm>=1.100.3,<2.0.0` | gateway HTTP and the client. Both ranges match the existing extras (`httpx` as in `auth`; `litellm` as in `thread` and `multimodal`). The `litellm` range overlaps the `langgraph`/`adk` cap (`<1.106`), so `cost` co-installs with them |
 | `cost-agentgateway` (new) | `agentkernel[cost]`, `psycopg[binary]>=3.2,<4` | Postgres request-log database. `psycopg` is not locked today, so the version is fixed when the lock is regenerated |
 | `langgraph` | add `langchain-litellm` | `GatewayChatLiteLLM` (§7.6) |
 

@@ -702,6 +702,29 @@ class BaseChatRequest(BaseModel):
     thread_name: str | None = None
     schedule: ScheduleSpec | None = None
     resume: ResumeSpec | None = None
+    request_id: str | None = None
+    """Correlation id of the run, published as Session.get_request_id(); minted when absent."""
+
+    REQUEST_ID_MAX_LENGTH: ClassVar[int] = 256
+
+    @staticmethod
+    def check_request_id(value: str | None) -> str | None:
+        """
+        Refuses a request id that could forge log lines or gateway headers. Shared by the envelope and the body,
+        because REST /run validates the body directly and never builds an envelope.
+
+        :raises ValueError: If the id holds a control character or is longer than REQUEST_ID_MAX_LENGTH.
+        """
+        if value is not None and not value.isprintable():
+            raise ValueError("request_id must not contain control characters")
+        if value is not None and len(value) > BaseChatRequest.REQUEST_ID_MAX_LENGTH:
+            raise ValueError(f"request_id must be at most {BaseChatRequest.REQUEST_ID_MAX_LENGTH} characters")
+        return value
+
+    @field_validator("request_id")
+    @classmethod
+    def _check_request_id(cls, value: str | None) -> str | None:
+        return cls.check_request_id(value)
 
     @model_validator(mode="after")
     def _require_a_prompt_or_a_resume(self) -> "BaseChatRequest":
@@ -799,9 +822,7 @@ class BaseRequest(BaseModel):
     @classmethod
     def _reject_unprintable_request_id(cls, value: str | None) -> str | None:
         # The id is client-supplied and written into one-line TRACE records; a newline would split or forge them.
-        if value is not None and not value.isprintable():
-            raise ValueError("request_id must not contain control characters")
-        return value
+        return BaseChatRequest.check_request_id(value)
 
     @classmethod
     def from_payload(cls, payload: "BaseRequest | BaseRunRequest | dict[str, Any]") -> "BaseRequest":
@@ -816,11 +837,15 @@ class BaseRequest(BaseModel):
             is established by the surface from the credential, never taken from the client.
         :raises TypeError: If the payload is of another type.
         """
+        # The body carries the envelope's id onward, so the run is published under the same id.
         if isinstance(payload, cls):
+            if payload.body is not None and payload.body.request_id is None:
+                payload.body.request_id = payload.request_id
             return payload
 
         if isinstance(payload, BaseRunRequest):
-            return cls(request_id=str(uuid.uuid4()), body=payload)
+            payload.request_id = payload.request_id or str(uuid.uuid4())
+            return cls(request_id=payload.request_id, body=payload)
 
         if isinstance(payload, dict):
             if "user_id" in payload:
@@ -842,6 +867,7 @@ class BaseRequest(BaseModel):
 
             if not isinstance(body, BaseRunRequest):
                 body = ChatRunRequest.model_validate(body)
+            body.request_id = request_id
 
             return cls(request_id=request_id, route=route, body=body)
 

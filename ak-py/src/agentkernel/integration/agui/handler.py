@@ -12,7 +12,7 @@ from ...api.handler import AuthorisedRESTRequestHandler
 from ...core.chat_service import AgentHandler, ChatService
 from ...core.config import AKConfig
 from ...core.event import RunPaused
-from ...core.model import AgentDescriptor, Principal
+from ...core.model import AgentDescriptor, BaseChatRequest, Principal
 from ...core.registry import AgentNotFoundError
 from ...core.runtime import Runtime
 from .mapping import AGUIMapper
@@ -361,8 +361,13 @@ class AGUIRequestHandler(AuthorisedRESTRequestHandler):
 
         agent_name = agent.name
         error: str | None = None
+        # The client's run id correlates the run when it is a valid request id; otherwise Runtime mints one.
         try:
-            async for chunk in handler.run_stream_async(requests, principal=principal):
+            request_id = BaseChatRequest.check_request_id(run_input.run_id)
+        except ValueError:
+            request_id = None
+        try:
+            async for chunk in handler.run_stream_async(requests, principal=principal, request_id=request_id):
                 if chunk.error:
                     error = chunk.error
                     continue

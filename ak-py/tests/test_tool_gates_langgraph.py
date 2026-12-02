@@ -80,7 +80,7 @@ def _agent(graph: StateGraph, name: str = "billing") -> LangGraphAgent:
 
 def _session(tool_filter: ToolFilter | None) -> Session:
     session = Session("s1")
-    session._publish_run(ALICE, tool_filter)
+    session._publish_run(ALICE, tool_filter, "req-1")
     return session
 
 
@@ -165,7 +165,7 @@ class TestWhatACallAnswers:
         decisions = [ResumeDecision(id=paused.interruptions[0].id, payload="yes")]
         requests = [AgentResumeRequestAny(decisions=decisions)]
 
-        session._publish_run(ALICE, REFUND_DENIED)
+        session._publish_run(ALICE, REFUND_DENIED, "req-1")
         if stream:
             [event async for event in agent.runner.resume_stream(agent, session, requests, decisions, record)]
         else:
