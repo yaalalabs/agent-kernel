@@ -146,5 +146,6 @@ async def test_progress_lines_in_order(fast_config, run_info, run_log, tmp_path,
     found = [next(i for i, line in enumerate(lines) if line.startswith(w)) for w in wanted]
     assert found == sorted(found), lines
     done = next(line for line in lines if line.startswith("cool-down done: "))
-    sent = int(done.removeprefix("cool-down done: ").split("/", 1)[0])
-    assert done.startswith(f"cool-down done: {sent}/{sent} sent, {sent} ok, 0 error, 0 timeout, 0 awaiting a reply; transport: settled")
+    sent = int(done.removeprefix("cool-down done: ").split(" ", 1)[0])
+    assert sent > 0
+    assert done.startswith(f"cool-down done: {sent} sent, {sent} ok, 0 error, 0 timeout, 0 awaiting a reply; transport: settled")

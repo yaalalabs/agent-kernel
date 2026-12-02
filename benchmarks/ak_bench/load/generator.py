@@ -84,11 +84,13 @@ class LoadGenerator:
     def summary(self) -> str:
         """Request counts so far, for progress lines."""
         records = self._records.values()
-        sent = sum(r.sent_mono is not None for r in records)
         counts = {s: sum(r.status == s for r in records) for s in RequestStatus}
         awaiting = sum(r.sent_mono is not None and r.status is None for r in records)
         done = ", ".join(f"{n} {s.value}" for s, n in counts.items())
-        return f"{sent}/{len(self._records)} sent, {done}, {awaiting} awaiting a reply"
+        return f"{self.sent_count()} sent, {done}, {awaiting} awaiting a reply"
+
+    def sent_count(self) -> int:
+        return sum(r.sent_mono is not None for r in self._records.values())
 
     def all_settled(self) -> bool:
         return self._pending == 0

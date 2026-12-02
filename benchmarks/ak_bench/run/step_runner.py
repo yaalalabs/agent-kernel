@@ -69,7 +69,7 @@ class StepRunner:
 
             seed, schedule = self._schedule(test_type)
             self.run_log.info(f"load {test_type} started" + (f" for {self.config.steady_traffic.load_time_s} s" if seed is not None else ""))
-            progress = asyncio.create_task(self._report_load(gen))
+            progress = asyncio.create_task(self._report_load(gen, self.config.steady_traffic.load_time_s if seed is not None else None))
             try:
                 load = await gen.run(schedule, test_type)
             finally:
@@ -98,10 +98,12 @@ class StepRunner:
             self.run_log.warning(f"responses for {timed_out} requests were not received within the timeout of {cfg.client_timeout_s} s")
         return StepRecord(test_type, step, started, before_end, load.t_load_up, load.t_load_down, end.at, end.max_reached, load, timed_out, seed)
 
-    async def _report_load(self, gen: LoadGenerator) -> None:
+    async def _report_load(self, gen: LoadGenerator, load_time_s: float | None) -> None:
+        began = time.monotonic()
+        total = f" of {load_time_s:.0f} s" if load_time_s is not None else ""
         while True:
             await asyncio.sleep(self.PROGRESS_INTERVAL_S)
-            self.run_log.info(f"load: {gen.summary()}")
+            self.run_log.info(f"load: {time.monotonic() - began:.0f} s{total} elapsed, {gen.sent_count()} requests sent")
 
     async def _track(self, f: InfoFetcher, started: datetime, stop: asyncio.Event, step_dir: Path) -> None:
         """Reads and stores the fetcher every poll interval, plus one last read when stopped."""
