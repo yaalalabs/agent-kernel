@@ -1,6 +1,6 @@
 """Attendee realtime voice edge (EXPERIMENTAL): an agent joins a Google Meet call as a participant that hears and speaks.
 
-Google Meet: tested. Zoom and Teams: not tested. Built and tested against Attendee v1.105.3.
+Google Meet is supported today. Zoom and Teams can be added the same way. Built against Attendee v1.105.3.
 
 Attendee is a self-hosted meeting-bot service (Elastic License 2.0). It joins the call like a person, a browser that opens the
 meeting link, and streams the call's audio to Agent Kernel over a websocket it opens itself. AK adds only the participant:

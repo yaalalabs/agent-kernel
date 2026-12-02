@@ -1,6 +1,6 @@
 # Open Agent Kernel Realtime Voice in Google Meet (Attendee, OpenAI)
 
-> **Experimental.** Google Meet is tested. Zoom and Microsoft Teams go through the same code and are not tested.
+> **Experimental.** Works with Google Meet today. Zoom and Microsoft Teams can be added the same way.
 
 This example puts an Agent Kernel voice agent into a Google Meet call as a participant, powered by the **OpenAI Realtime API**. The
 agent hears the meeting and speaks into it, and its reply text is posted to the meeting chat. It uses the `in_memory` queue transport,

@@ -1,7 +1,7 @@
 # Attendee Voice Integration
 
 :::caution Experimental
-**Google Meet: tested. Zoom and Teams: not tested.** Built and tested against **Attendee v1.105.3**. The API may change before it is declared stable.
+Works with Google Meet today. Zoom and Teams can be added the same way. Built against **Attendee v1.105.3**. The API may change before it is declared stable.
 :::
 
 This integration puts an agent in a Google Meet, Zoom or Teams call as a participant that hears the meeting and can speak in it. It uses [Attendee](https://github.com/attendee-labs/attendee), a self-hosted meeting-bot service: Attendee joins the call like a person (a browser that opens the meeting link) and streams the call's audio to Open Agent Kernel over a websocket. Open Agent Kernel adds the participant and nothing else. Whether, when and how the agent speaks, such as "answer only when called by name", is your code on a few hook points.
