@@ -163,7 +163,8 @@ jobs:
     # propagation, real partitioners, and Pub/Sub dropping messages sent before a subscription.
     # It also runs the ResponseStoreContract against the live valkey from the same NATS compose
     # stack (spec #710 Testing) — a response store, not a broker, which is why the steps below
-    # start more than brokers.
+    # start more than brokers. The cost gateways' Postgres reads (spec #954 Testing) run against a
+    # postgres container started here too.
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -187,6 +188,9 @@ jobs:
           docker compose -f examples/transport/nats/docker-compose.yaml up -d --wait nats valkey
           docker compose -f examples/transport/kafka/docker-compose.yaml up -d --wait kafka
           docker compose -f examples/transport/pubsub/docker-compose.yaml up -d --wait pubsub
+          docker run -d --name ak-cost-postgres -e POSTGRES_PASSWORD=ak -p 5432:5432 --health-cmd "pg_isready -U postgres" \
+            --health-interval 2s --health-retries 30 postgres:16
+          timeout 120 bash -c 'until [ "$(docker inspect -f "{{.State.Health.Status}}" ak-cost-postgres)" = healthy ]; do sleep 2; done'
 
       - name: Run transport contract against live brokers
         working-directory: ak-py
@@ -204,9 +208,16 @@ jobs:
           AK_TEST_VALKEY_URL: valkey://localhost:6379
         run: uv run pytest tests/test_response_store_contract_live.py --no-cov -v
 
+      - name: Run the Agentgateway gateway against a live Postgres request log
+        working-directory: ak-py
+        env:
+          AK_TEST_AGW_POSTGRES_URL: postgresql://postgres:ak@localhost:5432/postgres
+        run: uv run pytest tests/test_cost_gateway_agentgateway.py --no-cov -v
+
       - name: Stop services
         if: always()
         run: |
+          docker rm -f ak-cost-postgres || true
           docker compose -f examples/transport/nats/docker-compose.yaml down -v
           docker compose -f examples/transport/kafka/docker-compose.yaml down -v
           docker compose -f examples/transport/pubsub/docker-compose.yaml down -v
