@@ -1,12 +1,9 @@
 """Attendee's REST API: one home for its URL, key, auth header and timeout (experimental, see ``adapter.py``)."""
 
 from collections.abc import Mapping
-from typing import Any, ClassVar
+from typing import Any
 
-from ...core.util.factory import require_extra
-
-with require_extra("attendee", "the Attendee edge"):
-    import httpx
+import httpx
 
 
 class AttendeeClient:
@@ -21,7 +18,7 @@ class AttendeeClient:
     ``httpx.HTTPError``. Nothing is caught here.
     """
 
-    REQUEST_TIMEOUT_SECONDS: ClassVar[float] = 10.0
+    REQUEST_TIMEOUT_SECONDS: float = 10.0
 
     def __init__(self, url: str, api_key: str):
         """

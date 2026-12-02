@@ -1,8 +1,9 @@
 """
-Agent Kernel integration with Attendee (EXPERIMENTAL)
+Agent Kernel Integration with Attendee
 
-A realtime voice edge that puts an agent in a Google Meet call through a self-hosted Attendee bot. Zoom and Teams links work the
-same way through Attendee but are not tested. Tested against Attendee v1.105.3.
+This package contains the Agent Kernel integration implementation for Attendee Realtime Voice (EXPERIMENTAL): an agent in a
+Google Meet call through a self-hosted Attendee bot. Zoom and Teams links work the same way but are not tested. Tested against
+Attendee v1.105.3.
 """
 
 import importlib.metadata

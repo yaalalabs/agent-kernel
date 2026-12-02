@@ -34,7 +34,7 @@ Builds `spec.md` in seven iterations. Each leaves the branch green: `cd ak-py &&
   `integration/attendee/adapter.py`, `ak-py/tests/test_attendee_client.py`,
   `ak-py/tests/test_attendee_lifecycle_adapter.py`, `ak-py/tests/test_secret_consumers.py`.
 - **Steps:**
-  1. Package skeleton: constants, `require_extra("attendee", ...)` imports, exports (spec §2).
+  1. Package skeleton: constants, direct `httpx`/`fastapi` imports, exports (spec §2).
   2. Test messages: private builders inside each test file, shaped after Attendee v1.105.3's payload builders and citing
      the commit once (spec Testing); no fixtures folder, no shared harness.
   3. `AttendeeClient` and its tests (spec §3).
@@ -64,7 +64,7 @@ Builds `spec.md` in seven iterations. Each leaves the branch green: `cd ak-py &&
   5. `deliver_chunk` / `deliver` / `deliver_error`, chat posts in the background on the edge's loop,
      `publish_transcript`, `send_chat`, a thread-safe `leave` (spec §5).
   6. The two use-case hook points: `on_input_transcript` fed from `input_transcript` chunks on the edge's loop, and
-     the thread-safe `prompt(text)`; `_live_edge_args` on the lifecycle adapter for an overriding `create_edge`
+     the thread-safe `prompt(text)`; `edge_args` on the lifecycle adapter for an overriding `create_edge`
      (spec §5, What was said / Ask the agent to speak).
   7. Tests: the `tests/test_attendee_edge_adapter.py` list in spec Testing, and the media-socket cases of the
      lifecycle file.
@@ -93,7 +93,7 @@ Builds `spec.md` in seven iterations. Each leaves the branch green: `cd ak-py &&
 - **Steps:**
   1. Full suite: `cd ak-py && uv run pytest`; `make lint-check-all`.
   2. Docs:
-     - new `docs/docs/integrations/attendee.md` ("Google Meet, Zoom and Teams (via Attendee)"), marked
+     - new `docs/docs/integrations/attendee.md` ("Attendee Voice Integration", the LiveKit page's shape), marked
        **experimental** at the top ("Google Meet: tested. Zoom and Teams: not tested."), naming the tested Attendee
        version (v1.105.3) and its Elastic License 2.0, and covering the log filter, the shared grant, and media on
        the API server's loop; its entry after `integrations/livekit` in `docs/sidebars.js:120`;

@@ -132,6 +132,9 @@ class _Client:
         self.leaves = []
         self.fail = False
         self.block: threading.Event | None = None
+        # Set while a leave is in flight; ``leave_gate`` holds it there until set.
+        self.leave_started = threading.Event()
+        self.leave_gate: threading.Event | None = None
 
     async def send_chat(self, bot_id, text, to_user_uuid=None):
         if self.block is not None:
@@ -141,6 +144,9 @@ class _Client:
         self.chats.append((bot_id, text, to_user_uuid))
 
     async def leave(self, bot_id):
+        self.leave_started.set()
+        if self.leave_gate is not None:
+            await asyncio.to_thread(self.leave_gate.wait, 10)
         if self.fail:
             raise RuntimeError("attendee unreachable")
         self.leaves.append(bot_id)
@@ -359,6 +365,17 @@ class TestChatIn:
 
         assert run.producer.text()[0].requests[0].prompt == "something else"
 
+    def test_an_echo_is_skipped_once_so_a_participant_typing_the_same_text_is_still_heard(self, make_edge):
+        run = make_edge()
+        message = _chat(text="Yes")
+
+        asyncio.run(run.edge.send_chat("Yes"))
+        run.edge.on_meeting_event(message["trigger"], message["data"], "d1")  # Attendee's echo of the bot's post
+        run.edge.on_meeting_event(message["trigger"], {**message["data"], "id": "msg_later"}, "d2")  # a participant's "Yes"
+        _wait_until(lambda: len(run.producer.text()) == 1)
+
+        assert run.producer.text()[0].request_id == "attendee-chat-msg_later"
+
     def test_empty_chat_is_skipped(self, make_edge):
         run = make_edge()
 
@@ -411,6 +428,13 @@ class TestOpening:
         (opening,) = run.producer.text()
         assert opening.requests[0].prompt == "You just joined the meeting. Say a very short hello."
         assert (opening.user_id, opening.namespace) == ("meeting", SESSION)
+
+    def test_a_recovered_edge_does_not_open_the_call_again(self, make_edge):
+        run = make_edge(recovered=True)
+        run.attach()
+        time.sleep(0.1)
+
+        assert run.producer.text() == []
 
     def test_nothing_is_staged_before_a_socket_connects(self, make_edge):
         run = make_edge()
@@ -1003,6 +1027,19 @@ class TestEnd:
         assert not run.finished.is_set()  # a socket is attached: no countdown
 
         run.edge.detach_media(link)
+        _wait_until(run.finished.is_set)
+
+        assert run.client.leaves == ["bot_1"]
+
+    def test_a_socket_attaching_while_the_watchdog_leaves_does_not_cancel_the_leave(self, make_edge, monkeypatch):
+        monkeypatch.setattr(AttendeeEdgeAdapter, "MEDIA_RECONNECT_GRACE_SECONDS", 0.2)
+        run = make_edge(started=False)
+        run.client.leave_gate = threading.Event()
+        run.start()
+        assert run.client.leave_started.wait(5)
+
+        run.attach()  # Attendee's last reconnect lands while the leave is in flight
+        run.client.leave_gate.set()
         _wait_until(run.finished.is_set)
 
         assert run.client.leaves == ["bot_1"]

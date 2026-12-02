@@ -16,28 +16,23 @@ import hashlib
 import hmac
 import json
 import logging
-import secrets
 import threading
 import time
 from collections import deque
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Any, ClassVar
+from secrets import token_urlsafe
+from typing import Any, ClassVar
 from urllib.parse import quote, urlsplit
+
+from fastapi import APIRouter, HTTPException, WebSocket
 
 from ...core.config import AKConfig
 from ...core.model import AgentReply, AgentRequestText, AgentRequestVoice, StreamChunk
-from ...core.util.factory import require_extra
 from ...realtime.audio import EDGE_SAMPLE_RATE
 from ...secret import SecretManager
 from ..adapter.base import EdgeLifecycleAdapter, EdgeLifecycleEvent, StatefulEdgeAdapter
 from ..adapter.registry import StatefulEdgeRegistry
 from .client import AttendeeClient
-
-with require_extra("attendee", "the Attendee edge"):
-    from fastapi import HTTPException, WebSocket
-
-if TYPE_CHECKING:  # typing only
-    from fastapi import APIRouter
 
 _log = logging.getLogger("ak.integration.attendee")
 
@@ -186,6 +181,7 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         bot_id: str | None = None,
         media_nonce: str | None = None,
         agent_name: str | None = None,
+        recovered: bool = False,
     ):
         """
         :param session_id: The meeting's session id; the one meeting, one session rule.
@@ -193,6 +189,8 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         :param bot_id: The bot Attendee created for this join, from its webhooks.
         :param media_nonce: The nonce of this join, which the media socket's token is bound to.
         :param agent_name: The agent to answer in the meeting; defaults to ``attendee.agent``, then the runner's default.
+        :param recovered: Whether the edge was started from a media socket after this process lost the call's edge (a restart): the
+            bot is already in the call, so the opening prompt is not sent again.
         """
         super().__init__()
         config = AKConfig.get()
@@ -217,7 +215,8 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         # The current media socket. Assigned only on the edge's loop; read by the Response Handler thread, which calls only its
         # thread-safe methods, so a link replaced meanwhile is at worst sent one message that its own close() then discards.
         self._link: "AttendeeEdgeAdapter._MediaLink | None" = None
-        self._opened = False
+        # A recovered edge joins a call already under way: it does not open it again.
+        self._opened = recovered
         self._batch = bytearray()
         self._warned_rate = False
         self._own_chat: deque[str] = deque(maxlen=self.OWN_CHAT_MEMORY)
@@ -306,11 +305,11 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         try:
             await asyncio.wait_for(self.on_meeting_ended(reason), timeout=self.MEETING_ENDED_HOOK_TIMEOUT_SECONDS)
         except asyncio.TimeoutError:
-            _log.warning(f"on_meeting_ended took longer than {self.MEETING_ENDED_HOOK_TIMEOUT_SECONDS}s: session_id={self.session_id}; continuing")
+            _log.warning(f"on_meeting_ended took longer than {self.MEETING_ENDED_HOOK_TIMEOUT_SECONDS}s in session {self.session_id}; continuing")
         except asyncio.CancelledError:
             raise
         except Exception:
-            _log.exception(f"The Attendee hook on_meeting_ended failed: session_id={self.session_id}")
+            _log.exception(f"The Attendee hook on_meeting_ended failed in session {self.session_id}")
 
     async def _release(self) -> None:
         """Send the end-of-session control, stop the background work, and close the media socket."""
@@ -416,10 +415,7 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
     def _arm_watchdog(self) -> None:
         """(Re)start the countdown after which a bot with no media socket leaves the meeting."""
         self._cancel_watchdog()
-        task = asyncio.ensure_future(self._watch_media())
-        self._background_tasks.add(task)
-        task.add_done_callback(self._background_tasks.discard)
-        self._watchdog = task
+        self._watchdog = self._in_background(self._watch_media())
 
     def _cancel_watchdog(self) -> None:
         watchdog, self._watchdog = self._watchdog, None
@@ -433,6 +429,9 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         longer hear or speak must not stay in the meeting.
         """
         await asyncio.sleep(self.MEDIA_RECONNECT_GRACE_SECONDS)
+        if self._watchdog is asyncio.current_task():
+            # The leave is committed: a socket attaching now must not cancel it halfway, which would end the edge with the bot still in.
+            self._watchdog = None
         _log.info(f"No media socket for {self.MEDIA_RECONNECT_GRACE_SECONDS}s in session {self.session_id}; the bot leaves the meeting")
         try:
             await self._leave("media_lost")
@@ -487,7 +486,7 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
             return
         if trigger == "transcript.update":
             if delivery_id and delivery_id in self._seen_deliveries:
-                _log.debug(f"Dropped a re-sent utterance delivery: session_id={self.session_id}")
+                _log.debug(f"Dropped a re-sent utterance delivery in session {self.session_id}")
                 return
             if delivery_id:
                 self._seen_deliveries.append(delivery_id)
@@ -506,7 +505,12 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
     def _handle_chat(self, data: dict[str, Any], delivery_id: str) -> None:
         """Stage a chat message to everyone as typed text; hand a private one to :meth:`on_private_chat`, which the agent does not answer aloud."""
         text = data.get("text")
-        if not isinstance(text, str) or not text.strip() or text in self._own_chat:
+        if not isinstance(text, str) or not text.strip():
+            return
+        if text in self._own_chat:
+            # Attendee's payload does not say whether the bot sent it: an echo is skipped once, so a participant who later types
+            # the same text is still heard.
+            self._own_chat.remove(text)
             return
         # Attendee labels a message to the bot only `only_bot` and one to the room `everyone`; anything else is treated as private,
         # because the agent answers by voice and everyone hears the answer.
@@ -613,7 +617,7 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
                 self._post_in_background(transcript)
 
     def _send_aligned_audio(self, content: str) -> None:
-        """Send the whole pieces of ``carry + content`` to the bot and keep the remainder for the next delta (spec §5, Audio out)."""
+        """Send the whole pieces of ``carry + content`` to the bot and keep the remainder for the next delta (spec #1035 §5, Audio out)."""
         data = self._audio_carry + base64.b64decode(content)
         whole = len(data) - len(data) % self._piece_bytes
         self._audio_carry = bytearray(data[whole:])
@@ -669,13 +673,14 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         except asyncio.CancelledError:
             raise
         except Exception:
-            _log.exception(f"The Attendee hook {getattr(hook, '__name__', hook)} failed: session_id={self.session_id}")
+            _log.exception(f"The Attendee hook {getattr(hook, '__name__', hook)} failed in session {self.session_id}")
 
-    def _in_background(self, coro) -> None:
+    def _in_background(self, coro) -> asyncio.Task:
         """Run ``coro`` on the edge's loop; cancelled on release."""
         task = asyncio.ensure_future(coro)
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
+        return task
 
     async def publish_transcript(self, text: str) -> None:
         """Post a reply's text (or an error) to the meeting chat, to everyone. Override it to post nothing.
@@ -791,7 +796,7 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
     The session id rides in the bot's ``metadata``, which every webhook carries back and the signature covers, so it is never
     looked up from the bot id. A webhook without that metadata is ignored even when signed: Attendee has one webhook secret per
     project, so a project-level webhook must not let every bot of the project start an edge. ``join`` creates the bot. Override
-    :meth:`should_start` to choose meetings, or :meth:`create_edge` to build your own edge (call :meth:`_live_edge_args`).
+    :meth:`should_start` to choose meetings, or :meth:`create_edge` to build your own edge (call :meth:`edge_args`).
     Hosted by ``EdgeLifecycleRESTRequestHandler``; the media websocket is added through :meth:`extend_router`.
 
     Attendee connects **in** to AK's websocket, so every meeting's audio passes through the API server's event loop: keep it free
@@ -823,10 +828,10 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
         "webhooks": "they point at this adapter's webhook route",
         "websocket_settings": "it points at this adapter's media websocket",
     }
-    METADATA_SESSION_KEY: ClassVar[str] = "ak_session_id"
-    METADATA_NONCE_KEY: ClassVar[str] = "ak_media_nonce"
+    METADATA_SESSION_KEY: str = "ak_session_id"
+    METADATA_NONCE_KEY: str = "ak_media_nonce"
     # How long a media socket waits for its edge to start, and for its first message; below the 10 s open timeout of Attendee's websocket client.
-    EARLY_SOCKET_WAIT_SECONDS: ClassVar[float] = 8.0
+    EARLY_SOCKET_WAIT_SECONDS: float = 8.0
 
     def __init__(
         self,
@@ -860,6 +865,8 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
         self._live_lock = threading.Lock()
         # Nonces of joins whose end this process saw: a socket reconnecting late must not start an edge for a meeting that is over.
         self._ended: deque[str] = deque(maxlen=64)
+        # Nonces of joins whose edge was started from a media socket (:meth:`_recover_edge`): their call is already under way.
+        self._recovered: deque[str] = deque(maxlen=64)
         # The host's start function, bound by ``bind_host``; None until the adapter is hosted.
         self._start_edge: Callable[[str], None] | None = None
 
@@ -873,16 +880,16 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
 
     def _check_settings(self, webhook_secret: str) -> None:
         """Name every place a missing setting can be set; refuse a ``public_url`` Attendee would refuse."""
-        secrets_manager = SecretManager.current()
+        secrets = SecretManager.current()
         missing = []
         if not self._url:
             missing.append("set attendee.url or the AK_ATTENDEE__URL environment variable")
         if not self._public_url:
             missing.append("set attendee.public_url or the AK_ATTENDEE__PUBLIC_URL environment variable")
         if not self._api_key:
-            missing.append(f"set {secrets_manager.describe('AK_ATTENDEE__API_KEY', 'attendee.api_key')}")
+            missing.append(f"set {secrets.describe('AK_ATTENDEE__API_KEY', 'attendee.api_key')}")
         if not webhook_secret:
-            missing.append(f"set {secrets_manager.describe('AK_ATTENDEE__WEBHOOK_SECRET', 'attendee.webhook_secret')}")
+            missing.append(f"set {secrets.describe('AK_ATTENDEE__WEBHOOK_SECRET', 'attendee.webhook_secret')}")
         if missing:
             raise ValueError(
                 f"AttendeeLifecycleAdapter needs the Attendee URL, AK's public URL, the API key and the webhook secret: {'; '.join(missing)}"
@@ -927,7 +934,9 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
             return self._state_change(session_id, str(body.get("bot_id") or "") or None, metadata, data)
         if trigger in self.WEBHOOK_TRIGGERS:
             edge = StatefulEdgeRegistry.get(session_id)
-            if isinstance(edge, AttendeeEdgeAdapter):
+            if isinstance(edge, AttendeeEdgeAdapter) and self._from_other_join(edge, metadata):
+                _log.debug(f"Dropped an Attendee {trigger} event for session {session_id}: it is from another join of the meeting")
+            elif isinstance(edge, AttendeeEdgeAdapter):
                 edge.on_meeting_event(trigger, data, str(body.get("idempotency_key") or ""))
             else:
                 _log.debug(f"Dropped an Attendee {trigger} event: no live edge for session {session_id}")
@@ -956,29 +965,53 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
                 self._live[session_id] = (bot_id, nonce)
             return EdgeLifecycleEvent(session_id, start=True)
         if new_state in self.STOP_STATES:
-            ended_nonce = metadata.get(self.METADATA_NONCE_KEY)
+            ended_nonce = self._nonce_of(metadata)
             with self._live_lock:
-                self._live.pop(session_id, None)
-                if isinstance(ended_nonce, str) and ended_nonce:
+                if ended_nonce:
                     self._ended.append(ended_nonce)
-            # Tell the live edge the meeting is over before the stop event goes to the host: stop() cannot tell an end from a shutdown.
+                live = self._live.get(session_id)
+                # A later join of the same meeting is recorded: this stop is the earlier bot's, and must not drop the later one.
+                later_join = ended_nonce is not None and live is not None and live[1] is not None and live[1] != ended_nonce
+                if not later_join:
+                    self._live.pop(session_id, None)
             edge = StatefulEdgeRegistry.get(session_id)
             if isinstance(edge, AttendeeEdgeAdapter):
+                if self._from_other_join(edge, metadata):
+                    _log.info(f"Ignored a stop webhook of session {session_id}: it is from another join of the meeting")
+                    return None
+                # Tell the edge the meeting is over before the stop event goes to the host: stop() cannot tell an end from a shutdown.
                 edge.mark_meeting_over(str(data.get("event_type") or new_state))
-            return EdgeLifecycleEvent(session_id, start=False)
+                if edge.ending:
+                    # Already stopping (an earlier stop state): another stop event would also drop a start the host holds for a
+                    # later join of the meeting.
+                    return None
+                return EdgeLifecycleEvent(session_id, start=False)
+            return None if later_join else EdgeLifecycleEvent(session_id, start=False)
         return None
+
+    @classmethod
+    def _nonce_of(cls, metadata: dict[str, Any]) -> str | None:
+        nonce = metadata.get(cls.METADATA_NONCE_KEY)
+        return nonce if isinstance(nonce, str) and nonce else None
+
+    @classmethod
+    def _from_other_join(cls, edge: AttendeeEdgeAdapter, metadata: dict[str, Any]) -> bool:
+        """Whether a webhook is from another join of the meeting than the one ``edge`` serves; unknown nonces count as the same join."""
+        nonce = cls._nonce_of(metadata)
+        return nonce is not None and edge.media_nonce is not None and nonce != edge.media_nonce
 
     # -- edges -----------------------------------------------------------------------------------
 
-    def create_edge(self, session_id: str) -> "AttendeeEdgeAdapter":
+    def create_edge(self, session_id: str) -> AttendeeEdgeAdapter:
         """An edge for the meeting, with the shared client and the bot id and nonce its joined webhook recorded."""
-        return AttendeeEdgeAdapter(session_id, client=self._client, **self._live_edge_args(session_id))
+        return AttendeeEdgeAdapter(session_id, client=self._client, **self.edge_args(session_id))
 
-    def _live_edge_args(self, session_id: str) -> dict[str, str | None]:
-        """The ``bot_id`` and ``media_nonce`` keywords an edge for this meeting is built with; for a ``create_edge`` override."""
+    def edge_args(self, session_id: str) -> dict[str, Any]:
+        """The ``bot_id``, ``media_nonce`` and ``recovered`` keywords an edge for this meeting is built with; for a ``create_edge`` override."""
         with self._live_lock:
             bot_id, nonce = self._live.get(session_id, (None, None))
-        return {"bot_id": bot_id, "media_nonce": nonce}
+            recovered = nonce is not None and nonce in self._recovered
+        return {"bot_id": bot_id, "media_nonce": nonce, "recovered": recovered}
 
     # -- joining ---------------------------------------------------------------------------------
 
@@ -1008,7 +1041,8 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
         :param session_id: The session to continue; defaults to one derived from the link, so every occurrence of a recurring
             meeting continues one session. Pass your own (the code plus the date, say) for a fresh session per occurrence.
         :return: The session id.
-        :raises ValueError: If ``options`` names a field AK sets itself; nothing is sent.
+        :raises ValueError: If ``options`` names a field AK sets itself, or ``session_id`` contains ``/`` (the media route takes one
+            path segment); nothing is sent.
         :raises httpx.HTTPStatusError: If Attendee refuses the bot (a bad link, a bot already in the meeting, a bad key).
         """
         reserved = [key for key in options if key in self.RESERVED_JOIN_OPTIONS]
@@ -1016,7 +1050,9 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
             reasons = "; ".join(f"{key} ({self.RESERVED_JOIN_OPTIONS[key]})" for key in reserved)
             raise ValueError(f"join() cannot take {', '.join(reserved)}: AK sets them itself: {reasons}")
         session = session_id or self.session_id_for(meeting_url)
-        nonce = secrets.token_urlsafe(16)
+        if "/" in session:
+            raise ValueError(f"session_id {session!r} cannot contain '/': it is one path segment of the media websocket URL")
+        nonce = token_urlsafe(16)
         media_url = f"wss://{self._public_url[len('https://'):]}{MEDIA_PATH.format(session_id=quote(session, safe=''))}"
         body = {
             "meeting_url": meeting_url,
@@ -1030,12 +1066,12 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
             **options,
         }
         await self._client.create_bot(body)
-        _log.info(f"Sent an Attendee bot to a meeting: session_id={session}")
+        _log.info(f"Sent an Attendee bot to the meeting of session {session}")
         return session
 
     # -- the media websocket -----------------------------------------------------------------------
 
-    def extend_router(self, router: "APIRouter") -> None:
+    def extend_router(self, router: APIRouter) -> None:
         """Mount the media websocket Attendee connects to; it authenticates itself with the token in its URL."""
         router.add_api_websocket_route(MEDIA_PATH, self._serve_media)
 
@@ -1048,7 +1084,7 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
         """
         if not nonce or not token or not hmac.compare_digest(token.encode("utf-8"), self.media_token(session_id, nonce).encode("utf-8")):
             _log.warning(f"Refused an Attendee media socket for session {session_id}: bad token")
-            await websocket.close(code=1008)
+            await self._refuse(websocket)
             return
         edge = self._running_edge(session_id)
         first: str | None = None
@@ -1056,12 +1092,12 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
             await websocket.accept()
             edge, first = await self._recover_edge(websocket, session_id, nonce)
             if edge is None:
-                await websocket.close(code=1008)
+                await self._refuse(websocket)
                 return
         # A token from an earlier join of the same recurring meeting must not attach to this join's edge.
         if edge.media_nonce is None or not hmac.compare_digest(nonce.encode("utf-8"), edge.media_nonce.encode("utf-8")):
             _log.warning(f"Refused an Attendee media socket for session {session_id}: its token is from another join")
-            await websocket.close(code=1008)
+            await self._refuse(websocket)
             return
         if first is None:
             await websocket.accept()
@@ -1069,19 +1105,27 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
         edge.attach_media(link)
         if first is not None:
             edge.on_media_message(first)
-        _log.info(f"Attendee media socket attached: session_id={session_id}")
+        _log.info(f"Attendee media socket attached for session {session_id}")
         try:
             await link.pump(edge.on_media_message)
         finally:
             edge.detach_media(link)
-            _log.info(f"Attendee media socket detached: session_id={session_id}")
+            _log.info(f"Attendee media socket detached for session {session_id}")
 
     @staticmethod
-    def _running_edge(session_id: str) -> "AttendeeEdgeAdapter | None":
+    async def _refuse(websocket: WebSocket) -> None:
+        """Close a refused socket with 1008; one that already disconnected is left alone."""
+        try:
+            await websocket.close(code=1008)
+        except Exception:
+            pass  # the socket disconnected first: there is nothing to close
+
+    @staticmethod
+    def _running_edge(session_id: str) -> AttendeeEdgeAdapter | None:
         edge = StatefulEdgeRegistry.get(session_id)
         return edge if isinstance(edge, AttendeeEdgeAdapter) and edge.ready and not edge.ending else None
 
-    async def _recover_edge(self, websocket: WebSocket, session_id: str, nonce: str) -> "tuple[AttendeeEdgeAdapter | None, str | None]":
+    async def _recover_edge(self, websocket: WebSocket, session_id: str, nonce: str) -> tuple[AttendeeEdgeAdapter | None, str | None]:
         """Start the edge for a socket that arrived with none running, from the bot id in its first audio message.
 
         The socket's token proves this process issued the join, but not that the join is still live, so a join whose end this process saw
@@ -1104,7 +1148,9 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
             if nonce in self._ended:
                 _log.info(f"Refused an Attendee media socket for session {session_id}: that join has ended")
                 return None, None
-            self._live.setdefault(session_id, (bot_id, nonce))
+            # The socket just proved this join; a record of an earlier join whose stop was never seen must not win over it.
+            self._live[session_id] = (bot_id, nonce)
+            self._recovered.append(nonce)
         _log.info(f"Starting the edge of session {session_id} from its media socket: no live edge (the process restarted?)")
         self._start_edge(session_id)
         return await self._await_edge(session_id), text
@@ -1121,7 +1167,7 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
         """Keep the host's start function, which :meth:`_recover_edge` calls."""
         self._start_edge = start_edge
 
-    async def _await_edge(self, session_id: str) -> "AttendeeEdgeAdapter | None":
+    async def _await_edge(self, session_id: str) -> AttendeeEdgeAdapter | None:
         """The running edge of the session, waiting up to ``EARLY_SOCKET_WAIT_SECONDS`` for it to start."""
         deadline = time.monotonic() + self.EARLY_SOCKET_WAIT_SECONDS
         while True:

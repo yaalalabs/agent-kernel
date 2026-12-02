@@ -81,9 +81,9 @@ MEDIA_PATH = "/attendee/media/{session_id}"
 MAX_PENDING_REQUESTS = 64      # same cap and meaning as livekit/adapter.py:22
 ```
 
-`require_extra("attendee", "the Attendee edge")` wraps the `httpx` and `fastapi` imports in both modules, the helper
-the outbound adapter factory uses for the messaging extras (`integration/adapter/factory.py:64`); LiveKit lets the raw
-`ImportError` through.
+Both modules import `httpx` and `fastapi` directly, as every integration module imports its SDK (LiveKit's `livekit`,
+Slack's `slack_bolt`): `require_extra` belongs to the factories that pick a backend by name, and nothing builds the
+Attendee edge by name.
 
 ### 3. `AttendeeClient`
 
@@ -239,9 +239,9 @@ routes, its token, its webhook triggers) and hands it to the client; the HTTP ca
   deduplication refusal).
 
 **`create_edge(session_id)`** returns
-`AttendeeEdgeAdapter(session_id, client=self._client, **self._live_edge_args(session_id))`, where the protected
-`_live_edge_args(session_id) -> dict[str, str | None]` reads `bot_id` and `media_nonce` from `self._live` under its
-lock. An application that overrides `create_edge` to build its own `AttendeeEdgeAdapter` subclass (the example does)
+`AttendeeEdgeAdapter(session_id, client=self._client, **self.edge_args(session_id))`, where the public
+`edge_args(session_id) -> dict[str, Any]` reads `bot_id`, `media_nonce` and `recovered` from the adapter's records under
+its lock. An application that overrides `create_edge` to build its own `AttendeeEdgeAdapter` subclass (the example does)
 calls the same helper. `should_start` is inherited (every session).
 
 ### 5. `AttendeeEdgeAdapter(StatefulEdgeAdapter)`
@@ -438,13 +438,13 @@ class NameCalledAttendeeEdge(AttendeeEdgeAdapter):
 
 class NameCalledAttendeeLifecycle(AttendeeLifecycleAdapter):
     def create_edge(self, session_id: str) -> AttendeeEdgeAdapter:
-        return NameCalledAttendeeEdge(session_id, client=self._client, **self._live_edge_args(session_id))
+        return NameCalledAttendeeEdge(session_id, client=self._client, **self.edge_args(session_id))
 ```
 
 with run options on the OpenAI `RealtimeAgent` that keep the model listening but silent until prompted:
 `model_config={"initial_model_settings": {"turn_detection": {"type": "semantic_vad", "create_response": False},
-"input_audio_transcription": {"model": "gpt-4o-transcribe"}}}`. `_live_edge_args(session_id)` is the lifecycle
-adapter's protected helper returning the `bot_id` / `media_nonce` keywords `create_edge` itself passes, so an
+"input_audio_transcription": {"model": "gpt-4o-transcribe"}}}`. `edge_args(session_id)` is the lifecycle
+adapter's public helper returning the `bot_id` / `media_nonce` / `recovered` keywords `create_edge` itself passes, so an
 overriding `create_edge` does not reach into `_live`.
 
 **Chat out, off the Response Handler thread.** `deliver_chunk` runs on the Response Handler's consumer thread through
@@ -607,7 +607,7 @@ edge or the wire format AK sends. `leave()` and `stop()` keep their signatures.
 | Failure | Where it surfaces |
 |---|---|
 | Missing `url` / `public_url` / `api_key` / `webhook_secret`, non-https `public_url`, non-base64 secret | `ValueError` from `AttendeeLifecycleAdapter.__init__`, so the server fails at mount, naming where to set each |
-| `attendee` extra missing | `ImportError` naming the extra (`require_extra`) |
+| `attendee` extra missing | the raw `ImportError` of `httpx` or `fastapi`, as for LiveKit |
 | Bad or missing webhook signature | `HTTPException(401)`; WARNING without the header value |
 | Webhook body not a JSON object | `HTTPException(400)` |
 | Webhook without `ak_session_id` (a bot `join()` did not create) | ignored, DEBUG |

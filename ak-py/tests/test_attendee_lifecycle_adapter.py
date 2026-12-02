@@ -409,7 +409,7 @@ class TestStateMapping:
         body["data"]["new_state"] = state
 
         assert _parse(_Request(body), adapter) == EdgeLifecycleEvent(SESSION, start=True)
-        assert adapter._live_edge_args(SESSION) == {"bot_id": body["bot_id"], "media_nonce": NONCE}
+        assert adapter.edge_args(SESSION) == {"bot_id": body["bot_id"], "media_nonce": NONCE, "recovered": False}
 
     @pytest.mark.parametrize("state", sorted(AttendeeLifecycleAdapter.STOP_STATES))
     def test_every_leaving_state_stops_the_edge_and_forgets_the_join(self, state):
@@ -419,7 +419,7 @@ class TestStateMapping:
         body["data"]["new_state"] = state
 
         assert _parse(_Request(body), adapter) == EdgeLifecycleEvent(SESSION, start=False)
-        assert adapter._live_edge_args(SESSION) == {"bot_id": None, "media_nonce": None}
+        assert adapter.edge_args(SESSION) == {"bot_id": None, "media_nonce": None, "recovered": False}
 
     def test_other_states_start_and_stop_nothing(self):
         assert _parse(_Request(_state_change("waiting_room", "put_in_waiting_room", old_state="joining"))) is None
@@ -583,6 +583,68 @@ class TestTellingTheEdgeTheMeetingIsOver:
         assert edge.over == []
 
 
+def _of_join(body: dict, nonce: str) -> dict:
+    """``body`` as sent for another join of the same meeting: the same session id, another nonce."""
+    return {**body, "bot_metadata": {**body["bot_metadata"], "ak_media_nonce": nonce}}
+
+
+class TestRecurringMeetingJoins:
+    """Two joins of one meeting share the session id; webhooks of the earlier one must not act on the later one."""
+
+    def _later_join(self, adapter, edge=None):
+        _parse(_Request(_of_join(_state_change(), "nonce-two")), adapter)
+        if edge is not None:
+            edge._media_nonce = "nonce-two"
+            StatefulEdgeRegistry.register(edge, SESSION)
+
+    def test_a_late_stop_of_the_earlier_join_leaves_the_later_join_and_its_edge(self):
+        adapter, edge = _adapter(), _EndingEdge()
+        self._later_join(adapter, edge)
+
+        stop = _state_change("ended", "post_processing_completed", old_state="post_processing")
+        assert _parse(_Request(stop), adapter) is None  # the earlier join's nonce (NONCE)
+
+        assert edge.over == []
+        assert adapter.edge_args(SESSION)["media_nonce"] == "nonce-two"
+        assert NONCE in adapter._ended
+
+    def test_a_late_stop_of_the_earlier_join_with_no_edge_running_keeps_the_later_join(self):
+        adapter = _adapter()
+        self._later_join(adapter)
+
+        assert _parse(_Request(_state_change("ended", "post_processing_completed", old_state="post_processing")), adapter) is None
+        assert adapter.edge_args(SESSION)["media_nonce"] == "nonce-two"
+
+    def test_a_stop_of_the_later_join_still_stops_its_edge(self):
+        adapter, edge = _adapter(), _EndingEdge()
+        self._later_join(adapter, edge)
+        stop = _of_join(_state_change("post_processing", "meeting_ended", old_state="joined_recording"), "nonce-two")
+
+        assert _parse(_Request(stop), adapter) == EdgeLifecycleEvent(SESSION, start=False)
+        assert edge.over == ["meeting_ended"]
+        assert adapter.edge_args(SESSION)["media_nonce"] is None
+
+    def test_a_stop_for_an_edge_already_ending_tells_it_but_sends_no_second_stop(self):
+        """``leaving`` then ``ended``: a second stop event would also drop the start the host holds for a later join."""
+        edge = _EndingEdge()
+        edge._media_nonce = NONCE
+        edge._stop_event = asyncio.Event()
+        edge._stop_event.set()
+        StatefulEdgeRegistry.register(edge, SESSION)
+
+        assert _parse(_Request(_state_change("ended", "post_processing_completed", old_state="post_processing"))) is None
+        assert edge.over == ["post_processing_completed"]
+
+    def test_in_call_events_of_the_earlier_join_do_not_reach_the_later_edge(self):
+        edge = _Edge()
+        edge._media_nonce = "nonce-two"
+        StatefulEdgeRegistry.register(edge, SESSION)
+
+        assert _parse(_Request(_chat())) is None
+        assert _parse(_Request(_utterance())) is None
+        assert edge.events == []
+
+
 class _Attendee:
     def __init__(self):
         self.created: list[dict] = []
@@ -649,11 +711,18 @@ class TestJoin:
         assert first["websocket_settings"]["audio"]["url"] != second["websocket_settings"]["audio"]["url"]
 
     def test_a_caller_session_id_is_used_and_url_quoted_in_the_path(self, attendee):
-        asyncio.run(_adapter().join("https://meet.google.com/abc-defg-hij", "Max", session_id="abc-defg-hij 2026/12"))
+        asyncio.run(_adapter().join("https://meet.google.com/abc-defg-hij", "Max", session_id="abc-defg-hij 2026-12"))
 
         (body,) = attendee.created
-        assert body["deduplication_key"] == "abc-defg-hij 2026/12"
-        assert "/attendee/media/abc-defg-hij%202026%2F12?" in body["websocket_settings"]["audio"]["url"]
+        assert body["deduplication_key"] == "abc-defg-hij 2026-12"
+        assert "/attendee/media/abc-defg-hij%202026-12?" in body["websocket_settings"]["audio"]["url"]
+
+    def test_a_session_id_with_a_slash_is_refused_with_nothing_sent(self, attendee):
+        # The media route takes one path segment: Starlette matches on the decoded path, so %2F would not reach it.
+        with pytest.raises(ValueError, match="cannot contain '/'"):
+            asyncio.run(_adapter().join("https://meet.google.com/abc-defg-hij", "Max", session_id="team/2026-12-02"))
+
+        assert attendee.created == []
 
     def test_the_media_url_is_wss_whatever_path_the_public_url_has(self, attendee):
         asyncio.run(_adapter(public_url="https://ak.example.com/prefix/").join("https://meet.google.com/abc-defg-hij", "Max"))
@@ -743,7 +812,7 @@ class TestCreateEdge:
 
         class _Lifecycle(AttendeeLifecycleAdapter):
             def create_edge(self, session_id):
-                return _Mine(session_id, client=self._client, **self._live_edge_args(session_id))
+                return _Mine(session_id, client=self._client, **self.edge_args(session_id))
 
         adapter = _Lifecycle(url="http://attendee:8000", public_url=PUBLIC_URL, api_key="k", webhook_secret=SECRET)
         asyncio.run(adapter.parse(_Request(_state_change())))
@@ -943,6 +1012,23 @@ class TestMediaSocket:
         asyncio.run_coroutine_threadsafe(edge.stop(), edge._loop).result(5)
         InMemoryTransport.reset()
 
+    def test_a_stale_record_of_an_earlier_join_does_not_win_over_the_socket_and_the_call_is_not_opened_again(self, served):
+        """A join whose stop this process never saw left its record; the socket that just proved its own join replaces it."""
+        from agentkernel.pipeline.transport.in_memory import InMemoryTransport
+
+        InMemoryTransport.reset()
+        adapter, client, _, url = served
+        adapter._live[SESSION] = ("bot_old", "nonce-old")
+
+        with client.websocket_connect(url()) as websocket:
+            websocket.send_text(_mixed_audio(bot_id="bot_survivor"))
+            _wait_until(lambda: getattr(StatefulEdgeRegistry.get(SESSION), "_link", None) is not None)
+            edge = StatefulEdgeRegistry.get(SESSION)
+            assert (edge._bot_id, edge.media_nonce) == ("bot_survivor", NONCE)
+            assert edge._opened  # recovered: the bot already greeted the meeting
+        asyncio.run_coroutine_threadsafe(edge.stop(), edge._loop).result(5)
+        InMemoryTransport.reset()
+
     def test_a_join_this_process_saw_end_is_not_revived_by_a_late_reconnect(self, served):
         adapter, client, _, url = served
         adapter._ended.append(NONCE)
@@ -982,6 +1068,13 @@ class TestMediaSocket:
         assert not run.edge.ending
         assert not run.finished.is_set()
 
+    def test_refusing_a_socket_that_already_disconnected_raises_nothing(self):
+        class _Gone:
+            async def close(self, code):
+                raise RuntimeError("Unexpected ASGI message 'websocket.close', after sending 'websocket.close'")
+
+        asyncio.run(AttendeeLifecycleAdapter._refuse(_Gone()))
+
     def test_a_refusal_logs_no_token(self, served, caplog):
         _, client, _, url = served
 
@@ -1012,7 +1105,7 @@ class TestMeetingEndThroughTheHost:
 
         class _Lifecycle(AttendeeLifecycleAdapter):
             def create_edge(self, session_id):
-                return _Hooked(session_id, client=self._client, **self._live_edge_args(session_id))
+                return _Hooked(session_id, client=self._client, **self.edge_args(session_id))
 
         adapter = _Lifecycle(url="http://attendee:8000", public_url=PUBLIC_URL, api_key="k", webhook_secret=SECRET)
         handler = EdgeLifecycleRESTRequestHandler(adapter)

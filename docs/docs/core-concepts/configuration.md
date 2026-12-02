@@ -1208,13 +1208,6 @@ telegram:
   webhook_secret_key: "AK_TELEGRAM__WEBHOOK_SECRET"  # Secret key used when webhook_secret is empty
   api_version: "bot"            # Telegram Bot API version prefix
 
-attendee:                       # Experimental: a realtime agent in a Google Meet call (see Integrations > Attendee)
-  agent: ""                     # Default agent for Attendee calls
-  url: ""                       # Attendee API base URL, e.g. http://attendee:8000
-  public_url: ""                # Open Agent Kernel's public https:// base URL that Attendee calls back (webhooks and the media websocket)
-  api_key: ""                   # Attendee API key; empty resolves AK_ATTENDEE__API_KEY through the secret provider
-  webhook_secret: ""            # Attendee webhook secret (base64); empty resolves AK_ATTENDEE__WEBHOOK_SECRET through the secret provider
-
 teams:
   agent: ""                     # Default agent for Microsoft Teams interactions
   agent_acknowledgement: ""     # Message sent as an acknowledgement when a Teams message is received
@@ -1225,6 +1218,20 @@ teams:
                                 # only for a single-tenant registration; empty for a multi-tenant
                                 # bot. Also the fallback tenant for the app-only token used to
                                 # download attachments whose URL is not pre-authenticated
+
+# Realtime voice integrations (execution.mode: realtime)
+livekit:
+  agent: ""                     # Default agent for LiveKit calls
+  url: ""                       # LiveKit server WebSocket URL
+  api_key: ""                   # LiveKit API key; empty resolves AK_LIVEKIT__API_KEY through the secret provider
+  api_secret: ""                # LiveKit API secret; empty resolves AK_LIVEKIT__API_SECRET through the secret provider
+
+attendee:                       # Experimental: a realtime agent in a Google Meet call (see Integrations > Attendee)
+  agent: ""                     # Default agent for Attendee calls
+  url: ""                       # Attendee API base URL, e.g. http://attendee:8000
+  public_url: ""                # Open Agent Kernel's public https:// base URL that Attendee calls back (webhooks and the media websocket)
+  api_key: ""                   # Attendee API key; empty resolves AK_ATTENDEE__API_KEY through the secret provider
+  webhook_secret: ""            # Attendee webhook secret (base64); empty resolves AK_ATTENDEE__WEBHOOK_SECRET through the secret provider
 
 # Trace / Observability
 trace:

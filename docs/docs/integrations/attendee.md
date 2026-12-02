@@ -1,4 +1,4 @@
-# Google Meet, Zoom and Teams (via Attendee)
+# Attendee Voice Integration
 
 :::caution Experimental
 **Google Meet: tested. Zoom and Teams: not tested.** Built and tested against **Attendee v1.105.3**. The API may change before it is declared stable.
@@ -10,6 +10,10 @@ This integration puts an agent in a Google Meet, Zoom or Teams call as a partici
 Attendee is under the [Elastic License 2.0](https://github.com/attendee-labs/attendee/blob/main/LICENSE), which is not an OSI open-source license. Open Agent Kernel only calls Attendee's API, so its own license is unaffected. Using Attendee yourself is free; offering Attendee itself as a hosted service is restricted, so check that separately.
 :::
 
+## Overview
+
+The edge runs in `realtime` execution mode with OpenAI Agents SDK or Google ADK agents, like every realtime edge. Its webhooks, its media socket and the edge itself must reach one process (the IOHandler), as for LiveKit. The example runs everything in that one process on the `in_memory` transport.
+
 ## How It Works
 
 1. Your code calls `AttendeeLifecycleAdapter.join(meeting_url, bot_name)`. It asks Attendee to create a bot that carries the session id, a per-join nonce, Open Agent Kernel's webhook URL and a media websocket URL with a token.
@@ -17,9 +21,18 @@ Attendee is under the [Elastic License 2.0](https://github.com/attendee-labs/att
 3. Attendee connects to `/attendee/media/<session>` and streams the mixed meeting audio (PCM16 mono, 24 kHz, the edge's own rate). The edge batches it and puts it on the input queue.
 4. The Agent Runner hands it to the realtime pool, as for [LiveKit](./livekit.md). The model's audio goes back through the Response Handler to the edge, which sends it to the bot, and the reply's text is also posted to the meeting chat.
 
-It works in `realtime` execution mode with OpenAI Agents SDK or Google ADK agents, like every realtime edge.
+For the architecture behind these steps, see [Realtime Voice Internals](../architecture/realtime-internals.md).
 
-## Setup
+## Features
+
+- **Realtime voice in a meeting**: the agent hears the meeting's mixed audio and speaks through the bot.
+- **Hook points**: your code decides when the agent speaks (for example only when called by name), from each finished sentence or each utterance with its speaker.
+- **Meeting chat**: chat to everyone is typed input to the agent; each reply's text is posted to the chat.
+- **Meeting events**: participants joining and leaving, speech starting and stopping, and the end of the meeting.
+- **Restart recovery**: a call survives a restart of the server; the bot's next media socket starts the edge again.
+- **Signed traffic only**: webhooks are checked against Attendee's signature, and each join's media socket against a token bound to that join.
+
+## Configuration Steps
 
 You need a running Attendee, an HTTPS tunnel (Attendee only accepts an `https://` webhook and a `wss://` media URL), and these settings:
 
@@ -98,7 +111,7 @@ class NameCalledAttendeeEdge(AttendeeEdgeAdapter):
 
 class NameCalledAttendeeLifecycle(AttendeeLifecycleAdapter):
     def create_edge(self, session_id: str) -> AttendeeEdgeAdapter:
-        return NameCalledAttendeeEdge(session_id, client=self._client, **self._live_edge_args(session_id))
+        return NameCalledAttendeeEdge(session_id, client=self._client, **self.edge_args(session_id))
 
 OpenAIModule([max_agent]).run_options(
     max_agent,
@@ -133,7 +146,11 @@ The trade-off: when someone talks over the agent, it stops up to about 0.5 s lat
 
 The meeting's audio is staged as one participant, `meeting`, which becomes a `realtime:attendee` principal scoped by the session id; a chat message is staged as its sender instead. With an `authorization` block, grant `provider:realtime:attendee`. **Every voice in the meeting, guests included, shares that one grant.**
 
-## Operating notes
+## Example Projects
+
+- [`examples/api/attendee-voice`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/attendee-voice): one folder with a docker-compose that runs Attendee v1.105.3, a `join.py` script, and an OpenAI agent (`server.py`), with the log filter installed.
+
+## Limitations
 
 - **Logs and the media token.** The token is in the media URL's query string, and uvicorn logs a websocket's path with it. Attach `MediaTokenLogFilter` to the `uvicorn.error` logger before the server starts: `logging.getLogger("uvicorn.error").addFilter(MediaTokenLogFilter())` (import it from `agentkernel.integration.attendee`). The adapter does not install it itself, because the logger belongs to your server and its logging setup. **Attendee's own worker log prints the full media URL, token included, and Open Agent Kernel cannot filter it**: treat Attendee's logs as secret. The token is bound to one join, and a token from an earlier join of the same recurring meeting is refused.
 - **Meeting audio runs on the API server's event loop.** Attendee connects *in* to Open Agent Kernel's websocket, so every meeting's audio passes through the API server's event loop (LiveKit's media stays on the edge's own loop). A route that blocks that loop stalls every call.
@@ -145,7 +162,3 @@ The meeting's audio is staged as one participant, `meeting`, which becomes a `re
 - **Google may block repeated quick joins** ("You can't join this video call"). Space attempts out and keep the host in the meeting. In Docker, after repeated blocks a bot can stick in "Joining" and hold the deduplication key; make it leave with `POST /api/v1/bots/<id>/leave`, or use a new meeting link.
 - **One process.** The webhooks, the media socket and the edge must reach one process, as for the LiveKit edge.
 - **No raise hand, no per-participant audio.** The model gets mixed audio; speaker identity reaches your code as meeting events.
-
-## Example Projects
-
-- [`examples/api/attendee-voice`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/attendee-voice): one folder with a docker-compose that runs Attendee v1.105.3, a `join.py` script, and an OpenAI agent (`server.py`), with the log filter installed.

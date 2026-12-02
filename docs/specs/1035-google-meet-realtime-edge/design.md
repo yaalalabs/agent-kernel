@@ -240,7 +240,7 @@ graph LR
     replies nobody heard.
   - Shown on OpenAI; whether Google ADK can turn automatic replies off is not checked, so the docs do not claim
     it.
-- Docs page titled "Google Meet, Zoom and Teams (via Attendee)", including `MediaTokenLogFilter` and the fact
+- Docs page titled "Attendee Voice Integration" (the LiveKit page's sections), including `MediaTokenLogFilter` and the fact
   that every meeting's audio passes through the API server's event loop; the realtime and messaging dev skills; a
   changelog fragment.
 - Released as **experimental**: the docs page, the changelog fragment and the module docstring say so, with
