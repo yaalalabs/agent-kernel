@@ -156,6 +156,11 @@ class TestCallKwargs:
         assert kwargs["api_base"] == f"{_BASE_URL}/anthropic" and kwargs["api_key"] == "sk-config" and kwargs["max_tokens"] == 5
         assert "stream_options" not in kwargs
 
+    def test_a_bare_model_name_gets_its_provider_s_base(self, gateway):
+        # LiteLLM sends claude-haiku-4-5 to Anthropic, so the gateway's Anthropic base must serve it.
+        assert GatewayLiteLLM().call_kwargs("claude-haiku-4-5", {})["api_base"] == f"{_BASE_URL}/anthropic"
+        assert GatewayLiteLLM().call_kwargs("no-such-model", {})["api_base"] == f"{_BASE_URL}/no-such-model"  # LiteLLM cannot place it: as given
+
     def test_key_from_secrets_when_config_has_none(self):
         assert GatewayLiteLLM(_gateway(api_key="", secret="sk-secret")).call_kwargs("openai/gpt-5", {})["api_key"] == "sk-secret"
 

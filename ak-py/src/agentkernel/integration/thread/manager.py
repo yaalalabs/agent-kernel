@@ -6,8 +6,6 @@ enabled, saving attachment bytes into the existing AttachmentStore before the
 agent runs. A single shared instance is used by ChatService and ThreadRouter.
 """
 
-import functools
-import inspect
 import logging
 from threading import RLock
 from typing import TYPE_CHECKING, Optional
@@ -18,17 +16,11 @@ from ...core.multimodal.storage import AttachmentStorageManager
 from ...core.util.pagination import clamp_limit, decode_cursor, encode_cursor
 from ...core.util.payload import JSONPayload
 from .model import MessagePage, Thread, ThreadAttachment, ThreadMessage, ThreadPage
-from .naming import ThreadNamingStrategy
+from .naming import ThreadNamingStrategy, accepts_attribution
 from .store import ThreadStore, ThreadStoreBuilder
 
 if TYPE_CHECKING:  # pragma: no cover
     from ...cost.model import Attribution
-
-
-@functools.cache
-def _accepts_attribution(strategy_type: type) -> bool:
-    """Whether a naming strategy's generate_name takes ``attribution=``; a custom one written before cost may not."""
-    return "attribution" in inspect.signature(strategy_type.generate_name).parameters
 
 
 # Pagination defaults for message/thread listings (the cap lives in core.util.pagination).
@@ -143,7 +135,7 @@ class ConversationThreadManager:
         return self._store.create(thread)
 
     def _generate_name(self, first_prompt: str, attribution: "Attribution | None") -> str:
-        if attribution is not None and _accepts_attribution(type(self._naming)):
+        if attribution is not None and accepts_attribution(type(self._naming).generate_name):
             return self._naming.generate_name(first_prompt, attribution=attribution)
         return self._naming.generate_name(first_prompt)
 

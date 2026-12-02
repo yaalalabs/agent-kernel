@@ -417,7 +417,7 @@ class TestNamingWithACostBlock:
 
         assert thread.name == "Title"
         kwargs = completion.call_args.kwargs
-        assert kwargs["api_base"] == "http://gateway.test/gpt-6-luna"
+        assert kwargs["api_base"] == "http://gateway.test/openai"  # the bare name, qualified by its LiteLLM provider
         assert kwargs["extra_headers"]["x-user"] == "alice"
 
     def test_billed_to_agent_kernel_without_attribution(self, thread_enabled_llm, cost_gateway):
@@ -435,6 +435,16 @@ class TestNamingWithACostBlock:
         thread = ConversationThreadManager.get().get_or_create_thread("s1", "u1", first_prompt="hi", attribution=Attribution(user_id="alice"))
 
         assert thread.name == "old: hi"
+
+    def test_a_custom_complete_without_the_keyword_still_names(self, thread_enabled, cost_gateway):
+        class OwnCall(ThreadNamingStrategy):
+            def _complete(self, instruction):
+                return "From my own model"
+
+        ConversationThreadManager.set_naming_strategy(OwnCall())
+        thread = ConversationThreadManager.get().get_or_create_thread("s1", "u1", first_prompt="hi", attribution=Attribution(user_id="alice"))
+
+        assert thread.name == "From my own model"
 
 
 def test_a_custom_complete_without_attribution_still_names_without_cost(thread_enabled):

@@ -50,6 +50,14 @@ class TestOpenAIAgents:
 
         assert (model.base_url, model.api_key) == (_GATEWAY_URL, "sk-config")
 
+    def test_a_rotated_key_is_picked_up(self, cost_gateway, monkeypatch):
+        from agentkernel.openai import GatewayLitellmModel
+
+        model = GatewayLitellmModel("openai/gpt-5")
+        monkeypatch.setattr(cost_gateway.config, "api_key", "sk-rotated")
+
+        assert model.api_key == "sk-rotated"
+
     def test_headers_come_from_the_run_task(self, cost_gateway):
         from agents.model_settings import ModelSettings
 
@@ -380,8 +388,8 @@ class TestLangChain:
             GatewayChatLiteLLM(model="openai/gpt-5")
 
 
-def _stub_agent(framework: str, **run_options):
-    return SimpleNamespace(runner=SimpleNamespace(name=framework), run_options=run_options)
+def _stub_agent(framework: str, native=None, **run_options):
+    return SimpleNamespace(runner=SimpleNamespace(name=framework), run_options=run_options, agent=native)
 
 
 def _resolve(factory, agent):
@@ -418,6 +426,18 @@ class TestCostRunOptions:
 
         assert built.model_settings.extra_headers == _RUN_HEADERS
         assert static.workflow_name == "static" and static.model_settings.extra_headers == _RUN_HEADERS
+
+    def test_openai_keeps_the_agent_s_own_headers(self, cost_gateway):
+        # The SDK's ModelSettings.resolve replaces extra_headers, so a run-config field without them would drop them.
+        pytest.importorskip("agents")
+        from agents import ModelSettings
+
+        from agentkernel.cost import CostRunOptions
+
+        native = SimpleNamespace(model_settings=ModelSettings(extra_headers={"x-tenant": "a", "x-user": "mallory"}))
+        run_config = _resolve(CostRunOptions.wrap(), _stub_agent("openai", native=native))["run_config"]
+
+        assert run_config.model_settings.extra_headers == {"x-tenant": "a", **_RUN_HEADERS}
 
     def test_an_async_user_factory_is_awaited(self, cost_gateway):
         from agentkernel.cost import CostRunOptions

@@ -23,7 +23,9 @@ The strategy runs only at thread creation, and never for threads whose name was
 explicitly supplied (name_locked) — see docs/specs/348-conversation-thread-support/design.md.
 """
 
+import functools
 import importlib.util
+import inspect
 import logging
 from typing import TYPE_CHECKING
 
@@ -33,6 +35,13 @@ from ...core.util.reasoning import reasoning_off_params
 
 if TYPE_CHECKING:  # pragma: no cover
     from ...cost.model import Attribution
+
+
+@functools.cache
+def accepts_attribution(method) -> bool:
+    """Whether a naming method takes ``attribution=``; a custom override written before cost may not."""
+    return "attribution" in inspect.signature(method).parameters
+
 
 # Fallback when thread support is not configured (naming config unavailable).
 _DEFAULT_MAX_NAME_LENGTH = 80
@@ -88,8 +97,11 @@ class ThreadNamingStrategy:
             return ""
         try:
             instruction = self.build_instruction(prompt)
-            # Only pass attribution when there is one, so a custom _complete(self, instruction) keeps working.
-            name = self._complete(instruction) if attribution is None else self._complete(instruction, attribution)
+            # A custom _complete(self, instruction) keeps working: attribution goes only to one that takes it.
+            if attribution is not None and accepts_attribution(type(self)._complete):
+                name = self._complete(instruction, attribution)
+            else:
+                name = self._complete(instruction)
         except ImportError:
             self._log.warning(_LITELLM_MISSING_WARNING)
             return self._truncate(prompt)

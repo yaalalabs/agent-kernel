@@ -73,6 +73,13 @@ class BaseOpenAIGuardrail(ABC):
         call = GatewayLiteLLM().call_kwargs("openai/", {})
         return {"base_url": call["api_base"], "api_key": call["api_key"]}
 
+    def _client(self):
+        """The guardrails client, rebuilt when the gateway key has rotated since it was built. guardrails copies the key
+        into an internal client of its own, so the whole client is rebuilt rather than given a key callable."""
+        if AKConfig.get().cost is not None and self._gateway_client_kwargs()["api_key"] != self._guardrails_client.api_key:
+            self._initialize_guardrails()
+        return self._guardrails_client
+
     @staticmethod
     def _gateway_call_kwargs() -> dict:
         """With a cost block, the run's attribution headers for a check call. Read in the hook's coroutine, where the
@@ -124,7 +131,7 @@ class OpenAIInputGuardrail(BaseGuardrailUtil, BaseOpenAIGuardrail, InputGuardrai
                 # Check input against configured guardrails
                 # Run the synchronous guardrails client in executor to avoid blocking event loop
                 await asyncio.to_thread(
-                    self._guardrails_client.chat.completions.create,
+                    self._client().chat.completions.create,
                     **self._gateway_call_kwargs(),
                     model=AKConfig.get().guardrail.input.model,
                     messages=[{"role": "user", "content": input_text}],
@@ -209,7 +216,7 @@ class OpenAIOutputGuardrail(BaseGuardrailUtil, BaseOpenAIGuardrail, OutputGuardr
                 # Check output against configured guardrails
                 # Run the synchronous guardrails client in executor to avoid blocking event loop
                 await asyncio.to_thread(
-                    self._guardrails_client.chat.completions.create,
+                    self._client().chat.completions.create,
                     **self._gateway_call_kwargs(),
                     model=AKConfig.get().guardrail.output.model,  # Model for guardrail checks
                     messages=[

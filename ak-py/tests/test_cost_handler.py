@@ -106,6 +106,14 @@ def test_the_default_window_runs_from_the_start_of_the_month_to_now(client, mana
     assert before <= query.end <= datetime.now(UTC)
 
 
+@pytest.mark.parametrize("end", ["2026-11-15T00:00:00Z", "2026-12-01T00:00:00Z"])
+def test_an_end_alone_starts_the_window_at_the_start_of_its_month(client, manager, end):
+    # An end exactly on a month's start closes the month before it.
+    assert client.get(USAGE, params={"end": end}, headers=ALICE).status_code == 200
+
+    assert _query(manager).start == datetime(2026, 11, 1, tzinfo=UTC)
+
+
 def test_a_naive_timestamp_is_utc(client, manager):
     client.get(USAGE, params={"start": "2026-11-01T00:00:00", "end": "2026-11-02T00:00:00"}, headers=ALICE)
 

@@ -64,7 +64,18 @@ class GatewayLiteLLM:
         config = self.gateway.config
         # Resolved per call (a rotated secret is picked up); a miss raises, else LiteLLM would send the provider's env key to the gateway.
         api_key = config.api_key or self.gateway.secrets.get(config.api_key_key)
-        call = {**kwargs, "api_base": self.gateway.model_base_url(model), "api_key": api_key}
+        call = {**kwargs, "api_base": self.gateway.model_base_url(self._qualified(model, kwargs)), "api_key": api_key}
         if kwargs.get("stream"):
             call["stream_options"] = {**(kwargs.get("stream_options") or {}), "include_usage": True}
         return call
+
+    @staticmethod
+    def _qualified(model: str, kwargs: dict) -> str:
+        """``model`` with its provider prefix, as gateways pick a base by it: ``claude-haiku-4-5`` is ``anthropic/...``
+        to LiteLLM. A name LiteLLM cannot place is returned as given."""
+        if "/" in model:
+            return model
+        try:
+            return f"{litellm.get_llm_provider(model, custom_llm_provider=kwargs.get('custom_llm_provider'))[1]}/{model}"
+        except litellm.BadRequestError:
+            return model

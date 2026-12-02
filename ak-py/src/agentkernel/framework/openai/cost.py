@@ -20,5 +20,14 @@ class GatewayLitellmModel(LitellmModel):
         call = GatewayLiteLLM().call_kwargs(model, {})
         super().__init__(model, base_url=call["api_base"], api_key=call["api_key"], should_replay_reasoning_content=should_replay_reasoning_content)
 
+    @property
+    def api_key(self) -> str:
+        """The gateway key, read on every call so a rotated secret is picked up."""
+        return GatewayLiteLLM().call_kwargs(self.model, {})["api_key"]
+
+    @api_key.setter
+    def api_key(self, value: str | None) -> None:
+        pass  # LitellmModel.__init__ assigns it; the gateway owns the key
+
     def _merge_headers(self, model_settings: ModelSettings) -> dict:
         return GatewayLiteLLM().headers(extra_headers=super()._merge_headers(model_settings))

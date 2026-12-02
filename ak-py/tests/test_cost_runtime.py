@@ -18,6 +18,7 @@ import pytest
 from pydantic import ValidationError
 from test_cost_manager import _Refused, gateway  # noqa: F401  (gateway is a fixture)
 
+from agentkernel.api.http import RESTAPI
 from agentkernel.core.base import Agent, Runner, Session
 from agentkernel.core.chat_service import AgentHandler, ChatService
 from agentkernel.core.config import AKConfig
@@ -264,6 +265,23 @@ class TestRunMeterFactory:
     def test_a_cost_block_gets_the_cost_manager(self, cost_block):
         assert RunMeterFactory.get() is CostManager.get()
         assert RunMeterFactory.peek() is CostManager.get()
+
+    def test_the_rest_app_builds_the_cost_manager(self, cost_block):
+        RESTAPI.build_app(handlers=[])
+        assert RunMeterFactory._instance is CostManager.get()
+
+    def test_a_cost_block_that_cannot_be_served_fails_the_rest_app_build(self, cost_block, monkeypatch):
+        def refuse(config):
+            raise AKConfigError("bad gateway")
+
+        monkeypatch.setattr("agentkernel.cost.manager.LLMGatewayFactory.create", staticmethod(refuse))
+        with pytest.raises(AKConfigError, match="bad gateway"):
+            RESTAPI.build_app(handlers=[])
+
+    def test_without_a_cost_block_the_rest_app_caches_no_meter(self, monkeypatch):
+        monkeypatch.setattr(RunMeterFactory, "_instance", None)
+        RESTAPI.build_app(handlers=[])
+        assert RunMeterFactory._instance is None
 
     def test_without_a_cost_block_cost_is_never_imported(self, monkeypatch):
         monkeypatch.setattr(RunMeterFactory, "_instance", None)

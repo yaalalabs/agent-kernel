@@ -338,7 +338,7 @@ class TestCostBlock:
     @pytest.mark.asyncio
     async def test_a_check_carries_the_run_s_headers(self, mock_agent, sample_requests, cost_gateway):
         guardrail = OpenAIInputGuardrail()
-        guardrail._guardrails_client = Mock()
+        guardrail._guardrails_client = Mock(api_key="sk-config")
         session = Session("s-1")
         session._publish_run(Principal(subject="alice", provider="oidc"), None, "r-1")
         Session.current_session.set(session)
@@ -346,3 +346,18 @@ class TestCostBlock:
         await guardrail.on_run(session, mock_agent, sample_requests)
 
         assert guardrail._guardrails_client.chat.completions.create.call_args.kwargs["extra_headers"]["x-user"] == "alice"
+
+    @pytest.mark.asyncio
+    async def test_a_rotated_gateway_key_rebuilds_the_client(self, config_file, cost_gateway, mock_agent, sample_requests, monkeypatch):
+        # guardrails copies the key into an internal client of its own, so the client must be rebuilt, not re-keyed.
+        with patch("agentkernel.guardrail.openai.GuardrailsOpenAI", side_effect=lambda **kwargs: Mock(api_key=kwargs["api_key"])) as client:
+            guardrail = OpenAIInputGuardrail()
+            monkeypatch.setattr(cost_gateway.config, "api_key", "sk-rotated")
+            session = Session("s-1")
+            session._publish_run(Principal(subject="alice", provider="oidc"), None, "r-1")
+            Session.current_session.set(session)
+
+            await guardrail.on_run(session, mock_agent, sample_requests)
+
+        assert [call.kwargs["api_key"] for call in client.call_args_list] == ["sk-config", "sk-rotated"]
+        guardrail._guardrails_client.chat.completions.create.assert_called_once()

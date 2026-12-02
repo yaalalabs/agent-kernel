@@ -44,28 +44,31 @@ class CostRunOptions:
             key = "model_settings" if framework == "pydanticai" else "run_config"
             # A factory key replaces the static one wholesale, so the static value is the base when the user gives none.
             current = options.get(key, agent.run_options.get(key))
-            options[key] = getattr(cls, f"_{framework}")(current, headers)
+            options[key] = getattr(cls, f"_{framework}")(current, headers, agent)
             return options
 
         return factory
 
     @staticmethod
-    def _openai(run_config: Any, headers: dict[str, str]) -> Any:
+    def _openai(run_config: Any, headers: dict[str, str], agent: Agent) -> Any:
         from agents import ModelSettings, RunConfig
 
         run_config = run_config if run_config is not None else RunConfig()
         settings = run_config.model_settings or ModelSettings()
-        settings = dataclasses.replace(settings, extra_headers={**(settings.extra_headers or {}), **headers})
+        # The SDK's ModelSettings.resolve replaces extra_headers rather than merging, so the agent's own come along.
+        # Run-config headers reach every agent in the run, so a handoff target gets the entry agent's headers too.
+        native = getattr(getattr(getattr(agent, "agent", None), "model_settings", None), "extra_headers", None) or {}
+        settings = dataclasses.replace(settings, extra_headers={**native, **(settings.extra_headers or {}), **headers})
         return dataclasses.replace(run_config, model_settings=settings)
 
     @staticmethod
-    def _pydanticai(model_settings: Any, headers: dict[str, str]) -> dict[str, Any]:
+    def _pydanticai(model_settings: Any, headers: dict[str, str], agent: Agent) -> dict[str, Any]:
         settings = dict(model_settings or {})
         settings["extra_headers"] = {**(settings.get("extra_headers") or {}), **headers}
         return settings
 
     @staticmethod
-    def _adk(run_config: Any, headers: dict[str, str]) -> Any:
+    def _adk(run_config: Any, headers: dict[str, str], agent: Agent) -> Any:
         from google.adk.agents.run_config import RunConfig
         from google.genai.types import HttpOptions
 
