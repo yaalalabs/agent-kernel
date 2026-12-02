@@ -131,3 +131,11 @@ Added after the live check (design §7, spec §9). Builds on iterations 3 and 4;
      the trigger list (the example README and the docs page list the hooks).
 - **Verify:** `cd ak-py && uv run pytest tests/test_attendee_lifecycle_adapter.py tests/test_attendee_edge_adapter.py
   tests/test_integration_edge_lifecycle.py`, then the full `uv run pytest` and `make lint-check-all`.
+
+## Later change: one module, two public classes
+
+After review, `client.py` and `log_filter.py` were folded into `adapter.py` so the package matches every other integration
+(one `adapter.py`, two public classes, private helpers beside them): `AttendeeClient` became the private `_AttendeeClient`,
+`MediaTokenLogFilter` the private `_MediaTokenLogFilter` installed by `AttendeeLifecycleAdapter.mask_media_token(logger)`,
+and `edge_args` now carries the `client` too. Their tests moved into `tests/test_attendee_lifecycle_adapter.py`. The
+iterations above keep their original file lists as a record.

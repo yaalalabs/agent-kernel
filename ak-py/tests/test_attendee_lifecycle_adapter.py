@@ -9,6 +9,7 @@ import contextlib
 import hashlib
 import hmac
 import json
+import logging
 import threading
 import time
 
@@ -23,7 +24,9 @@ from agentkernel.core.model import AgentRequestText, AgentRequestVoice, StreamCh
 from agentkernel.integration.adapter import EdgeLifecycleRESTRequestHandler
 from agentkernel.integration.adapter.base import EdgeLifecycleEvent
 from agentkernel.integration.adapter.registry import StatefulEdgeRegistry
-from agentkernel.integration.attendee import AttendeeClient, AttendeeEdgeAdapter, AttendeeLifecycleAdapter
+from agentkernel.integration.attendee import AttendeeEdgeAdapter, AttendeeLifecycleAdapter
+from agentkernel.integration.attendee import adapter as attendee_module
+from agentkernel.integration.attendee.adapter import _AttendeeClient, _MediaTokenLogFilter
 from agentkernel.realtime.audio import EDGE_SAMPLE_RATE
 
 SECRET_BYTES = b"attendee-webhook-secret-bytes!!!"
@@ -159,7 +162,7 @@ class _Producer:
 
 
 class _Client:
-    """Stands in for AttendeeClient: records posts and leaves, can block or fail."""
+    """Stands in for _AttendeeClient: records posts and leaves, can block or fail."""
 
     def __init__(self):
         self.chats = []
@@ -342,8 +345,8 @@ class TestConstruction:
         assert len(adapter._media_key) == 32
 
     def test_the_client_defaults_to_one_built_from_the_url_and_key(self):
-        assert isinstance(_adapter()._client, AttendeeClient)
-        client = AttendeeClient("http://x", "k")
+        assert isinstance(_adapter()._client, _AttendeeClient)
+        client = _AttendeeClient("http://x", "k")
         assert _adapter(client=client)._client is client
 
 
@@ -409,7 +412,7 @@ class TestStateMapping:
         body["data"]["new_state"] = state
 
         assert _parse(_Request(body), adapter) == EdgeLifecycleEvent(SESSION, start=True)
-        assert adapter.edge_args(SESSION) == {"bot_id": body["bot_id"], "media_nonce": NONCE, "recovered": False}
+        assert adapter.edge_args(SESSION) == {"client": adapter._client, "bot_id": body["bot_id"], "media_nonce": NONCE, "recovered": False}
 
     @pytest.mark.parametrize("state", sorted(AttendeeLifecycleAdapter.STOP_STATES))
     def test_every_leaving_state_stops_the_edge_and_forgets_the_join(self, state):
@@ -419,7 +422,7 @@ class TestStateMapping:
         body["data"]["new_state"] = state
 
         assert _parse(_Request(body), adapter) == EdgeLifecycleEvent(SESSION, start=False)
-        assert adapter.edge_args(SESSION) == {"bot_id": None, "media_nonce": None, "recovered": False}
+        assert adapter.edge_args(SESSION) == {"client": adapter._client, "bot_id": None, "media_nonce": None, "recovered": False}
 
     def test_other_states_start_and_stop_nothing(self):
         assert _parse(_Request(_state_change("waiting_room", "put_in_waiting_room", old_state="joining"))) is None
@@ -465,7 +468,7 @@ class _Edge(AttendeeEdgeAdapter):
     """Records the in-call events parse hands it."""
 
     def __init__(self, session_id=SESSION):
-        super().__init__(session_id, client=AttendeeClient("http://x", "k"))
+        super().__init__(session_id, client=_AttendeeClient("http://x", "k"))
         self.events: list[tuple] = []
 
     def on_meeting_event(self, trigger, data, delivery_id):
@@ -656,11 +659,9 @@ class _Attendee:
 
 @pytest.fixture
 def attendee(monkeypatch):
-    from agentkernel.integration.attendee import client as client_module
-
     state = _Attendee()
     real = httpx.AsyncClient
-    monkeypatch.setattr(client_module.httpx, "AsyncClient", lambda *a, **k: real(*a, transport=httpx.MockTransport(state.handler), **k))
+    monkeypatch.setattr(attendee_module.httpx, "AsyncClient", lambda *a, **k: real(*a, transport=httpx.MockTransport(state.handler), **k))
     return state
 
 
@@ -740,11 +741,9 @@ class TestJoin:
         assert attendee.created == []
 
     def test_attendees_refusal_reaches_the_caller_with_its_body(self, monkeypatch):
-        from agentkernel.integration.attendee import client as client_module
-
         real = httpx.AsyncClient
         refuse = httpx.MockTransport(lambda request: httpx.Response(400, json={"error": "bot already in meeting"}))
-        monkeypatch.setattr(client_module.httpx, "AsyncClient", lambda *a, **k: real(*a, transport=refuse, **k))
+        monkeypatch.setattr(attendee_module.httpx, "AsyncClient", lambda *a, **k: real(*a, transport=refuse, **k))
 
         with pytest.raises(httpx.HTTPStatusError) as raised:
             asyncio.run(_adapter().join("https://meet.google.com/abc-defg-hij", "Max"))
@@ -812,7 +811,7 @@ class TestCreateEdge:
 
         class _Lifecycle(AttendeeLifecycleAdapter):
             def create_edge(self, session_id):
-                return _Mine(session_id, client=self._client, **self.edge_args(session_id))
+                return _Mine(session_id, **self.edge_args(session_id))
 
         adapter = _Lifecycle(url="http://attendee:8000", public_url=PUBLIC_URL, api_key="k", webhook_secret=SECRET)
         asyncio.run(adapter.parse(_Request(_state_change())))
@@ -1105,7 +1104,7 @@ class TestMeetingEndThroughTheHost:
 
         class _Lifecycle(AttendeeLifecycleAdapter):
             def create_edge(self, session_id):
-                return _Hooked(session_id, client=self._client, **self.edge_args(session_id))
+                return _Hooked(session_id, **self.edge_args(session_id))
 
         adapter = _Lifecycle(url="http://attendee:8000", public_url=PUBLIC_URL, api_key="k", webhook_secret=SECRET)
         handler = EdgeLifecycleRESTRequestHandler(adapter)
@@ -1145,3 +1144,193 @@ class TestMeetingEndThroughTheHost:
         _wait_until(lambda: not handler._runners, timeout=10)
 
         assert _Hooked.ended == []
+
+
+# -- the REST client (no network) ---------------------------------------------------------------
+
+
+class _ScriptedAttendee:
+    """Records each request and answers with the next scripted response."""
+
+    def __init__(self, *responses: httpx.Response):
+        self.requests: list[httpx.Request] = []
+        self.timeouts: list[object] = []
+        self._responses = list(responses) or [httpx.Response(200, json={})]
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        return self._responses.pop(0) if len(self._responses) > 1 else self._responses[0]
+
+
+@pytest.fixture
+def attendee_api(monkeypatch):
+    """Route every ``httpx.AsyncClient`` the client opens through one recording mock transport."""
+    state = _ScriptedAttendee()
+    real = httpx.AsyncClient
+
+    def factory(*args, **kwargs):
+        state.timeouts.append(kwargs.get("timeout"))
+        return real(*args, transport=httpx.MockTransport(state), **kwargs)
+
+    monkeypatch.setattr(attendee_module.httpx, "AsyncClient", factory)
+    return state
+
+
+def _sent(request: httpx.Request):
+    return json.loads(request.content)
+
+
+@pytest.mark.asyncio
+async def test_create_bot_posts_the_body_with_the_token_header(attendee_api):
+    attendee_api._responses = [httpx.Response(201, json={"id": "bot_1", "state": "ready"})]
+    client = _AttendeeClient("http://attendee:8000/", "key-123")
+
+    created = await client.create_bot({"meeting_url": "https://meet.google.com/abc-defg-hij", "bot_name": "Max"})
+
+    (request,) = attendee_api.requests
+    assert (request.method, str(request.url)) == ("POST", "http://attendee:8000/api/v1/bots")
+    assert request.headers["Authorization"] == "Token key-123"
+    assert _sent(request) == {"meeting_url": "https://meet.google.com/abc-defg-hij", "bot_name": "Max"}
+    assert created == {"id": "bot_1", "state": "ready"}
+
+
+@pytest.mark.asyncio
+async def test_send_chat_to_everyone_and_to_one_participant(attendee_api):
+    client = _AttendeeClient("http://attendee:8000", "k")
+
+    await client.send_chat("bot_1", "hello")
+    await client.send_chat("bot_1", "psst", to_user_uuid="users/100")
+
+    everyone, one = attendee_api.requests
+    assert str(everyone.url) == "http://attendee:8000/api/v1/bots/bot_1/send_chat_message"
+    assert _sent(everyone) == {"message": "hello", "to": "everyone"}
+    assert _sent(one) == {"message": "psst", "to": "specific_user", "to_user_uuid": "users/100"}
+
+
+@pytest.mark.asyncio
+async def test_leave_posts_to_the_bot(attendee_api):
+    await _AttendeeClient("http://attendee:8000", "k").leave("bot_9")
+
+    (request,) = attendee_api.requests
+    assert (request.method, str(request.url)) == ("POST", "http://attendee:8000/api/v1/bots/bot_9/leave")
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_raises_with_attendees_body_and_never_leaks_the_key(attendee_api):
+    attendee_api._responses = [httpx.Response(400, json={"error": "A bot with this deduplication key is already in a meeting"})]
+
+    with pytest.raises(httpx.HTTPStatusError) as caught:
+        await _AttendeeClient("http://attendee:8000", "secret-key").create_bot({"meeting_url": "x"})
+
+    assert "deduplication key" in caught.value.response.text
+    assert "secret-key" not in str(caught.value)
+
+
+@pytest.mark.asyncio
+async def test_a_transport_failure_raises_httpx_error(monkeypatch):
+    def refuse(request):
+        raise httpx.ConnectError("no route", request=request)
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(attendee_module.httpx, "AsyncClient", lambda *a, **k: real(*a, transport=httpx.MockTransport(refuse), **k))
+
+    with pytest.raises(httpx.HTTPError):
+        await _AttendeeClient("http://attendee:8000", "k").leave("bot_1")
+
+
+@pytest.mark.asyncio
+async def test_the_request_timeout_is_passed(attendee_api):
+    await _AttendeeClient("http://attendee:8000", "k").leave("bot_1")
+
+    assert attendee_api.timeouts == [_AttendeeClient.REQUEST_TIMEOUT_SECONDS]
+
+
+def test_one_client_is_usable_from_two_event_loops(attendee_api):
+    client = _AttendeeClient("http://attendee:8000", "k")
+    errors = []
+
+    def run_on_new_loop():
+        try:
+            asyncio.run(client.send_chat("bot_1", "from another loop"))
+        except Exception as e:  # pragma: no cover - the failure is asserted below
+            errors.append(e)
+
+    asyncio.run(client.send_chat("bot_1", "from this loop"))
+    thread = threading.Thread(target=run_on_new_loop)
+    thread.start()
+    thread.join(5)
+
+    assert errors == []
+    assert [_sent(r)["message"] for r in attendee_api.requests] == ["from this loop", "from another loop"]
+
+
+# -- keeping the media token out of the logs -------------------------------------------------------
+
+
+MEDIA_URL = "/attendee/media/abc-defg-hij?nonce=n0nce&token=deadbeef"
+
+
+def _log_record(message, *args):
+    return logging.LogRecord("uvicorn.error", logging.INFO, __file__, 1, message, args or None, None)
+
+
+def test_the_token_and_the_nonce_are_masked_in_a_record_with_arguments():
+    # What uvicorn logs when it accepts a websocket: '%s - "WebSocket %s" [accepted]' with (client address, path with query).
+    record = _log_record('%s - "WebSocket %s" [accepted]', "127.0.0.1:1", MEDIA_URL)
+
+    assert _MediaTokenLogFilter().filter(record) is True
+    assert record.getMessage() == '127.0.0.1:1 - "WebSocket /attendee/media/abc-defg-hij?nonce=***&token=***" [accepted]'
+
+
+def test_a_refused_socket_is_masked_too():
+    record = _log_record('%s - "WebSocket %s" 403', "127.0.0.1:1", MEDIA_URL)
+
+    _MediaTokenLogFilter().filter(record)
+
+    assert "deadbeef" not in record.getMessage() and "n0nce" not in record.getMessage()
+
+
+def test_a_record_with_no_tuple_arguments_is_masked():
+    record = _log_record(f'"WebSocket {MEDIA_URL}" [accepted]')
+
+    _MediaTokenLogFilter().filter(record)
+
+    assert record.getMessage() == '"WebSocket /attendee/media/abc-defg-hij?nonce=***&token=***" [accepted]'
+
+
+def test_the_argument_tuple_keeps_its_shape_so_uvicorns_formatter_still_works():
+    from uvicorn.logging import AccessFormatter
+
+    record = _log_record('%s - "%s %s HTTP/%s" %d', "10.0.0.1:5", "GET", MEDIA_URL, "1.1", 200)
+
+    _MediaTokenLogFilter().filter(record)
+    line = AccessFormatter(fmt='%(client_addr)s - "%(request_line)s" %(status_code)s', use_colors=False).format(record)
+
+    assert len(record.args) == 5 and "deadbeef" not in line and "token=***" in line
+
+
+def test_other_records_are_untouched_arguments_included():
+    record = _log_record("connection rejected (%d %s)", 403, "Forbidden")
+
+    _MediaTokenLogFilter().filter(record)
+
+    assert (record.getMessage(), record.args) == ("connection rejected (403 Forbidden)", (403, "Forbidden"))
+
+
+def test_a_token_on_another_path_is_left_alone():
+    record = _log_record('"GET /other?token=keep-me HTTP/1.1" 200')
+
+    _MediaTokenLogFilter().filter(record)
+
+    assert "keep-me" in record.getMessage()
+
+
+def test_mask_media_token_installs_the_filter_once_on_a_logger_named_or_given():
+    logger = logging.getLogger("test.attendee.mask")
+    logger.filters.clear()
+
+    AttendeeLifecycleAdapter.mask_media_token("test.attendee.mask")
+    AttendeeLifecycleAdapter.mask_media_token(logger)
+
+    assert [type(f) for f in logger.filters] == [_MediaTokenLogFilter]
+    logger.filters.clear()

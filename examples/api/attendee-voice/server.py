@@ -2,13 +2,13 @@ import logging
 
 from agentkernel.framework.openai import OpenAIModule, OpenAIToolBuilder
 from agentkernel.integration.adapter import EdgeLifecycleRESTRequestHandler
-from agentkernel.integration.attendee import AttendeeLifecycleAdapter, MediaTokenLogFilter
+from agentkernel.integration.attendee import AttendeeLifecycleAdapter
 from agentkernel.pipeline import IOHandler
 from agents.realtime import RealtimeAgent
 
 logging.basicConfig(level=logging.INFO)
 # uvicorn logs the media websocket's URL with its query string; keep the token out of the logs.
-logging.getLogger("uvicorn.error").addFilter(MediaTokenLogFilter())
+AttendeeLifecycleAdapter.mask_media_token("uvicorn.error")
 
 
 def get_weather(location: str) -> str:

@@ -2,7 +2,7 @@
 
 Adds the `attendee` realtime voice edge described in `design.md`: `AttendeeLifecycleAdapter` and
 `AttendeeEdgeAdapter` in `integration/attendee/`, hosted by the existing `EdgeLifecycleRESTRequestHandler`, with a
-small `AttendeeClient` for Attendee's REST API (the role LiveKit's own SDK plays for the LiveKit edge), plus one
+small `_AttendeeClient` for Attendee's REST API (the role LiveKit's own SDK plays for the LiveKit edge), plus one
 opt-in hook on `EdgeLifecycleAdapter` so an adapter can mount the media websocket Attendee connects to. `design.md`
 is the requirements source. External facts come from Attendee's source and docs (`attendee-labs/attendee`, read
 2026-12-02): `docs/webhooks.md`, `docs/realtime_audio.md`, `docs/openapi.yml`,
@@ -57,21 +57,22 @@ Rules:
 
 ```
 ak-py/src/agentkernel/integration/attendee/
-├── __init__.py      # exports AttendeeClient, AttendeeEdgeAdapter, AttendeeLifecycleAdapter
-├── client.py        # AttendeeClient: Attendee's REST API, nothing else
-└── adapter.py       # AttendeeLifecycleAdapter, AttendeeEdgeAdapter; NAME, WEBHOOK_PATH, MEDIA_PATH
+├── __init__.py      # exports AttendeeEdgeAdapter, AttendeeLifecycleAdapter
+└── adapter.py       # AttendeeLifecycleAdapter, AttendeeEdgeAdapter; private _AttendeeClient, _MediaTokenLogFilter;
+                     # NAME, WEBHOOK_PATH, MEDIA_PATH
 ```
 
-Each class has one job:
+One module with two public classes, as every integration has (LiveKit's edge and lifecycle pair; WhatsApp's
+inbound and outbound pair with its private `_WhatsAppClient`). Each class has one job:
 
 | Class | Job | LiveKit counterpart |
 |---|---|---|
-| `AttendeeClient` | Calls Attendee's REST API (create a bot, chat, leave) | the `livekit.api` SDK the LiveKit edge calls |
+| `_AttendeeClient` (private) | Calls Attendee's REST API (create a bot, chat, leave) | the `livekit.api` SDK the LiveKit edge calls |
 | `AttendeeLifecycleAdapter` | Translates Attendee's webhooks and media socket into edge lifecycle and events; builds the bot request | `LiveKitLifecycleAdapter` |
 | `AttendeeEdgeAdapter` | One live meeting: audio and chat both ways | `LiveKitEdgeAdapter` |
 
 No factory, no ABC, no contract suite: the pluggable seam is the existing `EdgeLifecycleAdapter` /
-`StatefulEdgeAdapter` pair (design Non-goals). `AttendeeClient` is a concrete wrapper of one external API, not an
+`StatefulEdgeAdapter` pair (design Non-goals). `_AttendeeClient` is a concrete wrapper of one external API, not an
 abstraction over bot services. Module constants in `adapter.py`:
 
 ```python
@@ -85,10 +86,10 @@ Both modules import `httpx` and `fastapi` directly, as every integration module 
 Slack's `slack_bolt`): `require_extra` belongs to the factories that pick a backend by name, and nothing builds the
 Attendee edge by name.
 
-### 3. `AttendeeClient`
+### 3. `_AttendeeClient`
 
 ```python
-class AttendeeClient:
+class _AttendeeClient:
     """Attendee's REST API: one home for its URL, key, auth header and timeout."""
 
     REQUEST_TIMEOUT_SECONDS: ClassVar[float] = 10.0
@@ -127,7 +128,7 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
 
     def __init__(self, url: str | None = None, public_url: str | None = None,
                  api_key: str | None = None, webhook_secret: str | None = None,
-                 client: AttendeeClient | None = None): ...
+                 client: _AttendeeClient | None = None): ...
 
     async def parse(self, raw: Any) -> EdgeLifecycleEvent | None: ...
     def extend_router(self, router: "APIRouter") -> None: ...
@@ -147,7 +148,7 @@ empty, naming every place each can be set through `SecretManager.describe` (as
 secret is base64 as Attendee issues it; it is decoded once, and a value that is not base64 is a `ValueError` that does
 not quote it. Two keys are derived from it once: the webhook key (the decoded secret, as Attendee signs with it) and
 the media key `HMAC-SHA256(decoded_secret, b"ak-attendee-media-token")`, so the media token never uses the webhook
-key directly. `client` defaults to `AttendeeClient(url, api_key)`.
+key directly. `client` defaults to `_AttendeeClient(url, api_key)`.
 
 **`parse(raw)`** (the FastAPI `Request`, on the API server's loop):
 
@@ -205,7 +206,7 @@ key directly. `client` defaults to `AttendeeClient(url, api_key)`.
 7. `finally`: cancel the writer, `edge.detach_media(link)`. Closing the socket never stops the edge by itself.
 
 **`join(meeting_url, bot_name, session_id=None, **options)`** builds the bot request from what this adapter owns (its
-routes, its token, its webhook triggers) and hands it to the client; the HTTP call is `AttendeeClient.create_bot`.
+routes, its token, its webhook triggers) and hands it to the client; the HTTP call is `_AttendeeClient.create_bot`.
 
 - `session_id` defaults to `session_id_for(meeting_url)` (a recurring meeting keeps its link, so its occurrences
   share one session unless the caller passes its own `session_id`):
@@ -239,7 +240,7 @@ routes, its token, its webhook triggers) and hands it to the client; the HTTP ca
   deduplication refusal).
 
 **`create_edge(session_id)`** returns
-`AttendeeEdgeAdapter(session_id, client=self._client, **self.edge_args(session_id))`, where the public
+`AttendeeEdgeAdapter(session_id, **self.edge_args(session_id))`, where the public
 `edge_args(session_id) -> dict[str, Any]` reads `bot_id`, `media_nonce` and `recovered` from the adapter's records under
 its lock. An application that overrides `create_edge` to build its own `AttendeeEdgeAdapter` subclass (the example does)
 calls the same helper. `should_start` is inherited (every session).
@@ -262,7 +263,7 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         def clear(self) -> None: ...                # thread-safe: empties the outbox on its loop
         def close(self) -> None: ...                # thread-safe: closes the socket (code 1000) on its loop
 
-    def __init__(self, session_id: str, client: AttendeeClient, bot_id: str | None = None,
+    def __init__(self, session_id: str, client: _AttendeeClient, bot_id: str | None = None,
                  media_nonce: str | None = None, agent_name: str | None = None): ...
 
     # lifecycle (StatefulEdgeAdapter)
@@ -438,7 +439,7 @@ class NameCalledAttendeeEdge(AttendeeEdgeAdapter):
 
 class NameCalledAttendeeLifecycle(AttendeeLifecycleAdapter):
     def create_edge(self, session_id: str) -> AttendeeEdgeAdapter:
-        return NameCalledAttendeeEdge(session_id, client=self._client, **self.edge_args(session_id))
+        return NameCalledAttendeeEdge(session_id, **self.edge_args(session_id))
 ```
 
 with run options on the OpenAI `RealtimeAgent` that keep the model listening but silent until prompted:
@@ -502,7 +503,7 @@ attendee: _AttendeeConfig = Field(description="Attendee related configurations",
   base URL and a webhook secret together; `_LiveKitConfig` is the sibling shape, not a reusable base. No `enabled`
   flag and no `type`: mounting `EdgeLifecycleRESTRequestHandler(AttendeeLifecycleAdapter())` is the opt-in.
 - Readers: `agent` → `AttendeeEdgeAdapter.__init__`; `url`, `public_url`, `api_key`, `webhook_secret` →
-  `AttendeeLifecycleAdapter.__init__` (which builds the `AttendeeClient`).
+  `AttendeeLifecycleAdapter.__init__` (which builds the `_AttendeeClient`).
 - Existing YAML and `AK_*` env vars are unaffected: the block defaults to empty strings and nothing reads it unless an
   Attendee adapter is built.
 - New extra in `ak-py/pyproject.toml`: `attendee = ["httpx>=0.27.0,<0.29.0", "fastapi>=0.118.0,<0.142.0"]`, the same
@@ -633,13 +634,13 @@ edge or the wire format AK sends. `leave()` and `stop()` keep their signatures.
 query string on every websocket accept and refusal (`uvicorn/protocols/websockets/websockets_impl.py:280-310`, through
 the `uvicorn.error` logger). The design limits what a logged token is worth: it is bound to one `join` (the nonce),
 accepted only while that join's edge lives, and a takeover attempt closes the older socket, which shows in the logs.
-AK ships `MediaTokenLogFilter` (`integration/attendee/log_filter.py`, tested in `tests/test_attendee_log_filter.py`), a
-`logging.Filter` that masks `token=` and `nonce=` on the media path while keeping `record.args` a tuple (uvicorn's formatters
+AK ships `AttendeeLifecycleAdapter.mask_media_token(logger)`, which installs the private `_MediaTokenLogFilter` once (tested
+in `tests/test_attendee_lifecycle_adapter.py`), a `logging.Filter` that masks `token=` and `nonce=` on the media path while keeping `record.args` a tuple (uvicorn's formatters
 unpack it). The adapter does not install it: it changes a logger the server owns, AK installs no filter anywhere else, and
-`extend_router` can run more than once. An application attaches it to `uvicorn.error` (one line, in the example's `server.py`).
+`extend_router` can run more than once. An application calls it for `uvicorn.error` (one line, in the example's `server.py`).
 
 **Concurrency contract.** See §5, Thread ownership. `AttendeeLifecycleAdapter._live` is guarded by a
-`threading.Lock`. `AttendeeClient` holds no shared connection. Every hand-off between threads is a
+`threading.Lock`. `_AttendeeClient` holds no shared connection. Every hand-off between threads is a
 `call_soon_threadsafe` onto the owning loop.
 
 **Per-operation cost.** Each outbound audio delta: one `call_soon_threadsafe` and one `send_text`. Each inbound media
@@ -667,7 +668,7 @@ socket through FastAPI's `TestClient` over a router from
   comment citing the version and commit, as `tests/test_whatsapp_integration.py` (`_message`) and
   `tests/test_livekit_edge_adapter.py` (`_edge`) do. Only `conftest.py` is shared.
 
-- **`tests/test_attendee_client.py`**: the three requests (path, `Token` header, body, `specific_user` with
+- **`tests/test_attendee_lifecycle_adapter.py`, the REST client**: the three requests (path, `Token` header, body, `specific_user` with
   `to_user_uuid`), a 4xx raised with Attendee's body, the timeout passed, and one client used from two event loops.
 - **`tests/test_attendee_lifecycle_adapter.py`**
   - Construction: each missing field named; config and `SecretManager` fallbacks; `http://` public URL and a
@@ -740,7 +741,7 @@ socket through FastAPI's `TestClient` over a router from
 Unchanged and expected to pass as-is: `test_livekit_edge_adapter.py`, `test_livekit_lifecycle_adapter.py`,
 `test_realtime_edge_path.py`, `test_principal_messaging.py`, `test_aws_lazy_exports.py`.
 
-Run: `cd ak-py && uv run pytest tests/test_attendee_client.py tests/test_attendee_lifecycle_adapter.py
+Run: `cd ak-py && uv run pytest tests/test_attendee_lifecycle_adapter.py
 tests/test_attendee_edge_adapter.py tests/test_integration_edge_lifecycle.py tests/test_integration_adapter_base_imports.py
 tests/test_secret_consumers.py tests/test_packaging_extras.py tests/test_config.py`, then the full `uv run pytest`.
 

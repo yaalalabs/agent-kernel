@@ -16,6 +16,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import threading
 import time
 from collections import deque
@@ -24,6 +25,7 @@ from secrets import token_urlsafe
 from typing import Any, ClassVar
 from urllib.parse import quote, urlsplit
 
+import httpx
 from fastapi import APIRouter, HTTPException, WebSocket
 
 from ...core.config import AKConfig
@@ -32,7 +34,6 @@ from ...realtime.audio import EDGE_SAMPLE_RATE
 from ...secret import SecretManager
 from ..adapter.base import EdgeLifecycleAdapter, EdgeLifecycleEvent, StatefulEdgeAdapter
 from ..adapter.registry import StatefulEdgeRegistry
-from .client import AttendeeClient
 
 _log = logging.getLogger("ak.integration.attendee")
 
@@ -41,6 +42,85 @@ WEBHOOK_PATH = "/attendee/webhook"
 MEDIA_PATH = "/attendee/media/{session_id}"
 # Cap on inbound requests staged for the sender task (~6 s of audio); only reached when the broker is slow or down.
 MAX_PENDING_REQUESTS = 64
+
+
+class _AttendeeClient:
+    """Calls Attendee's REST API: create a bot, post to its meeting chat, make it leave.
+
+    Private to this module, like ``_WhatsAppClient``: the role the LiveKit SDK plays for the LiveKit edge. Each call opens its
+    own connection, so one instance is safe to use from any thread's event loop: the lifecycle adapter's webhooks run on the
+    API server's loop, the edge's chat posts on the edge's loop, and ``join`` on the caller's.
+
+    A non-2xx answer raises ``httpx.HTTPStatusError`` (Attendee's body is ``error.response.text``); a transport failure raises
+    ``httpx.HTTPError``. Nothing is caught here.
+    """
+
+    REQUEST_TIMEOUT_SECONDS: float = 10.0
+
+    def __init__(self, url: str, api_key: str):
+        """
+        :param url: Attendee's API base URL, such as ``http://attendee:8000``.
+        :param api_key: Attendee's API key; sent as ``Authorization: Token <key>`` and never logged.
+        """
+        self._url = url.rstrip("/")
+        self._api_key = api_key
+
+    async def create_bot(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Create a bot: ``POST /api/v1/bots``. Returns Attendee's description of it."""
+        return await self._post("/api/v1/bots", body)
+
+    async def send_chat(self, bot_id: str, text: str, to_user_uuid: str | None = None) -> None:
+        """Post ``text`` to the meeting chat, to everyone or (with ``to_user_uuid``) to one participant."""
+        body: dict[str, Any] = {"message": text, "to": "everyone"}
+        if to_user_uuid:
+            body.update({"to": "specific_user", "to_user_uuid": to_user_uuid})
+        await self._post(f"/api/v1/bots/{bot_id}/send_chat_message", body)
+
+    async def leave(self, bot_id: str) -> None:
+        """Make the bot leave its meeting: ``POST /api/v1/bots/{bot_id}/leave``."""
+        await self._post(f"/api/v1/bots/{bot_id}/leave", {})
+
+    async def _post(self, path: str, body: Mapping[str, Any]) -> dict[str, Any]:
+        async with httpx.AsyncClient(timeout=self.REQUEST_TIMEOUT_SECONDS) as client:
+            response = await client.post(f"{self._url}{path}", json=dict(body), headers={"Authorization": f"Token {self._api_key}"})
+        response.raise_for_status()
+        try:
+            answer = response.json()
+        except ValueError:
+            return {}
+        return answer if isinstance(answer, dict) else {}
+
+
+class _MediaTokenLogFilter(logging.Filter):
+    """Masks the ``token`` and ``nonce`` of Attendee's media websocket URL in a log record.
+
+    Installed by :meth:`AttendeeLifecycleAdapter.mask_media_token`. uvicorn logs a websocket's path with its query string when it
+    accepts or refuses it, and the token is a credential for that socket.
+    """
+
+    MEDIA_PREFIX = MEDIA_PATH.split("{", 1)[0]
+    SECRET_PARAMETERS = re.compile(r"\b(token|nonce)=[^&\s\"']+")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        # uvicorn's formatters unpack ``record.args``, so a tuple keeps its shape and only its strings are masked.
+        if isinstance(record.args, tuple) and record.args:
+            masked = tuple(self._mask(arg) if isinstance(arg, str) else arg for arg in record.args)
+            if masked != record.args:
+                record.args = masked
+            if isinstance(record.msg, str):
+                record.msg = self._mask(record.msg)
+            return True
+        message = record.getMessage()
+        if self.MEDIA_PREFIX in message:
+            masked_message = self._mask(message)
+            if masked_message != message:
+                record.msg, record.args = masked_message, ()
+        return True
+
+    def _mask(self, text: str) -> str:
+        if self.MEDIA_PREFIX not in text:
+            return text
+        return self.SECRET_PARAMETERS.sub(r"\1=***", text)
 
 
 class AttendeeEdgeAdapter(StatefulEdgeAdapter):
@@ -177,7 +257,7 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
     def __init__(
         self,
         session_id: str,
-        client: AttendeeClient,
+        client: _AttendeeClient,
         bot_id: str | None = None,
         media_nonce: str | None = None,
         agent_name: str | None = None,
@@ -839,7 +919,7 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
         public_url: str | None = None,
         api_key: str | None = None,
         webhook_secret: str | None = None,
-        client: AttendeeClient | None = None,
+        client: _AttendeeClient | None = None,
     ):
         """
         :param url: Attendee's API base URL; defaults to ``attendee.url``.
@@ -859,7 +939,7 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
         self._webhook_key = self._decode_secret(secret)
         # A separate key, so the media token never uses the key Attendee signs webhooks with.
         self._media_key = hmac.new(self._webhook_key, b"ak-attendee-media-token", hashlib.sha256).digest()
-        self._client = client or AttendeeClient(self._url, self._api_key)
+        self._client = client or _AttendeeClient(self._url, self._api_key)
         # session id -> (bot id, media nonce) of each live join; written on the API server's loop, read by create_edge.
         self._live: dict[str, tuple[str | None, str | None]] = {}
         self._live_lock = threading.Lock()
@@ -1004,14 +1084,31 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
 
     def create_edge(self, session_id: str) -> AttendeeEdgeAdapter:
         """An edge for the meeting, with the shared client and the bot id and nonce its joined webhook recorded."""
-        return AttendeeEdgeAdapter(session_id, client=self._client, **self.edge_args(session_id))
+        return AttendeeEdgeAdapter(session_id, **self.edge_args(session_id))
 
     def edge_args(self, session_id: str) -> dict[str, Any]:
-        """The ``bot_id``, ``media_nonce`` and ``recovered`` keywords an edge for this meeting is built with; for a ``create_edge`` override."""
+        """The ``client``, ``bot_id``, ``media_nonce`` and ``recovered`` keywords an edge for this meeting is built with.
+
+        For a ``create_edge`` override: ``MyEdge(session_id, **self.edge_args(session_id))``.
+        """
         with self._live_lock:
             bot_id, nonce = self._live.get(session_id, (None, None))
             recovered = nonce is not None and nonce in self._recovered
-        return {"bot_id": bot_id, "media_nonce": nonce, "recovered": recovered}
+        return {"client": self._client, "bot_id": bot_id, "media_nonce": nonce, "recovered": recovered}
+
+    @staticmethod
+    def mask_media_token(logger: logging.Logger | str = "uvicorn.error") -> None:
+        """Keep the media socket's token and nonce out of ``logger``'s records; call it once before the server starts.
+
+        Attendee connects to ``/attendee/media/<session>?nonce=...&token=...``, and uvicorn logs a websocket's path with its query
+        string. The token is bound to one join, but it is still a credential for that socket. Explicit, not done by the adapter:
+        the logger belongs to the application. Attendee's own worker log prints the full URL too, and nothing here can filter it.
+
+        :param logger: The logger, or its name; uvicorn's is ``uvicorn.error``. Calling it again for the same logger does nothing.
+        """
+        target = logging.getLogger(logger) if isinstance(logger, str) else logger
+        if not any(isinstance(existing, _MediaTokenLogFilter) for existing in target.filters):
+            target.addFilter(_MediaTokenLogFilter())
 
     # -- joining ---------------------------------------------------------------------------------
 

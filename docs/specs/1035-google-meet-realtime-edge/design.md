@@ -1,7 +1,7 @@
 # #1035: Realtime agent that joins Google Meet (and Zoom, Teams) through Attendee
 
 Add an `attendee` realtime voice edge, built the way the LiveKit edge is: `AttendeeEdgeAdapter` and
-`AttendeeLifecycleAdapter` in one folder, with a small `AttendeeClient` for Attendee's REST API (Attendee has no
+`AttendeeLifecycleAdapter` in one folder, with a small `_AttendeeClient` (private, in `adapter.py`) for Attendee's REST API (Attendee has no
 Python SDK; LiveKit's edge calls LiveKit's). Attendee, a self-hosted meeting-bot service, joins the call
 like a person (a browser that opens the meeting link) and streams the call's audio to AK over a websocket; the edge
 feeds it to the realtime pool and sends the agent's voice back. AK gives the edge, the lifecycle and the meeting
@@ -50,7 +50,7 @@ graph LR
     Host -- "parse / create_edge / routes" --> Life["AttendeeLifecycleAdapter"]
     Life -- "start / stop / events / socket" --> Edge["AttendeeEdgeAdapter<br/>(one per meeting)"]
     Edge <-- "input / output queues" --> Pool["Realtime pool<br/>(unchanged)"]
-    Edge -- "send_chat / leave" --> Client["AttendeeClient<br/>(REST)"]
+    Edge -- "send_chat / leave" --> Client["_AttendeeClient<br/>(REST)"]
     Life -- "join (create bot)" --> Client
     Client --> Bot
 ```
@@ -73,7 +73,7 @@ graph LR
 - No other change to `integration/adapter/`, the LiveKit edge, the realtime pool, the API server or any other
   integration. Their tests pass unchanged.
 
-### 2. `AttendeeClient`
+### 2. `_AttendeeClient`
 
 - Attendee's REST API and nothing else: `create_bot`, `send_chat` (to everyone, or to one participant), `leave`.
 - One home for the URL, the API key, the `Token` header and the timeout; both adapters hold the same instance.
@@ -110,11 +110,11 @@ graph LR
     (Attendee's own worker log prints the full media URL) can start an edge for that join until it ends;
   - a second socket for a live call replaces and closes the first;
   - the socket stays on the server's loop; the edge passes audio to it across loops;
-  - uvicorn logs the media URL with its query string; AK ships `MediaTokenLogFilter` (an application attaches it to `uvicorn.error`; the adapter does not install it, since the logger is the server's), and the
+  - uvicorn logs the media URL with its query string; AK ships `AttendeeLifecycleAdapter.mask_media_token` (an application calls it for `uvicorn.error`; the adapter does not install it, since the logger is the server's), and the
     nonce limits a logged token to one live join.
 - `async join(meeting_url, bot_name, session_id=None, **options) -> str`:
   - builds the bot request (session id and nonce in `metadata`, AK's webhook URL, AK's media URL with the token)
-    and sends it through `AttendeeClient.create_bot`; the adapter owns the routes and the token, the client owns
+    and sends it through `_AttendeeClient.create_bot`; the adapter owns the routes and the token, the client owns
     the HTTP call;
   - the session id is also the bot's `deduplication_key`, so a second `join` for a meeting the bot is still in is
     refused by Attendee instead of sending a second bot;
@@ -178,7 +178,7 @@ graph LR
 - **Ask the agent to speak:** `prompt(text)`, safe from any thread, sends `text` to the agent as typed input from the
   meeting principal; the agent answers aloud with everything it has heard so far. It is the one way user code makes
   the agent speak, so no user code reaches the edge's private staging.
-- **User-code commands:** `send_chat(text, to_user_uuid=None)` and `leave()`, through `AttendeeClient`, safe to
+- **User-code commands:** `send_chat(text, to_user_uuid=None)` and `leave()`, through `_AttendeeClient`, safe to
   call from any thread, reached through `StatefulEdgeRegistry.get(session_id)`.
 - **End:** a stop event or `leave()` stops the edge and sends the end-of-session control once.
   - A media socket that closes does not end the call: Attendee reconnects, and the new socket takes its place.
@@ -240,7 +240,7 @@ graph LR
     replies nobody heard.
   - Shown on OpenAI; whether Google ADK can turn automatic replies off is not checked, so the docs do not claim
     it.
-- Docs page titled "Attendee Voice Integration" (the LiveKit page's sections), including `MediaTokenLogFilter` and the fact
+- Docs page titled "Attendee Voice Integration" (the LiveKit page's sections), including `mask_media_token` and the fact
   that every meeting's audio passes through the API server's event loop; the realtime and messaging dev skills; a
   changelog fragment.
 - Released as **experimental**: the docs page, the changelog fragment and the module docstring say so, with
@@ -297,7 +297,7 @@ the existing ones; nothing about notes, email or any use case goes into AK.
 
 - **No browser automation in AK.** AK does not run Chrome, a virtual microphone, or a lobby or sign-in flow.
 - **No provider abstraction over bot services.** Like LiveKit, the integration is named after the service it talks
-  to. Another service (Recall.ai, MeetingBaaS) would be its own folder. `AttendeeClient` wraps one API; it is not
+  to. Another service (Recall.ai, MeetingBaaS) would be its own folder. `_AttendeeClient` wraps one API; it is not
   that abstraction.
 - **No speak-gating policy in AK.** A wake word, "answer only when asked", consent notices and guest rules are user
   code on `on_input_transcript`, `prompt`, existing hooks and run options.
@@ -322,7 +322,7 @@ the existing ones; nothing about notes, email or any use case goes into AK.
   `on_input_transcript` and `prompt`, shown in the example.
 
 - **Shape:** `AttendeeEdgeAdapter` and `AttendeeLifecycleAdapter` in `integration/attendee/`, like
-  `integration/livekit/`, plus `AttendeeClient` for the REST API; one opt-in hook in the shared host.
+  `integration/livekit/`, plus `_AttendeeClient` for the REST API; one opt-in hook in the shared host.
 - **Copied plumbing:** kept as a copy with LiveKit's signatures now; lifted into a shared base when WhatsApp call
   lands.
 - **Private chat:** not answered (the voice reply would be public); an overridable hook gets it.

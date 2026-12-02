@@ -90,7 +90,7 @@ id is the meeting code, so one meeting is one session.
 
 ## Notes
 
-- Agent Kernel's media token is masked in its own logs by `MediaTokenLogFilter` (one line in `server.py`). **Attendee's worker log prints
+- Agent Kernel's media token is masked in its own logs by `AttendeeLifecycleAdapter.mask_media_token` (one line in `server.py`). **Attendee's worker log prints
   the full media URL, token included, and nothing here can filter that**: treat Attendee's logs as secret.
 - To answer only when called by name, take notes, or change what the bot does with what it hears, see the **What the agent does** section of the
   [Attendee docs page](../../../docs/docs/integrations/attendee.md): Agent Kernel gives hook points; the behaviour is your code.

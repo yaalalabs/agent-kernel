@@ -14,5 +14,3 @@ except importlib.metadata.PackageNotFoundError:
     __version__ = "0.1.0"
 
 from .adapter import AttendeeEdgeAdapter, AttendeeLifecycleAdapter
-from .client import AttendeeClient
-from .log_filter import MediaTokenLogFilter

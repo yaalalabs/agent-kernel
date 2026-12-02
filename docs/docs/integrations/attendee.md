@@ -111,7 +111,7 @@ class NameCalledAttendeeEdge(AttendeeEdgeAdapter):
 
 class NameCalledAttendeeLifecycle(AttendeeLifecycleAdapter):
     def create_edge(self, session_id: str) -> AttendeeEdgeAdapter:
-        return NameCalledAttendeeEdge(session_id, client=self._client, **self.edge_args(session_id))
+        return NameCalledAttendeeEdge(session_id, **self.edge_args(session_id))
 
 OpenAIModule([max_agent]).run_options(
     max_agent,
@@ -152,7 +152,7 @@ The meeting's audio is staged as one participant, `meeting`, which becomes a `re
 
 ## Limitations
 
-- **Logs and the media token.** The token is in the media URL's query string, and uvicorn logs a websocket's path with it. Attach `MediaTokenLogFilter` to the `uvicorn.error` logger before the server starts: `logging.getLogger("uvicorn.error").addFilter(MediaTokenLogFilter())` (import it from `agentkernel.integration.attendee`). The adapter does not install it itself, because the logger belongs to your server and its logging setup. **Attendee's own worker log prints the full media URL, token included, and Open Agent Kernel cannot filter it**: treat Attendee's logs as secret. The token is bound to one join, and a token from an earlier join of the same recurring meeting is refused.
+- **Logs and the media token.** The token is in the media URL's query string, and uvicorn logs a websocket's path with it. Call `AttendeeLifecycleAdapter.mask_media_token("uvicorn.error")` before the server starts to mask it. The adapter does not do it by itself, because the logger belongs to your server and its logging setup. **Attendee's own worker log prints the full media URL, token included, and Open Agent Kernel cannot filter it**: treat Attendee's logs as secret. The token is bound to one join, and a token from an earlier join of the same recurring meeting is refused.
 - **Meeting audio runs on the API server's event loop.** Attendee connects *in* to Open Agent Kernel's websocket, so every meeting's audio passes through the API server's event loop (LiveKit's media stays on the edge's own loop). A route that blocks that loop stalls every call.
 - **Restarting the server mid-call.** The bot keeps reconnecting. A media socket with a valid token and no running edge starts the edge itself, from the bot id in its first audio message, so the call continues. A join whose end this process already saw is not revived.
 - **A bot that loses its socket leaves.** Attendee retries its media socket 30 times, 10 s apart, then gives it up for good; after 330 s without a socket the edge makes the bot leave rather than sit in the meeting deaf and mute.

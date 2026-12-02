@@ -125,7 +125,7 @@ class _Producer:
 
 
 class _Client:
-    """Stands in for AttendeeClient: records posts and leaves, can block or fail."""
+    """Stands in for _AttendeeClient: records posts and leaves, can block or fail."""
 
     def __init__(self):
         self.chats = []
