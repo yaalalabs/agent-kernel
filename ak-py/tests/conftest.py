@@ -33,6 +33,18 @@ def _env_only_secret_manager(monkeypatch):
     monkeypatch.setattr(SecretManager, "_instance", SecretManager(EnvSecretProvider(), cache_ttl=0))
 
 
+@pytest.fixture(autouse=True)
+def _no_op_run_meter(monkeypatch):
+    """Serve every test the no-op ``RunMeter``.
+
+    ``RunMeterFactory.get`` builds ``CostManager`` whenever ``AKConfig.get().cost`` is set, which a ``MagicMock`` config
+    always is, and keeps it for the rest of the run. Tests of the switch set ``_instance`` to ``None`` themselves.
+    """
+    from agentkernel.core.meter import NoOpRunMeter, RunMeterFactory
+
+    monkeypatch.setattr(RunMeterFactory, "_instance", NoOpRunMeter())
+
+
 class FakeChromaCollection:
     def __init__(self) -> None:
         self.queries: list[tuple[list[str], int]] = []
