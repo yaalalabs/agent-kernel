@@ -144,8 +144,10 @@ Coupling rules, numbered so tests can cite them:
    transform wherever it writes or reads the id: `attribution_headers`, the `sync_budgets` customer id, the
    `/spend/logs/v2` `end_user` filter, the Agentgateway SQL `:user`, and the Langfuse `userId` filter. Row mapping
    applies the inverse (`ak~` prefix → `unquote`), so `ModelUsage.user_id` and `budgets.users` keys stay raw
-   subjects. Agent and session ids get the same treatment in their headers. The Claude `ANTHROPIC_CUSTOM_HEADERS`
-   value is built only from transformed values, so a newline can never reach it (header injection).
+   subjects. Agent, session and request ids get the same treatment in their headers. The request id matters most:
+   a client supplies it (deviation 4), so it is also checked where it enters (§3.1). The Claude
+   `ANTHROPIC_CUSTOM_HEADERS` value is built only from transformed values, so a newline can never reach it (header
+   injection).
 
 ### 2. Models (`cost/model.py`, `core/meter.py`)
 
@@ -267,7 +269,7 @@ string (`PlainSerializer(str, when_used="json")`), so a client never loses preci
 
 | Layer | Change |
 |---|---|
-| `BaseChatRequest` (`core/model.py:651`) | add `request_id: str \| None = None` (described as "correlation id; minted when absent"). `BaseRunRequest(BaseChatRequest)` (`:706`) inherits it, so the `extra="allow"` path (`:730`) becomes a typed field, and the pipeline's `getattr(body, "request_id", None)` (`pipeline/agent_runner.py:317`) reads the same value |
+| `BaseChatRequest` (`core/model.py:651`) | add `request_id: str \| None = None` (described as "correlation id; minted when absent"). `BaseRunRequest(BaseChatRequest)` (`:706`) inherits it, so the `extra="allow"` path (`:730`) becomes a typed field, and the pipeline's `getattr(body, "request_id", None)` (`pipeline/agent_runner.py:317`) reads the same value. The field is checked like the envelope's id: printable characters only, at most 256 of them. Both validators call one shared check, because REST `/run` validates `ChatRunRequest` directly and never builds an envelope |
 | `ChatRunRequest` | no change: `request_id` is not in `INTERNAL_FIELDS`, because a client may correlate (deviation 4) |
 | `BaseRequest.from_payload` (`core/model.py:770-801`) | it strips `request_id` out of a dict body (`:799`, `:801`) and keeps it on the envelope (`:791`). After building the body, it sets `body.request_id = envelope.request_id`, so pipeline `/ws`, the Lambda routers, the ECS WebSocket API and Azure run with the envelope's id. For a bare `BaseRunRequest` payload (`:785-786`), it keeps `payload.request_id` when set and uses it for the envelope |
 | `ChatService.execute` / `execute_sync` / `execute_stream` / `execute_stream_sync` (`core/chat_service.py:452`, `:474`, `:492`, `:521`) | pass `request_id=req.request_id` beside `principal=req.principal` to the handler (`:471`, `:489`, `:514`, `:542`) |
@@ -413,6 +415,17 @@ A BYO gateway reads its own settings from `config.model_extra` (`_CostGatewayCon
 `_IdentityProviderConfig` pattern, `core/config.py:1411-1412`).
 
 ### 5. Built-in gateways
+
+Vendor facts behind the capability tables below (moved from design.md):
+
+- LiteLLM has no `windowed_spend`: `/customer/info` `spend` (and a `customer_management` member's `spend`) is
+  lifetime, or LiteLLM's own reset period once a budget is attached, and not per model.
+- LiteLLM `customer_management` exposes daily totals only (`/management/v1/customer_members/daily/activity`), never
+  per-member rows, so it has no `usage_retrieval` and no fallback budget source.
+- LiteLLM budget refusals carry `error.type` / `litellm_error_type` = `budget_exceeded`, with status 422 by default on
+  current releases and 429 on 1.95.x; the status is never matched.
+- Agentgateway budgets are per API key only, so it has no `native_user_budget`; its refusals are `budget_exceeded`
+  (429).
 
 #### 5.1 `LiteLLMGateway` (`gateway/litellm.py`)
 
@@ -907,6 +920,10 @@ class DefaultAttributor(Attributor):
 - Messaging and realtime principals carry the platform sender id as subject, so they are budgeted per sender.
   A sender id that collides with an identity-provider subject is the same user. Documented, with a BYO attributor
   that prefixes `principal.provider` as the remedy.
+  - The collision reaches the usage route too: it reports the caller's attributed id (§14), so an identity-provider
+    user whose subject equals a messaging sender's id reads that sender's usage and shares their budget. This needs
+    an issuer whose subjects can equal platform sender ids (a static identity, a custom issuer). The docs name the
+    exposure, and a deployment that mixes such an issuer with messaging integrations uses the prefixing attributor.
 - The published principal carries the agent as `actor` (`runtime.py:357`). `resolve` reads `principal.subject`, never
   `actor.subject`.
 - `AttributorFactory.create(config)`: `default` → `DefaultAttributor`, a dotted path → `resolve_dotted(...,
@@ -1141,8 +1158,10 @@ class LedgerDocument(BaseModel):
     buckets: dict[str, ModelSpend] = {}   # key "<period>|<period_start iso>|<provider>/<model>"
 ```
 
-- `add` buckets each settled row into every period kind used by any configured budget (`daily`, `weekly`, `monthly`).
-  The row's timestamp picks the period start.
+- `add` buckets each settled row into all three period kinds (`daily`, `weekly`, `monthly`), whatever the config
+  uses. The row's timestamp picks the period start. Bucketing only the configured kinds would under-count after a
+  config change that adds a longer period: the rows read before it would be missing from the new kind's buckets,
+  and the cursor would already be past them. `CostManager` therefore always hands the ledger every `BudgetPeriod`.
 - `add` prunes buckets whose period ended more than one period ago (the design's retention rule).
 - `read(user_id, period, start)` sums the buckets matching `period|start|*` into a `SpendTotal`.
 - Size bound: three period kinds × two live periods × the models a user calls. That is small, since a user's
@@ -1177,7 +1196,7 @@ class SpendLedger(ABC):
 ```
 settle = now - SETTLE_LAG                       # SETTLE_LAG = timedelta(minutes=10), a constant, not config
 deadline = monotonic() + CATCH_UP_BUDGET        # CATCH_UP_BUDGET = 5 s, a constant, inside the 10 s bound (§11.3)
-cursor = await ledger.cursor(uid) or SpendCursor(timestamp=start of the longest configured period, ids=∅)
+cursor = await ledger.cursor(uid) or SpendCursor(timestamp=min(month start, week start), ids=∅)   # every kind is bucketed
 while True:                                     # settled catch-up, one committed batch at a time
     rows, next_cursor, caught_up = await gateway.fetch_usage_since(uid, cursor, until=settle)
     if rows and not await ledger.add(uid, rows, cursor, next_cursor):

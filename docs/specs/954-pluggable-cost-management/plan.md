@@ -7,6 +7,18 @@ repo root.
 Without a `cost` block, behaviour stays unchanged through every iteration (spec Non-changes). So iterations 1–2 can merge
 before any gateway exists.
 
+Delivery is five tasks under epic #969, one PR each, stacked in this order:
+
+| Task | Iterations | Notes |
+|---|---|---|
+| #970 foundation | 1–2 | `RunMeterFactory.get()` always returns the no-op meter, even with a `cost` block |
+| #971 gateways | 3–4 | nothing calls the gateways yet |
+| #972 budgets | 5–7, except switching `RunMeterFactory` to `CostManager` | `CostManager` is built only by tests |
+| #973 activation | 8–10, plus the `RunMeterFactory` switch | the feature turns on here |
+| #974 ship | 11–14 | Terraform, example, live test, docs and skills |
+
+So a `cost` block is accepted and validated from #970 on, but nothing is enforced or routed until #973.
+
 ## Iteration 1: Config, models, errors, extras
 
 - **Goal:** `AKConfig.cost` parses and validates. The `cost` package imports. Nothing reads it yet.
@@ -25,14 +37,14 @@ before any gateway exists.
 ## Iteration 2: Core seams
 
 - **Goal:** every run carries a `request_id` and makes a `RunMeter` check, and `ErrorCategory.BUDGET` exists. The
-  check is a no-op until iteration 7.
+  check is a no-op until #973.
 - **Files:** `core/model.py`, `core/base.py`, `core/runtime.py`, `core/service.py`, `core/chat_service.py`,
   `core/meter.py` (new), `core/util/error_util.py`, `pipeline/agent_runner.py`.
 - **Steps:**
   1. Request id plumbing, row by row from the §3.1 table.
   2. Add `RunMeter`, `NoOpRunMeter`, `RunMeterFactory` (`get` / `peek` / `reset`) and `BudgetDecision` (§3.2).
-     `get()` imports `CostManager` lazily. Until iteration 7, a configured `cost` block fails that import with an
-     `ImportError`, which is loud enough and needs no guard.
+     Until #973, `get()` returns the no-op meter whatever the config says, so a `cost` block enforces nothing yet. #973
+     makes it import `CostManager` lazily when a `cost` block is present.
   3. Add the Runtime check in `run` and `stream` (§3.3).
   4. Add `BUDGET` and `_classify` via `peek()` (§3.4).
   5. Fix the existing tests this breaks in the same iteration. Add `request_id=None` to the fake handlers in
@@ -87,7 +99,8 @@ before any gateway exists.
 
 ## Iteration 7: Budgets, view and `CostManager`
 
-- **Goal:** with a `cost` block, the Runtime check enforces budgets, and `CostManager` is the live `RunMeter`.
+- **Goal:** `CostManager` composes every budget component and passes its tests. It is not the live `RunMeter` yet:
+  #973 switches `RunMeterFactory` to it, so with a `cost` block the Runtime check enforces budgets from then on.
 - **Files:** `cost/budget.py`, `cost/view.py`, `cost/manager.py` (with `NativeBudgetSync`), and the remaining contract
   suites.
 - **Steps:**
@@ -114,6 +127,8 @@ before any gateway exists.
      Update `test_thread_manager.py` here (the `_complete` patch gains `attribution`, plus the new cost cases).
   4. OpenAI guardrails get the base URL, key and per-call headers (§8.4).
   5. Add the deferred header-overwrite case to `LLMGatewayContract`.
+  6. Switch `RunMeterFactory.get()` to `CostManager.get()` (imported lazily, only with a `cost` block). Build the manager
+     at app build (the usage route or a binding) so the first run never waits on the startup probe and sync (§15).
 - **Verify:** `uv run pytest tests/test_cost_client.py tests/test_thread_*.py tests/test_multimodal_*.py tests/test_cost_gateway_*.py tests/test_cost_langfuse_compat.py`.
 
 ## Iteration 9: Framework bindings

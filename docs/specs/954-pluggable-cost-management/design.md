@@ -141,18 +141,15 @@ cost:
     alone.
 - Built-ins, behind the `cost` extra (gateway SDK-free: `httpx` plus `litellm`):
 
-  | | `litellm` (`api: end_user`) | `litellm` (`api: customer_management`) | `agentgateway` 1.7.x | `langfuse` |
+  | | `litellm` `end_user` | `litellm` `customer_management` | `agentgateway` 1.7.x | `langfuse` |
   |---|---|---|---|---|
-  | User header | `x-litellm-customer-id` (first in its end-user resolution order) | `x-litellm-customer-org-alias` + `x-litellm-customer-member-id` | `x-ak-user-id` | `langfuse-user-id` |
-  | Agent / session / request | `x-litellm-tags` (agent); session and request id in `x-litellm-spend-logs-metadata` | as `end_user` | `x-ak-agent-id`, `x-ak-session-id`, `x-ak-request-id` | `langfuse-tags` (agent), `langfuse-session-id`, `langfuse-metadata` (`request_id:<id>`) |
-  | `fetch_usage` | `/spend/logs/v2` filtered on `end_user` (never `user_id`, LiteLLM's internal user); agent and session grouped or filtered client-side from `request_tags` and `metadata` | daily totals only (`/management/v1/customer_members/daily/activity`); per-member row retrieval **not available** | read-only SQL on `request_logs` | `/api/public/v2/observations` filtered by `userId` / `sessionId` |
-  | `total_spend` (`windowed_spend`) | no: `/customer/info` `spend` is lifetime (or LiteLLM's reset period when a budget is attached) and not per model | no: member `spend` has the same limits | yes: SQL `SUM ... GROUP BY model` over the window | yes: v2 metrics filtered by `userId`, grouped by model (never top-N user grouping) |
-  | Fallback budget source | spend ledger, fed by `fetch_usage_since` over `/spend/logs/v2` filtered on `end_user`, ordered by `startTime`; cursor = last settled `startTime` + `request_id` | not available: no per-member rows, so no ledger and no other fallback; a fallback budget raises `AKConfigError`; native budgets unaffected | `total_spend` | `total_spend` |
-  | `native_user_budget` | yes: `/customer/new` / `/customer/update` with a `budget_id` | yes: `/management/v1/customer_members/upsert` with a budget | no: budgets are per API key only | no |
-  | Default budget | upserted onto each user lazily, on their first run in each process (`max_end_user_budget_id` cannot be set through the admin API at 1.95.1) | the org's default budget template (`/customer_organizations/{id}/default_budgets`) | fallback | fallback |
-  | `request_level_budget_check` | yes: reservation (on by default) | yes | n/a | n/a |
-  | Refusal signature | `error.type` / `litellm_error_type` = `budget_exceeded` (422 by default on current releases; 429 on 1.95.x); never matched by status | as `end_user` | `budget_exceeded` (429) | n/a |
-  | Setup the operator owns | DB-backed proxy; `always_include_stream_usage`; `timezone` unset or `UTC` (not verifiable through the admin API, see Budgets) | as `end_user`, plus the organization | CEL `standardAttributes` over the `x-ak-*` headers (below); a request-log database | a **service-account** key, without which `langfuse-user-id` is ignored (documented) |
+  | Usage rows (`usage_retrieval`) | yes | no (daily totals only) | yes | yes |
+  | `windowed_spend` | no | no | yes | yes |
+  | Fallback budget source | spend ledger | none (fallback budget is `AKConfigError`) | `total_spend` | `total_spend` |
+  | `native_user_budget` | yes | yes | no | no |
+  | `request_level_budget_check` | yes (reservation) | yes | no | no |
+
+  Headers, routes, refusal signatures and the setup each gateway needs from its operator are in spec.md §5.
 
   - Per-gateway mode notes, operator config and schema pins are in spec.md §5. The requirement-level points:
     - LiteLLM `end_user` is the default (open source, every stable release). `customer_management` needs LiteLLM
@@ -355,12 +352,9 @@ cost:
     - `action: block`
     - `pricing.bills_at_cost` (a gateway enforces on its own cost, not `billed_cost`)
     - a period the gateway represents faithfully
-  - LiteLLM periods map exactly: `daily` → `1d`, `weekly` → `7d` (resets Monday), `monthly` → `1mo` (resets on the
-    1st). At 1.95.1 these are calendar-aligned by `get_next_standardized_reset_time`, against
-    `litellm_settings.timezone` (default UTC); a `w` unit is not aligned there.
-  - The proxy must run with `timezone` unset or `UTC`. No admin route returns it at 1.95.1, so this is a documented
-    operator requirement that Agent Kernel cannot verify; startup logs that once. Agent Kernel never writes proxy-wide
-    settings. Admin routes are pinned in spec.md §5.1.
+  - LiteLLM represents all three periods exactly, calendar-aligned in UTC (the mapping is spec.md deviation 8).
+  - The proxy must run in UTC. Agent Kernel cannot verify that, so it is a documented operator requirement, logged
+    once at startup. Agent Kernel never writes proxy-wide settings.
   - Sync is idempotent (an upsert per user) because every process runs it at startup. A user removed from config is
     not deleted from the gateway: Agent Kernel does not track what it created, and deletion is documented as manual.
   - Startup with the gateway down. Config errors fail fast; availability errors do not:
@@ -464,10 +458,12 @@ cost:
       best-effort, like the rest of the fallback
     - the unsettled read always starts at the settle line, never at an old cursor, so each check re-reads at most
       the last 10 minutes of the user's rows. Hitting the row cap there applies `budgets.on_error`
-  - A user with no cursor starts at the start of the longest configured period, so the first check sees the whole
-    current period.
+  - A user with no cursor starts at the earliest of the current month's and week's starts, so the first check sees
+    every current period, whichever ones are configured.
   - A compare-and-set conflict re-reads the cursor and retries once, then applies `budgets.on_error`.
-- Each row is bucketed by its timestamp into every period kind (`daily`, `weekly`, `monthly`) used by a budget.
+- Each row is bucketed by its timestamp into every period kind (`daily`, `weekly`, `monthly`), not only the kinds the
+  current config uses. A config change that adds a longer period (a monthly budget beside daily ones) then finds the
+  earlier rows already counted, and processes running different configs during a rollout write the same buckets.
 - Retention: an aggregate expires one period after its period ends (native TTL where the backend has one).
 - Failure: a ledger read or write failure is a budget-check failure (`budgets.on_error`), never read as zero.
 - Backends, each over the shared driver in `core/util/driver/`, the way the thread store uses them
@@ -661,9 +657,6 @@ Test files, fixtures and patch targets are in spec.md (Testing). At design level
 
 ## Open questions
 
-- Delivery split. Proposed:
-  1. `request_id` plumbing and the `RunMeter` seam
-  2. `cost/` core, LiteLLM adapter, client and usage route
-  3. budgets and the spend ledger
-  4. Agentgateway and Langfuse adapters
-  5. docs, skills and examples
+- None. The delivery split is decided: five tasks under epic #969 (#970 foundation, #971 gateways, #972 budgets,
+  #973 activation, #974 deployment, example, docs and skills), mapped to iterations in `plan.md`. Nothing is enforced
+  or routed until #973.
