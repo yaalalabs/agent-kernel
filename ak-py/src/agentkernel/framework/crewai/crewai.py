@@ -1,4 +1,5 @@
 import logging
+import sys
 from collections.abc import AsyncGenerator, Callable, Mapping
 from datetime import datetime
 from typing import Any, ClassVar
@@ -19,6 +20,7 @@ from ...core.config import AKConfig
 from ...core.event import StreamEvent
 from ...core.model import AgentReply, AgentReplyAny, AgentReplyText, AgentRequest, AgentRequestAny, AgentRequestText
 from ...core.util.error_util import user_facing_error_message
+from ...core.util.factory import AKConfigError
 from ...trace import Trace
 
 FRAMEWORK = "crewai"
@@ -540,12 +542,28 @@ class CrewAIAgent(BaseAgent):
         JSON output schema (returned as an AgentReplyAny).
         """
         super().__init__(name, runner)
+        if output_pydantic is not None or output_json is not None:
+            self._refuse_gateway_structured_output(crew)
         self._agent = agent
         self._crew = crew
         self._output_pydantic = output_pydantic
         self._output_json = output_json
         self._attach_system_tools()
         self._setup_system_prompt()
+
+    @staticmethod
+    def _refuse_gateway_structured_output(crew: list[Agent]) -> None:
+        """Structured output with a GatewayCrewLLM would bypass the cost gateway (CrewAI sends it through instructor),
+        so it fails here, at agent build, rather than on a run.
+
+        :raises AKConfigError: If any crew agent's llm or function_calling_llm is a GatewayCrewLLM.
+        """
+        cost = sys.modules.get(f"{__package__}.cost")  # the binding class exists only once its module is loaded
+        if cost is None:
+            return
+        for member in crew:
+            if any(isinstance(getattr(member, attr, None), cost.GatewayCrewLLM) for attr in ("llm", "function_calling_llm")):
+                raise AKConfigError(cost.STRUCTURED_OUTPUT_REFUSAL)
 
     @property
     def agent(self) -> Agent:
