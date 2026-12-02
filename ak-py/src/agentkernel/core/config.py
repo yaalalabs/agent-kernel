@@ -1968,6 +1968,12 @@ class _CostBudgetLimit(BaseModel):
     action: Literal["block", "warn"] = Field(default="block", description="What reaching the limit does: block the run, or warn and continue")
     message: str | None = Field(default=None, description="Message shown when the limit is reached")
 
+    @field_validator("currency")
+    @classmethod
+    def _upper_currency(cls, value: str) -> str:
+        """ISO 4217 codes are compared upper case, as usage rows and spend totals store them."""
+        return value.upper()
+
 
 class _CostAttributionConfig(BaseModel):
     """Which Attributor maps a run to the user it is billed to."""
@@ -2071,11 +2077,13 @@ class _CostBudgetsConfig(BaseModel):
     @field_validator("users")
     @classmethod
     def _check_user_ids(cls, users: dict[str, _CostBudgetLimit]) -> dict[str, _CostBudgetLimit]:
-        """Refuse empty user ids and the reserved system id."""
+        """Refuse empty user ids, ids with surrounding whitespace (they would never match a subject) and the reserved system id."""
         for key in users:
             if not key.strip():
                 raise AKConfigError(f"cost.budgets.users key {key!r} is empty")
-            if key.strip() == _COST_SYSTEM_USER_ID:
+            if key != key.strip():
+                raise AKConfigError(f"cost.budgets.users key {key!r} has surrounding whitespace")
+            if key == _COST_SYSTEM_USER_ID:
                 raise AKConfigError(f"cost.budgets.users key {key!r} is reserved")
         return users
 

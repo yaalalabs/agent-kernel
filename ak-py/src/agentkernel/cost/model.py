@@ -183,7 +183,11 @@ class SpendTotal(BaseModel):
 
     @classmethod
     def from_rows(cls, rows: Iterable[ModelUsage], currency: str) -> "SpendTotal":
-        """Sum rows by model. Unknown token counts add 0; a row without a cost counts as unpriced."""
+        """Sum rows by model. Unknown token counts add 0; a row without a cost counts as unpriced.
+
+        Input is counted as at least the cached tokens, row by row: pricing charges ``input - cached`` clamped at 0 per
+        row, and an aggregate keeps that equal only if the clamp happens before the rows are summed.
+        """
         total = cls(currency=currency, by_model={})
         for row in rows:
             if row.currency != total.currency:
@@ -192,7 +196,7 @@ class SpendTotal(BaseModel):
                 model=row.model,
                 provider=row.provider,
                 requests=1,
-                input_tokens=row.input_tokens or 0,
+                input_tokens=max(row.input_tokens or 0, row.cached_input_tokens or 0),
                 output_tokens=row.output_tokens or 0,
                 cached_input_tokens=row.cached_input_tokens or 0,
                 provider_cost=row.provider_cost if row.provider_cost is not None else Decimal(0),

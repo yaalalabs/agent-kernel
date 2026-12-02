@@ -74,7 +74,7 @@ class RunMeterFactory:
             with cls._lock:
                 if cls._instance is None:
                     # shortcut: always the no-op meter, so a configured `cost` block enforces nothing yet;
-                    # #972/#973 build CostManager here (lazy import) when AKConfig.get().cost is set.
+                    # #973 builds CostManager here (lazy import) when AKConfig.get().cost is set.
                     cls._instance = NoOpRunMeter()
         return cls._instance
 

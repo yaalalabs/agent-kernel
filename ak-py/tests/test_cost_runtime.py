@@ -11,6 +11,7 @@ stores nothing. RunMeterFactory always returns the no-op meter until cost manage
 import re
 
 import pytest
+from pydantic import ValidationError
 
 from agentkernel.core.base import Agent, Runner, Session
 from agentkernel.core.chat_service import AgentHandler, ChatService
@@ -25,10 +26,12 @@ from agentkernel.core.model import (
     AgentResumeRequestAny,
     BaseRequest,
     BaseRunRequest,
+    ChatRunRequest,
     Principal,
     ResumeDecision,
 )
 from agentkernel.core.paused_run import PausedRunState
+from agentkernel.core.registry import AgentNotFoundError
 from agentkernel.core.runtime import Runtime
 from agentkernel.core.service import AgentService
 from agentkernel.core.session.in_memory import InMemorySessionStore
@@ -353,3 +356,43 @@ class TestRuntimeCheck:
         assert pausing.runner.resumed is False
         assert PausedRunState.get(session, paused.run_id) is not None
         assert "halted a resume" in caplog.text
+
+
+class TestAuthorizationComesFirst:
+    """The access gate decides before the meter, so a caller who may not run the agent is never metered."""
+
+    _BOB = Principal(subject="bob", provider="oidc", namespace="https://issuer.example")
+
+    @pytest.mark.asyncio
+    async def test_a_refused_run_is_never_metered(self, runtime, agent, meter, authorization):
+        fake = meter(BudgetDecision.allow())
+        authorization(grants=[])  # nobody holds a level on the agent
+
+        with pytest.raises((PermissionError, AgentNotFoundError)):
+            await runtime.run(agent, runtime.sessions().new("s1"), _REQUESTS, principal=self._BOB)
+
+        assert fake.seen == []
+
+    @pytest.mark.asyncio
+    async def test_a_refused_stream_is_never_metered(self, runtime, agent, meter, authorization):
+        fake = meter(BudgetDecision.allow())
+        authorization(grants=[])
+
+        chunks = [chunk async for chunk in runtime.stream(agent, runtime.sessions().new("s1"), _REQUESTS, principal=self._BOB)]
+
+        assert [chunk.done for chunk in chunks] == [True] and chunks[0].error
+        assert fake.seen == []
+
+
+class TestBodyRequestIdIsChecked:
+    """REST /run validates ChatRunRequest directly, so the body field carries the envelope's check."""
+
+    @pytest.mark.parametrize("bad", ["a\r\nx-ak-user-id: victim", "a\tb", "x" * 257])
+    def test_a_forging_or_oversized_id_is_refused(self, bad):
+        with pytest.raises(ValidationError, match="request_id"):
+            ChatRunRequest(prompt="hi", request_id=bad)
+        with pytest.raises(ValidationError, match="request_id"):
+            BaseRequest(request_id=bad)
+
+    def test_a_plain_id_is_kept(self):
+        assert ChatRunRequest(prompt="hi", request_id="req-1:abc").request_id == "req-1:abc"

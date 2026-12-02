@@ -316,6 +316,28 @@ class TestAuthorization:
         [principal] = runner.seen
         assert (principal.subject, principal.provider, principal.groups) == ("u1", "test", ["ops"])
 
+    @pytest.mark.parametrize("run_id, expected", [("run-1", "run-1"), ("bad\nid", None)], ids=["valid", "control-character"])
+    def test_the_client_run_id_is_the_request_id_when_it_is_valid(self, monkeypatch, run_id, expected):
+        """A valid AG-UI run id correlates the run; one that could forge logs or headers is replaced by a minted id."""
+        seen = []
+
+        class RequestIdRecordingRunner(PrincipalRecordingRunner):
+            async def stream(self, agent, session, requests):
+                seen.append(session.get_request_id())
+                async for event in super().stream(agent, session, requests):
+                    yield event
+
+        agent = ScriptedAgent("recorder")
+        agent._runner = RequestIdRecordingRunner()
+        with serving(monkeypatch, [agent]) as (client, _):
+            assert client.post("/agui/recorder", headers=AUTH, json=body(runId=run_id)).status_code == 200
+
+        [request_id] = seen
+        if expected is None:
+            assert request_id and request_id != run_id and request_id.isprintable()
+        else:
+            assert request_id == expected
+
 
 class TestConstructorGuards:
 

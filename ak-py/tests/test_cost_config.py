@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal
 
 import pytest
@@ -184,10 +185,23 @@ def test_ledger_store_defaults():
     assert (ledger.valkey.prefix, ledger.valkey.ttl) == ("ak:cost:ledger:", 0)
 
 
-@pytest.mark.parametrize("key, reason", [("", "empty"), ("  ", "empty"), ("ak-system", "reserved"), (" ak-system ", "reserved")])
+@pytest.mark.parametrize(
+    "key, reason",
+    [
+        ("", "is empty"),
+        ("  ", "is empty"),
+        ("ak-system", "is reserved"),
+        (" ak-system ", "has surrounding whitespace"),
+        ("user-1 ", "has surrounding whitespace"),
+    ],
+)
 def test_budget_users_refuses_empty_and_reserved_keys(key, reason):
-    with pytest.raises(AKConfigError, match=f"{key!r} is {reason}"):
+    with pytest.raises(AKConfigError, match=re.escape(f"{key!r} {reason}")):
         _CostBudgetsConfig(users={key: {"amount": 1}})
+
+
+def test_budget_currency_is_upper_cased():
+    assert _CostBudgetLimit(amount=1, currency="usd").currency == "USD"
 
 
 @pytest.mark.parametrize(

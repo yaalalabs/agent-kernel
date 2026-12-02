@@ -108,11 +108,19 @@ def test_spend_total_from_rows_groups_by_model():
     assert total.currency == "USD"
     assert set(total.by_model) == {"openai/gpt-4o-mini", "anthropic/claude", "/"}
     openai = total.by_model["openai/gpt-4o-mini"]
-    assert (openai.requests, openai.input_tokens, openai.output_tokens, openai.cached_input_tokens) == (2, 10, 10, 4)
+    # r2 reports no input count but 2 cached tokens, so its input counts as 2 (input is at least the cached part)
+    assert (openai.requests, openai.input_tokens, openai.output_tokens, openai.cached_input_tokens) == (2, 12, 10, 4)
     assert (openai.provider_cost, openai.unpriced_requests) == (Decimal("0.03"), 0)
     anthropic = total.by_model["anthropic/claude"]
     assert (anthropic.requests, anthropic.provider_cost, anthropic.unpriced_requests) == (1, Decimal(0), 1)
     assert total.by_model["/"].output_tokens == 0
+
+
+def test_spend_total_counts_input_as_at_least_the_cached_tokens():
+    # A gateway that counts input without the cache: the per-row clamp in pricing must survive aggregation.
+    rows = [_row("a", input_tokens=0, cached_input_tokens=100_000), _row("b", input_tokens=1_000_000, cached_input_tokens=0)]
+    spend = SpendTotal.from_rows(rows, "USD").by_model["openai/gpt-4o-mini"]
+    assert (spend.input_tokens, spend.cached_input_tokens) == (1_100_000, 100_000)
 
 
 def test_spend_total_from_rows_refuses_other_currency():

@@ -705,6 +705,27 @@ class BaseChatRequest(BaseModel):
     request_id: str | None = None
     """Correlation id of the run, published as Session.get_request_id(); minted when absent."""
 
+    REQUEST_ID_MAX_LENGTH: ClassVar[int] = 256
+
+    @staticmethod
+    def check_request_id(value: str | None) -> str | None:
+        """
+        Refuses a request id that could forge log lines or gateway headers. Shared by the envelope and the body,
+        because REST /run validates the body directly and never builds an envelope.
+
+        :raises ValueError: If the id holds a control character or is longer than REQUEST_ID_MAX_LENGTH.
+        """
+        if value is not None and not value.isprintable():
+            raise ValueError("request_id must not contain control characters")
+        if value is not None and len(value) > BaseChatRequest.REQUEST_ID_MAX_LENGTH:
+            raise ValueError(f"request_id must be at most {BaseChatRequest.REQUEST_ID_MAX_LENGTH} characters")
+        return value
+
+    @field_validator("request_id")
+    @classmethod
+    def _check_request_id(cls, value: str | None) -> str | None:
+        return cls.check_request_id(value)
+
     @model_validator(mode="after")
     def _require_a_prompt_or_a_resume(self) -> "BaseChatRequest":
         """
@@ -801,9 +822,7 @@ class BaseRequest(BaseModel):
     @classmethod
     def _reject_unprintable_request_id(cls, value: str | None) -> str | None:
         # The id is client-supplied and written into one-line TRACE records; a newline would split or forge them.
-        if value is not None and not value.isprintable():
-            raise ValueError("request_id must not contain control characters")
-        return value
+        return BaseChatRequest.check_request_id(value)
 
     @classmethod
     def from_payload(cls, payload: "BaseRequest | BaseRunRequest | dict[str, Any]") -> "BaseRequest":

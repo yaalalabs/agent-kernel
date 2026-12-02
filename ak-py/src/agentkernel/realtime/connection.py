@@ -360,7 +360,8 @@ class RealtimeConnection:
         if self._principal_published and principal == self.principal:
             return
         # shortcut: the request id is republished only with a changed principal, so later inputs on the same
-        # connection keep the earlier id; republish per input if realtime usage needs per-input attribution.
+        # connection keep the earlier correlation id. User attribution is unaffected (it follows the principal,
+        # republished on change); republish per input if realtime ever needs per-input request ids.
         request_id = self.request_id or uuid.uuid4().hex
         try:
             tool_filter = self._room_tool_filter(principal)
