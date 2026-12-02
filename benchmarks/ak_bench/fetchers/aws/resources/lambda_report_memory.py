@@ -26,5 +26,5 @@ class LambdaReportMemoryResourceFetcher(MemoryBinsResourceFetcher):
                 # Logs Insights turns the REPORT line's "128 MB" into 128000000, so ÷ 10^6 gives Lambda's MB back (÷ 1024² would read 122)
                 mem_mb = (used_max / 1e6, used_avg / 1e6)
                 mem_pct = (used_max / size * 100, used_avg / size * 100)
-                usage.samples += self.row_samples(row, tier, row["@logStream"], mem_mb, mem_pct)
+                usage.samples += self.row_samples(LogsInsights.parse_time(row["period"]), tier, row["@logStream"], mem_mb, mem_pct)
         return usage

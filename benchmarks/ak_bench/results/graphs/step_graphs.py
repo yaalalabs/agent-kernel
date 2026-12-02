@@ -30,7 +30,12 @@ class StepPlots(Plots):
             "Fastest / slowest: the completed request with the lowest / highest latency; average: each stage's mean over the requests with every stage.",
         )
         timeline = self._steady_timeline if test_type == TestType.STEADY else self._burst_timeline
-        self.save(graphs / "03-timeline.png", lambda: timeline(requests, windows, host, deployment, name), "Read top to bottom at the same moment.")
+        self.save(
+            graphs / "03-timeline.png",
+            lambda: timeline(requests, windows, host, deployment, name),
+            "Read top to bottom at the same moment. In flight = received, not yet deleted: a batch consumer deletes"
+            " its messages only when the whole batch is done, so finished ones can still count.",
+        )
         if test_type == TestType.STEADY:
             self.save(
                 graphs / "04-every-request.png",

@@ -297,7 +297,8 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   (decided 2026-11-05, PR #893 review). Only this AWS fetcher has the parameter; it isn't in `ak-bench.yaml`.
   - The after-step read also stops at `now − metric_delay_s`, so with `after_step_wait_s` shorter than
     `metric_delay_s` the last minute or so of the cool-down is never stored. Lambda runs set `after_step_wait_s ≥
-    metric_delay_s` (testing checklist; no code, decided 2026-11-27, #914).
+    metric_delay_s` (testing checklist; no code, decided 2026-11-27, #914); 300 s, since Logs Insights also missed
+    trace lines ingested 2 min earlier in the 2026-12-01 run (R3; decided 2026-12-02).
 - **`aws.lambda_log_streams`: counts only** (decided 2026-11-05). One Logs Insights query per function over the
   `REPORT` lines (`stats count(*) by @logStream, bin(<period_s>)`); the fetcher counts the rows of each period and
   returns one `running` count per tier per period (`ts` = the period's end), no worker spans. It counts environments
@@ -370,6 +371,12 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
     per-tier values grouped by `function_name` when R4 shows the stream isn't one per environment. Set in the host,
     never guessed. Events without `function_name`, and `/aws/lambda-insights` not existing yet, give no samples
     (empty columns), not a failure.
+  - `aws.lambda_insights` picks and bins events by their invocation start `_aws.Timestamp`, not `@timestamp`: the
+    extension writes an event only when its environment is next invoked or shut down (AWS: up to 20 min), so
+    `@timestamp` is minutes late. It searches `@timestamp` from the window start to the time of the read; environments
+    still idle then have no event yet: they shut down 10.8-11.9 min after their last invocation in the 2026-12-01
+    run, after the 300 s wait, so each one's last invocation is usually missing (a burst step: few or no rows;
+    `aws.lambda_report_memory` is complete) (decided 2026-12-02). See research/resource-usage.md.
 - **Logs Insights time-range splitting** (shared helper, every log-based AWS fetcher; decided 2026-11-27, #914): a
   query cut off at the 10,000-row limit is re-run as `ceil(recordsMatched / 10,000)` sub-ranges, recursively. Each
   sub-query filters `@timestamp` to a half-open range (both `StartQuery` ends are inclusive) and, for a `stats ...
@@ -491,7 +498,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
       never reads the newest 2 minutes, so it never gets a half-finished minute.
     - Together: a load ending at 11:31:20 is in the 11:31-11:32 number, readable from about 11:34. So the cool-down
       check waits for a minute from after the load (`has_data_after()`), and `after_step_wait_s` must be at least
-      `metric_delay_s` on Lambda, or the last minutes are blank in the graphs.
+      `metric_delay_s` on Lambda, or the last minutes are blank in the graphs (Lambda runs use 300 s, see R3).
   - See [Mock agent](#mock-agent) for the `mock_agent` rules.
   - `hosts`, `modes`, `message_types`, `test_types` and `load_steps` are also CLI arguments; see L3.
 - The host registry and the driver factory have built-in short names only, no dotted-path bring-your-own: only the AK
@@ -968,9 +975,11 @@ flowchart TD
       of AK's handler, not the request's arrival: the identity dependency, an API Gateway authorizer and FastAPI's body
       parsing and validation run before it and have no trace line.
     - The send call's own time is in the next stage: the input-queue send in `AGENT_RECEIVED`, the output-queue send
-      in `OUTPUT_RECEIVED` (so `OUTPUT_ENQUEUED` is about 0 in complete mode), the WebSocket broadcast (connection
-      lookup and push) in `CLIENT_RECEIVED`. If the AWS runs show these calls matter, a trace point after the call is
-      added (e.g. `OUTPUT_SEND_DONE`) rather than moving the existing one back.
+      in `OUTPUT_RECEIVED` (so `OUTPUT_ENQUEUED` is about 0 in complete mode). If the AWS runs show these calls matter,
+      a trace point after the call is added rather than moving the existing one back.
+    - Done for the WebSocket broadcast (decided 2026-12-01, first Lambda run: about 1.6 s on a response handler's first
+      send): `RESPONSE_DELIVERED` is written after the push instead of before, so connection lookup and push are in
+      `OUTPUT_RECEIVED` → `RESPONSE_DELIVERED`, and `CLIENT_RECEIVED` is only API Gateway → client.
 - **Trace lines are added next to the existing stage-style INFO lines, not in place of them:**
   - The INFO lines on the request path stay at `INFO` with their text but **drop their `[...]` tag** (e.g.
     `[AGENT DONE] request_id=...` → `Agent done: request_id=...`), so normal logs still show them.
@@ -1035,7 +1044,8 @@ flowchart TD
      request has them all; decided 2026-12-01, H6).
   3. `03-timeline.png`: before → load → cool-down on one time axis, one panel each. Steady: Tx / Rx, latency
      percentiles per window, input queue, output queue, workers per tier. Burst: responses received so far, input queue,
-     output queue, workers per tier (queues added 2026-12-01, H5).
+     output queue, workers per tier (queues added 2026-12-01, H5). The graph's note says a queue's in flight counts
+     messages received and not yet deleted: Lambda deletes a batch only when all of it is done (notes, K2).
   4. `04-every-request.png` (steady only): every request's latency vs send time, per-window percentiles, timeouts on
      the timeout line.
   5. `05-resource-usage.png`: CPU % and memory percentiles per window, one row of panels per tier (Lambda:
@@ -1109,8 +1119,8 @@ Parked on purpose; decided when that part is built.
 
 - **L2 (decided 2026-11-26, PR #1002 review).** WebSocket delta: no per-chunk trace lines. The agent runner traces the
   first chunk (`AGENT_FIRST_CHUNK`) and the stream end (`AGENT_DONE`); the Response Handler writes `OUTPUT_RECEIVED`
-  and `RESPONSE_DELIVERED` for the last chunk only (`done: true`), so a request has one line per stage. Per-chunk
-  timing comes from the client.
+  and `RESPONSE_DELIVERED` for the last chunk only (`done: true`), so a request has one line per stage. Per-chunk timing
+  comes from the client.
 - **L3.** Config vs CLI: `hosts`, `modes`, `message_types`, `test_types` and `load_steps` are in `ak-bench.yaml` and
   also come in through the commands (`--host`, `--mode`, `--message-type`, `--test-type`, `--steps` / `--step`). The
   design keeps them in the config; during implementation, if one of them can be dropped from the config or from the
@@ -1126,6 +1136,8 @@ Answered by looking at real data, not by a decision. Each has a fallback already
 - **R2.** Lambda step end: the metric delay to allow for (`ConcurrentExecutions` has no datapoint in idle minutes,
   verified 2026-11-04), and `aws.lambda_log_streams`' `log_delay_s` if it gets bound.
 - **R3.** Whether the 1-min default wait before the after-step fetch is enough for each log backend (ingestion delay).
+  CloudWatch: no (2026-12-01 run, 60 s lost two trace lines that were ingested 2 min before the query); Lambda runs
+  use 300 s.
 - **R4.** Lambda Insights: whether its events carry `function_name`, and whether its log stream is one per execution
   environment (fallback: per-tier values).
 - **R5.** ECS: Container Insights `Type = "Task"` events exist for Fargate tasks (only non-AWS examples so far).

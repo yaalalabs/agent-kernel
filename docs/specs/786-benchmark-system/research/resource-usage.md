@@ -256,6 +256,19 @@ The standard `AWS/Lambda` metrics have no CPU or memory metric. Two sources, bot
   latency being measured). To be recorded in the run metadata whether it was on.
 - Only on Amazon Linux 2 / 2023 runtimes.
 - In the `lambda` host's `after_step` list.
+- **Events are written late** (found in the 2026-12-01 run, D1): the extension is frozen with the environment after
+  each invocation, so it writes the event when the environment is next invoked or shut down. AWS: "data delay can be
+  as high as 20 minutes", flushed when an idle environment shuts down. In that run each environment's last event came
+  10.8-11.9 min after its last invocation (at most 9.5 min after the step ended), so the after-step read found none.
+  - The event's `@timestamp` is the write time; `_aws.Timestamp` (embedded metric format) is the invocation's start (checked
+    2026-12-01: equal to the `START` line within 3 ms; the `REPORT` line is at the end, so the two fetchers can put an
+    invocation that crosses a minute boundary in different bins).
+    The fetcher picks and bins events by `_aws.Timestamp` within (start, end), searching `@timestamp` from start to
+    the time of the read (decided 2026-12-01).
+  - Environments still idle at the read have no event yet. Lambda runs wait 300 s after each step (decided
+    2026-12-02), less than the 8.6-9.5 min measured, so each environment's last invocation is usually missing (a
+    burst step: few or no rows). AWS doesn't say when an idle environment shuts down (not verified).
+    `aws.lambda_report_memory` gives the same memory and is complete.
 
 Bound: both. `aws.lambda_report_memory` always (free). `aws.lambda_insights` is **on by default**; a per-run config
 value switches it off (e.g. to check how much latency the extension adds). The `aws/lambda/*` deployment folders add the
@@ -307,6 +320,7 @@ layer when it's on (no IAM change, see above); the run metadata records whether 
 - Lambda `REPORT` line (`Max Memory Used`, shared-environment caveat): https://docs.aws.amazon.com/lambda/latest/dg/python-logging.html
 - Lambda Logs Insights example queries (`@maxMemoryUsed / 1024 / 1024`, memory % with `@memorySize`): https://docs.aws.amazon.com/lambda/latest/dg/monitoring-cloudwatchlogs-view.html
 - Lambda Insights (extension layer, one performance event per invocation, pricing): https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Lambda-Insights.html
+- Lambda Insights data delay (up to 20 min, buffered data flushed at shutdown): https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Lambda-Insights-Troubleshooting.html
 - Lambda Insights metrics (`cpu_total_time`, `memory_utilization`, `used_memory_max`): https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Lambda-Insights-metrics-lambda-functions.html
 - Lambda Insights log-only fields (`cpu_user_time`, `threads_max`, `memory_utilization` as average): https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Lambda-Insights-metrics-lambda-functions.html
 - Lambda Insights log group and per-invocation event example with `request_id` / `duration` (third party, 2023): https://docs.aws.amazon.com/lambda/latest/dg/monitoring-insights.html, https://dev.classmethod.jp/articles/lambda-insights-structure-usage/

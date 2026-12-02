@@ -15,6 +15,12 @@ END = T0 + timedelta(minutes=3)
 RESOURCES = {"request_handler": {"function": "b-req"}, "runner": {"function": "b-runner"}}
 DEPLOYMENT = Deployment("wss://x", RESOURCES, {}, {}, {"region": "eu-west-1"})
 TS = T0 + timedelta(minutes=1)
+NOW = END + timedelta(minutes=10)
+
+
+@pytest.fixture(autouse=True)
+def now(monkeypatch):
+    monkeypatch.setattr(LambdaInsightsResourceFetcher, "_now", staticmethod(lambda: NOW))
 
 
 @pytest.fixture
@@ -25,16 +31,18 @@ def stub():
 
 
 def start_query_params(group_by):
+    lo, hi, now = int(T0.timestamp() * 1000), int(END.timestamp() * 1000), int(NOW.timestamp() * 1000)
     query = (
-        'filter function_name in ["b-req", "b-runner"] | stats max(used_memory_max) as used_max, avg(used_memory_max) as used_avg, '
-        f"max(memory_utilization) as pct_max, avg(memory_utilization) as pct_avg by {group_by}, bin(1m) as period"
+        f'filter `_aws.Timestamp` >= {lo} and `_aws.Timestamp` < {hi} | filter function_name in ["b-req", "b-runner"] '
+        "| fields floor(`_aws.Timestamp` / 60000) * 60000 as period "
+        "| stats max(used_memory_max) as used_max, avg(used_memory_max) as used_avg, "
+        f"max(memory_utilization) as pct_max, avg(memory_utilization) as pct_avg by {group_by}, period"
     )
-    lo, hi = int(T0.timestamp() * 1000), int(END.timestamp() * 1000)
     return {
         "logGroupNames": ["/aws/lambda-insights"],
         "startTime": int(T0.timestamp()),
-        "endTime": int(END.timestamp()),
-        "queryString": f"filter toMillis(@timestamp) >= {lo} and toMillis(@timestamp) < {hi} | {query}",
+        "endTime": int(NOW.timestamp()),  # events are written minutes after the invocation, so the search runs to now
+        "queryString": f"filter toMillis(@timestamp) >= {lo} and toMillis(@timestamp) < {now} | {query}",
         "limit": LogsInsights.ROW_LIMIT,
         "queryLanguage": "CWLI",
     }
@@ -51,7 +59,7 @@ def expect(stub, rows, group_by="function_name, @logStream"):
 
 
 def row(function, stream=None, used=("90", "60"), pct=("70.3", "46.9")):
-    values = {"function_name": function, "period": "2026-11-29 10:00:00.000"}
+    values = {"function_name": function, "period": str(int(T0.timestamp() * 1000))}  # the invocation-time bin, epoch ms
     if stream:
         values["@logStream"] = stream
     return {**values, "used_max": used[0], "used_avg": used[1], "pct_max": pct[0], "pct_avg": pct[1]}
@@ -106,3 +114,19 @@ def test_bin_refused_and_name():
     with pytest.raises(ValueError, match="bin_s"):
         LambdaInsightsResourceFetcher(FakeClients(None), bin_s=90)
     assert LambdaInsightsResourceFetcher(FakeClients(None)).name == "aws.lambda_insights"
+
+
+def test_search_ends_at_the_window_end_when_it_is_later_than_now(stub, run_info, monkeypatch):
+    monkeypatch.setattr(LambdaInsightsResourceFetcher, "_now", staticmethod(lambda: T0))
+    params = start_query_params("function_name, @logStream")
+    lo, hi = int(T0.timestamp() * 1000), int(END.timestamp() * 1000)
+    params["endTime"] = int(END.timestamp())
+    params["queryString"] = params["queryString"].replace(f"< {int(NOW.timestamp() * 1000)} |", f"< {hi} |", 1)
+    assert f">= {lo} and toMillis(@timestamp) < {hi} |" in params["queryString"]
+    stub.add_response("start_query", {"queryId": "q1"}, params)
+    stub.add_response(
+        "get_query_results",
+        {"status": "Complete", "results": [], "statistics": {"recordsMatched": 0.0}},
+        {"queryId": "q1", "maxItems": LogsInsights.ROW_LIMIT},
+    )
+    assert LambdaInsightsResourceFetcher(FakeClients(stub.client)).fetch(run_info, DEPLOYMENT, T0, END) == ResourceUsage()

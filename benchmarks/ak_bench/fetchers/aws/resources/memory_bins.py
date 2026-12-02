@@ -1,6 +1,5 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 
-from ak_bench.fetchers.aws.common.cloudwatch_logs import LogsInsights
 from ak_bench.fetchers.aws.common.session import AwsClients
 from ak_bench.fetchers.core.resources import ResourceSample, ResourceUsageFetcher
 
@@ -23,10 +22,10 @@ class MemoryBinsResourceFetcher(ResourceUsageFetcher):
         return f"bin({self.bin_s // 60}m) as period"
 
     def row_samples(
-        self, row: dict[str, str], tier: str, worker: str | None, mem_mb: tuple[float, float], mem_pct: tuple[float, float]
+        self, period: datetime, tier: str, worker: str | None, mem_mb: tuple[float, float], mem_pct: tuple[float, float]
     ) -> list[ResourceSample]:
-        """Four samples of one row, `mem_mb` / `mem_pct` given as (max, avg); ts = the bin's end, when its values are known."""
-        ts = LogsInsights.parse_time(row["period"]) + timedelta(seconds=self.bin_s)
+        """Four samples of one bin starting at `period`, `mem_mb` / `mem_pct` given as (max, avg); ts = the bin's end, when its values are known."""
+        ts = period + timedelta(seconds=self.bin_s)
         return [
             ResourceSample(ts, tier, worker, metric, stat, value)
             for metric, values in (("mem_mb", mem_mb), ("mem_pct", mem_pct))

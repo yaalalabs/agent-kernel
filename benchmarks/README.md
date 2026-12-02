@@ -110,7 +110,8 @@ Example, one step whose load ends at 11:31:20:
 - So the cool-down check waits until it reads a minute from after the load ended (`has_data_after()`), or it would
   compare two "before the load" numbers and end the step early.
 - And `step_run.after_step_wait_s` must be at least `metric_delay_s` (120 s) on Lambda, or the last minutes of the step
-  are not published yet when the after-step fetch runs, and they are blank in the graphs.
+  are not published yet when the after-step fetch runs, and they are blank in the graphs. Use 300 s: Logs Insights
+  can also miss log lines ingested a couple of minutes before the query.
 
 ## Extending
 
