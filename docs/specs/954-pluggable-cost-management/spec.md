@@ -137,6 +137,16 @@ Found while detailing, and decided by the requester on 2026-11-17. `design.md` i
     sync after it. The "fallback budgets need per-member rows" check is generalised: a budget that is not native-eligible
     needs `windowed_spend` or `usage_retrieval`. The refusal walk counts the links it checks separately from its cycle
     guard, so it always ends within 16 (§11.6, §15).
+32. **Bindings are exported lazily.** Eagerly importing the binding module would make every import of
+    `agentkernel.openai`, `.adk`, `.smolagents` or `.crewai` load LiteLLM wherever it is installed (measured: +2–3 s),
+    even with no `cost` block. Each framework package resolves its binding name through a PEP 562 `__getattr__`
+    instead, re-exported by `agentkernel.<fw>`, so LiteLLM loads on first use. A missing `cost` extra raises
+    `ImportError` on that first use rather than leaving the name absent. Decided 2026-12-02 (§7).
+33. **CrewAI structured output is refused with the binding.** On CrewAI's LiteLLM path, a `response_model` call and
+    `Converter.to_json` go through `InternalInstructor` → `instructor.from_litellm(litellm.completion)`, with no base
+    URL, key or headers, so they would bypass the gateway. `GatewayCrewLLM.call` / `acall` raise `NotImplementedError`
+    for a `response_model`, and `CrewAIAgent` raises `AKConfigError` at build when `output_pydantic` or `output_json`
+    is set and a crew member's `llm` or `function_calling_llm` is a `GatewayCrewLLM`. Decided 2026-12-02 (§7.4).
 
 ## Design
 
@@ -819,28 +829,34 @@ no current session.
 
 ### 7. Framework bindings
 
-Each binding lives in `framework/<fw>/cost.py`. It is exported from the framework package `__init__`, whose one
-explicit import line is `framework/<fw>/__init__.py:16`, so it reaches `agentkernel.<fw>` through the existing star
-import. The `cost.py` module imports `agentkernel.cost.client` at module scope, but the `__init__` import is wrapped:
+Each binding lives in `framework/<fw>/cost.py`, which imports `agentkernel.cost.client` (and so LiteLLM) at module
+scope. The framework package resolves the name lazily, so importing the package never loads LiteLLM (deviation 32):
 
 ```python
 # framework/openai/__init__.py
-from .openai import OpenAIModule, OpenAIRealtimeRunner, OpenAIToolBuilder
-try:
-    from .cost import GatewayLitellmModel
-except ImportError:  # the `cost` extra (httpx) is not installed; the binding is simply absent
-    pass
+def __getattr__(name: str):
+    # The cost binding loads LiteLLM, so it is imported on first use, not with the package.
+    if name == "GatewayLitellmModel":
+        from .cost import GatewayLitellmModel
+
+        return GatewayLitellmModel
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+# agentkernel/openai.py
+from .framework.openai import *
+from .framework.openai import __getattr__
 ```
 
-Shortcut, documented: a missing extra makes the name absent, and `from agentkernel.openai import GatewayLitellmModel`
-then fails with Python's own `ImportError`. Upgrade to a lazy `__getattr__` that names the extra if users report
-confusion. Every constructor calls `CostManager.require()`, which raises `AKConfigError` without a `cost` block.
+`from agentkernel.openai import GatewayLitellmModel` works as before. A missing `cost` extra raises Python's own
+`ImportError` on first use. Every constructor calls `CostManager.require()`, which raises `AKConfigError` without a
+`cost` block, so building a binding also builds the manager at agent build (§15). The bindings hold no
+`GatewayLiteLLM`; they build one per call, so a copied or pickled model never carries the gateway's client.
 
 | § | Framework | Class | Seam overridden | Header merge |
 |---|---|---|---|---|
 | 7.1 | openai-agents 0.20.0 | `GatewayLitellmModel(LitellmModel)` | `_merge_headers(self, model_settings)` (`agents/extensions/models/litellm_model.py:890`) | `client.headers(extra_headers=super()._merge_headers(model_settings))`. `base_url` and `api_key` come from the gateway and are passed to `LitellmModel.__init__` |
-| 7.2 | google-adk 2.8.0 | `GatewayLiteLLMClient(LiteLLMClient)` | `acompletion(self, model, messages, tools, **kwargs)` (`google/adk/models/lite_llm.py:868`) | `kwargs["extra_headers"] = client.headers(extra_headers=kwargs.get("extra_headers"))` (keeping the request's own headers, `:3145-3155`), plus `client.call_kwargs`. Used as `LiteLlm(model=..., llm_client=GatewayLiteLLMClient())` |
-| 7.3 | smolagents 1.26.0 | `GatewayLiteLLMModel(LiteLLMModel)` | `_prepare_completion_kwargs(...)` (`smolagents/models.py:502`) | merge into the returned dict's `extra_headers`; `api_base` and `api_key` from the gateway |
+| 7.2 | google-adk 2.13.0 | `GatewayLiteLLMClient(LiteLLMClient)` | `acompletion(self, model, messages, tools, **kwargs)` (`google/adk/models/lite_llm.py:1168`; ADK calls only this, `:4363`, `:4631`) | delegates to `GatewayLiteLLM.acompletion`, which keeps the request's own `extra_headers` (`:4170-4176`) under AK's and sets the gateway URL and key. Used as `LiteLlm(model=..., llm_client=GatewayLiteLLMClient())` |
+| 7.3 | smolagents 1.26.0 | `GatewayLiteLLMModel(LiteLLMModel)` | `create_client()` (`smolagents/models.py:1255`) | returns a `GatewayLiteLLM`: `LiteLLMModel` uses its client only for `completion(**kwargs)` (`:1287`, `:1331`), so `generate` and `generate_stream` both reach the gateway with the per-call key |
 | 7.4 | crewai 1.15.18 | `GatewayCrewLLM(LLM)` | `_prepare_completion_params(...)` (`crewai/llm.py:749`) | `__init__` forces `is_litellm=True` (`:394-517`). The params' `extra_headers` are merged |
 | 7.5 | agent-framework-core 1.24.0 | `GatewayChatClient(BaseChatClient)` | `_inner_get_response(messages, stream, options, **kwargs)` (`agent_framework/_clients.py`) | converts MAF messages to OpenAI-format dicts and calls `GatewayLiteLLM.acompletion`. Streaming yields MAF update objects from LiteLLM chunks. Tools are mapped to OpenAI function schemas |
 | 7.6 | LangChain / LangGraph | `GatewayChatLiteLLM(ChatLiteLLM)` from `langchain-litellm` | `_create_message_dicts` / `_default_params` (**unverified** seam, `research/framework-bindings.md`) | per call through `client.headers()`. The context test pins it |
@@ -867,6 +883,15 @@ carry context to the model call:
   Agent Kernel calls neither.
 - Sync tools run via `run_in_executor` without copying context (`crewai/tools/structured_tool.py:410`). A tool's own
   LLM call there must pass attribution explicitly.
+
+**7.4 Structured output is refused** (deviation 33). `response_model` calls and `Converter.to_json` go through
+CrewAI's `InternalInstructor` with plain `litellm.completion` (`crewai/utilities/internal_instructor.py:66-72`,
+`converter.py:150-188`), outside the binding. `GatewayCrewLLM` raises on a `response_model`, and `CrewAIAgent` refuses
+`output_pydantic` / `output_json` with a gateway LLM at build.
+
+**7.2 ADK caveat, documented.** For OpenAI and Azure models, ADK uploads file parts with `litellm.acreate_file`, using
+`LiteLlm`'s own `api_base` / `api_key` or the environment, not the client (`lite_llm.py:1960-1990`). Those uploads skip
+the gateway unless the user also passes `api_base` and `api_key` to `LiteLlm`.
 
 **7.5 MAF note.** MAF has no LiteLLM client in core, so `GatewayChatClient` is a real adapter, about 150 lines. Its
 test covers text, tools and streaming against a fake `GatewayLiteLLM`.
