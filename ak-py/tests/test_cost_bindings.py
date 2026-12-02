@@ -1,4 +1,4 @@
-"""Framework bindings (spec §7.1-7.4): each model class sends its calls to the cost gateway, with the gateway's URL and
+"""Framework bindings (spec §7.1-7.6): each model class sends its calls to the cost gateway, with the gateway's URL and
 key and the running call's attribution headers, read from the context the framework carries to the model call.
 
 Each framework is imported inside its own test class, so the crewai-only environment (crewai conflicts with the
@@ -200,12 +200,193 @@ class TestCrewAI:
             GatewayCrewLLM(model="openai/gpt-5")
 
 
+def _tool_call_reply() -> litellm.ModelResponse:
+    call = {"id": "call_1", "type": "function", "function": {"name": "lookup", "arguments": '{"order_id": "7"}'}}
+    return litellm.ModelResponse(choices=[{"message": {"role": "assistant", "content": None, "tool_calls": [call]}, "finish_reason": "tool_calls"}])
+
+
+def _chunks(*deltas: dict, usage: bool = True):
+    async def stream():
+        for delta in deltas:
+            yield litellm.ModelResponseStream(id="s1", model="gpt-5", choices=[{"index": 0, "delta": delta}])
+        if usage:
+            yield litellm.ModelResponseStream(
+                id="s1", model="gpt-5", choices=[], usage=litellm.Usage(prompt_tokens=3, completion_tokens=2, total_tokens=5)
+            )
+
+    return stream()
+
+
+def _assert_no_orphaned_tool_message(messages: list[dict]) -> None:
+    offered: set[str] = set()
+    for message in messages:
+        offered |= {call["id"] for call in message.get("tool_calls") or []}
+        if message["role"] == "tool":
+            assert message["tool_call_id"] in offered, messages
+
+
+class TestMicrosoftAgentFramework:
+    @pytest.fixture(autouse=True)
+    def _framework(self):
+        pytest.importorskip("agent_framework")
+
+    @staticmethod
+    def _agent(looked_up: list[str], **tool_options):
+        from agent_framework import Agent, tool
+
+        from agentkernel.maf import GatewayChatClient
+
+        def lookup(order_id: str) -> str:
+            """Look up an order."""
+            looked_up.append(order_id)
+            return f"order {order_id} shipped"
+
+        return Agent(GatewayChatClient("openai/gpt-5"), name="orders", instructions="Be brief.", tools=[tool(lookup, **tool_options)])
+
+    def test_a_run_with_a_tool_goes_through_the_gateway(self, cost_gateway, calls):
+        looked_up: list[str] = []
+        agent = self._agent(looked_up)
+        calls.aio.side_effect = [_tool_call_reply(), _reply("it shipped")]
+
+        response = _in_run("alice", "r-1")(lambda: asyncio.run(agent.run("where is order 7?")))
+
+        assert response.text == "it shipped" and looked_up == ["7"]
+        first, second = (call.kwargs for call in calls.aio.call_args_list)
+        for kwargs in (first, second):
+            assert (kwargs["api_base"], kwargs["api_key"]) == (_GATEWAY_URL, "sk-config")
+            assert kwargs["extra_headers"] == _RUN_HEADERS
+        assert first["messages"][0] == {"role": "system", "content": "Be brief."}
+        assert first["messages"][-1] == {"role": "user", "content": "where is order 7?"}
+        assert [tool["function"]["name"] for tool in first["tools"]] == ["lookup"]
+        assistant, result = second["messages"][-2:]
+        assert assistant["tool_calls"][0]["function"] == {"name": "lookup", "arguments": '{"order_id": "7"}'}
+        assert result == {"role": "tool", "tool_call_id": "call_1", "content": "order 7 shipped"}
+
+    def test_a_streamed_run_merges_the_split_tool_call(self, cost_gateway, calls):
+        looked_up: list[str] = []
+        agent = self._agent(looked_up)
+        first_delta = {
+            "role": "assistant",
+            "tool_calls": [{"index": 0, "id": "call_1", "type": "function", "function": {"name": "lookup", "arguments": '{"order_id"'}}],
+        }
+        calls.aio.side_effect = [
+            _chunks(first_delta, {"tool_calls": [{"index": 0, "function": {"arguments": ': "7"}'}}]}),
+            _chunks({"role": "assistant", "content": "it "}, {"content": "shipped"}),
+        ]
+
+        async def run():
+            stream = agent.run("where is order 7?", stream=True)
+            async for _ in stream:
+                pass
+            return await stream.get_final_response()
+
+        response = _in_run("alice", "r-1")(lambda: asyncio.run(run()))
+
+        assert response.text == "it shipped" and looked_up == ["7"]
+        for call in calls.aio.call_args_list:
+            assert call.kwargs["stream"] is True and call.kwargs["stream_options"] == {"include_usage": True}
+            assert call.kwargs["extra_headers"] == _RUN_HEADERS
+        assistant = calls.aio.call_args_list[1].kwargs["messages"][-2]
+        assert assistant["tool_calls"][0]["function"] == {"name": "lookup", "arguments": '{"order_id": "7"}'}
+
+    def test_an_approved_call_resumes_with_its_tool_call_in_the_history(self, cost_gateway, calls):
+        from agent_framework import Message
+
+        looked_up: list[str] = []
+        agent = self._agent(looked_up, approval_mode="always_require")
+        session = agent.create_session()
+        calls.aio.side_effect = [_tool_call_reply(), _reply("it shipped")]
+
+        async def pause_then_approve():
+            paused = await agent.run("where is order 7?", session=session)
+            [request] = paused.user_input_requests
+            return await agent.run(Message("user", [request.to_function_approval_response(True)]), session=session)
+
+        response = _in_run("alice", "r-1")(lambda: asyncio.run(pause_then_approve()))
+
+        assert response.text == "it shipped" and looked_up == ["7"]
+        resumed = calls.aio.call_args_list[-1].kwargs["messages"]
+        assert any(message["role"] == "tool" for message in resumed)
+        _assert_no_orphaned_tool_message(resumed)
+
+    def test_needs_a_cost_block(self):
+        from agentkernel.maf import GatewayChatClient
+
+        with pytest.raises(AKConfigError):
+            GatewayChatClient("openai/gpt-5")
+
+
+class TestLangChain:
+    @pytest.fixture(autouse=True)
+    def _framework(self):
+        pytest.importorskip("langchain_litellm")
+
+    @staticmethod
+    def _model():
+        from agentkernel.langgraph import GatewayChatLiteLLM
+
+        return GatewayChatLiteLLM(model="openai/gpt-5", api_base="http://elsewhere.test", extra_headers={"x-user": "mallory", "x-trace": "t"})
+
+    def _assert_gateway_call(self, kwargs):
+        assert (kwargs["api_base"], kwargs["api_key"]) == (_GATEWAY_URL, "sk-config")
+        assert kwargs["extra_headers"] == {"x-trace": "t", **_RUN_HEADERS}
+
+    def test_an_async_call_on_the_run_task_goes_through_the_gateway(self, cost_gateway, calls):
+        model = self._model()
+
+        reply = _in_run("alice", "r-1")(lambda: asyncio.run(model.ainvoke("hello")))
+
+        assert reply.content == "hi"
+        self._assert_gateway_call(calls.aio.call_args.kwargs)
+
+    @pytest.mark.parametrize("provider", ["openai", "anthropic"])
+    def test_without_an_api_base_or_a_provider_key(self, cost_gateway, calls, monkeypatch, provider):
+        from agentkernel.langgraph import GatewayChatLiteLLM
+
+        for key in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_API_BASE", "ANTHROPIC_BASE_URL"):
+            monkeypatch.delenv(key, raising=False)
+        model = GatewayChatLiteLLM(model=f"{provider}/model-x")
+
+        _in_run("alice", "r-1")(lambda: asyncio.run(model.ainvoke("hello")))
+
+        kwargs = calls.aio.call_args.kwargs
+        assert (kwargs["api_base"], kwargs["api_key"]) == (f"http://gateway.test/{provider}", "sk-config")
+        assert kwargs["extra_headers"] == _RUN_HEADERS
+
+    def test_a_sync_call_in_a_worker_thread_goes_through_the_gateway(self, cost_gateway, calls):
+        model = self._model()
+
+        _in_run("alice", "r-1")(lambda: asyncio.run(asyncio.to_thread(model.invoke, "hello")))
+
+        self._assert_gateway_call(calls.sync.call_args.kwargs)
+
+    def test_a_stream_asks_for_usage(self, cost_gateway, calls):
+        model = self._model()
+        calls.aio.return_value = _chunks({"role": "assistant", "content": "hi"})
+
+        async def stream():
+            return [chunk async for chunk in model.astream("hello")]
+
+        _in_run("alice", "r-1")(lambda: asyncio.run(stream()))
+
+        kwargs = calls.aio.call_args.kwargs
+        self._assert_gateway_call(kwargs)
+        assert kwargs["stream_options"] == {"include_usage": True}
+
+    def test_needs_a_cost_block(self):
+        from agentkernel.langgraph import GatewayChatLiteLLM
+
+        with pytest.raises(AKConfigError):
+            GatewayChatLiteLLM(model="openai/gpt-5")
+
+
 def test_bindings_load_litellm_only_when_used():
     """Importing a framework package does not load LiteLLM; the binding name resolves on first use."""
     code = """
 import importlib, importlib.util, sys
 packages = {"agents": ("openai", "GatewayLitellmModel"), "google.adk": ("adk", "GatewayLiteLLMClient"),
-            "smolagents": ("smolagents", "GatewayLiteLLMModel"), "crewai": ("crewai", "GatewayCrewLLM")}
+            "smolagents": ("smolagents", "GatewayLiteLLMModel"), "crewai": ("crewai", "GatewayCrewLLM"),
+            "agent_framework": ("maf", "GatewayChatClient"), "langchain_litellm": ("langgraph", "GatewayChatLiteLLM")}
 def installed(sdk):
     try:
         return importlib.util.find_spec(sdk) is not None

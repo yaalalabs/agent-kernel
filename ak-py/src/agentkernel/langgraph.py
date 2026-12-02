@@ -6,3 +6,4 @@ except importlib.metadata.PackageNotFoundError:
     __version__ = "0.1.0"
 
 from .framework.langgraph import *
+from .framework.langgraph import __getattr__  # the cost binding, GatewayChatLiteLLM, loads on first use

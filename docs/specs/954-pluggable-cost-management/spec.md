@@ -850,7 +850,8 @@ from .framework.openai import __getattr__
 `from agentkernel.openai import GatewayLitellmModel` works as before. A missing `cost` extra raises Python's own
 `ImportError` on first use. Every constructor calls `CostManager.require()`, which raises `AKConfigError` without a
 `cost` block, so building a binding also builds the manager at agent build (§15). The bindings hold no
-`GatewayLiteLLM`; they build one per call, so a copied or pickled model never carries the gateway's client.
+`GatewayLiteLLM`; they build one per call, so a copied or pickled model never carries the gateway's client. The
+exceptions are smolagents and LangChain, where it is the framework's own `client` attribute.
 
 | § | Framework | Class | Seam overridden | Header merge |
 |---|---|---|---|---|
@@ -858,8 +859,8 @@ from .framework.openai import __getattr__
 | 7.2 | google-adk 2.13.0 | `GatewayLiteLLMClient(LiteLLMClient)` | `acompletion(self, model, messages, tools, **kwargs)` (`google/adk/models/lite_llm.py:1168`; ADK calls only this, `:4363`, `:4631`) | delegates to `GatewayLiteLLM.acompletion`, which keeps the request's own `extra_headers` (`:4170-4176`) under AK's and sets the gateway URL and key. Used as `LiteLlm(model=..., llm_client=GatewayLiteLLMClient())` |
 | 7.3 | smolagents 1.26.0 | `GatewayLiteLLMModel(LiteLLMModel)` | `create_client()` (`smolagents/models.py:1255`) | returns a `GatewayLiteLLM`: `LiteLLMModel` uses its client only for `completion(**kwargs)` (`:1287`, `:1331`), so `generate` and `generate_stream` both reach the gateway with the per-call key |
 | 7.4 | crewai 1.15.18 | `GatewayCrewLLM(LLM)` | `_prepare_completion_params(...)` (`crewai/llm.py:749`) | `__init__` forces `is_litellm=True` (`:394-517`). The params' `extra_headers` are merged |
-| 7.5 | agent-framework-core 1.24.0 | `GatewayChatClient(BaseChatClient)` | `_inner_get_response(messages, stream, options, **kwargs)` (`agent_framework/_clients.py`) | converts MAF messages to OpenAI-format dicts and calls `GatewayLiteLLM.acompletion`. Streaming yields MAF update objects from LiteLLM chunks. Tools are mapped to OpenAI function schemas |
-| 7.6 | LangChain / LangGraph | `GatewayChatLiteLLM(ChatLiteLLM)` from `langchain-litellm` | `_create_message_dicts` / `_default_params` (**unverified** seam, `research/framework-bindings.md`) | per call through `client.headers()`. The context test pins it |
+| 7.5 | agent-framework-core 1.24.0 | `GatewayChatClient(FunctionInvocationLayer, ChatMiddlewareLayer, ChatTelemetryLayer, BaseChatClient)` | `_inner_get_response(messages, stream, options, **kwargs)` (`agent_framework/_clients.py:485`) | prepends `options["instructions"]`, converts MAF messages to OpenAI-format dicts and calls `GatewayLiteLLM.acompletion`. Streaming yields one `ChatResponseUpdate` per LiteLLM chunk. Tools are sent as `to_json_schema_spec()` |
+| 7.6 | langchain-litellm 0.11.1 | `GatewayChatLiteLLM(ChatLiteLLM)` | `client` (`langchain_litellm/chat_models/litellm.py:1765-1787`): every call goes through `self.client.completion` / `acompletion` | an after-validator sets `client = GatewayLiteLLM()`, which keeps the caller's `extra_headers` under AK's and sets the gateway URL and key, like §7.3 |
 | 7.7 | claude-agent-sdk 0.2.179 | none (automatic) | `ClaudeRunner` options build (`framework/claude/claude.py:455-514`) | see below |
 | 7.8 | OpenAI / Pydantic AI / ADK, user's own client | `CostRunOptions.wrap(user_factory=None)` | `RunOptionsFactory` (`core/base.py:568`) | see below |
 
@@ -893,14 +894,25 @@ CrewAI's `InternalInstructor` with plain `litellm.completion` (`crewai/utilities
 `LiteLlm`'s own `api_base` / `api_key` or the environment, not the client (`lite_llm.py:1960-1990`). Those uploads skip
 the gateway unless the user also passes `api_base` and `api_key` to `LiteLlm`.
 
-**7.5 MAF note.** MAF has no LiteLLM client in core, so `GatewayChatClient` is a real adapter, about 150 lines. Its
-test covers text, tools and streaming against a fake `GatewayLiteLLM`.
+**7.5 MAF note.** MAF has no LiteLLM client in core, so `GatewayChatClient` is a real adapter. It maps:
+- text to text parts;
+- `image/*` data or URIs to `image_url` parts;
+- other data to `file_data` and other URIs to `file_id` parts;
+- `function_call` to assistant `tool_calls`;
+- each `function_result` to a `tool` message, where a `list[Content]` result sends its joined text;
+- usage to MAF's `*_token_count` keys.
 
-**7.6 LangChain note.** `ChatLiteLLM` is no longer in `langchain-community` 0.4.2, and `langchain-litellm` is not
-locked. It is added to the `langgraph` extra at the newest
-release compatible with `langchain~=1.3.10` (`pyproject.toml:54`), chosen when the lock is regenerated. If its seam
-differs from the one above, the binding overrides `_agenerate` / `_astream` instead and sets `extra_headers` in
-`kwargs`. The context test is the gate.
+Reasoning contents are dropped. MAF's `FunctionInvocationLayer` turns approval contents back into calls and results
+before the client runs, so an approved and resumed call keeps its tool call in the history; a test pins this.
+
+**7.5 caveat, documented.** A non-image file given by URL (`http(s)://`, `s3://`) is sent as a `file_id` part.
+OpenAI reads `file_id` as the id of a file uploaded to it, so such an attachment sent to an OpenAI model is likely to be
+rejected. Data attachments and images are unaffected.
+
+**7.6 LangChain note.** `ChatLiteLLM` is no longer in `langchain-community` 0.4.2. `langchain-litellm>=0.11.1,<0.12`
+is in the `langgraph` extra: 0.11.1 is the newest release that resolves with `langchain~=1.3.10` and litellm `<1.106`.
+`ChatLiteLLM` labels stored thinking blocks with its own `api_base`, not the gateway's. The label only decides where a
+block is replayed, and the gateway forwards to the same provider, so replay is unaffected.
 
 **7.7 Claude.**
 
