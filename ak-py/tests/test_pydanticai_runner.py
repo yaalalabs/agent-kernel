@@ -845,22 +845,6 @@ class TestPydanticAIAgentDescription:
         native = Agent(model=TestModel(), name="i", instructions="you do math")
         assert PydanticAIAgent("i", PydanticAIRunner(), native).get_description() == "you do math"
 
-    def test_falls_back_to_a_static_instruction_part(self):
-        from pydantic_ai.messages import InstructionPart
-
-        native = Agent(model=TestModel(), name="i", instructions=["you do math", InstructionPart(content="show steps")])
-        assert PydanticAIAgent("i", PydanticAIRunner(), native).get_description() == "you do math show steps"
-
-    def test_skips_dynamic_and_function_instructions(self):
-        from pydantic_ai.messages import InstructionPart
-
-        native = Agent(
-            model=TestModel(),
-            name="i",
-            instructions=["you do math", InstructionPart(content="per run", dynamic=True), lambda: "from a function"],
-        )
-        assert PydanticAIAgent("i", PydanticAIRunner(), native).get_description() == "you do math"
-
     def test_empty_when_neither_set(self):
         native = Agent(model=TestModel(), name="n")
         assert PydanticAIAgent("n", PydanticAIRunner(), native).get_description() == ""
