@@ -17,6 +17,7 @@ OAK provides powerful execution hooks that let you customize agent behavior at r
 ## Realtime voice
 
 - **[LiveKit](./livekit)** - Connect OpenAI Agents SDK and Google ADK agents to LiveKit WebRTC rooms with `execution.mode: realtime`. `EdgeLifecycleRESTRequestHandler` hosts `LiveKitLifecycleAdapter`, which starts a stateful `LiveKitEdgeAdapter` per room from LiveKit's room webhooks; the edge receives user audio and text and delivers the model's streamed voice and transcript back to the room. Your pre-hooks and post-hooks run on the call too; see [Realtime calls](./hooks.md#realtime-hooks).
+- **[Google Meet, Zoom and Teams (Attendee)](./attendee)** - *Experimental.* Put a realtime agent in a Google Meet call (Zoom and Teams untested) as a participant that hears and speaks, through a self-hosted Attendee bot. What it does in the meeting is your code on `on_input_transcript` and `prompt`.
 
 ## Social media
 These are built on REST APIs and you can install custom integrations as well.

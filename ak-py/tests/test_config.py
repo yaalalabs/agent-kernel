@@ -561,6 +561,53 @@ class TestA2UIConfig:
         assert config.a2ui.agents == ["expenses"]
 
 
+class TestAttendeeConfig:
+    """The ``attendee`` block: empty by default, so nothing changes until an Attendee adapter is built (#1035)."""
+
+    @pytest.fixture(autouse=True)
+    def _no_attendee_env(self, monkeypatch):
+        # A developer running the example has these exported; the tests must read only what they set themselves.
+        for field in ("AGENT", "URL", "PUBLIC_URL", "API_KEY", "WEBHOOK_SECRET"):
+            monkeypatch.delenv(f"AK_ATTENDEE__{field}", raising=False)
+
+    def test_defaults_are_all_empty(self, monkeypatch):
+        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
+        AKConfig._reset()
+
+        block = AKConfig.get().attendee
+
+        assert (block.agent, block.url, block.public_url, block.api_key, block.webhook_secret) == ("", "", "", "", "")
+
+    def test_reads_the_env_vars(self, monkeypatch):
+        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
+        monkeypatch.setenv("AK_ATTENDEE__AGENT", "max")
+        monkeypatch.setenv("AK_ATTENDEE__URL", "http://attendee:8000")
+        monkeypatch.setenv("AK_ATTENDEE__PUBLIC_URL", "https://ak.example.com")
+        monkeypatch.setenv("AK_ATTENDEE__API_KEY", "k")
+        monkeypatch.setenv("AK_ATTENDEE__WEBHOOK_SECRET", "c2VjcmV0")
+        AKConfig._reset()
+
+        block = AKConfig.get().attendee
+
+        assert (block.agent, block.url, block.public_url, block.api_key, block.webhook_secret) == (
+            "max",
+            "http://attendee:8000",
+            "https://ak.example.com",
+            "k",
+            "c2VjcmV0",
+        )
+
+    def test_reads_yaml(self, monkeypatch, tmp_path):
+        config_file = tmp_path / "config.yaml"
+        config_file.write_text("attendee:\n  agent: max\n  url: http://attendee:8000\n  public_url: https://ak.example.com\n")
+        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", str(config_file))
+        AKConfig._reset()
+
+        block = AKConfig.get().attendee
+
+        assert (block.agent, block.url, block.public_url, block.api_key) == ("max", "http://attendee:8000", "https://ak.example.com", "")
+
+
 _MODES = [None, "rest_sync", "rest_async", "async", "realtime"]
 _REJECTED_PAIRS = {("rest_async", "delta"), ("realtime", "complete")}
 

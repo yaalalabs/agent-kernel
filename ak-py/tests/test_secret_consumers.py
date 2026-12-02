@@ -196,6 +196,19 @@ def _livekit_lifecycle(attribute: str) -> Callable:
     return resolve
 
 
+def _attendee(attribute: str) -> Callable:
+    def resolve(monkeypatch) -> str:
+        pytest.importorskip("fastapi")
+        from agentkernel.integration.attendee.adapter import AttendeeLifecycleAdapter
+
+        # These rows test where the secret comes from, not that it is base64 (the lifecycle tests cover that).
+        monkeypatch.setattr(AttendeeLifecycleAdapter, "_decode_secret", staticmethod(lambda secret: secret.encode()))
+        value = getattr(AttendeeLifecycleAdapter(), attribute)
+        return value.decode() if isinstance(value, bytes) else value
+
+    return resolve
+
+
 class _SessionStarted(Exception):
     """Raised by a stand-in SDK runner to stop a realtime connect once the key is captured."""
 
@@ -258,6 +271,12 @@ _WHATSAPP = {"AK_WHATSAPP__ACCESS_TOKEN": SIBLING_VALUE, "AK_WHATSAPP__VERIFY_TO
 _MESSENGER = {"AK_MESSENGER__ACCESS_TOKEN": SIBLING_VALUE, "AK_MESSENGER__VERIFY_TOKEN": SIBLING_VALUE, "AK_MESSENGER__APP_SECRET": SIBLING_VALUE}
 _INSTAGRAM = {"AK_INSTAGRAM__ACCESS_TOKEN": SIBLING_VALUE, "AK_INSTAGRAM__VERIFY_TOKEN": SIBLING_VALUE, "AK_INSTAGRAM__APP_SECRET": SIBLING_VALUE}
 _LIVEKIT = {"AK_LIVEKIT__API_KEY": SIBLING_VALUE, "AK_LIVEKIT__API_SECRET": SIBLING_VALUE}
+_ATTENDEE = {
+    "AK_ATTENDEE__URL": "http://attendee:8000",
+    "AK_ATTENDEE__PUBLIC_URL": "https://ak.example.com",
+    "AK_ATTENDEE__API_KEY": SIBLING_VALUE,
+    "AK_ATTENDEE__WEBHOOK_SECRET": SIBLING_VALUE,
+}
 
 
 def _without(siblings: dict[str, str], key: str) -> dict[str, str]:
@@ -302,6 +321,8 @@ CONSUMERS = [
     Consumer("AK_LIVEKIT__API_SECRET", _livekit("_api_secret"), _without(_LIVEKIT, "AK_LIVEKIT__API_SECRET")),
     Consumer("AK_LIVEKIT__API_KEY", _livekit_lifecycle("_api_key"), _without(_LIVEKIT, "AK_LIVEKIT__API_KEY")),
     Consumer("AK_LIVEKIT__API_SECRET", _livekit_lifecycle("_api_secret"), _without(_LIVEKIT, "AK_LIVEKIT__API_SECRET")),
+    Consumer("AK_ATTENDEE__API_KEY", _attendee("_api_key"), _without(_ATTENDEE, "AK_ATTENDEE__API_KEY")),
+    Consumer("AK_ATTENDEE__WEBHOOK_SECRET", _attendee("_webhook_key"), _without(_ATTENDEE, "AK_ATTENDEE__WEBHOOK_SECRET")),
     Consumer("AK_WEBSOCKET_API__PUSH_AUTH_TOKEN", _push_auth_token),
     Consumer("OPENAI_API_KEY", _openai_realtime),
 ]
@@ -329,6 +350,8 @@ REQUIRED = [
         "AK_TEAMS__APP_PASSWORD",
         "AK_LIVEKIT__API_KEY",
         "AK_LIVEKIT__API_SECRET",
+        "AK_ATTENDEE__API_KEY",
+        "AK_ATTENDEE__WEBHOOK_SECRET",
     }
     or consumer.resolve is _slack_inbound_token
 ]

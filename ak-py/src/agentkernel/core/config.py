@@ -429,6 +429,32 @@ class _LiveKitConfig(BaseModel):
     )
 
 
+class _AttendeeConfig(BaseModel):
+    """Attendee realtime voice edge settings (a bot in Google Meet, Zoom or Teams calls).
+
+    Bound like every other block, from YAML or ``AK_ATTENDEE__<FIELD>`` env vars (e.g.
+    ``AK_ATTENDEE__URL``, ``AK_ATTENDEE__API_KEY``, ``AK_ATTENDEE__WEBHOOK_SECRET``).
+    """
+
+    agent: str = Field(default="", description="Default agent to use for Attendee calls")
+    url: str = Field(default="", description="Attendee API base URL, e.g. http://attendee:8000 for a self-hosted service")
+    public_url: str = Field(
+        default="",
+        description="AK's public https:// base URL that Attendee calls back: its webhooks and the wss:// media socket",
+    )
+    api_key: str = Field(
+        default="",
+        description="Attendee API key. When empty, resolved through SecretManager as AK_ATTENDEE__API_KEY (the environment, then the configured secret provider)",
+    )
+    webhook_secret: str = Field(
+        default="",
+        description=(
+            "Attendee webhook secret (base64, from Attendee's Settings > Webhooks); a separate key derived from it signs the media socket token. "
+            "When empty, resolved through SecretManager as AK_ATTENDEE__WEBHOOK_SECRET (the environment, then the configured secret provider)"
+        ),
+    )
+
+
 class _MultimodalStorageRedisConfig(_RedisConfig):
     ttl: int = Field(default=604800, description="Attachment TTL in seconds")
     prefix: str = Field(default="ak:attachments:", description="Key prefix for attachment keys")
@@ -1893,6 +1919,7 @@ class AKConfig(YamlBaseSettingsModified):
     )
     slack: _SlackConfig = Field(description="Slack related configurations", default_factory=_SlackConfig)
     livekit: _LiveKitConfig = Field(description="LiveKit related configurations", default_factory=_LiveKitConfig)
+    attendee: _AttendeeConfig = Field(description="Attendee related configurations", default_factory=_AttendeeConfig)
     whatsapp: _WhatsAppConfig = Field(description="WhatsApp related configurations", default_factory=_WhatsAppConfig)
     messenger: _MessengerConfig = Field(description="Facebook Messenger related configurations", default_factory=_MessengerConfig)
     instagram: _InstagramConfig = Field(description="Instagram Business API related configurations", default_factory=_InstagramConfig)
