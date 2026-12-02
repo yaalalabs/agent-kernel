@@ -62,6 +62,9 @@ _LAZY_EXPORTS = {
     "GatewayLiteLLM": ".client",
     "LLMGateway": ".gateway.base",
     "LLMGatewayFactory": ".gateway.factory",
+    # run options and the usage route
+    "CostRunOptions": ".run_options",
+    "UsageRESTRequestHandler": ".handler",
     # errors
     "CostError": ".errors",
     "LedgerBehindError": ".errors",
@@ -89,6 +92,7 @@ if TYPE_CHECKING:  # pragma: no cover: static resolution only, preserves lazines
     )
     from .gateway.base import LLMGateway
     from .gateway.factory import LLMGatewayFactory
+    from .handler import UsageRESTRequestHandler
     from .ledger.base import LedgerDocument, SpendLedger
     from .ledger.factory import SpendLedgerFactory
     from .ledger.flow import LedgerSpendFlow
@@ -115,6 +119,7 @@ if TYPE_CHECKING:  # pragma: no cover: static resolution only, preserves lazines
         UsageWindow,
     )
     from .pricing import PassthroughPricingSource, PricingSource, PricingSourceFactory, StaticPricingSource
+    from .run_options import CostRunOptions
     from .view import DefaultUsageView, UsageView, UsageViewFactory
 
 

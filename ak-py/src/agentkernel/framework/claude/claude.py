@@ -547,8 +547,35 @@ class ClaudeRunner(BaseRunner):
             hooks = {event: list(matchers) for event, matchers in (declared.hooks or {}).items()}
             hooks.setdefault("PreToolUse", []).append(HookMatcher(matcher=None, hooks=[self._decision_hook(gated, resume_decision, refused)]))
             ak_owned["hooks"] = hooks
+        if gateway_env := self._gateway_env():
+            # The user's env survives; only the gateway's three keys override it.
+            ak_owned["env"] = {**(declared.env or {}), **gateway_env}
         native: ClaudeAgentOptions = dataclasses.replace(spec.options, **self._native_kwargs(options, **ak_owned))
         return native
+
+    @staticmethod
+    def _gateway_env() -> dict[str, str]:
+        """
+        The CLI environment that sends this run's model calls to the cost gateway (spec §7.7): its Anthropic base
+        URL, its key, and the run's attribution headers. Empty without a ``cost`` block.
+        :return: The env entries Agent Kernel owns for this run.
+        :raises ValueError: If a header holds a CR or LF, which would add a header line of its own to the CLI's
+            newline-separated ``ANTHROPIC_CUSTOM_HEADERS``.
+        """
+        if AKConfig.get().cost is None:
+            return {}
+        from ...cost.client import GatewayLiteLLM  # lazy: loads LiteLLM, and only with a cost block
+
+        client = GatewayLiteLLM()
+        call = client.call_kwargs("anthropic/", {})
+        headers = client.headers()
+        if any(char in text for item in headers.items() for text in item for char in "\r\n"):
+            raise ValueError("an attribution header holds a line break, which ANTHROPIC_CUSTOM_HEADERS cannot carry")
+        return {
+            "ANTHROPIC_BASE_URL": call["api_base"],
+            "ANTHROPIC_API_KEY": call["api_key"],
+            "ANTHROPIC_CUSTOM_HEADERS": "\n".join(f"{name}: {value}" for name, value in headers.items()),
+        }
 
     @staticmethod
     def _error(result: ResultMessage) -> RuntimeError:

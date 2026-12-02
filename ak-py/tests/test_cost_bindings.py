@@ -380,6 +380,173 @@ class TestLangChain:
             GatewayChatLiteLLM(model="openai/gpt-5")
 
 
+def _stub_agent(framework: str, **run_options):
+    return SimpleNamespace(runner=SimpleNamespace(name=framework), run_options=run_options)
+
+
+def _resolve(factory, agent):
+    from agentkernel.core.base import Session
+
+    return _in_run("alice", "r-1")(lambda: asyncio.run(factory(agent, Session("s"), [])))
+
+
+class TestCostRunOptions:
+    """§7.8: the run's headers merged into the framework's own header field, for an application's own model client."""
+
+    def test_openai_keeps_the_user_s_run_config_and_headers(self, cost_gateway):
+        pytest.importorskip("agents")
+        from agents import ModelSettings, RunConfig
+
+        from agentkernel.cost import CostRunOptions
+
+        mine = RunConfig(workflow_name="w", model_settings=ModelSettings(temperature=0.1, extra_headers={"x-user": "mallory", "x-trace": "t"}))
+        options = _resolve(CostRunOptions.wrap(lambda agent, session, requests: {"run_config": mine, "max_turns": 3}), _stub_agent("openai"))
+
+        settings = options["run_config"].model_settings
+        assert options["max_turns"] == 3 and options["run_config"].workflow_name == "w" and settings.temperature == 0.1
+        assert settings.extra_headers == {"x-trace": "t", **_RUN_HEADERS}
+        assert mine.model_settings.extra_headers == {"x-user": "mallory", "x-trace": "t"}  # the user's object is untouched
+
+    def test_openai_builds_a_run_config_or_extends_the_static_one(self, cost_gateway):
+        pytest.importorskip("agents")
+        from agents import RunConfig
+
+        from agentkernel.cost import CostRunOptions
+
+        built = _resolve(CostRunOptions.wrap(), _stub_agent("openai"))["run_config"]
+        static = _resolve(CostRunOptions.wrap(), _stub_agent("openai", run_config=RunConfig(workflow_name="static")))["run_config"]
+
+        assert built.model_settings.extra_headers == _RUN_HEADERS
+        assert static.workflow_name == "static" and static.model_settings.extra_headers == _RUN_HEADERS
+
+    def test_an_async_user_factory_is_awaited(self, cost_gateway):
+        from agentkernel.cost import CostRunOptions
+
+        async def mine(agent, session, requests):
+            return {"model_settings": {"temperature": 0.2}}
+
+        options = _resolve(CostRunOptions.wrap(mine), _stub_agent("pydanticai"))
+
+        assert options["model_settings"] == {"temperature": 0.2, "extra_headers": _RUN_HEADERS}
+
+    def test_adk_headers_go_on_the_run_config_s_http_options(self, cost_gateway):
+        pytest.importorskip("google.adk")
+        from google.adk.agents.run_config import RunConfig
+        from google.genai.types import HttpOptions
+
+        from agentkernel.cost import CostRunOptions
+
+        mine = RunConfig(max_llm_calls=7, http_options=HttpOptions(headers={"x-trace": "t"}))
+        run_config = _resolve(CostRunOptions.wrap(lambda *_: {"run_config": mine}), _stub_agent("adk"))["run_config"]
+
+        assert run_config.max_llm_calls == 7 and run_config.http_options.headers == {"x-trace": "t", **_RUN_HEADERS}
+
+    def test_another_runner_is_refused(self, cost_gateway):
+        from agentkernel.cost import CostRunOptions
+
+        with pytest.raises(TypeError, match="langgraph"):
+            _resolve(CostRunOptions.wrap(), _stub_agent("langgraph"))
+
+    # Through the real runner: the headers reach the native model call, not only the options dict.
+
+    def test_openai_runner_sends_them_to_the_model(self, cost_gateway):
+        pytest.importorskip("agents")
+        from agents import Agent as SDKAgent
+        from agents import Model, ModelResponse, Usage
+        from openai.types.responses import ResponseOutputMessage, ResponseOutputText
+
+        from agentkernel.core.base import Session
+        from agentkernel.core.model import AgentRequestText
+        from agentkernel.cost import CostRunOptions
+        from agentkernel.framework.openai.openai import OpenAIAgent, OpenAIRunner
+
+        seen = []
+
+        class Recording(Model):
+            async def get_response(self, system_instructions, input, model_settings, *args, **kwargs):
+                seen.append(model_settings)
+                text = ResponseOutputText(type="output_text", text="ok", annotations=[])
+                message = ResponseOutputMessage(id="m1", type="message", role="assistant", status="completed", content=[text])
+                return ModelResponse(output=[message], usage=Usage(), response_id=None)
+
+            def stream_response(self, *args, **kwargs):
+                raise NotImplementedError
+
+        agent = OpenAIAgent("billing", OpenAIRunner(), SDKAgent(name="billing", model=Recording()))
+        agent.run_options_factory = CostRunOptions.wrap()
+
+        _in_run("alice", "r-1")(lambda: asyncio.run(agent.runner.run(agent, Session("s"), [AgentRequestText(prompt="hi")])))
+
+        assert seen[0].extra_headers == _RUN_HEADERS
+
+    def test_pydantic_ai_runner_sends_them_to_the_model(self, cost_gateway):
+        pytest.importorskip("pydantic_ai")
+        from pydantic_ai import Agent as PydanticAgent
+        from pydantic_ai.messages import ModelResponse, TextPart
+        from pydantic_ai.models.function import FunctionModel
+
+        from agentkernel.core.base import Session
+        from agentkernel.core.model import AgentRequestText
+        from agentkernel.cost import CostRunOptions
+        from agentkernel.framework.pydanticai.pydanticai import PydanticAIAgent, PydanticAIRunner
+
+        seen = []
+
+        def reply(messages, info):
+            seen.append(info.model_settings)
+            return ModelResponse(parts=[TextPart("ok")])
+
+        agent = PydanticAIAgent("s", PydanticAIRunner(), PydanticAgent(model=FunctionModel(reply), name="s"))
+        agent.run_options_factory = CostRunOptions.wrap()
+
+        _in_run("alice", "r-1")(lambda: asyncio.run(agent.runner.run(agent, Session("s"), [AgentRequestText(prompt="hi")])))
+
+        assert seen[0]["extra_headers"] == _RUN_HEADERS
+
+    @pytest.mark.parametrize("stream", [False, True])
+    def test_adk_runner_sends_them_to_the_model(self, cost_gateway, stream):
+        pytest.importorskip("google.adk")
+        from collections.abc import AsyncGenerator
+
+        from google.adk.agents import LlmAgent
+        from google.adk.models.base_llm import BaseLlm
+        from google.adk.models.llm_response import LlmResponse
+        from google.genai import types
+
+        from agentkernel.core.base import Session
+        from agentkernel.core.model import AgentRequestText
+        from agentkernel.cost import CostRunOptions
+        from agentkernel.framework.adk.adk import GoogleADKAgent, GoogleADKRunner
+
+        seen = []
+
+        class Recording(BaseLlm):
+            model: str = "fake"
+
+            async def generate_content_async(self, llm_request, stream: bool = False) -> AsyncGenerator[LlmResponse, None]:
+                seen.append(llm_request.config.http_options)
+                yield LlmResponse(content=types.Content(role="model", parts=[types.Part(text="ok")]))
+
+        agent = GoogleADKAgent(name="helper", runner=GoogleADKRunner(), agent=LlmAgent(name="helper", model=Recording()))
+        agent.run_options_factory = CostRunOptions.wrap()
+        requests = [AgentRequestText(prompt="hi")]
+
+        async def run():
+            if stream:
+                return [event async for event in agent.runner.stream(agent, Session("s"), requests)]
+            return await agent.runner.run(agent, Session("s"), requests)
+
+        _in_run("alice", "r-1")(lambda: asyncio.run(run()))
+
+        assert seen and {key: seen[0].headers[key] for key in _RUN_HEADERS} == _RUN_HEADERS
+
+
+def test_cost_run_options_never_loads_litellm():
+    code = "import sys\nfrom agentkernel.cost import CostRunOptions\nassert 'litellm' not in sys.modules"
+    env = {**os.environ, "AK_CONFIG_PATH_OVERRIDE": "/nonexistent/config.yaml"}
+    subprocess.run([sys.executable, "-c", code], check=True, env=env, timeout=180)
+
+
 def test_bindings_load_litellm_only_when_used():
     """Importing a framework package does not load LiteLLM; the binding name resolves on first use."""
     code = """

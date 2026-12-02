@@ -337,6 +337,11 @@ class CostManager(RunMeter):
             manager.native.close()
             run_on_own_loop(manager.gateway.close)
 
+    @property
+    def ready(self) -> bool:
+        """Whether the gateway has answered its startup probe; until it has, usage reads are refused (§11.5)."""
+        return self._probe_ok
+
     # Attribution
 
     def user_id_for(self, principal: Principal | None) -> str | None:

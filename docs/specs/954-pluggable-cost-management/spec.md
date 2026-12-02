@@ -147,6 +147,9 @@ Found while detailing, and decided by the requester on 2026-11-17. `design.md` i
     URL, key or headers, so they would bypass the gateway. `GatewayCrewLLM.call` / `acall` raise `NotImplementedError`
     for a `response_model`, and `CrewAIAgent` raises `AKConfigError` at build when `output_pydantic` or `output_json`
     is set and a crew member's `llm` or `function_calling_llm` is a `GatewayCrewLLM`. Decided 2026-12-02 (§7.4).
+34. **`CostRunOptions` lives in `cost/run_options.py`, not `cost/client.py`.** `cost/client.py` imports LiteLLM at
+    module scope and `cost/manager.py` does not, so an application that only adds headers to its own OpenAI,
+    Pydantic AI or ADK client never loads LiteLLM (§7.8).
 
 ## Design
 
@@ -921,18 +924,21 @@ block is replayed, and the gateway forwards to the same provider, so replay is u
 - The env is set in `ClaudeAgentOptions.env` (`claude_agent_sdk/types.py:2492`), which is merged over the CLI
   subprocess environment (`_internal/transport/subprocess_cli.py:819`).
 
-- When `CostManager.get()` is not `None`, `ClaudeRunner` builds an `env` dict and merges it into the per-run
+- When the config has a `cost` block, `ClaudeRunner._gateway_env()` builds an `env` dict and merges it into the per-run
   options: `{**(user_env or {}), **ak_env}`, where `user_env` is the `env` from `spec.options` or the run options.
   `ak_env` holds:
   - `ANTHROPIC_BASE_URL = gateway.model_base_url("anthropic/")`
   - `ANTHROPIC_API_KEY = resolved api_key`
   - `ANTHROPIC_CUSTOM_HEADERS = "\n".join(f"{k}: {v}" for k, v in headers.items())`
+- A header name or value holding `\r` or `\n` raises `ValueError`, never stripped. This is the only binding where the
+  headers become one newline-joined string, and the session id, request id and principal claims are caller-controlled,
+  so such a value would add a header line of its own.
 - The `ANTHROPIC_CUSTOM_HEADERS` newline-separated `Name: Value` format is **unverified**; the CLI is not vendored in
   `.venv`. A test asserts the value the adapter builds, and the e2e example pins that the CLI accepts it.
 - `env` is added to the `ak_owned` dict (`claude.py:478`) so AK's keys are written last. It is **not** added to
   `RESERVED_RUN_OPTIONS` (`:947-958`): a user `env` still passes, and only the three AK keys override it.
-- A missing api key (`config.api_key` empty and `SecretManager.get(api_key_key, default=None)` `None`) raises
-  `AKConfigError` the first time the agent runs. The key is resolved per run like the other secret fields, so a
+- A missing api key (`config.api_key` empty and no `api_key_key` secret) raises the secret error from
+  `GatewayLiteLLM.call_kwargs` the first time the agent runs, as for every other binding. The key is resolved per run like the other secret fields, so a
   rotated secret is picked up (deviation 13).
 - Headers are per run: one CLI process per run (`claude.py:674`, `:748`, `:809`).
 
@@ -944,8 +950,10 @@ class CostRunOptions:
     def wrap(cls, user_factory: RunOptionsFactory | None = None) -> RunOptionsFactory: ...
 ```
 
+- It lives in `cost/run_options.py` (deviation 34).
 - The returned async factory awaits `user_factory(agent, session, requests)` when given (awaiting an awaitable
-  result), then deep-merges `CostManager.require().attribution_headers()` into the native field for
+  result). The base for the native field is the user's result, else the agent's static `run_options`, because a
+  factory key replaces the static key wholesale. It then deep-merges `CostManager.require().attribution_headers()` into the native field for
   `agent.runner.name`:
   - OpenAI: `run_config.model_settings.extra_headers`. It copies the user's `RunConfig` with `dataclasses.replace`,
     or builds `RunConfig(model_settings=ModelSettings(extra_headers=...))` when there is none.
@@ -954,6 +962,9 @@ class CostRunOptions:
     It copies with `model_copy(update=...)`.
 - AK keys win at every level, and the user's own keys survive.
 - Any other runner raises `TypeError` naming the supported three.
+- `extra_headers` set on the native agent itself (an OpenAI `Agent(model_settings=...)`, a Pydantic AI agent's
+  `model_settings`) may be replaced by the run-level value rather than merged, depending on how the framework resolves
+  the two. Documented.
 - Declared as `OpenAIModule(...).run_options(agent, CostRunOptions.wrap(my_factory))`.
 
 ### 8. Agent Kernel's own calls
@@ -1426,6 +1437,9 @@ class UsageRESTRequestHandler(AuthorisedRESTRequestHandler):
     MAX_WINDOW = timedelta(days=93)
     def get_router(self) -> APIRouter: ...   # calls CostManager.validate_configuration() first (schedule pattern)
 ```
+
+- The route is `async def`, since `view.report` is async. The probe state is read through the read-only
+  `CostManager.ready` property.
 
 - It inherits the identity-block requirement: without an `identity` block it raises `AKConfigError` in `__init__`
   (`api/handler.py:55-62`; deviation 16). Documented.
