@@ -21,7 +21,7 @@ This demo deploys the following AWS resources:
   - Agent Runner: Input queue consumer and agent executor
 - **SQS Queues**: FIFO input and output queues
 - **DynamoDB**: Session storage and response store tables
-- **API Gateway + ALB**: HTTP API with VPC Link to Application Load Balancer
+- **API Gateway + ALB**: REST API with VPC Link to Application Load Balancer
 - **VPC**: Private networking for ECS tasks
 - **CloudWatch**: Logging and monitoring
 
