@@ -16,6 +16,7 @@ from ......api.handler import RESTRequestHandler
 from ......api.http import RESTAPI
 from ......core.chat_service import ChatService
 from ......core.config import AKConfig
+from ......core.logger import TRACE, TraceStage
 from ......core.model import BaseRequest, BaseRunRequest, Principal, StreamChunk
 from ......core.util.factory import AKConfigError
 from ......identity.errors import AuthenticationError
@@ -119,13 +120,20 @@ class ECSWebSocketSystemRequestHandler(ECSWebSocketHandlerBase):
         """Build the handler over the configured identity provider.
 
         :raises AKConfigError: If no identity provider is configured: the connection is keyed by the
-            authenticated subject, so a handshake nobody can authenticate cannot be served.
+            authenticated subject, so a handshake nobody can authenticate cannot be served. Also if
+            ``identity.credentials`` names a store that is not shared between processes.
         """
         super().__init__()
         self._log = logging.getLogger("ak.ecs.ws_system_handler")
         self._authenticator = RequestAuthenticator.from_config()
         if self._authenticator.provider is None:
             raise AKConfigError("the ECS WebSocket routes require an identity block: the connection is keyed by the authenticated subject")
+        if self._authenticator.credentials is not None:
+            from ......identity.credential.manager import CredentialManager
+
+            # $connect keeps the credential in one task; API Gateway can route a later frame to another, and does
+            # under every rolling deploy, so even a one-task service needs a store the tasks share.
+            CredentialManager.require_shared_store(AKConfig.get(), "on the ECS WebSocket API")
 
     def get_router(self) -> APIRouter:
         """Return an APIRouter with one POST endpoint per protocol route."""
@@ -158,8 +166,18 @@ class ECSWebSocketSystemRequestHandler(ECSWebSocketHandlerBase):
             if principal.is_anonymous:
                 # Unreachable with the provider the constructor demanded; refused rather than keyed on "anonymous".
                 return self.build_error_http_response(401, "Authentication failed")
+            credentials = self._authenticator.credentials
+            if credentials is not None:
+                # Kept for the connection (a conn: reference), renewed by each frame and forgotten at $disconnect.
+                principal = await credentials.retain(principal, token, connection=True)
 
-            await self._offload(self.get_websocket_handler().on_connect, connection_id=connection_id, principal=principal)
+            try:
+                await self._offload(self.get_websocket_handler().on_connect, connection_id=connection_id, principal=principal)
+            except Exception:
+                # No connection row names the reference, so no $disconnect would forget it.
+                if credentials is not None:
+                    await self._offload(credentials.forget, principal)
+                raise
             return self.build_success_http_response("WebSocket connection established", user_id=principal.subject)
         except Exception as e:
             self._log.exception(f"WebSocket $connect failed: {e}")
@@ -331,10 +349,17 @@ class ECSWebSocketRequestHandler(ECSWebSocketHandlerBase):
         raw_body = await request.body()
         payload = json.loads(raw_body) if raw_body else {}
         message = BaseRequest.from_payload(payload) if is_chat_request else payload
+        if is_chat_request:
+            # As soon as the frame names its request_id: before the principal lookup and validation.
+            self._log.log(TRACE, "[%s] request_id=%s", TraceStage.REQUEST_HANDLER_START, message.request_id)
 
         principal = await self._offload(self.get_websocket_handler().get_principal, connection_id)
         if principal is None:
             raise self.WSRouteError(401, f"No principal found for connection_id: {connection_id}")
+        # Each frame keeps the connection's credential alive, when its token has no expiry of its own (#603).
+        from ......identity.credential.manager import CredentialManager
+
+        await self._offload(CredentialManager.renew_for, principal)
 
         endpoint_url = self._construct_endpoint_url(request)
         if not endpoint_url:
@@ -351,6 +376,7 @@ class ECSWebSocketRequestHandler(ECSWebSocketHandlerBase):
         """Queue mode: send to the input queue; the shared ResponseHandler pushes the reply."""
         self._log.info(f"Enqueuing WS chat request: request_id={request_id}, session_id={session_id}, user_id={user_id}")
 
+        self._log.log(TRACE, "[%s] request_id=%s", TraceStage.INPUT_ENQUEUED, request_id)
         await self._offload(
             SQSHandler.send_message_to_input_queue,
             message_body=body.model_dump(),
@@ -431,6 +457,8 @@ class ECSWebSocketRequestHandler(ECSWebSocketHandlerBase):
 
             # The connection's principal is the run's: `from_payload` dropped anything the frame named.
             body.principal = ctx.principal
+            # A chat frame is a REST-family request: only an agent on `rest` is served to it.
+            body.surface = "rest"
             if self._is_queue_mode():
                 return await self._enqueue_chat(body, ctx.user_id, ctx.message.request_id, session_id, ctx.endpoint_url)
             if self._config.execution.is_delta:

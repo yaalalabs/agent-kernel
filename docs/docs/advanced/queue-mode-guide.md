@@ -187,6 +187,10 @@ store it, whatever `execution.mode` is, because these callers wait for one whole
   not load answers it with an error. A shared registry shares what is known about the agents, not
   the queue: on the single-process `in_memory` transport, an agent the registry only knows from
   another process is listed and cannot be run.
+- **Authorization in both processes**: with an
+  [`authorization`](./identity-and-access.md#authorization) block, give the IO process and the agent
+  runners the same block. The runner enforces every run; the IO process answers a refused request
+  before queueing it and filters what it lists.
 - **Wait budget**: the same `execution.response_store.retry_count × delay` as `rest_sync` (60 × 1 s
   without a block). Replies arrive on the next poll, so expect at least one `delay` of latency.
 - **Rolling upgrades** in a WebSocket mode: upgrade the agent runners first. A runner from before
@@ -738,9 +742,8 @@ graph TB
 **WebSocket delivery is available on ECS in `async` mode, with `message_type` `complete` or
 `delta`**: see [WebSocket (Async) Mode in ECS](#websocket-async-mode-in-ecs) below. `rest_sync` and
 `rest_async` always deliver replies through the response store; `async` always pushes over
-the WebSocket connection instead. `terraform plan` rejects `rest_sync` with `message_type: delta`
-(SSE) in queue mode, because the HTTP API buffers streamed responses: use `async` with `delta` for
-streaming on ECS.
+the WebSocket connection instead. **`rest_sync` with `message_type: delta` (SSE) also works in queue
+mode**, because the ECS gateway is a REST API that streams rather than an HTTP API that buffers; it needs a Redis or Valkey response store, because DynamoDB cannot stream chunks.
 :::
 
 ### Python Class Hierarchy

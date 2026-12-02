@@ -27,6 +27,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from ...api.handler import RESTRequestHandler
 from ...core.config import AKConfig
+from ...core.logger import TRACE, TraceStage
 from ...core.model import BaseRequest, Principal
 from ...core.session.base import WSConnectionStore
 from ...core.util.factory import AKConfigError
@@ -174,12 +175,19 @@ class PipelineWebSocketHandler(RESTRequestHandler):
             # loop behind driver connect/retry backoffs when the store is unreachable, freezing
             # every other socket on the pod exactly when clients are churning.
             threading.Thread(
-                target=self._delete_connection_mapping,
-                args=(user_id, connection_id),
+                target=self._end_connection,
+                args=(user_id, connection_id, principal),
                 daemon=True,
                 name=f"ws-deregister-{connection_id[:8]}",
             ).start()
             self._log.info(f"Disconnected: user_id={user_id}, connection_id={connection_id}")
+
+    def _end_connection(self, user_id: str, connection_id: str, principal: Principal) -> None:
+        """Deregister a closed connection and forget the credential it was opened with."""
+        self._delete_connection_mapping(user_id, connection_id)
+        credentials = self._authenticator.credentials
+        if credentials is not None:
+            credentials.forget(principal)
 
     def _delete_connection_mapping(self, user_id: str, connection_id: str) -> None:
         try:
@@ -208,11 +216,20 @@ class PipelineWebSocketHandler(RESTRequestHandler):
             # Unreachable with the provider the constructor demanded; closed rather than keyed on "anonymous".
             await websocket.close(code=_WS_POLICY_VIOLATION, reason="Authentication failed")
             return None
+        credentials = self._authenticator.credentials
+        if credentials is not None:
+            # Kept for the connection (a conn: reference): every frame's run reads it and leaves it, and the
+            # connection forgets it when it ends (#603).
+            principal = await credentials.retain(principal, token, connection=True)
         return principal
 
     # -- frame dispatch -----------------------------------------------------------------------
 
     async def _dispatch(self, websocket: WebSocket, principal: Principal, raw_frame: str) -> None:
+        credentials = self._authenticator.credentials
+        if credentials is not None:
+            # Each frame keeps the connection's credential alive, when its token has no expiry of its own.
+            await asyncio.to_thread(credentials.renew, principal)
         try:
             payload = json.loads(raw_frame)
         except json.JSONDecodeError:
@@ -236,6 +253,8 @@ class PipelineWebSocketHandler(RESTRequestHandler):
 
     async def _handle_chat(self, websocket: WebSocket, principal: Principal, request: BaseRequest) -> None:
         """Enqueue a chat frame; the Response Handler pushes the reply back to this pod."""
+        request_id = request.request_id or str(uuid.uuid4())
+        self._log.log(TRACE, "[%s] request_id=%s", TraceStage.REQUEST_HANDLER_START, request_id)
         body = request.body
         if body is None:
             await self._send_system(websocket, "body is required")
@@ -249,8 +268,9 @@ class PipelineWebSocketHandler(RESTRequestHandler):
 
         # The connection's principal is the run's: `from_payload` dropped anything the frame named.
         body.principal = principal
+        # A chat frame is a REST-family request: the runner serves it only the agents on `rest`.
+        body.surface = "rest"
         user_id = principal.subject
-        request_id = request.request_id or str(uuid.uuid4())
         # USER_ID doubles as the WS-entered marker (spec §2 invariant): the Response Handler
         # resolves delivery from the connection store, so no return address is stamped.
         message = QueueMessage(
@@ -259,6 +279,7 @@ class PipelineWebSocketHandler(RESTRequestHandler):
             group_id=body.session_id,
             dedup_id=request_id,
         )
+        self._log.log(TRACE, "[%s] request_id=%s", TraceStage.INPUT_ENQUEUED, request_id)
         try:
             # Offload the sync send so a slow broker doesn't block the event loop for
             # every other connection.
@@ -268,7 +289,7 @@ class PipelineWebSocketHandler(RESTRequestHandler):
             await self._send_system(websocket, "Request processing failed")
             return
 
-        self._log.info(f"[ENQUEUED] request_id={request_id}, session_id={body.session_id}, subject={user_id}")
+        self._log.info(f"Enqueued: request_id={request_id}, session_id={body.session_id}, subject={user_id}")
         await websocket.send_json(
             {
                 "status": "SUCCESS",

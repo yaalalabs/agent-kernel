@@ -1,14 +1,17 @@
+import asyncio
 import logging
 from typing import TYPE_CHECKING, Any, Optional
 
-from fastmcp import Context, FastMCP
+from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.server.auth import AuthCheck, AuthContext
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.http import StarletteWithLifespan
-from fastmcp.tools.tool import ToolResult
+from fastmcp.tools import ToolResult
+from mcp.server.auth.provider import AccessToken
 
 from ...core.config import AKConfig
-from ...core.model import BaseRunRequest
+from ...core.model import AgentDescriptor, BaseRunRequest, Principal
 from ...core.runtime import Runtime
 from .auth import AKAccessToken, AKMCPAuthProvider
 
@@ -26,6 +29,10 @@ class MCP:
     store (#780). One is registered per agent the registry knows, named by the agent's id and
     described by its descriptor's catalog text. Tools an application adds to ``MCP.get()`` are its
     own code and still run here.
+
+    With an ``authorization`` block the agent tools are the caller's own (#603): each carries a
+    check FastMCP runs per request, so a caller is listed, and can call, only the agents it may
+    see, and a call the access gate refuses is answered ``Agent not available``.
     """
 
     PROTOCOL = "mcp"
@@ -59,12 +66,21 @@ class MCP:
     class Executor:
         ERROR_MESSAGE = "The agent could not process the request"
         TIMEOUT_MESSAGE = "Timed out waiting for the agent's reply"
+        UNAVAILABLE_MESSAGE = "Agent not available"
+        """
+        What a caller is told when the agent is not its to run: no level on it, hidden from it, or
+        gone. One text for all three, so the answer says nothing about which
+        """
+        REFUSED_STATUSES = (403, 404)
+        """
+        The reply statuses that are the access gate's refusal, made before the queue or by the runner
+        """
 
         def __init__(self, agent_name: str):
             self.agent_name = agent_name
             self.log = logging.getLogger(f"ak.mcp.executor.{agent_name}")
 
-        async def execute(self, session_id: str, prompt: str, ctx: Context) -> Any:
+        async def execute(self, session_id: str, prompt: str) -> Any:
             """Run the agent on the agent runner and return its reply in the richest shape MCP can carry.
 
             The reply is the body the runner stored, so a structured payload arrives as the object
@@ -86,15 +102,25 @@ class MCP:
             naming the attached image.
 
             A failed run, a timeout or any other error raises ``ToolError`` with a fixed message;
-            the details go to this executor's log only.
+            the details go to this executor's log only. A call the access gate refuses (the caller
+            holds no level on the agent, or may not see it) raises ``ToolError("Agent not available")``.
+
+            With ``identity.credentials`` the call keeps its token for the run it starts (#603), here
+            rather than in the verifier, which FastMCP asks on every HTTP request: an initialize, a
+            notification or a listing runs nothing and so keeps nothing. Once a reply is in, the token
+            is deleted, which also covers a call refused before the queue; a call that timed out leaves
+            it to the run, whose runner deletes it.
             """
             from ...pipeline.request_handler import ReplyTimeoutError
 
-            await ctx.info(f"Executing agent '{self.agent_name}' with prompt: {prompt} with session_id: {session_id}")
+            self.log.debug(f"Executing agent '{self.agent_name}' for session_id={session_id}")
             # The principal the verifier put on this call's access token; a server built without
             # auth, or a token another verifier minted, authenticated nobody we know.
-            principal = AKAccessToken.principal_of(get_access_token())
-            body = BaseRunRequest(prompt=prompt, agent=self.agent_name, session_id=session_id, principal=principal)
+            access_token = get_access_token()
+            principal = await self._retain_credential(AKAccessToken.principal_of(access_token), access_token)
+            # The body names the surface it entered by: the runner serves the call the agents on `mcp`, whatever the
+            # agent's descriptor says of `rest`.
+            body = BaseRunRequest(prompt=prompt, agent=self.agent_name, session_id=session_id, principal=principal, surface="mcp")
             try:
                 reply = await MCP.get_client().request(body, protocol=MCP.PROTOCOL)
             except ReplyTimeoutError as e:
@@ -103,12 +129,17 @@ class MCP:
             except Exception as e:
                 self.log.exception(f"Agent request failed: {e}")
                 raise ToolError(self.ERROR_MESSAGE) from e
+            # A reply is in, so the run is over or never started: the token goes (a second delete after the runner's is harmless).
+            await self._release_credential(principal)
 
+            if reply.status_code in self.REFUSED_STATUSES:
+                # The policy's reason names the principal and the agent: it is the operator's to read, not the caller's.
+                self.log.warning(f"Refused: request_id={reply.request_id}, status_code={reply.status_code}, reason={reply.error}")
+                raise ToolError(self.UNAVAILABLE_MESSAGE)
             if reply.is_error or reply.result is None:
                 self.log.error(f"Agent reply failed: request_id={reply.request_id}, status_code={reply.status_code}, error={reply.error}")
                 raise ToolError(self.ERROR_MESSAGE)
 
-            await ctx.debug(f"Agent response '{reply.result}'")
             if reply.media_type:
                 meta: dict[str, Any] = {"media_type": reply.media_type}
                 if isinstance(reply.result, dict):
@@ -116,6 +147,31 @@ class MCP:
                 meta["fastmcp"] = {"wrap_result": True}
                 return ToolResult(structured_content={"result": reply.result}, meta=meta)
             return reply.result
+
+        @staticmethod
+        async def _retain_credential(principal: Principal, access_token: AccessToken | None) -> Principal:
+            """
+            Keeps the call's token for the run it starts, when ``identity.credentials`` is configured.
+
+            :param principal: The call's principal.
+            :param access_token: The access token FastMCP verified for this call, which carries the token.
+            :return: The principal with a ``credential_ref``, or as it came when nothing is kept.
+            """
+            if principal.is_anonymous or access_token is None:
+                return principal
+            from ...identity.credential.manager import CredentialManager
+
+            manager = CredentialManager.get()
+            return principal if manager is None else await manager.retain(principal, access_token.token)
+
+        @staticmethod
+        async def _release_credential(principal: Principal) -> None:
+            """Deletes the call's token once its reply is in. Never raises."""
+            if not principal.credential_ref:
+                return
+            from ...identity.credential.manager import CredentialManager
+
+            await asyncio.to_thread(CredentialManager.release_for, principal)
 
     @classmethod
     def get_client(cls) -> "RestHandler":
@@ -129,6 +185,32 @@ class MCP:
 
             cls._client = RestHandler()
         return cls._client
+
+    @staticmethod
+    def _visible_to_the_caller(descriptor: AgentDescriptor) -> AuthCheck:
+        """The check an agent's tool is registered with: whether the caller of a request may see the agent.
+
+        FastMCP runs it for every listing and every call, with that request's access token. A tool
+        whose check fails is left out of ``tools/list`` and a call to it is answered like a call to
+        a tool that does not exist, so a hidden agent is not told apart from an unknown one. Without
+        an ``authorization`` block the check admits everyone. The access gate is read at each
+        request, and a check that raises is FastMCP's denial: an authorizer that cannot answer
+        hides the tool.
+
+        Visibility is what lists a tool, not a level: an agent the caller sees and may not use is
+        listed, and calling it is refused by the precheck before the queue (``Agent not available``).
+
+        :param descriptor: The agent's descriptor as it was when the tool was registered.
+        :return: The check to pass as the tool's ``auth``.
+        """
+
+        async def visible(context: AuthContext) -> bool:
+            gate = Runtime.access_gate()
+            if gate is None:
+                return True
+            return await gate.visible_async(AKAccessToken.principal_of(context.token), descriptor)
+
+        return visible
 
     @classmethod
     def get(cls) -> FastMCP:
@@ -167,6 +249,7 @@ class MCP:
                     name=descriptor.id,
                     # Always given: left out, FastMCP would publish the executor's own docstring.
                     description=descriptor.description or cls.UNDESCRIBED_TOOL_TEXT.format(agent=descriptor.id),
+                    auth=cls._visible_to_the_caller(descriptor),
                 )
             if descriptors and not cls._executors:
                 # Agents exist and none became a tool: without this the tool list just has no agents in it.
