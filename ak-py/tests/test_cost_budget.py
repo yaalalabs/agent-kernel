@@ -219,7 +219,7 @@ class TestSpendReader:
         flow = SimpleNamespace(read=AsyncMock(return_value=_total(Decimal("2"))))
 
         assert await SpendReader(_gateway(False), ledger_flow=flow).spend("alice", self._WINDOW, _TEN) == _total(Decimal("2"))
-        flow.read.assert_awaited_once_with("alice", BudgetPeriod.MONTHLY, self._WINDOW)
+        flow.read.assert_awaited_once_with("alice", BudgetPeriod.MONTHLY, self._WINDOW, currency="USD")  # the limit's currency
 
     @pytest.mark.asyncio
     async def test_no_windowed_spend_and_no_ledger_is_unsupported(self):
@@ -300,6 +300,9 @@ class _NativeGateway:
     def _maybe_fail(self) -> None:
         if self.failures:
             raise self.failures.pop(0)
+
+    async def close(self) -> None:
+        pass
 
     async def sync_budget_definitions(self, limits) -> None:
         self._maybe_fail()
@@ -488,6 +491,22 @@ class TestNativeThroughThePolicy:
         policy = self._policy(sync)
 
         assert (await policy.check(Attribution(user_id="alice"))).kind == "deny"
+        assert len(policy._reader.calls) == 1
+
+    @pytest.mark.asyncio
+    async def test_a_slow_default_upsert_falls_back_to_the_read_within_the_bound(self, monkeypatch):
+        monkeypatch.setattr("agentkernel.cost.budget.READ_TIMEOUT", 0.05)
+        gateway = _NativeGateway()
+        sync = _sync(gateway)
+        sync.start()
+
+        async def hung(budgets):
+            await asyncio.sleep(5)
+
+        gateway.sync_budgets = hung
+        policy = self._policy(sync)
+
+        assert (await policy.check(Attribution(user_id="alice"))).kind == "deny"  # read, and over budget
         assert len(policy._reader.calls) == 1
 
     @pytest.mark.asyncio

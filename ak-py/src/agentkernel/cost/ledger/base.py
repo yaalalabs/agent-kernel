@@ -64,13 +64,15 @@ class SpendLedger(ABC):
         doc = await self.load(user_id)
         return doc.cursor if doc else None
 
-    async def add(self, user_id: str, rows: list[ModelUsage], expected_cursor: SpendCursor | None, next_cursor: SpendCursor) -> bool:
+    async def add(
+        self, user_id: str, rows: list[ModelUsage], expected_cursor: SpendCursor | None, next_cursor: SpendCursor, *, currency: str = "USD"
+    ) -> bool:
         """Apply settled rows and move the cursor, unless the ledger moved on since ``expected_cursor`` was read.
 
         :return: False on a stale cursor or a lost compare-and-set; nothing is added then.
         :raises UsageRetrievalError: If a row is in another currency than the document.
         """
-        doc = await self.load(user_id) or LedgerDocument()
+        doc = await self.load(user_id) or LedgerDocument(currency=currency)
         if doc.cursor != expected_cursor:
             return False
         expected_version = doc.version
@@ -85,11 +87,11 @@ class SpendLedger(ABC):
         doc.version = expected_version + 1
         return await self.compare_and_set(user_id, expected_version, doc, self._expires_at(now))
 
-    async def read(self, user_id: str, period: BudgetPeriod, period_start: datetime) -> SpendTotal:
+    async def read(self, user_id: str, period: BudgetPeriod, period_start: datetime, *, currency: str = "USD") -> SpendTotal:
         """The settled spend of the period that starts at (or contains) ``period_start``."""
         doc = await self.load(user_id)
         if doc is None:
-            return SpendTotal(currency="USD", by_model={})
+            return SpendTotal(currency=currency, by_model={})
         prefix = f"{period.value}|{period.start_of(period_start).isoformat()}|"
         by_model = {key.removeprefix(prefix): spend for key, spend in doc.buckets.items() if key.startswith(prefix)}
         return SpendTotal(currency=doc.currency, by_model=by_model)

@@ -58,7 +58,7 @@ class SpendReader:
         if self._gateway.capabilities.windowed_spend:
             total = await self._gateway.total_spend(user_id, window)
         elif self._ledger_flow is not None:
-            total = await self._ledger_flow.read(user_id, limit.period, window)
+            total = await self._ledger_flow.read(user_id, limit.period, window, currency=limit.currency)
         else:
             raise UnsupportedCapabilityError(self._gateway.name, "windowed_spend")
         if total.currency != limit.currency:
@@ -134,7 +134,7 @@ class StaticBudgetPolicy(BudgetPolicy):
             # The gateway refuses this user's calls over budget itself (§11.4): the default budget is put on a user
             # lazily; a users entry was written at startup.
             on_default = self.config is not None and user_id not in self.config.users
-            if on_default and await self._native.ensure(user_id, limit):
+            if on_default and await self._ensure(user_id, limit):
                 return BudgetDecision.allow()
             if self._native.covers(user_id):
                 return BudgetDecision.allow()
@@ -152,6 +152,14 @@ class StaticBudgetPolicy(BudgetPolicy):
                 f"spend={spent} amount={limit.amount} {limit.currency}"
             )
         return BudgetDecision.deny(limit.message or DEFAULT_DENY_MESSAGE)
+
+    async def _ensure(self, user_id: str, limit: BudgetLimit) -> bool:
+        """Put the default budget on the user within the check's time bound; a slow gateway falls back to the spend read."""
+        try:
+            return await asyncio.wait_for(self._native.ensure(user_id, limit), READ_TIMEOUT)
+        except TimeoutError:
+            self._log.warning(f"Putting the default budget on user '{user_id}' timed out; using the fallback check")
+            return False
 
     def _on_error(self, user_id: str, error: BaseException) -> BudgetDecision:
         """The spend could not be read. The log names the error's type only: its text may hold gateway responses."""

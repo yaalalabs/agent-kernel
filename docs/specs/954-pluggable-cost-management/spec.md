@@ -118,13 +118,19 @@ Found while detailing, and decided by the requester on 2026-11-17. `design.md` i
     version and pass those exact bytes to the driver's script. Every backend requires its own
     `cost.budgets.ledger.<type>` block and runs I/O on a worker thread (§12.4).
 29. **Ledger read edges.** The unsettled read drops a row at exactly the settle line, which the catch-up already
-    committed, so it is not counted twice. The catch-up never reads before the start of the longest period in force:
-    an older stored cursor (an idle user) would otherwise replay rows no current budget can count, and could exhaust
-    `CATCH_UP_BUDGET` for nothing. Two conflicts in one read raise `LedgerConflictError` (§12.3).
+    committed, so it is not counted twice. The tail starts after whatever the ledger holds: the settle line, or a
+    stored cursor past it written by a process whose clock runs ahead. The ledger buckets every period kind, and the
+    catch-up never reads before the earliest of the current month's and week's starts: an older stored cursor (an idle
+    user) would otherwise replay rows no budget can count, and could exhaust `CATCH_UP_BUDGET` for nothing. An empty
+    batch that still moved the cursor (Langfuse's idle slices) is committed. Two conflicts in one read raise
+    `LedgerConflictError`. The ledger document takes the budget's currency instead of assuming USD (§12.3).
 30. **Native budget sync runs on its own loop, and lazy upserts wait for the definitions.** `run_async_sync` raises
     inside a running loop, and the first `CostManager.get()` can come from a run in the serving loop, so the startup
-    sync runs `asyncio.run` on a one-shot thread the caller joins. `ensure` makes no call until the budget definitions
-    are on the gateway, because linking a user to a budget row that does not exist yet only fails (§11.4, §15).
+    sync runs `asyncio.run` on a one-shot thread the caller joins (`core/util/async_bridge.run_on_own_loop`); the
+    gateway client that work opened is closed before the loop ends. `ensure` makes no call until the budget
+    definitions are on the gateway, because linking a user to a budget row that does not exist yet only fails, and it
+    runs inside the check's 10 s bound: a timeout sends the run to the fallback read. An unexpected exception on the
+    background thread is logged and retried, never fatal to the thread (§11.4, §15).
 31. **`CostManager` details.** `CostManager(config)` takes the `cost` block explicitly; only `get()` reads `AKConfig`.
     Until the startup probe passes, `SpendReader` refuses reads with `UsageRetrievalError`, so budget checks apply
     `on_error` (§11.5). An unavailable probe is retried on the same `ak-cost-budget-sync` thread, which runs the native
@@ -1091,7 +1097,7 @@ class StaticBudgetPolicy(BudgetPolicy):
         if uid in (None, SYSTEM_USER_ID): return BudgetDecision.allow()
         limit = self.limit_for(uid)
         if limit is None: return BudgetDecision.allow()
-        if uid not in self._users and await self._native.ensure(uid, limit):      # default budget, §11.4
+        if uid not in self._users and await wait_for(self._native.ensure(uid, limit), READ_TIMEOUT):   # default budget, §11.4
             return BudgetDecision.allow()
         if self._native.covers(uid): return BudgetDecision.allow()               # synced at startup, §11.4
         period = limit.period
@@ -1455,10 +1461,10 @@ Construction order:
    - `get()` blocks for the probe and the synchronous part of the sync: about `D + 2` round trips, where `D` is the
      number of distinct budgets. Each round trip is bounded by the `GatewayHTTP` timeout (10 s). Per-user rows go to
      the background thread (§11.4).
-   - The first `get()` can come from a `Runtime` check, inside the serving loop. That run then waits for those
-     `D + 2` round trips. Apps that mount the usage route, or build a binding, pay this at app build instead (below).
-   - Shortcut: a cold process with no route and no binding pays this on its first run. Upgrade to a background
-     start if that latency matters.
+   - The first `get()` can come from a `Runtime` check, inside the serving loop. The caller's thread blocks on the
+     startup work, so the whole serving loop, every concurrent request with it, stalls for those `D + 2` round trips,
+     not just that run. Apps that mount the usage route, or build a binding, pay this at app build instead (below).
+   - #973 therefore builds the manager at app build whenever cost is configured, so a run never pays it.
 
 When is "startup"?
 

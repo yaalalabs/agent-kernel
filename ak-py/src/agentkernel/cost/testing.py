@@ -362,6 +362,9 @@ class PricingSourceContract:
                 self._usage("r1", self.rated_model, input_tokens=1200, cached=300, output=450, cost=None),
                 self._usage("r2", self.rated_model, input_tokens=80, cached=None, output=None, cost=Decimal("9")),
                 self._usage("r3", self.rated_model, input_tokens=None, cached=None, output=None, cost=None),
+                # a gateway that counts input without the cache: cached exceeds input, and the clamp must survive the sum
+                self._usage("r4", self.rated_model, input_tokens=0, cached=100_000, output=None, cost=None),
+                self._usage("r5", self.rated_model, input_tokens=1_000_000, cached=0, output=None, cost=None),
             ]
         bills = [source.bill(row) for row in rows]
 

@@ -2,7 +2,6 @@
 enforces them itself; ``CostManager`` (which composes everything) joins it here."""
 
 import asyncio
-import concurrent.futures
 import logging
 import threading
 from collections import deque
@@ -13,6 +12,7 @@ from ..core.base import Agent, Session
 from ..core.config import AKConfig
 from ..core.meter import BudgetDecision, RunMeter
 from ..core.model import Principal
+from ..core.util.async_bridge import run_on_own_loop
 from ..core.util.factory import AKConfigError
 from .attribution import AttributionContext, Attributor, AttributorFactory
 from .budget import BudgetPolicy, BudgetPolicyFactory, SpendReader
@@ -21,7 +21,7 @@ from .gateway.base import LLMGateway
 from .gateway.factory import LLMGatewayFactory
 from .ledger.factory import SpendLedgerFactory
 from .ledger.flow import LedgerSpendFlow
-from .model import SYSTEM_USER_ID, Attribution, BudgetLimit
+from .model import SYSTEM_USER_ID, Attribution, BudgetLimit, BudgetPeriod
 from .pricing import PricingSource, PricingSourceFactory, StaticPricingSource
 from .view import UsageView, UsageViewFactory
 
@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 _CHUNK = 50  # user rows per background sync call
 _REFUSAL_WALK_LIMIT = 16  # exception links is_budget_refusal visits
 _THREAD_NAME = "ak-cost-budget-sync"
+RESERVED_USER_MESSAGE = "This user id is reserved."
 
 
 class NativeBudgetSync:
@@ -95,7 +96,7 @@ class NativeBudgetSync:
         if not limits:
             return
         try:
-            _run_on_own_loop(lambda: self._sync_definitions(limits))
+            self.run_startup(self._gateway, lambda: self._sync_definitions(limits))
         except UsageRetrievalError as exc:
             if exc.auth:
                 raise AKConfigError(f"the gateway refused the admin key while syncing budgets ({exc.status})") from exc
@@ -160,6 +161,22 @@ class NativeBudgetSync:
             with self._lock:
                 self._synced.update(chunk)
 
+    @staticmethod
+    def run_startup(gateway: LLMGateway, work: Callable[[], Coroutine[Any, Any, Any]]) -> Any:
+        """Run startup work on a loop of its own, closing the gateway client bound to that loop when it ends.
+
+        Only for work during ``CostManager`` construction: nothing else holds the gateway yet, so closing its client
+        cannot cut a call short, and no client is left bound to a dead loop.
+        """
+
+        async def run_and_release() -> Any:
+            try:
+                return await work()
+            finally:
+                await gateway.close()
+
+        return run_on_own_loop(run_and_release)
+
     def _start_thread(self, work: Callable[[], Coroutine[Any, Any, None]]) -> None:
         self._thread = threading.Thread(target=self._run_with_backoff, args=(work,), name=_THREAD_NAME, daemon=True)
         self._thread.start()
@@ -178,19 +195,11 @@ class NativeBudgetSync:
             except AKConfigError as exc:
                 self._log.error(f"Budget sync stopped: {exc}")
                 return
+            except Exception as exc:  # an unmapped failure must not end the thread: _probe_ok would stay false for good
+                self._log.error(f"Budget sync failed unexpectedly ({type(exc).__name__}); retrying in {delay:g}s")
             if self._stop.wait(delay):
                 return
             delay = min(delay * 2, self._max_delay)
-
-
-def _run_on_own_loop(work: Callable[[], Coroutine[Any, Any, Any]]) -> Any:
-    """Run a coroutine to completion on a loop of its own, from any thread, inside a running loop or not.
-
-    ``run_async_sync`` cannot: it calls ``run_until_complete`` on the caller's loop, which raises while that loop runs,
-    and the first ``CostManager.get()`` can come from a run inside the serving loop.
-    """
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-        return pool.submit(lambda: asyncio.run(work())).result()
 
 
 class CostManager(RunMeter):
@@ -219,7 +228,7 @@ class CostManager(RunMeter):
         try:
             self._build(config)
         except BaseException:
-            _run_on_own_loop(self.gateway.close)
+            run_on_own_loop(self.gateway.close)
             raise
 
     def _build(self, config: "_CostConfig") -> None:
@@ -232,8 +241,10 @@ class CostManager(RunMeter):
         capabilities = self.gateway.capabilities
         ledger_flow = None
         if budgets is not None and not capabilities.windowed_spend and capabilities.usage_retrieval:
-            periods = {limit.period for limit in self._limits(budgets)}
-            if periods:
+            if self._limits(budgets):
+                # Every period kind, not only the configured ones: a config that later adds a longer period then finds
+                # the earlier rows already bucketed, and processes on different configs write the same buckets.
+                periods = set(BudgetPeriod)
                 ledger = SpendLedgerFactory.create(budgets.ledger, periods)
                 ledger_flow = LedgerSpendFlow(self.gateway, ledger, periods)
         elif budgets is not None and budgets.ledger is not None:
@@ -273,7 +284,7 @@ class CostManager(RunMeter):
     def _start(self) -> None:
         """Probe the gateway, then start the native budget sync (§11.4, §11.5)."""
         try:
-            _run_on_own_loop(self.gateway.probe)
+            NativeBudgetSync.run_startup(self.gateway, self.gateway.probe)
         except UsageRetrievalError as exc:
             if exc.auth:
                 raise AKConfigError(f"gateway '{self.gateway.name}' refused the configured key at startup ({exc.status})") from exc
@@ -323,7 +334,7 @@ class CostManager(RunMeter):
             manager, cls._instance = cls._instance, None
         if manager is not None:
             manager.native.close()
-            _run_on_own_loop(manager.gateway.close)
+            run_on_own_loop(manager.gateway.close)
 
     # Attribution
 
@@ -360,7 +371,12 @@ class CostManager(RunMeter):
 
     async def check(self, session: Session, agent: Agent) -> BudgetDecision:
         context = AttributionContext(session.get_principal(), agent.name, session.id, session.get_request_id())
-        return await self.policy.check(self.attributor.resolve(context))
+        attribution = self.attributor.resolve(context)
+        if attribution.user_id == SYSTEM_USER_ID:
+            # Reserved for Agent Kernel's own calls, which are never capped: a run billed to it would spend unbudgeted.
+            self._log.error(f"Session '{session.id}': a run resolved to the reserved user id '{SYSTEM_USER_ID}' is denied")
+            return BudgetDecision.deny(RESERVED_USER_MESSAGE)
+        return await self.policy.check(attribution)
 
     def is_budget_refusal(self, error: BaseException) -> bool:
         """Whether the gateway refused a call over budget anywhere in the error's cause and context chain (§11.6)."""

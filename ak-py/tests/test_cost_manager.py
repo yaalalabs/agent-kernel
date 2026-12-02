@@ -14,6 +14,7 @@ from agentkernel.core.model import Principal
 from agentkernel.core.util.factory import AKConfigError
 from agentkernel.cost import (
     Attribution,
+    BudgetPeriod,
     CostManager,
     DefaultUsageView,
     GatewayCapabilities,
@@ -89,6 +90,15 @@ def _join(manager: CostManager) -> None:
 _BUDGET = {"default": {"amount": "10"}}
 
 
+def _fast_backoff(init):
+    """Wraps NativeBudgetSync.__init__ so the background retries wait milliseconds, not seconds."""
+
+    def wrapped(self, *args, **kwargs):
+        init(self, *args, **{**kwargs, "base_delay": 0.01, "max_delay": 0.01})
+
+    return wrapped
+
+
 class TestConstruction:
     def test_parts_are_built_and_a_windowed_gateway_needs_no_ledger(self, gateway):
         manager = _manager(budgets=_BUDGET)
@@ -103,6 +113,15 @@ class TestConstruction:
         manager = _manager(budgets=_BUDGET | {"default": {"amount": "10", "action": "warn"}})
 
         assert isinstance(manager.policy._reader._ledger_flow, LedgerSpendFlow)
+
+    def test_the_ledger_buckets_every_period_whatever_the_budgets_use(self, gateway):
+        """A daily-only config still fills weekly and monthly buckets, so adding a monthly budget later under-counts nothing."""
+        gateway.capabilities = _LEDGERED
+
+        manager = _manager(budgets={"default": {"amount": "10", "period": "daily", "action": "warn"}})
+
+        flow = manager.policy._reader._ledger_flow
+        assert flow._periods == sorted(BudgetPeriod) and flow._ledger._periods == sorted(BudgetPeriod)
 
     def test_a_ledger_block_on_a_windowed_gateway_is_ignored_with_a_warning(self, gateway, caplog):
         caplog.set_level(logging.WARNING, logger="ak.cost.manager")
@@ -147,7 +166,7 @@ class TestProbe:
 
         with pytest.raises(AKConfigError):
             _manager()
-        assert gateway.closed == 1
+        assert gateway.closed >= 1  # released after the startup probe, and again as construction fails
 
     @pytest.mark.asyncio
     async def test_an_unavailable_gateway_is_probed_in_the_background(self, gateway, caplog, monkeypatch):
@@ -174,6 +193,16 @@ class TestProbe:
         assert manager._probe_ok is True
         assert ("budgets", {"ak-system": None}) in gateway.synced  # the native sync ran after the probe
 
+    def test_an_unexpected_failure_in_the_background_is_retried_not_fatal(self, gateway, monkeypatch):
+        """An unmapped exception must not end the sync thread, or the probe would stay unpassed for the process's life."""
+        gateway.probe_failures = [UsageRetrievalError("503", status=503), KeyError("surprise")]
+        monkeypatch.setattr(manager_module.NativeBudgetSync, "__init__", _fast_backoff(manager_module.NativeBudgetSync.__init__))
+
+        manager = _manager(budgets={"default": {"amount": "10"}})
+        _join(manager)
+
+        assert manager._probe_ok is True and gateway.probes == 3
+
     def test_a_successful_probe_starts_the_native_sync(self, gateway):
         gateway.capabilities = _LEDGERED
 
@@ -197,8 +226,9 @@ class TestSingleton:
         first = CostManager.get()
         assert CostManager.get() is first and CostManager.require() is first and gateway.probes == 1
 
+        assert gateway.closed == 1  # the client the startup probe opened on its own loop is released
         CostManager.reset()
-        assert gateway.closed == 1 and CostManager._instance is None
+        assert gateway.closed == 2 and CostManager._instance is None
 
     def test_the_run_meter_stays_the_no_op_one(self, gateway, monkeypatch):
         """Task 4 wires CostManager into runs; until then a cost block changes nothing."""
@@ -227,6 +257,25 @@ class TestAttribution:
         await manager.check(session, SimpleNamespace(name="support"))
 
         assert seen == [Attribution(user_id="alice", agent_id="support", session_id="s-1", request_id="r-1")]
+
+    @pytest.mark.asyncio
+    async def test_the_reserved_system_user_is_denied_without_reading_spend(self, gateway, caplog):
+        caplog.set_level(logging.ERROR, logger="ak.cost.manager")
+        manager = _manager(budgets=_BUDGET)
+        asked = []
+
+        async def check(attribution):
+            asked.append(attribution)
+            return BudgetDecision.allow()
+
+        manager.policy.check = check
+        principal = Principal(subject="ak-system", provider="oidc")
+        session = SimpleNamespace(id="s-1", get_principal=lambda: principal, get_request_id=lambda: "r-1")
+
+        decision = await manager.check(session, SimpleNamespace(name="support"))
+
+        assert decision == BudgetDecision.deny("This user id is reserved.")
+        assert asked == [] and "reserved user id" in caplog.text
 
     def test_outside_a_run(self, gateway):
         manager = _manager()

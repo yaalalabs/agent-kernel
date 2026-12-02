@@ -556,8 +556,8 @@ class TestLedgerSpendFlow:
         committed: list[SpendCursor] = []
         original = ledger.add
 
-        async def spying(user_id, batch, expected, next_cursor):
-            ok = await original(user_id, batch, expected, next_cursor)
+        async def spying(user_id, batch, expected, next_cursor, **kwargs):
+            ok = await original(user_id, batch, expected, next_cursor, **kwargs)
             committed.append(await ledger.cursor(user_id))
             return ok
 
@@ -574,8 +574,8 @@ class TestLedgerSpendFlow:
         flow, gateway, ledger, monotonic = _flow(rows, page=3)
         original = ledger.add
 
-        async def slow_add(*args):
-            ok = await original(*args)
+        async def slow_add(*args, **kwargs):
+            ok = await original(*args, **kwargs)
             monotonic.value += CATCH_UP_BUDGET + 1  # the first batch used up the time
             return ok
 
@@ -599,11 +599,11 @@ class TestLedgerSpendFlow:
         original = ledger.add
         raced = []
 
-        async def raced_add(user_id, batch, expected, next_cursor):
+        async def raced_add(user_id, batch, expected, next_cursor, **kwargs):
             if not raced:
                 raced.append(True)
-                await original(user_id, batch, expected, next_cursor)  # another process commits the same batch
-            return await original(user_id, batch, expected, next_cursor)
+                await original(user_id, batch, expected, next_cursor, **kwargs)  # another process commits the same batch
+            return await original(user_id, batch, expected, next_cursor, **kwargs)
 
         monkeypatch.setattr(ledger, "add", raced_add)
 
@@ -615,7 +615,7 @@ class TestLedgerSpendFlow:
 
         attempts = []
 
-        async def always_lose(*args):
+        async def always_lose(*args, **kwargs):
             attempts.append(args)
             return False
 
@@ -632,9 +632,9 @@ class TestLedgerSpendFlow:
         expected_cursors = []
         original = ledger.add
 
-        async def spying(user_id, batch, expected, next_cursor):
+        async def spying(user_id, batch, expected, next_cursor, **kwargs):
             expected_cursors.append(expected)
-            return await original(user_id, batch, expected, next_cursor)
+            return await original(user_id, batch, expected, next_cursor, **kwargs)
 
         monkeypatch.setattr(ledger, "add", spying)
 
@@ -659,6 +659,50 @@ class TestLedgerSpendFlow:
         assert _requests(total) == 1
 
 
+class TestLedgerSpendFlowEdges:
+    @pytest.mark.asyncio
+    async def test_an_empty_batch_that_moved_the_cursor_is_committed(self):
+        """A gateway reading time slices returns idle slices as empty batches; their progress must persist."""
+        day = SpendCursor(timestamp=datetime(2026, 1, 2, tzinfo=timezone.utc), ids_at_timestamp=frozenset())
+
+        class _SliceGateway(_RowsGateway):
+            async def fetch_usage_since(self, user_id, cursor, until):
+                self.calls.append((cursor, until))
+                if until == _SETTLE and cursor != day:
+                    return [], day, False  # an idle slice: no rows, but the cursor moved on
+                return [], cursor, True
+
+        gateway = _SliceGateway([])
+        ledger = InMemorySpendLedger((BudgetPeriod.MONTHLY,), clock=lambda: _FLOW_NOW)
+        flow = LedgerSpendFlow(gateway, ledger, (BudgetPeriod.MONTHLY,), monotonic=_Monotonic())
+
+        await flow.read("u", BudgetPeriod.MONTHLY, _window())
+
+        assert await ledger.cursor("u") == day
+
+    @pytest.mark.asyncio
+    async def test_a_cursor_past_the_settle_line_is_not_counted_twice(self):
+        """Another process whose clock runs ahead stored a cursor past this process's settle line."""
+        ahead = _row("ahead", _SETTLE + timedelta(minutes=2))
+        flow, _, ledger, _ = _flow([ahead])
+        await ledger.add("u", [ahead], None, SpendCursor(timestamp=ahead.timestamp, ids_at_timestamp=frozenset({"ahead"})))
+
+        total = await flow.read("u", BudgetPeriod.MONTHLY, _window())
+
+        assert _requests(total) == 1
+
+    @pytest.mark.asyncio
+    async def test_the_ledger_keeps_the_budget_currency(self):
+        rows = [_row(f"e{n}", _SETTLE - timedelta(minutes=30 - n)).model_copy(update={"currency": "EUR"}) for n in range(2)]
+        flow, _, ledger, _ = _flow(rows)
+
+        total = await flow.read("u", BudgetPeriod.MONTHLY, _window(), currency="EUR")
+
+        assert (total.currency, _requests(total)) == ("EUR", 2)
+        assert (await ledger.read("u", BudgetPeriod.MONTHLY, _FLOW_NOW, currency="EUR")).currency == "EUR"
+        assert (await InMemorySpendLedger((BudgetPeriod.MONTHLY,)).read("nobody", BudgetPeriod.MONTHLY, _FLOW_NOW, currency="EUR")).currency == "EUR"
+
+
 class TestLedgerSpendFlowThroughThePolicy:
     @pytest.mark.asyncio
     async def test_out_of_time_is_unverified_never_a_partial_allow(self, monkeypatch):
@@ -667,8 +711,8 @@ class TestLedgerSpendFlowThroughThePolicy:
         flow, gateway, ledger, monotonic = _flow(rows, page=3)
         original = ledger.add
 
-        async def slow_add(*args):
-            ok = await original(*args)
+        async def slow_add(*args, **kwargs):
+            ok = await original(*args, **kwargs)
             monotonic.value += CATCH_UP_BUDGET + 1
             return ok
 

@@ -208,6 +208,13 @@ jobs:
           AK_TEST_VALKEY_URL: valkey://localhost:6379
         run: uv run pytest tests/test_response_store_contract_live.py --no-cov -v
 
+      - name: Run the driver compare-and-set against a live server
+        # The spend ledger's Redis and Valkey backends commit through this one Lua script (spec #954 §12.4).
+        working-directory: ak-py
+        env:
+          AK_TEST_REDIS_URL: redis://localhost:6379
+        run: uv run pytest tests/test_shared_drivers.py -k CompareAndSetOnRedis --no-cov -v
+
       - name: Run the Agentgateway gateway against a live Postgres request log
         working-directory: ak-py
         env:
