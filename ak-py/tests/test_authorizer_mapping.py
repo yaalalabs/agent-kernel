@@ -7,8 +7,9 @@ A template is checked when the mapping is built and rendered by replacing its pl
 """
 
 import pytest
+from pydantic import Field
 
-from agentkernel.core.config import _AuthorizerMappingConfig
+from agentkernel.core.config import _AuthorizerMappingConfig, _SubjectMappingConfig
 from agentkernel.core.model import AccessLevel, Principal
 from agentkernel.core.util.factory import AKConfigError
 from agentkernel.identity.authz.mapping import AuthorizerMapping, Subject
@@ -77,6 +78,49 @@ class TestTheDefaultNames:
         model = _AuthorizerMappingConfig.model_validate({"levels": {"read": "viewer"}})
 
         assert AuthorizerMapping(model, SECTION).levels() == ((ADMIN, "admin"), (WRITE, "write"), (READ, "viewer"))
+
+
+class _AcmeSubjects(_SubjectMappingConfig):
+    """An engine with no name for everyone, and a name of its own for an authenticated caller."""
+
+    everyone: str | None = None
+    authenticated: str | None = "segment:signed-in"
+
+
+class _AcmeMapping(_AuthorizerMappingConfig):
+    subject: _AcmeSubjects = Field(default_factory=_AcmeSubjects)
+
+
+class TestAnEnginesOwnDefaults:
+    """An engine that cannot take one of OAK's default names states its own in a subclass of the mapping's model."""
+
+    def test_no_mapping_is_the_engines_defaults(self):
+        names = AuthorizerMapping(None, SECTION, _AcmeMapping)
+
+        assert _values(names.subjects(ALICE))[:2] == ["segment:signed-in", "user:alice"]
+        assert names.subject("*") is None
+
+    def test_a_plain_mapping_is_read_over_the_engines_defaults(self):
+        names = AuthorizerMapping({"subject": {"group": "team:{name}"}}, SECTION, _AcmeMapping)
+
+        assert (names.subject("*"), names.subject("authenticated").value, names.subject("group:sre").value) == (None, "segment:signed-in", "team:sre")
+
+    def test_a_setting_replaces_an_engines_default_like_any_other(self):
+        names = AuthorizerMapping({"subject": {"everyone": "segment:all", "authenticated": None}}, SECTION, _AcmeMapping)
+
+        assert (names.subject("*").value, names.subject("authenticated")) == ("segment:all", None)
+
+    def test_the_engines_configuration_model_is_taken_as_it_is(self):
+        config = _AcmeMapping.model_validate({"levels": {"admin": None}})
+
+        assert AuthorizerMapping(config, SECTION, _AcmeMapping).levels() == ((WRITE, "write"), (READ, "read"))
+
+    def test_a_key_the_mapping_does_not_take_is_still_refused(self):
+        with pytest.raises(AKConfigError, match=r"^authorization\.openfga\.mapping is not a usable mapping"):
+            AuthorizerMapping({"subject": {"groups": "team:{name}"}}, SECTION, _AcmeMapping)
+
+    def test_without_a_model_the_names_are_open_agent_kernels_own(self):
+        assert _mapping().subject("*").value == "*"
 
 
 class TestRemappedNames:

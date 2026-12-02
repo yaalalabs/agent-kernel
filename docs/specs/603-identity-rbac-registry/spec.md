@@ -2400,6 +2400,12 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
     - any other tool is one question, `mapping.tool(agent_id, tool)`; a no is
       `Decision(allowed=False, reason="Tool '<tool>' is refused by the <name> policy")`;
     - `filter_tools` asks the level once and the remaining tools in one `_allowed_many`.
+    - As built (iteration 32): the three are one method, `check_tools` (below), and `check_tool` and
+      `filter_tools` are built on it.
+  - `MAPPING_MODEL: ClassVar[type[_AuthorizerMappingConfig]]` (iteration 32): the configuration model
+    the `mapping` is read as, `_AuthorizerMappingConfig` by default. An engine that cannot take one of
+    the default names sets a subclass that changes that default and nothing else, so its defaults hold
+    however the authorizer is built. `AuthorizerMapping` takes the model as a third argument.
   - `validate`: `TieredAuthorizer`'s. With `mapping.tool` and `descriptors` given, a `names` key that
     no descriptor lists among its tools is a finding: "`<section>.mapping.tool.names` names tool
     '<tool>', which no registered agent has: it renames nothing unless another process hosts the
@@ -2410,6 +2416,19 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
     the handler, so the engine's exception is neither its cause nor its context. A batch answered
     with a different number of answers than questions is one too ("<name> could not answer: <n>
     answers to <m> questions"), and decides nothing.
+- `Authorizer.check_tools(principal, agent_id, tools, level=None) -> dict[str, Decision]` (iteration 32,
+  refinement 30): every tool of a list decided, each with its reason, in the order given and a tool
+  named twice decided once. What the tool filter of a run is built from: `AccessGate.tool_filter_async`
+  calls it once and hands it the level the run was admitted at.
+  - The default (`identity/authz/base.py`) is what the gate did itself until then: `filter_tools`, then
+    `check_tool` for the reason of each tool it left out, a tool the list form left out staying
+    refused whatever `check_tool` answers. A bring-your-own authorizer is asked exactly as before.
+  - `TieredAuthorizer` decides the list from one level, the caller's when it is handed one, and
+    `EngineAuthorizer` with `mapping.tool` from that level and one batch. So a run asks an engine for
+    the level once, where it asked once to be admitted, once in `filter_tools` and once more for each
+    refused tool's reason: a round trip each for a remote engine.
+  - Both contracts assert that it gives each tool the decision `check_tool` gives it, and decides the
+    same from a level it is handed.
 - A proprietary system: a dotted-path subclass whose constructor takes the whole `authorization` block
   (the factory's bring-your-own branch), passes `block.model_extra.get("mapping")` and
   `block.model_extra.get("tools", [])` to `super().__init__` with `section="authorization"`, and
@@ -2482,37 +2501,98 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
 
 #### 10.4 `openfga`
 
-- `OpenFGAAuthorizer(EngineAuthorizer)` (`identity/authz/openfga.py`), `name = "openfga"`,
-  `capabilities = AuthorizerCapabilities(lists_resources=True)`, built from `authorization.openfga`
+As built in iteration 32 (2026-12-02, refinement 30). What this section first said and no longer holds
+is noted where it changed.
+
+- `OpenFGAAuthorizer(EngineAuthorizer)` (`identity/authz/openfga.py`), `name = "openfga"`, built by
+  `from_config(config, *, system_tiers=None, tags=None, secrets=None)` from `authorization.openfga`
   (`_OpenFGAAuthorizerConfig(_EngineAuthorizerConfig)`): `api_url` (required), `store_id` (required),
   `authorization_model_id` (optional; the store's latest when unset), `api_token_key` (optional secret
-  name), `timeout` (seconds, default 5), `membership_relation` (default `member`: the relation between
-  a caller and a group, role or provider object, a fact of the model), `tools`, `mapping`.
-- Its `mapping` is `_OpenFGAMappingConfig(_AuthorizerMappingConfig)`, which changes two defaults and
-  nothing else: `everyone` is null (a model grants everyone with its own `user:*` tuples, which every
-  check already matches) and `authenticated` is `access:authenticated` (OpenFGA names an object by
-  type and id). It calls `require_typed` for every template it splits.
-- The SDK's synchronous client (`openfga_sdk.sync`), built at construction and called through
-  `asyncio.to_thread`: one authorizer serves more than one event loop
-  (`identity/authz/base.py:50-53`), and an async client binds to its first.
-- A reference model for the default names is packaged (`identity/authz/openfga_model.fga`): types
-  `user`, `group`, `role`, `provider`, `access`, `tag`, `agent` and `tool`; on `agent` and `tag` the
-  relations `admin`, `write` and `read`, each assignable to `user`, `user:*` and the `member` relation
-  of `group`, `role`, `provider` and `access`, `admin` implying `write` implying `read`; on `tool`
-  the relation `call`. An existing model is used as it is, through `mapping`.
-- `_allowed`: one check. The question's `user` subject is the check's user; its other subjects travel
-  as contextual tuples (`user`, `membership_relation`, the subject's value), never written to the
-  store. OpenFGA takes at most 100 contextual tuples on a request; a principal with more is refused
-  with `AuthorizerError`, not decided on a partial set.
-- Fixed against a running OpenFGA in the implementing iteration, each pinned by a test, since they
-  depend on its identifier rules and API: how a principal with no `user` subject (the anonymous
-  principal, an edge sender) is asked, which is a placeholder user no stored tuple can name and no real
-  subject can render to; the encoding of an identifier that holds a `:` or `#`; and whether
-  `_allowed_many` uses the batch check.
-- `visible_agents`: one `list_objects` per mapped level for the agent template's type, plus the
-  questions for each distinct tag of the candidates; a candidate is visible when it is listed or
-  carries an allowed tag, in the order given.
-- Extra `openfga` (`openfga-sdk`, develop's bounds); `require_extra("openfga", "authorization.type: openfga")`.
+  name, read through `SecretManager`), `timeout` (seconds, default 5, more than 0.1),
+  `membership_relation` (default `member`: the relation between a caller and a group, role, provider
+  or other object it is a member of, a fact of the model), `tools`, `mapping`.
+- Its `mapping` is `_OpenFGAMappingConfig(_AuthorizerMappingConfig)`, whose `subject` is
+  `_OpenFGASubjectMappingConfig(_SubjectMappingConfig)`. The two change two defaults and nothing else:
+  `everyone` is null (a model grants everyone with its own `user:*` tuples, which every check already
+  reaches) and `authenticated` is `access:authenticated` (OpenFGA names an object by type and id).
+  - The class sets `MAPPING_MODEL = _OpenFGAMappingConfig` (10.2a), so an authorizer built with no
+    mapping, or a plain one, still gets these defaults.
+  - Construction calls `require_typed` for every template that names an object (the six subject
+    forms, `resource.agent`, `resource.tag`, `tool.resource`), and refuses `subject.user` set to null:
+    OpenFGA is asked about a user, and the placeholder below takes its type from that template.
+- The SDK's synchronous client (`openfga_sdk.sync.OpenFgaClient`), built at construction (no request
+  is sent) and called through `asyncio.to_thread`: one authorizer serves more than one event loop
+  (`identity/authz/base.py`), and an async client binds to its first.
+- A reference model for the default names is packaged in two forms: `identity/authz/openfga_model.fga`
+  (the DSL, with how a grant is written as a tuple) and `openfga_model.json` (the same model as the API
+  takes it, `fga model transform` of the first, for a loader with no CLI). Types `user`, `group`,
+  `role`, `provider`, `access`, `tag`, `agent` and `tool`; on `agent` and `tag` the relations `admin`,
+  `write` and `read`, each assignable to `user`, `user:*` and the `member` relation of `group`, `role`,
+  `provider` and `access`, `admin` implying `write` implying `read`; on `tool` the relation `call`. An
+  existing model is used as it is, through `mapping`.
+- Who a caller is to OpenFGA: the question's `user` subject is the user of the check; every other
+  subject travels as a contextual tuple (`user`, `membership_relation`, the subject's object), never
+  written to the store. OpenFGA takes at most 100 contextual tuples on a request (its API's field rule);
+  a caller with more is refused with `AuthorizerError`, not decided on some of them, since a model may
+  refuse on a membership as well as grant on one.
+- The three things left to be fixed against OpenFGA itself. Each is pinned by tests, and the first two
+  were run in OpenFGA's own engine (see "How it was checked" below):
+  - **The placeholder user.** A caller with no `user` subject (the anonymous principal, an edge
+    sender) is asked as `<type of the user template>:%no-user`. It is an ordinary user of that type,
+    so a public tuple (`user:*`) reaches it and its memberships are contextual tuples like anyone's.
+    No subject renders to it, since `%` is always encoded (below). A stored tuple can name it; one
+    that did would grant to every caller with no user, so the id is reserved and documented, not
+    enforced. The typed wildcard itself (`user:*`) was the alternative: OpenFGA accepts it as the user
+    of a check and answers for public tuples only, but a membership for it must be a contextual tuple
+    `(user:*, member, ...)`, which only a model that lets everyone be a member accepts.
+  - **The encoding of an id.** OpenFGA 1.23 takes an object as one type, one colon and an id with no
+    second colon, no `#`, no space and no control character (`pkg/tuple/tuple.go`, `IsValidObject`),
+    and its API refuses any whitespace and an object over 256 characters. A `#` in a user is read as
+    a relation of the object (`user:a#b` is "the `b` of `user:a`"), and an id that is exactly `*` is
+    the public wildcard. So `OpenFGAAuthorizer.encode(name)` percent-encodes, in the id only, as UTF-8
+    and in capitals: `%`, `:`, `#`, `*`, whitespace and control characters. Everything else stays (a
+    letter of any script, `@`, `|`, `/`), and no two names share an encoding. `provider:messaging:slack`
+    is `provider:messaging%3Aslack`; an operator writes tuples under the encoded name. A name too long
+    for OpenFGA is refused by it, and that is an `AuthorizerError`.
+  - **The batch.** `_allowed_many` is one `batch_check` of the SDK, which sends the server's batch
+    check (OpenFGA 1.8 or later) in requests of 50 checks, up to 10 at a time; `_allowed` is a batch
+    of one, so there is one path. Each check carries its position as its correlation id, since the
+    answers are a map in no order. A check OpenFGA would not evaluate comes back as an error in its
+    place among the answers (a type or a relation the model does not have): that fails the whole
+    question with `AuthorizerError`, and is never read as a no.
+- `visible_agents` is the base class's: one batch of checks over the candidates.
+  `capabilities.lists_resources` stays false.
+  - This section first said one `list_objects` per mapped level, and design 13.1 named `openfga` the
+    first backend to list natively. Not built: OpenFGA's list stops at a server-side maximum (1000
+    objects by default) and a deadline (3 seconds) without saying it did, and it lists every object of
+    the type, where the candidates are the registry's agents. An agent a caller may run would then be
+    missing from its catalog exactly when the caller reaches many objects of that type, which a
+    mapping onto an existing model's type makes likely. A check per candidate is exact, and for a
+    registry of a few dozen agents it is one or two requests where the list is three. OpenFGA's own
+    guidance for a known, short candidate list is the same (search, then check).
+- A failure: `openfga could not answer: <exception type> (HTTP <status>, <OpenFGA's code>)` for a
+  refused request, the type alone for one that never got an answer, `a check was refused (<code>)`
+  for an error among the answers, and `<n> answers to <m> checks` for a missing one. Never OpenFGA's
+  message, which names what was asked; that is logged at debug level (`ak.identity.authz.openfga`).
+  The SDK's own retry of a 429 or a 5xx (three times, with backoff) is left as it is.
+- Checked at construction, each an `AKConfigError` naming the setting, with nothing sent: an `api_url`
+  that is not an http or https address (the SDK accepts any string), a `store_id` or
+  `authorization_model_id` that is not a ULID, a `timeout` of 0.1 seconds or less (the SDK takes
+  milliseconds and reads 100 or less as seconds), a `membership_relation` OpenFGA could not hold, a
+  token secret that is missing, and whatever else the client's own `is_valid()` refuses.
+  - Not checked: that the model has the types and relations the mapping names. That needs a request
+    at startup, and OpenFGA says so itself on the first question, with a code the error carries.
+- Extra `openfga` (`openfga-sdk>=0.10.6,<0.11.0`); `require_extra("openfga", "authorization.type: openfga")`.
+- How it was checked, since no server could be started in the session that built it:
+  - `FakeOpenFGA` (`tests/test_authorizer_openfga.py`) holds tuples in memory and refuses a name by
+    OpenFGA's own rules, ported from its source.
+  - Every check the adapter makes for every contract principal (378, under the packaged model and
+    under the same model with every type and relation renamed) was run through `fga model test`,
+    whose built-in instance is OpenFGA's own engine, with the fake's answers as the expectations. All
+    agree. The rules for a name, the placeholder and the wildcard were probed the same way.
+  - What that leaves is the HTTP batch check as a server answers it. The `...Live` classes of the
+    same test file run the contracts and those probes against a real server when
+    `AK_TEST_OPENFGA_URL` names one; they have not been run yet.
 
 #### 10.5 `authzen`
 
@@ -2592,6 +2672,10 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
     and builds its unknown-key message from the list ("it takes type, static and casbin"). A section
     of a backend that is not selected is left alone, so a deployment can keep both while it moves
     from one to the other. `openfga` and `authzen` join the list with their iterations.
+  - As built (iteration 32): `openfga` joined (`_SECTIONS` is `static`, `casbin`, `openfga`; the
+    unknown-key message reads "it takes type, static, casbin and openfga"), with
+    `_OpenFGAAuthorizerConfig`, `_OpenFGAMappingConfig` and `_OpenFGASubjectMappingConfig`. The `type`
+    description names `cedar` and `authzen` as reserved.
 - `_ExchangerConfig` gains `rfc8693: _RFC8693ExchangerConfig | None`; its `type` description names
   `rfc8693`.
 - Every new field has a description; existing YAML and `AK_*` variables load unchanged.
@@ -2638,6 +2722,15 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
   `httpx.MockTransport` decision point), plus the engine's own cases: the level order, the
   contextual-tuple limit and encoding, the batch and its 404 fallback, each `AuthorizerError`, the
   factory branch and its extra.
+  - As built (iteration 32): `test_authorizer_openfga.py` runs `AuthorizerContract` three times (the
+    policy handed over, through `from_config`, and in an existing model's names with a membership
+    relation of its own) and `EngineToolContract` twice, over `FakeOpenFGA`; then who a caller is to
+    OpenFGA (the placeholder, the wildcard, the limit of 100), the encoding, the batch and its
+    correlation ids, each failure, each refused setting, the client it builds, the packaged model in
+    both forms, and the factory. Its `...Live` classes repeat the contracts and the probes against a
+    real server (`AK_TEST_OPENFGA_URL`). `check_tools` is covered in `test_authorizer_static.py` (the
+    default), `test_authorizer_tiered.py`, `test_authorizer_engine.py`, `test_access_gate.py` and
+    `test_runtime_principal.py` (a run asks for the level once), and by both contracts.
 - `test_identity_credentials.py`: `RFC8693TokenExchanger` through `TokenExchangerContract` on an
   `httpx.MockTransport` token endpoint (the form fields, both client auth modes, the agent's client
   over the default, a refusal carrying only `error`, the expiry fallbacks), the broker passing the
@@ -4121,3 +4214,20 @@ Mechanism changes found while detailing, each inside a settled decision and mirr
    the event loop must not wait out, so a batch runs in one worker-thread hop. Casbin also loads a
    line of an unknown rule type by dropping it and reports a rule, a request or a matcher it cannot
    use only when it enforces; each is checked when the authorizer is built.
+30. **OpenFGA lists by checking, and a run asks for its level once** (found building iteration 32,
+   2026-12-02). Three things.
+   - Section 10.4 had `openfga` list agents with `list_objects`, and design 13.1 made it the first
+     backend with `lists_resources`. OpenFGA's list stops at a maximum and a deadline the server sets
+     and does not say when it did, so an agent a caller may run could be missing from its catalog. The
+     candidates are the registry's agents, a known and short list, so a listing is one batch of checks
+     over them: exact, and no more requests for a registry of ordinary size. `lists_resources` stays
+     false for every built-in.
+   - A run asked an authorizer for the same level once to be admitted, again inside `filter_tools`,
+     and once more for the reason of each refused tool. That is free for `static`, a scan for
+     `casbin` and a round trip each for a remote engine, so `Authorizer.check_tools` decides a run's
+     tools in one call and is handed the level the run was admitted at (10.2a). Its default asks a
+     bring-your-own authorizer exactly as the gate did before.
+   - The three points 10.4 left to a running server (the placeholder user, the encoding of an id, the
+     batch) are settled there. No server could be started in the building session, so they were
+     settled from OpenFGA's source and in its own engine through `fga model test`, and the test file
+     carries classes that run against a real server when one is named.

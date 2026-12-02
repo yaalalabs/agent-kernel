@@ -73,6 +73,9 @@ class EngineAuthorizer(TieredAuthorizer):
 
     # The engine, as errors and refusal reasons name it.
     name: ClassVar[str]
+    # The configuration model the section's ``mapping`` is read as. An engine that cannot take one of the
+    # default names (it has no form for it) sets a subclass that changes that default and nothing else.
+    MAPPING_MODEL: ClassVar[type[_AuthorizerMappingConfig]] = _AuthorizerMappingConfig
 
     def __init__(
         self,
@@ -87,7 +90,7 @@ class EngineAuthorizer(TieredAuthorizer):
         :param section: The section the settings were read from (``authorization.openfga``; ``authorization``
             for a bring-your-own engine, which reads them from the block itself), named in errors.
         :param mapping: The section's ``mapping``, as its configuration model or a plain mapping. Omitted, the
-            engine is asked in Open Agent Kernel's own names.
+            engine is asked in the default names: Open Agent Kernel's own, unless ``MAPPING_MODEL`` says otherwise.
         :param tools: The section's ``tools`` entries, as configuration models or mappings.
         :param system_tiers: Returns, for an agent id, the tier each of OAK's own tools on that agent declares.
             Omitted, those of the system tools the configuration attaches to the agent.
@@ -99,7 +102,7 @@ class EngineAuthorizer(TieredAuthorizer):
             raise TypeError(f"{type(self).__name__} must set `name`: what its errors and refusal reasons call the engine")
         policies = list(tools)
         self._section = section
-        self._mapping = AuthorizerMapping(mapping, section)
+        self._mapping = AuthorizerMapping(mapping, section, self.MAPPING_MODEL)
         super().__init__(policies, section=section, system_tiers=system_tiers if system_tiers is not None else self._system_tool_tiers)
         if policies and self._mapping.decides_tools:
             # The model validator of a built-in section says the same; a bring-your-own engine has no model.
@@ -156,34 +159,32 @@ class EngineAuthorizer(TieredAuthorizer):
     async def check_tool(self, principal: Principal, agent_id: str, tool: str) -> Decision:
         if not self._mapping.decides_tools:
             return await super().check_tool(principal, agent_id, tool)
-        # The level first: a principal with no level on the agent is refused every tool, whatever the engine holds.
-        level = await self.agent_level(principal, agent_id)
-        if level is None:
-            return self._no_level(agent_id, tool)
-        declared = self._declared_tiers(agent_id)
-        if tool in declared:
-            return self._tier_decision(tool, declared[tool], level)
-        batch = self._batch(principal)
-        self._add_tool(batch, agent_id, tool)
-        [allowed] = await self._ask(batch.questions)
-        return Decision(allowed=True) if allowed else self._engine_refusal(tool)
+        return (await self.check_tools(principal, agent_id, [tool]))[tool]
 
-    async def filter_tools(self, principal: Principal, agent_id: str, tools: list[str]) -> list[str]:
+    async def check_tools(self, principal: Principal, agent_id: str, tools: list[str], level: AccessLevel | None = None) -> dict[str, Decision]:
         if not self._mapping.decides_tools:
-            return await super().filter_tools(principal, agent_id, tools)
-        if not tools:
-            return []
-        level = await self.agent_level(principal, agent_id)
+            return await super().check_tools(principal, agent_id, tools, level)
+        names = list(dict.fromkeys(tools))
+        if not names:
+            return {}
+        # The level first, the caller's when it holds it: a principal with no level on the agent is refused
+        # every tool, whatever the engine holds.
         if level is None:
-            return []
+            level = await self.agent_level(principal, agent_id)
+        if level is None:
+            return {tool: self._no_level(agent_id, tool) for tool in names}
         declared = self._declared_tiers(agent_id)
         # The tools OAK attaches itself are decided here by their tier; the rest are the engine's, in one batch.
         batch = self._batch(principal)
-        positions = {tool: self._add_tool(batch, agent_id, tool) for tool in tools if tool not in declared}
+        positions = {tool: self._add_tool(batch, agent_id, tool) for tool in names if tool not in declared}
         answers = await self._ask(batch.questions)
-        return [
-            tool for tool in tools if (self._tier_decision(tool, declared[tool], level).allowed if tool in declared else answers[positions[tool]])
-        ]
+        decisions: dict[str, Decision] = {}
+        for tool in names:
+            if tool in declared:
+                decisions[tool] = self._tier_decision(tool, declared[tool], level)
+            else:
+                decisions[tool] = Decision(allowed=True) if answers[positions[tool]] else self._engine_refusal(tool)
+        return decisions
 
     def validate(self, agents: Iterable["Agent"], descriptors: Iterable[AgentDescriptor] | None = None) -> list[str]:
         """Check the tool policy against the hosted agents, and the tool names the mapping renames against the registry.

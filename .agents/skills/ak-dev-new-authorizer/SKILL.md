@@ -2,8 +2,8 @@
 name: ak-dev-new-authorizer
 description: >
   Step-by-step guide for adding a new built-in authorizer to Open Agent Kernel's authorization layer
-  (beyond static and casbin). Use this skill when a policy engine (OpenFGA, Cedar, an AuthZEN service)
-  needs a short `authorization.type` name of its own; the three reserved names are where those
+  (beyond static, casbin and openfga). Use this skill when a policy engine (Cedar, an AuthZEN service)
+  needs a short `authorization.type` name of its own; the two reserved names are where those
   land. It starts with the check that a policy held somewhere else is a dotted-path Authorizer
   first. Covers the Authorizer contract (agent levels, tool decisions, the list forms, validate),
   the EngineAuthorizer base an engine adapter extends (one question, asked in the names a mapping
@@ -18,9 +18,12 @@ metadata:
 # Adding a New Authorizer
 
 This guide walks through adding a built-in backend to the authorization layer
-(`ak-py/src/agentkernel/identity/authz/`). Two backends ship. `CasbinAuthorizer`
-(`identity/authz/casbin.py`) is the reference for a policy engine: an `EngineAuthorizer` that loads its
-files at construction and answers one question. `StaticAuthorizer` (`identity/authz/static.py`) is the
+(`ak-py/src/agentkernel/identity/authz/`). Three backends ship. `CasbinAuthorizer`
+(`identity/authz/casbin.py`) is the reference for a policy engine that runs in the process: an
+`EngineAuthorizer` that loads its files at construction and answers one question.
+`OpenFGAAuthorizer` (`identity/authz/openfga.py`) is the reference for one that is a service: a client
+built at construction, one batch request per decision, and names the service cannot take encoded by
+the adapter. `StaticAuthorizer` (`identity/authz/static.py`) is the
 reference for a backend that holds its policy itself: it reads it from the `authorization.static`
 section, resolves `tag:` entries against the agent registry, and checks its policy when agents load. The
 `ak-dev-architecture` skill's *Identity and Access* section covers the principal, the access gate and
@@ -33,8 +36,9 @@ authorizer never decides.
 |---|---|---|---|
 | Static | `static` | `authorization.static`: `grants` (subjects, agents, level) and `tools` (tiers, allow, deny per agent) | none |
 | Casbin | `casbin` | a Casbin policy file (`authorization.casbin.policy`) under the packaged model or one of the operator's own (`model`); `tools` and `mapping` in the section | `casbin` |
+| OpenFGA | `openfga` | tuples in an OpenFGA store (`authorization.openfga.api_url`, `store_id`) under the packaged reference model or the store's own, named through `mapping`; `tools` and `mapping` in the section | `openfga` |
 | Bring-your-own | dotted path, e.g. `myapp.authz.TeamAuthorizer` | wherever the subclass keeps it; its own settings in the block's `model_extra`. A policy engine of the application's own is an `EngineAuthorizer` subclass with one method | the user's own |
-| Reserved | `openfga`, `cedar`, `authzen` | refused with `AKConfigError` ("not shipped yet; use a dotted path") until a branch lands | |
+| Reserved | `cedar`, `authzen` | refused with `AKConfigError` ("not shipped yet; use a dotted path") until a branch lands | |
 
 ## Do You Need a Built-in?
 
@@ -54,7 +58,7 @@ and `block.model_extra.get("tools", [])` to `super().__init__` with `section="au
 Add a built-in only for an engine broadly used enough to deserve a short name, tests and docs. The
 engines the design names and that have not shipped already have their names reserved in `_RESERVED_ENGINES`
 (`identity/authz/factory.py`); a built-in for one of them replaces its reserved entry with a branch. A
-fifth engine adds its name the same way.
+further engine adds its name the same way.
 
 ## The Contract
 
@@ -80,14 +84,23 @@ fifth engine adds its name the same way.
   confers a level.
 - **The list forms have defaults.** `filter_tools(principal, agent_id, tools)` asks `check_tool` per
   tool and `visible_agents(principal, candidates)` asks `agent_level` per candidate, each keeping the
-  order given. Override them when the engine answers a list in one call (a relationship store's
-  `list-objects`), and keep the results equal to the walk: the contract asserts it. The gate builds
-  every listing and each run's `ToolFilter` from these two (`visible_agents_async`, `narrow_async`,
-  `tool_filter_async`), plus `check_tool` for the reason of each refused tool.
+  order given. Override them when the engine answers a list in one call, and keep the results equal
+  to the walk: the contract asserts it. The gate builds every listing from these two
+  (`visible_agents_async`, `narrow_async`).
+- **A run's tools are one call.** `check_tools(principal, agent_id, tools, level=None)` returns the
+  decision on every tool, each with its reason, and is what `tool_filter_async` builds a run's
+  `ToolFilter` from. The gate hands it the level the run was admitted at. The default is
+  `filter_tools` and then `check_tool` for the reason of each tool it left out; a backend that
+  decides tools from the level (`TieredAuthorizer`, `EngineAuthorizer`) uses the level it is handed,
+  so a run asks for its level once. A backend of your own that subclasses `Authorizer` directly and
+  pays for each question overrides it too. Both contracts assert that it agrees with `check_tool`.
 - **`capabilities: ClassVar[AuthorizerCapabilities]`** declares `lists_resources` (the backend lists
   the agents a principal may see itself). Set it `True` when you override `visible_agents` with a
   native listing. Nothing branches on it today: the gate calls `visible_agents` either way, and the
-  contract only checks that it is declared.
+  contract only checks that it is declared. No built-in sets it. Before you do, read what the
+  engine's listing promises: OpenFGA's `list-objects` stops at a maximum and a deadline the server
+  sets without saying it did, and lists every object of the type, so `OpenFGAAuthorizer` checks the
+  candidates in one batch, which is exact (spec 10.4).
 - **`validate(agents, descriptors=None) -> list[str]`**: called by
   `AccessGate.validate_configuration` as a module loads and when a surface mounts. Raise
   `AKConfigError` for what cannot work for a hosted agent (the static backend refuses a tool policy that
@@ -135,8 +148,12 @@ adapter is its client and little else. Do not re-implement any of this in a back
   and each tag it carries (read through `AgentTags`, not at all when the mapping has no tags) and
   answers the highest yes. `visible_agents` reads the candidates' tags once and asks one batch, a
   question two candidates share asked once. Override `visible_agents` only for a native listing.
-- **Tools stay OAK's unless the mapping hands them over.** Without `mapping.tool`, `check_tool` and
-  `filter_tools` are `TieredAuthorizer`'s: the section's `tools` list (tiers, allow, deny, the tier a
+- **An engine's own default names.** `MAPPING_MODEL` is the configuration model the `mapping` is read
+  as. An engine that cannot take one of the defaults sets a subclass of `_AuthorizerMappingConfig`
+  that changes that default and nothing else (`_OpenFGAMappingConfig`: no `everyone`, and
+  `access:authenticated`), so the defaults hold however the authorizer is built.
+- **Tools stay OAK's unless the mapping hands them over.** Without `mapping.tool`, `check_tool`,
+  `filter_tools` and `check_tools` are `TieredAuthorizer`'s: the section's `tools` list (tiers, allow, deny, the tier a
   system tool declares) applied to the level. An engine cannot express those defaults: a relationship
   store denies an object it holds nothing about, which would refuse every tool with no tier. With
   `mapping.tool`, the level is asked first (no level refuses every tool), a system tool keeps its
@@ -171,6 +188,25 @@ Two things `CasbinAuthorizer` does that every engine adapter needs an answer for
   level and listing, with one question per level and resource and several subjects in each. Work that
   blocks (a network call, or CPU: Casbin scans its policy per subject) goes through
   `asyncio.to_thread`, one hop for the whole batch, with a client that is safe across threads.
+
+Four more that `OpenFGAAuthorizer` answers, for an engine that is a service:
+
+- **Read the service's rules for a name before sending it one.** OpenFGA takes one colon in an
+  object, reads a `#` as a relation and an id of `*` as everyone, so the adapter percent-encodes an
+  id (`OpenFGAAuthorizer.encode`) and operators write tuples under the encoded name. Take the rules
+  from the service's source or a running instance, not from memory, and give the fake the same rules,
+  so a name the service would refuse fails in a unit test.
+- **Decide who a caller with no user is.** The anonymous principal and an edge sender have no `user`
+  subject. An engine whose question needs one is asked as a reserved placeholder that no subject can
+  render to, and that the engine's "everyone" still reaches.
+- **An answer the engine did not give is not a no.** A batch answers each question or reports an
+  error in its place. Match answers to questions by an id, raise `AuthorizerError` for an error or a
+  missing answer, and put the status and the engine's error code in the message, never its text
+  (log that at debug level).
+- **Check at construction what needs no request.** An address, an id's format, a timeout the client
+  would misread, a secret that is missing: each an `AKConfigError` naming the setting. What needs a
+  request (that the model has the names the mapping uses) is left to the first question, where the
+  engine says so itself.
 
 A backend that is not a policy engine (it holds its policy itself, as `static` does) subclasses
 `TieredAuthorizer` (`identity/authz/tiered.py`) with `agent_level` instead, and still gets the tool
@@ -226,9 +262,11 @@ dependency with.
   OAK's names, and with every name remapped, so the adapter is shown to send the mapping's names and
   never OAK's. Then subclass `EngineToolContract` for the engine-decided tool path, built with a
   `mapping` that has a `tool` block, `system_tiers=self.system_tiers` and its own `policy_rows(mapping)`.
-  `ak-py/tests/test_authorizer_engine.py` does all of it over a table of rows (`TableAuthorizer`), and
-  `ak-py/tests/test_authorizer_casbin.py` over real policy files; the two are the reference for an
-  engine's test file. A file that needs the engine's SDK starts with `pytest.importorskip`, and what
+  `ak-py/tests/test_authorizer_engine.py` does all of it over a table of rows (`TableAuthorizer`),
+  `ak-py/tests/test_authorizer_casbin.py` over real policy files, and
+  `ak-py/tests/test_authorizer_openfga.py` over a fake of the SDK's client that applies the service's
+  own rules, with `...Live` classes that run the same contracts against a real server when an
+  environment variable names one; the three are the reference for an engine's test file. A file that needs the engine's SDK starts with `pytest.importorskip`, and what
   needs no SDK (the config section, the factory naming the missing extra) lives in `test_config.py` and
   beside `TestAuthorizerFactory`. A subject form the mapping never sends writes no row, so
   an engine that expresses it its own way loads that in the fixture.
@@ -294,6 +332,7 @@ dependency with.
 - [ ] Config: `_<Name>AuthorizerConfig(_EngineAuthorizerConfig)` and its field on `_AuthorizationConfig`, `_check_authorizer_settings` and the `type` description updated (`core/config.py`)
 - [ ] Factory branch behind `require_extra(...)`, name moved from `_RESERVED_ENGINES` to `_BUILTIN_AUTHORIZERS`, lazy export in `identity/__init__.py`
 - [ ] `AuthorizerContract` twice on a fake engine loaded through `policy_rows` (OAK's names, and every name remapped), `EngineToolContract`, backend-specific tests (each `AuthorizerError`), factory and config tests
+- [ ] For an engine that is a service: the fake refuses what the service refuses, and `...Live` classes run the contracts against a real one behind an `AK_TEST_<ENGINE>_URL` variable
 - [ ] Docs: `identity-and-access.md`, `configuration.md`, `ak-py/README.md`, architecture skill, bundled skills and evals, landing inventories
 - [ ] `cd ak-py && uv run pytest tests/test_authorizer_*.py tests/test_access_gate.py tests/test_config.py` and `make lint-check-all` clean
 - [ ] Changelog fragment `changelog.d/<issue>.added.md` (`+<short-slug>.added.md` when the PR has no issue), written for users with `ak-dev-sync-changelog-from-branch`

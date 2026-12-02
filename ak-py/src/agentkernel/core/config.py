@@ -1855,10 +1855,67 @@ class _CasbinAuthorizerConfig(_EngineAuthorizerConfig):
     )
 
 
+class _OpenFGASubjectMappingConfig(_SubjectMappingConfig):
+    """How OpenFGA names who is asking: the two defaults it cannot take as they are, and nothing else (#603, spec 10.4)."""
+
+    everyone: str | None = Field(
+        default=None,
+        description=(
+            "The object everyone is a member of, as type:id. Takes no placeholder. Null, the default, sends nothing: a model grants "
+            "everyone with a public tuple of its own (user:*), which every question already reaches"
+        ),
+    )
+    authenticated: str | None = Field(
+        default="access:authenticated",
+        description=(
+            "The object any caller a provider or a messaging platform identified is a member of, as type:id. Takes no placeholder. "
+            "Null never sends it"
+        ),
+    )
+
+
+class _OpenFGAMappingConfig(_AuthorizerMappingConfig):
+    """The names an OpenFGA model knows subjects, resources, levels and tools by, each object a type:id (#603, spec 10.4)."""
+
+    subject: _OpenFGASubjectMappingConfig = Field(
+        default_factory=_OpenFGASubjectMappingConfig,
+        description="How the model names who is asking: the user, and each object the caller is a member of",
+    )
+
+
+class _OpenFGAAuthorizerConfig(_EngineAuthorizerConfig):
+    """Settings of the `openfga` authorizer: the store it asks, and the names that store's model uses (#603, spec 10.4)."""
+
+    api_url: str = Field(description="Address of the OpenFGA HTTP API, such as http://openfga:8080")
+    store_id: str = Field(description="Id of the OpenFGA store that holds the policy")
+    authorization_model_id: str | None = Field(
+        default=None,
+        description="Id of the authorization model to ask. Omitted, the store's latest: a model written later is used as soon as it is written",
+    )
+    api_token_key: str | None = Field(
+        default=None,
+        description=(
+            "Name of the secret holding the API token sent with each request, resolved through SecretManager (the environment, then the "
+            "configured secret provider). Omitted, no token is sent"
+        ),
+    )
+    timeout: float = Field(default=5.0, gt=0.1, description="Seconds to wait for OpenFGA to answer one request; more than 0.1")
+    membership_relation: str = Field(
+        default="member",
+        description=(
+            "The relation between a caller and each group, role, provider and other object it is a member of. The caller's memberships "
+            "are sent with each question under it, and never written to the store"
+        ),
+    )
+    mapping: _OpenFGAMappingConfig = Field(
+        default_factory=_OpenFGAMappingConfig, description="The names the store's model knows subjects, resources, levels and tools by"
+    )
+
+
 class _AuthorizationConfig(BaseModel):
     """Authorization capability: which authorizer decides, and each built-in backend's settings. Presence enables it.
 
-    A built-in backend keeps its settings in a section named after it (``static``, ``casbin``), and the block
+    A built-in backend keeps its settings in a section named after it (``static``, ``casbin``, ``openfga``), and the block
     refuses any other key for one: a policy written beside ``type``, or under a misspelt section, would be
     dropped without a word. A bring-your-own authorizer (a dotted-path type) reads the settings of its own
     from ``model_extra``, and owns its policy.
@@ -1867,17 +1924,20 @@ class _AuthorizationConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     # The built-in backends, each with a section of its own name that its type requires.
-    _SECTIONS: ClassVar[tuple[str, ...]] = ("static", "casbin")
+    _SECTIONS: ClassVar[tuple[str, ...]] = ("static", "casbin", "openfga")
 
     type: str = Field(
         default="static",
         description=(
-            "Authorizer: static, casbin, or a dotted path to an Authorizer subclass. openfga, cedar and authzen are reserved names, not shipped yet"
+            "Authorizer: static, casbin, openfga, or a dotted path to an Authorizer subclass. cedar and authzen are reserved names, not shipped yet"
         ),
     )
     static: _StaticAuthorizerConfig | None = Field(default=None, description="Settings of the static authorizer: its grants and tool policy")
     casbin: _CasbinAuthorizerConfig | None = Field(
         default=None, description="Settings of the casbin authorizer: its model and policy files, its tool policy and the names its policy uses"
+    )
+    openfga: _OpenFGAAuthorizerConfig | None = Field(
+        default=None, description="Settings of the openfga authorizer: the store it asks, its tool policy and the names the store's model uses"
     )
 
     @model_validator(mode="after")

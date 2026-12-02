@@ -147,18 +147,22 @@ class TieredAuthorizer(Authorizer):
         return self._tier_decision(tool, self._tier(policy, tool, lambda: self._declared_tiers(agent_id)), level)
 
     async def filter_tools(self, principal: Principal, agent_id: str, tools: list[str]) -> list[str]:
+        decisions = await self.check_tools(principal, agent_id, tools)
+        return [tool for tool in tools if decisions[tool].allowed]
+
+    async def check_tools(self, principal: Principal, agent_id: str, tools: list[str], level: AccessLevel | None = None) -> dict[str, Decision]:
         if not tools:
-            return []
+            return {}
         policy = self._policies.for_agent(agent_id)
-        # One level and one read of the declared tiers for the whole list, where the default asks per tool.
-        level = await self.agent_level(principal, agent_id)
+        # One level, the caller's when it holds it, and one read of the declared tiers for the whole list.
+        if level is None:
+            level = await self.agent_level(principal, agent_id)
         declared = self._declared_tiers(agent_id)
-        return [
-            tool
-            for tool in tools
-            if self._policy_refusal(policy, agent_id, tool) is None
-            and self._tier_decision(tool, self._tier(policy, tool, lambda: declared), level).allowed
-        ]
+        decisions: dict[str, Decision] = {}
+        for tool in dict.fromkeys(tools):
+            refusal = self._policy_refusal(policy, agent_id, tool)
+            decisions[tool] = refusal if refusal is not None else self._tier_decision(tool, self._tier(policy, tool, lambda: declared), level)
+        return decisions
 
     def _declared_tiers(self, agent_id: str) -> Mapping[str, AccessLevel]:
         """The tiers the system tools of an agent declare; empty when the authorizer was given no lookup."""

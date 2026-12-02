@@ -10,8 +10,9 @@ class, reached by a dotted path, is how an application plugs in a policy system 
 """
 
 import pytest
+from pydantic import Field
 
-from agentkernel.core.config import _AuthorizationConfig
+from agentkernel.core.config import _AuthorizationConfig, _AuthorizerMappingConfig, _SubjectMappingConfig
 from agentkernel.core.model import AccessLevel, AgentDescriptor, Principal, SystemTool
 from agentkernel.core.registry import InMemoryAgentRegistry
 from agentkernel.core.runtime import Runtime
@@ -389,6 +390,69 @@ class TestToolsDecidedByTheEngine:
         assert await authorizer.filter_tools(ALICE, "billing", []) == []
         assert authorizer.batches == []
 
+    TOOLS = ["refund", "schedule_delete", "export_ledger", "schedule_create", "lookup_invoice"]
+    DECISIONS = {
+        "refund": Decision(allowed=True),
+        "schedule_delete": Decision(allowed=False, reason="Tool 'schedule_delete' requires level admin; the current principal has write"),
+        "export_ledger": Decision(allowed=False, reason="Tool 'export_ledger' is refused by the table policy"),
+        "schedule_create": Decision(allowed=True),
+        "lookup_invoice": Decision(allowed=True),
+    }
+
+    @pytest.mark.asyncio
+    async def test_check_tools_asks_the_level_once_and_the_remaining_tools_in_one_batch(self):
+        authorizer = self._authorizer()
+
+        assert await authorizer.check_tools(ALICE, "billing", self.TOOLS) == self.DECISIONS
+
+        levels, asked = authorizer.batches
+        assert {question.resource for question in levels} == {"agent:billing"}
+        assert [question.resource for question in asked] == [
+            "tool:billing/payments.refund",
+            "tool:billing/export_ledger",
+            "tool:billing/lookup_invoice",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_check_tools_handed_the_level_asks_about_the_tools_alone(self):
+        # What a run costs an engine that decides tools: the level it was admitted at, and this one batch.
+        authorizer = self._authorizer()
+
+        assert await authorizer.check_tools(ALICE, "billing", self.TOOLS, WRITE) == self.DECISIONS
+
+        [asked] = authorizer.batches
+        assert all(question.resource.startswith("tool:") for question in asked)
+
+    @pytest.mark.asyncio
+    async def test_check_tools_of_only_system_tools_handed_the_level_asks_nothing(self):
+        authorizer = self._authorizer()
+
+        decisions = await authorizer.check_tools(ALICE, "billing", ["schedule_delete", "schedule_create"], WRITE)
+
+        assert {tool: decision.allowed for tool, decision in decisions.items()} == {"schedule_delete": False, "schedule_create": True}
+        assert authorizer.batches == []
+
+    @pytest.mark.asyncio
+    async def test_check_tools_with_no_level_refuses_every_tool_and_asks_about_none(self):
+        authorizer = self._authorizer()
+
+        assert await authorizer.check_tools(ERIN, "billing", ["lookup_invoice", "schedule_create"]) == {
+            "lookup_invoice": Decision(
+                allowed=False, reason="Tool 'lookup_invoice' requires a level on agent 'billing'; the current principal has none"
+            ),
+            "schedule_create": Decision(
+                allowed=False, reason="Tool 'schedule_create' requires a level on agent 'billing'; the current principal has none"
+            ),
+        }
+        assert len(authorizer.batches) == 1
+
+    @pytest.mark.asyncio
+    async def test_check_tools_of_nothing_asks_nothing(self):
+        authorizer = self._authorizer()
+
+        assert await authorizer.check_tools(ALICE, "billing", []) == {}
+        assert authorizer.batches == []
+
 
 class _Agent:
     """The two things `validate` reads of an agent."""
@@ -507,6 +571,21 @@ class TestAnEngineThatCannotAnswer:
 
 
 class TestConstruction:
+    def test_an_engine_names_the_model_its_mapping_is_read_as(self):
+        # An engine that cannot take one of OAK's default names: no mapping at all must still give its own.
+        class _Subjects(_SubjectMappingConfig):
+            everyone: str | None = None
+
+        class _Mapping(_AuthorizerMappingConfig):
+            subject: _Subjects = Field(default_factory=_Subjects)
+
+        class _NoEveryone(TableAuthorizer):
+            MAPPING_MODEL = _Mapping
+
+        assert [subject.kind for subject in _NoEveryone()._mapping.subjects(ERIN)] == ["authenticated", "user", "provider"]
+        assert [subject.kind for subject in _NoEveryone(mapping={"subject": {"provider": None}})._mapping.subjects(ERIN)] == ["authenticated", "user"]
+        assert [subject.kind for subject in TableAuthorizer()._mapping.subjects(ERIN)] == ["everyone", "authenticated", "user", "provider"]
+
     def test_tools_beside_a_tool_mapping_are_refused(self):
         with pytest.raises(AKConfigError, match=r"authorization\.table\.tools and authorization\.table\.mapping\.tool both decide tools; keep one"):
             TableAuthorizer(mapping={"tool": {}}, tools=[{"agent": "billing", "deny": ["purge"]}])

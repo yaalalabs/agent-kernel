@@ -47,6 +47,7 @@ _LAZY_EXPORTS = {
     "AuthorizerFactory": ".authz.factory",
     "StaticAuthorizer": ".authz.static",
     "CasbinAuthorizer": ".authz.casbin",
+    "OpenFGAAuthorizer": ".authz.openfga",
     "EngineAuthorizer": ".authz.engine",
     "EngineQuestion": ".authz.engine",
     "AuthorizerMapping": ".authz.mapping",
@@ -62,6 +63,7 @@ if TYPE_CHECKING:
     from .authz.engine import EngineAuthorizer, EngineQuestion
     from .authz.factory import AuthorizerFactory
     from .authz.mapping import AuthorizerMapping, Subject
+    from .authz.openfga import OpenFGAAuthorizer
     from .authz.static import StaticAuthorizer
     from .credential.broker import CredentialBroker
     from .credential.exchange import IssuedToken, PassthroughTokenExchanger, TokenExchanger, TokenExchangerFactory

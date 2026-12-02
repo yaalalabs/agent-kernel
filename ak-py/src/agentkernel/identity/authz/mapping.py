@@ -54,16 +54,23 @@ class AuthorizerMapping(PolicyTable):
     _TOKEN: ClassVar[re.Pattern[str]] = re.compile(r"\{([^{}]*)\}")
     _HIGHEST_FIRST: ClassVar[tuple[AccessLevel, ...]] = (AccessLevel.ADMIN, AccessLevel.WRITE, AccessLevel.READ)
 
-    def __init__(self, mapping: _AuthorizerMappingConfig | Mapping[str, Any] | None, section: str):
+    def __init__(
+        self,
+        mapping: _AuthorizerMappingConfig | Mapping[str, Any] | None,
+        section: str,
+        model: type[_AuthorizerMappingConfig] = _AuthorizerMappingConfig,
+    ):
         """
         :param mapping: The ``mapping`` of an authorizer's section, as its configuration model or the plain
-            mapping one validates from. None is every default: Open Agent Kernel's own names.
+            mapping one validates from. None is every default.
         :param section: The section it was read from (``authorization.openfga``), named in errors.
+        :param model: The configuration model the mapping is read as, which holds the defaults: Open Agent
+            Kernel's own names unless an engine that cannot take one of them states its own in a subclass.
         :raises AKConfigError: Naming the setting, for a key the mapping does not take, an empty template, a
             placeholder a template does not take, a brace outside a placeholder, or all three levels null.
         """
         self._where = f"{section}.mapping"
-        self._config = self._entry({} if mapping is None else mapping, _AuthorizerMappingConfig, self._where, "mapping")
+        self._config = self._entry({} if mapping is None else mapping, model, self._where, "mapping")
         self._templates = self._settings(self._config)
         for setting, template in self._templates.items():
             if template is not None:

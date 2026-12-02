@@ -223,6 +223,9 @@ openai = [
     { name = "openai-guardrails" },
     { name = "openinference-instrumentation-openai-agents" },
 ]
+openfga = [
+    { name = "openfga-sdk" },
+]
 openllmetry = [
     { name = "httpx" },
     { name = "traceloop-sdk" },
@@ -371,6 +374,7 @@ requires-dist = [
     { name = "nest-asyncio", marker = "extra == 'langfuse'", specifier = ">=1.6.0,<2.0.0" },
     { name = "openai-agents", marker = "extra == 'openai'", specifier = ">=0.20.0,<0.21" },
     { name = "openai-guardrails", marker = "extra == 'openai'", specifier = ">=0.2.1,<0.4.0" },
+    { name = "openfga-sdk", marker = "extra == 'openfga'", specifier = ">=0.10.6,<0.11.0" },
     { name = "openinference-instrumentation-claude-agent-sdk", marker = "extra == 'claude'", specifier = ">=0.1.20,<0.2.0" },
     { name = "openinference-instrumentation-crewai", marker = "extra == 'crewai'", specifier = ">=0.1.16,<2.0.0" },
     { name = "openinference-instrumentation-google-adk", marker = "extra == 'adk'", specifier = ">=1.0.0,<2.0.0" },
@@ -404,7 +408,7 @@ requires-dist = [
     { name = "valkey", marker = "extra == 'valkey'", specifier = ">=6.0.0,<7.0.0" },
     { name = "walledai", marker = "extra == 'walledai'", specifier = ">=4.9.3,<5.0.0" },
 ]
-provides-extras = ["auth", "casbin", "langfuse", "openllmetry", "logfire", "cloudwatch", "crewai", "langgraph", "smolagents", "pydanticai", "maf", "claude", "cli", "livekit", "aws", "azure", "redis", "valkey", "kafka", "nats", "pubsub", "thread", "agui", "cron", "neo4j", "chromadb", "trino", "openai", "adk", "walledai", "api", "slack", "whatsapp", "messenger", "instagram", "telegram", "teams", "gmail", "gcp", "test", "a2a", "mcp", "multimodal", "sandbox-docker", "e2b", "daytona", "kubernetes", "opik", "jev"]
+provides-extras = ["auth", "casbin", "openfga", "langfuse", "openllmetry", "logfire", "cloudwatch", "crewai", "langgraph", "smolagents", "pydanticai", "maf", "claude", "cli", "livekit", "aws", "azure", "redis", "valkey", "kafka", "nats", "pubsub", "thread", "agui", "cron", "neo4j", "chromadb", "trino", "openai", "adk", "walledai", "api", "slack", "whatsapp", "messenger", "instagram", "telegram", "teams", "gmail", "gcp", "test", "a2a", "mcp", "multimodal", "sandbox-docker", "e2b", "daytona", "kubernetes", "opik", "jev"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -4230,6 +4234,22 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/2b/32/0c9bd3e4e847cd6117b64dbef4cf810faa9cdbd6689323b811569cc8a1b8/openapi_pydantic-0.6.0.tar.gz", hash = "sha256:11f3ac6ad41521fc156381ec587246b0c0ecea523bd9565ed74d3e7fac9d91cd", size = 1667049, upload-time = "2026-10-02T12:20:00.508Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/31/57/9d3eb823a03c33e9d4c810e6a3276e3a6dc820a7fdc0961db2c04e613817/openapi_pydantic-0.6.0-py3-none-any.whl", hash = "sha256:8bd6d548a250da37db96f461bcd52b3468e8834ad7d6db14b00a6b2ebbd163a3", size = 96931, upload-time = "2026-10-02T12:19:58.917Z" },
+]
+
+[[package]]
+name = "openfga-sdk"
+version = "0.10.6"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "aiohttp" },
+    { name = "opentelemetry-api", version = "1.42.1", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-11-agentkernel-crewai'" },
+    { name = "opentelemetry-api", version = "1.44.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-11-agentkernel-mcp' or extra == 'extra-11-agentkernel-test' or extra != 'extra-11-agentkernel-crewai'" },
+    { name = "python-dateutil" },
+    { name = "urllib3" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/af/46/7a25fcbfd1d23d61c53354fe29347545091004e9be72fc74aeca0937a6b9/openfga_sdk-0.10.6.tar.gz", hash = "sha256:367990dfddc6648abd2b676508563786892186feeffd8ea19f4c826bfbe2f053", size = 350692, upload-time = "2026-11-12T14:00:09.978Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/1e/e3/9eeb5286b20d914f2fecdee87ad2012dff05e9a01701992b1b9792d05470/openfga_sdk-0.10.6-py3-none-any.whl", hash = "sha256:6331cd351c9b4d11f3bf920fd5ec5544577de342ae40a54a8b42227ec182125f", size = 267826, upload-time = "2026-11-12T14:00:08.298Z" },
 ]
 
 [[package]]

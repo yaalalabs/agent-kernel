@@ -352,6 +352,34 @@ class AuthorizerContract:
             checked = [tool for tool in tools if (await authorizer.check_tool(principal, "k8s-troubleshooter", tool)).allowed]
             assert await authorizer.filter_tools(principal, "k8s-troubleshooter", tools) == checked, principal.subject
 
+    @staticmethod
+    def _verdicts(decisions: Mapping[str, Decision]) -> dict[str, tuple[bool, str]]:
+        """Each decision as what a caller acts on: whether the tool is allowed, and the reason when it is not."""
+        return {tool: (decision.allowed, "" if decision.allowed else decision.reason) for tool, decision in decisions.items()}
+
+    @pytest.mark.asyncio
+    async def test_contract_check_tools_gives_each_tool_the_decision_check_tool_gives_it(self, authorizer):
+        tools = ["refund", "create_ticket", "delete_ticket", "summarize", "lookup_ticket"]
+        for principal in self.PRINCIPALS:
+            checked = {tool: await authorizer.check_tool(principal, "support-triage", tool) for tool in tools}
+            decided = await authorizer.check_tools(principal, "support-triage", tools)
+            assert list(decided) == tools, principal.subject
+            assert self._verdicts(decided) == self._verdicts(checked), principal.subject
+
+    @pytest.mark.asyncio
+    async def test_contract_check_tools_decides_the_same_from_a_level_it_is_handed(self, authorizer):
+        # What a run does: it was admitted at a level, and hands that level over with the tools.
+        tools = ["kubectl_get", "kubectl_apply", "kubectl_exec", "kubectl_delete"]
+        for principal, level in ((self.ERIN, self.READ), (self.ALICE, self.WRITE), (self.CAROL, self.ADMIN)):
+            assert await authorizer.agent_level(principal, "k8s-troubleshooter") == level
+            asked = await authorizer.check_tools(principal, "k8s-troubleshooter", tools)
+            handed = await authorizer.check_tools(principal, "k8s-troubleshooter", tools, level)
+            assert self._verdicts(handed) == self._verdicts(asked), principal.subject
+
+    @pytest.mark.asyncio
+    async def test_contract_check_tools_of_no_tools_is_no_decision(self, authorizer):
+        assert await authorizer.check_tools(self.CAROL, "billing", []) == {}
+
     # Listing
 
     @pytest.mark.asyncio
@@ -486,3 +514,17 @@ class EngineToolContract:
         for principal in self.PRINCIPALS:
             checked = [tool for tool in self.TOOLS_ASKED if (await authorizer.check_tool(principal, self.AGENT_ID, tool)).allowed]
             assert await authorizer.filter_tools(principal, self.AGENT_ID, self.TOOLS_ASKED) == checked, principal.subject
+
+    @pytest.mark.asyncio
+    async def test_contract_check_tools_gives_each_tool_the_decision_check_tool_gives_it(self, authorizer):
+        for principal in self.PRINCIPALS:
+            checked = {tool: await authorizer.check_tool(principal, self.AGENT_ID, tool) for tool in self.TOOLS_ASKED}
+            assert await authorizer.check_tools(principal, self.AGENT_ID, self.TOOLS_ASKED) == checked, principal.subject
+
+    @pytest.mark.asyncio
+    async def test_contract_check_tools_decides_the_same_from_a_level_it_is_handed(self, authorizer):
+        # What a run does: it was admitted at a level, and hands that level over with the tools.
+        for principal, level in ((self.FINN, AccessLevel.WRITE), (self.ROSA, AccessLevel.WRITE), (self.RITA, AccessLevel.READ)):
+            assert await authorizer.agent_level(principal, self.AGENT_ID) == level
+            asked = await authorizer.check_tools(principal, self.AGENT_ID, self.TOOLS_ASKED)
+            assert await authorizer.check_tools(principal, self.AGENT_ID, self.TOOLS_ASKED, level) == asked, principal.subject

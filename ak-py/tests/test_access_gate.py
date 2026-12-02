@@ -399,6 +399,65 @@ class TestToolFilter:
         # `faq` has no tools, so nothing but the level could have asked.
         assert (tool_filter.level, _OneLevelQuestion.asked) == (READ, 0)
 
+    def test_the_tools_are_decided_from_the_level_handed_over_with_no_question_of_their_own(self, runtime):
+        # A run is admitted at a level and builds its filter from it: for an engine each question is a round trip.
+        class _Counting(StaticAuthorizer):
+            asked = 0
+
+            async def agent_level(self, principal, agent_id):
+                type(self).asked += 1
+                return await super().agent_level(principal, agent_id)
+
+        gate = AccessGate(_Counting(grants=GRANTS, tools=TOOLS, descriptor_lookup=lambda: runtime.registry.descriptors()))
+        triage = runtime.registry.get("triage")
+
+        handed = gate.tool_filter(ALICE, triage, level=WRITE)
+
+        # Two of the four tools are refused, each with its reason, and the level was asked for by none of them.
+        assert _Counting.asked == 0
+        assert handed == _gate().tool_filter(ALICE, triage)
+        assert set(handed.reasons) == {"refund", "purge"}
+
+    def test_without_a_level_handed_over_the_filter_asks_for_it_once(self, runtime):
+        class _Counting(StaticAuthorizer):
+            asked = 0
+
+            async def agent_level(self, principal, agent_id):
+                type(self).asked += 1
+                return await super().agent_level(principal, agent_id)
+
+        gate = AccessGate(_Counting(grants=GRANTS, tools=TOOLS, descriptor_lookup=lambda: runtime.registry.descriptors()))
+
+        tool_filter = gate.tool_filter(ALICE, runtime.registry.get("triage"))
+
+        # Once to know there is a run to filter for; the four tools are decided from that answer.
+        assert (tool_filter.level, _Counting.asked) == (WRITE, 1)
+
+    def test_an_authorizer_of_the_applications_own_is_asked_as_a_list_and_then_for_each_reason(self, runtime):
+        class _Own(Authorizer):
+            def __init__(self):
+                self.asked: list[tuple[str, object]] = []
+
+            async def agent_level(self, principal, agent_id):
+                self.asked.append(("level", agent_id))
+                return WRITE
+
+            async def check_tool(self, principal, agent_id, tool):
+                self.asked.append(("tool", tool))
+                return Decision(allowed=tool != "purge", reason="" if tool != "purge" else "purge is not for agents")
+
+            async def filter_tools(self, principal, agent_id, tools):
+                self.asked.append(("list", tuple(tools)))
+                return [tool for tool in tools if tool != "purge"]
+
+        authorizer = _Own()
+
+        tool_filter = AccessGate(authorizer).tool_filter(ALICE, runtime.registry.get("triage"), level=WRITE)
+
+        assert tool_filter.allowed == frozenset({"lookup", "create", "refund"})
+        assert tool_filter.reasons == {"purge": "purge is not for agents"}
+        assert authorizer.asked == [("list", ("lookup", "create", "refund", "purge")), ("tool", "purge")]
+
     def test_a_principal_with_no_level_has_no_filter(self, runtime):
         with pytest.raises(PermissionError, match="^Principal 'bob' holds no level on agent 'triage'$"):
             _gate().tool_filter(BOB, runtime.registry.get("triage"))

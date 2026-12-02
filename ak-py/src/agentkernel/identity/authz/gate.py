@@ -199,12 +199,10 @@ class AccessGate:
             level = await self._authorizer.agent_level(principal, agent_id)
         if level is None:
             raise self._no_level(principal, agent_id)
-        names = agent.get_tool_names()
-        allowed = frozenset(await self._authorizer.filter_tools(principal, agent_id, names))
-        reasons: dict[str, str] = {}
-        for name in names:
-            if name not in allowed and name not in reasons:
-                reasons[name] = (await self._authorizer.check_tool(principal, agent_id, name)).reason
+        # The level goes with the tools: an authorizer that decides them from it asks for nothing more.
+        decisions = await self._authorizer.check_tools(principal, agent_id, agent.get_tool_names(), level)
+        allowed = frozenset(name for name, decision in decisions.items() if decision.allowed)
+        reasons = {name: decision.reason for name, decision in decisions.items() if not decision.allowed}
         return ToolFilter(level=level, allowed=allowed, reasons=reasons)
 
     def tool_filter(self, principal: Principal, agent: Agent, level: AccessLevel | None = None) -> ToolFilter:

@@ -30,6 +30,7 @@ from agentkernel.core.config import (
     _ScheduleConfig,
     _SecretConfig,
     _StaticProviderConfig,
+    _SubjectMappingConfig,
     _ThreadStoreConfig,
     _ThreadValkeyConfig,
     _ToolPolicyConfig,
@@ -970,7 +971,7 @@ class TestAuthorizationConfig:
 
         assert (authorization.type, authorization.static.grants, authorization.static.tools) == ("static", [], [])
 
-    @pytest.mark.parametrize("name", ["openfga", "acme.authz.PolicyServer"])
+    @pytest.mark.parametrize("name", ["authzen", "acme.authz.PolicyServer"])
     def test_another_type_needs_no_static_section(self, name):
         assert _AuthorizationConfig(type=name).static is None
 
@@ -1007,7 +1008,7 @@ class TestAuthorizationConfig:
     def test_a_key_the_block_does_not_take_is_rejected_for_a_built_in_backend(self, key):
         # A policy written beside `type`, or under a misspelt `static`, would otherwise be dropped without a word.
         with pytest.raises(
-            AKConfigError, match=rf"authorization\.{key} is not a setting of the authorization block; it takes type, static and casbin"
+            AKConfigError, match=rf"authorization\.{key} is not a setting of the authorization block; it takes type, static, casbin and openfga"
         ):
             _AuthorizationConfig.model_validate({"type": "static", "static": {}, key: []})
 
@@ -1168,6 +1169,99 @@ class TestAuthorizationConfig:
             "/etc/ak/policy.csv",
             "viewer",
         )
+
+    OPENFGA = {"api_url": "http://openfga:8080", "store_id": "01JDF0T9Z8Q5X8V4N7K2M6R3WY"}
+
+    @pytest.mark.parametrize(
+        "block", [{"type": "openfga"}, {"type": "OpenFGA"}, {"type": "openfga", "openfga": None}, {"type": "openfga", "static": {}}]
+    )
+    def test_the_openfga_type_requires_its_section(self, block):
+        with pytest.raises(AKConfigError, match=r"authorization\.type openfga requires the authorization\.openfga block"):
+            _AuthorizationConfig.model_validate(block)
+
+    def test_an_openfga_section_names_the_server_and_the_store_and_defaults_the_rest(self):
+        openfga = _AuthorizationConfig.model_validate({"type": "openfga", "openfga": self.OPENFGA}).openfga
+
+        assert (openfga.api_url, openfga.store_id) == ("http://openfga:8080", "01JDF0T9Z8Q5X8V4N7K2M6R3WY")
+        assert (openfga.authorization_model_id, openfga.api_token_key) == (None, None)  # the store's latest model, no token
+        assert (openfga.timeout, openfga.membership_relation, openfga.tools) == (5.0, "member", [])
+        assert openfga.mapping.tool is None
+
+    def test_the_openfga_mapping_changes_the_two_defaults_openfga_cannot_take(self):
+        subject = _AuthorizationConfig.model_validate({"type": "openfga", "openfga": self.OPENFGA}).openfga.mapping.subject
+
+        # OpenFGA names an object by type and id, and reaches everyone through a public tuple of its own.
+        assert (subject.everyone, subject.authenticated) == (None, "access:authenticated")
+        assert subject.model_dump(exclude={"everyone", "authenticated"}) == _SubjectMappingConfig().model_dump(exclude={"everyone", "authenticated"})
+
+    def test_an_openfga_section_takes_a_model_id_a_token_a_tool_policy_and_a_mapping(self):
+        openfga = _AuthorizationConfig.model_validate(
+            {
+                "type": "openfga",
+                "openfga": {
+                    **self.OPENFGA,
+                    "authorization_model_id": "01JDF0T9Z8Q5X8V4N7K2M6R3WZ",
+                    "api_token_key": "OPENFGA_API_TOKEN",
+                    "timeout": 2,
+                    "membership_relation": "belongs",
+                    "tools": [{"agent": "billing", "deny": ["purge"]}],
+                    "mapping": {"subject": {"group": "team:{name}", "everyone": "segment:all"}, "levels": {"read": "viewer"}},
+                },
+            }
+        ).openfga
+
+        assert (openfga.authorization_model_id, openfga.api_token_key) == ("01JDF0T9Z8Q5X8V4N7K2M6R3WZ", "OPENFGA_API_TOKEN")
+        assert (openfga.timeout, openfga.membership_relation, openfga.tools[0].deny) == (2.0, "belongs", ["purge"])
+        assert (openfga.mapping.subject.group, openfga.mapping.subject.everyone, openfga.mapping.levels.read) == (
+            "team:{name}",
+            "segment:all",
+            "viewer",
+        )
+        assert openfga.mapping.subject.authenticated == "access:authenticated"  # a default the section did not replace
+
+    @pytest.mark.parametrize("missing", ["api_url", "store_id"])
+    def test_an_openfga_section_requires_the_server_and_the_store(self, missing):
+        section = {key: value for key, value in self.OPENFGA.items() if key != missing}
+
+        with pytest.raises(ValueError, match=rf"openfga\.{missing}"):
+            _AuthorizationConfig.model_validate({"type": "openfga", "openfga": section})
+
+    @pytest.mark.parametrize("key", ["store", "api_token", "grants", "model"])
+    def test_a_key_the_openfga_section_does_not_take_is_rejected(self, key):
+        # `api_token` among them: the token is named by a secret, never written into the configuration.
+        with pytest.raises(ValueError, match=rf"openfga\.{key}"):
+            _AuthorizationConfig.model_validate({"type": "openfga", "openfga": {**self.OPENFGA, key: "x"}})
+
+    @pytest.mark.parametrize("timeout", [0, 0.1, -3])
+    def test_an_openfga_timeout_is_more_than_a_tenth_of_a_second(self, timeout):
+        with pytest.raises(ValueError, match=r"openfga\.timeout"):
+            _AuthorizationConfig.model_validate({"type": "openfga", "openfga": {**self.OPENFGA, "timeout": timeout}})
+
+    def test_the_openfga_section_refuses_a_tool_policy_beside_a_tool_mapping(self):
+        with pytest.raises(AKConfigError, match=r"tools and mapping\.tool both decide tools; keep one"):
+            _AuthorizationConfig.model_validate(
+                {"type": "openfga", "openfga": {**self.OPENFGA, "tools": [{"agent": "billing"}], "mapping": {"tool": {}}}}
+            )
+
+    def test_a_key_the_openfga_mapping_does_not_take_is_rejected(self):
+        with pytest.raises(ValueError, match=r"openfga\.mapping\.subject\.groups"):
+            _AuthorizationConfig.model_validate({"type": "openfga", "openfga": {**self.OPENFGA, "mapping": {"subject": {"groups": "team:{name}"}}}})
+
+    def test_the_openfga_section_is_read_from_the_environment(self, monkeypatch):
+        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
+        monkeypatch.setenv("AK_AUTHORIZATION__TYPE", "openfga")
+        monkeypatch.setenv("AK_AUTHORIZATION__OPENFGA__API_URL", "http://openfga:8080")
+        monkeypatch.setenv("AK_AUTHORIZATION__OPENFGA__STORE_ID", "01JDF0T9Z8Q5X8V4N7K2M6R3WY")
+        monkeypatch.setenv("AK_AUTHORIZATION__OPENFGA__MAPPING__LEVELS__READ", "viewer")
+
+        authorization = AKConfig.get().authorization
+
+        assert (authorization.type, authorization.openfga.store_id, authorization.openfga.mapping.levels.read) == (
+            "openfga",
+            "01JDF0T9Z8Q5X8V4N7K2M6R3WY",
+            "viewer",
+        )
+        assert authorization.openfga.mapping.subject.everyone is None
 
 
 class TestRemovedAgentLists:

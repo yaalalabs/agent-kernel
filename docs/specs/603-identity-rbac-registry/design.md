@@ -1028,6 +1028,11 @@ registry:
   - `casbin`: in-process, a policy in files, CI with no service (Q11's first engine).
   - `openfga`: relationship-based; lists the objects a user may reach natively, so it is the first
     backend with `capabilities.lists_resources = True` and its own `visible_agents`.
+    - Refined while building (2026-12-02, spec refinement 30): it lists by checking the candidates in
+      one batch, and `lists_resources` stays false. OpenFGA's list call stops at a maximum and a
+      deadline the server sets without saying it did, so an agent a caller may run could be missing
+      from its catalog; the candidates are the registry's agents, a known and short list, for which
+      a check each is exact.
   - `authzen`: one HTTP client for the Authorization API 1.0 (an OpenID Final Specification since
     January 2026), reaching any decision point that conforms to it.
 - Each one, the shape `static` set (`ak-dev-new-authorizer`):
@@ -1068,11 +1073,28 @@ registry:
   - `openfga`: `api_url`, `store_id`, optional `authorization_model_id`, optional `api_token_key`
     (a secret name, through the `secret` capability). Extra `openfga`; its synchronous client,
     called off the event loop, since one authorizer serves more than one loop.
+    - Refined while building (2026-12-02, spec refinement 30):
+      - a caller's user is the user of each check, and everything else it is (authenticated, its
+        groups, roles and provider) travels as contextual tuples under `membership_relation`
+        (default `member`), at most the 100 a request carries; a caller with more is refused;
+      - a caller with no user (anonymous, a messaging sender) is asked as a reserved placeholder
+        user of the same type, which a public tuple still reaches and no subject can render to;
+      - an id is percent-encoded where OpenFGA cannot take it (`%`, `:`, `#`, `*`, whitespace,
+        control characters), so a store names `provider:messaging:slack` as
+        `provider:messaging%3Aslack`;
+      - the questions of one decision are one batch check (OpenFGA 1.8 or later), and a check
+        OpenFGA will not evaluate is an error, never a no;
+      - `timeout` (seconds) joins the settings; a reference model is packaged as DSL and as JSON.
   - `authzen`: `pdp_url`, optional `token_key` (a secret name), `timeout`. Extra `auth`, which
     holds `httpx` (section 5's "no extra" for `authzen` is corrected here).
 - `validate`: every engine refuses a tool policy naming a tool its hosted agent lacks (the static
   rule, in the shared base class), since the tool policy is Open Agent Kernel's.
 - An engine that cannot answer raises, never approves: the run does not start, the tool is refused.
+- A run asks its authorizer for the level once (added 2026-12-02, spec refinement 30): the gate
+  hands the level a run was admitted at to `Authorizer.check_tools`, which decides every tool of the
+  run in one call. Before, the level was asked for again inside `filter_tools` and once more for the
+  reason of each refused tool, a round trip each for a remote engine. The default implementation
+  asks a bring-your-own authorizer exactly as before.
 
 ### 13.2 Token exchange
 

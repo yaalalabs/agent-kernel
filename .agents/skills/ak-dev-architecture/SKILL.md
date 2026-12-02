@@ -133,7 +133,7 @@ Global orchestrator and agent registry:
 - **Session store**: `sessions()` returns the configured `SessionStore`
 - **`run(agent, session, requests, principal=None) -> AgentReply`**: The central execution method:
   1. Acquires session lock (`async with session`)
-  2. Admits the run (`_admit`): with an `authorization` block it asks the access gate (`Runtime.access_gate()`, the enabled-check that keeps `identity/` unimported without the block), in this order and before anything is published or any pre-hook runs: the level on the agent (`authorize_agent_async`, handed `agent.descriptor`, so the run does not depend on the agent being registered in the current runtime), the session's ownership (`authorize_session`) and the run's tool filter (`tool_filter_async`). Then it publishes the run's principal (`_publish`: the one the surface authenticated, else `Principal.anonymous()`, with the agent attached as `actor`) and the filter through `Session._publish_run`, and records the session's owner on the first authenticated run. `run` lets the gate's `PermissionError` (no level on a visible agent, a session that is another principal's) and `AgentNotFoundError` (an agent the principal may not see) propagate; `stream` yields one `StreamChunk(error, done=True)` for either and stores nothing. A resume is still checked against the principal that paused (`PermissionError`) inside the run (see Session's Identity publication, and Identity and Access for the gate)
+  2. Admits the run (`_admit`): with an `authorization` block it asks the access gate (`Runtime.access_gate()`, the enabled-check that keeps `identity/` unimported without the block), in this order and before anything is published or any pre-hook runs: the level on the agent (`authorize_agent_async`, handed `agent.descriptor`, so the run does not depend on the agent being registered in the current runtime), the session's ownership (`authorize_session`) and the run's tool filter (`tool_filter_async`, handed the level just resolved, which it passes to `Authorizer.check_tools`, so a run asks its authorizer for the level once). Then it publishes the run's principal (`_publish`: the one the surface authenticated, else `Principal.anonymous()`, with the agent attached as `actor`) and the filter through `Session._publish_run`, and records the session's owner on the first authenticated run. `run` lets the gate's `PermissionError` (no level on a visible agent, a session that is another principal's) and `AgentNotFoundError` (an agent the principal may not see) propagate; `stream` yields one `StreamChunk(error, done=True)` for either and stores nothing. A resume is still checked against the principal that paused (`PermissionError`) inside the run (see Session's Identity publication, and Identity and Access for the gate)
   3. Runs pre-hooks (agent hooks + system hooks like input guardrails)
   4. Calls `agent.runner.run(agent, session, requests)`
   5. Runs post-hooks (system hooks + agent hooks)
@@ -1078,9 +1078,14 @@ deleted).
   None` and `async check_tool(principal, agent_id, tool) -> Decision` (`allowed`, `reason`) are
   abstract; `filter_tools` and `visible_agents` default to asking those per tool and per candidate,
   and `capabilities` (`AuthorizerCapabilities.lists_resources`) says a backend lists agents
-  natively. An authorizer decides from the principal it is handed and stores nothing about it.
+  natively (no built-in does). `check_tools(principal, agent_id, tools, level=None) -> dict[str,
+  Decision]` decides every tool of a list with its reason, which is what a run's tool filter is
+  built from; its default is `filter_tools` and then `check_tool` for the reason of each tool left
+  out, and a backend that decides tools from the level overrides it to use the `level` it is
+  handed. An authorizer decides from the principal it is handed and stores nothing about it.
   Three pieces every built-in backend shares (spec 10.2): `TieredAuthorizer` (`tiered.py`)
-  implements `check_tool`, `filter_tools` and the tool half of `validate` from the section's
+  implements `check_tool`, `filter_tools`, `check_tools` (one level for the whole list, the
+  caller's when it holds one) and the tool half of `validate` from the section's
   `tools` policy applied to the level its subclass's `agent_level` answers, so an engine decides
   levels only (an engine cannot express the tier defaults); `AgentTags` (`tags.py`) reads an
   agent's tags for a `tag:` grant; `SubjectMatcher` (`subjects.py`, re-exported from `static.py`)
@@ -1113,7 +1118,25 @@ deleted).
   Casbin scans its policy on every call. Construction refuses, naming the setting, what Casbin
   would drop or only report when asked: a line of an unknown rule type, a rule of the wrong
   length, and (by one probe question) a request of another shape or a matcher that does not
-  evaluate. `openfga` and `authzen` land on the same base.
+  evaluate.
+  `OpenFGAAuthorizer(EngineAuthorizer)` (`openfga.py`, spec 10.4, the `openfga` extra) asks an
+  OpenFGA store through the SDK's synchronous client, on a worker thread: `authorization.openfga`
+  names `api_url` and `store_id`, and optionally `authorization_model_id`, `api_token_key` (a
+  secret name), `timeout` and `membership_relation` (`_OpenFGAAuthorizerConfig`). The questions of
+  one decision are one batch check, each matched to its answer by correlation id. The caller's
+  user is the user of each check and everything else it is travels as contextual tuples (`user`,
+  `member`, `group:<name>`), never written to the store, at most the 100 a request carries. A
+  caller with no user (anonymous, a messaging sender) is asked as a reserved placeholder user of
+  the same type (`<type>:%no-user`), which a public tuple still reaches. An id is percent-encoded
+  where OpenFGA cannot take it (`OpenFGAAuthorizer.encode`: `%`, `:`, `#`, `*`, whitespace,
+  control characters), so a store names `provider:messaging:slack` as
+  `provider:messaging%3Aslack`. Its mapping model (`_OpenFGAMappingConfig`, set as
+  `MAPPING_MODEL`) changes two defaults: `everyone` is null and `authenticated` is
+  `access:authenticated`. A check OpenFGA will not evaluate (a type or relation its model lacks)
+  is an `AuthorizerError`, never a no, and the error carries the HTTP status and OpenFGA's code
+  but none of its text. A listing is the base class's batch of checks, not `list_objects`, which
+  stops at a server-side maximum without saying so. The reference model ships as
+  `openfga_model.fga` and `openfga_model.json`. `authzen` lands on the same base.
   `StaticAuthorizer(TieredAuthorizer)` (`static.py`) evaluates the policy in its own section of the block,
   `authorization.static` (`grants` and `tools`; the shape `identity.provider.static` has, so a
   later engine adds a sibling section and no key of the block belongs to one backend). A grant is
@@ -1146,9 +1169,9 @@ deleted).
   registry lookups default together: a caller that hands in its own `descriptor_lookup` and no
   `hosted_descriptor` is answered from that lookup alone. `AuthorizerFactory` (`factory.py`)
   is the `core/util/factory.py` shape and builds **every backend from the block alone**:
-  `create(authorization_config)` resolves `static` and `casbin` (behind `require_extra`) through
-  their `from_config`, refuses the reserved engine names (`openfga`, `cedar`, `authzen`: "not
-  shipped yet; use a dotted path"),
+  `create(authorization_config)` resolves `static`, `casbin` and `openfga` (the last two behind
+  `require_extra`) through their `from_config`, refuses the reserved engine names (`cedar`,
+  `authzen`: "not shipped yet; use a dotted path"),
   and hands a dotted-path `Authorizer` subclass the whole block (its own settings in
   `model_extra`). A new built-in backend follows the static one: a section named after it on
   `_AuthorizationConfig`, a `from_config` that reads it and finds whatever else it needs itself,

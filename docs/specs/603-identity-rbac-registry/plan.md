@@ -1843,6 +1843,71 @@ to 28. Built on `feature/603-tests-docs-skills`, after phase G's iterations, at 
   identifier encoding and the batch check.
 - **Verify:** `test_authorizer_openfga.py` (the contract twice and `EngineToolContract` over a fake
   synchronous client, own cases).
+- **As built (2026-12-02):**
+  - `identity/authz/openfga.py` (`OpenFGAAuthorizer`), the packaged reference model in two forms
+    (`openfga_model.fga`, and `openfga_model.json` as the API takes it; both in the wheel),
+    `_OpenFGAAuthorizerConfig`, `_OpenFGAMappingConfig` and `_OpenFGASubjectMappingConfig`,
+    `_AuthorizationConfig.openfga`, the factory branch behind `require_extra`, the lazy export, the
+    `openfga` extra (`openfga-sdk>=0.10.6,<0.11.0`). `uv lock` added `openfga-sdk 0.10.6` and
+    nothing else (its dependencies were already locked).
+  - No OpenFGA server could be started in the session (the session's permission check refused it,
+    twice), so the three points the steps left to a running server were settled another way:
+    - from OpenFGA 1.23's source (`pkg/tuple/tuple.go`, `internal/validation`, the API's field
+      rules, the server's defaults) and the SDK's (0.10.6);
+    - in OpenFGA's own engine, through `fga model test` (the CLI's built-in instance): the rules for
+      a name, the placeholder user, the typed wildcard as a check's user, and then every check the
+      adapter makes for every contract principal, 378 in all, under the packaged model and under
+      the same model with every type and relation renamed, with the fake's answers as the
+      expectations. All agree;
+    - what is left is the HTTP batch check as a server answers it. The `...Live` classes at the end
+      of `test_authorizer_openfga.py` run the contracts and those probes against a real server:
+      `docker run -d --rm -p 8080:8080 openfga/openfga run`, then
+      `AK_TEST_OPENFGA_URL=http://localhost:8080 uv run --no-sync --with "openfga-sdk>=0.10.6,<0.11.0"
+      pytest tests/test_authorizer_openfga.py -k Live`. **Not run yet.**
+  - The three points, as settled (spec 10.4):
+    - a caller with no user is asked as `<user type>:%no-user`, an ordinary user of that type that a
+      public tuple reaches and no subject renders to; the id is reserved, not enforced;
+    - an id is percent-encoded where OpenFGA cannot take it (`%`, `:`, `#`, `*`, whitespace, control
+      characters), by `OpenFGAAuthorizer.encode`; operators write tuples under the encoded name;
+    - the questions of a decision are one `batch_check` (OpenFGA 1.8 or later), matched to their
+      answers by correlation id; a check OpenFGA will not evaluate is an `AuthorizerError`.
+  - Departures from spec 10.4, written back into it (refinement 30, design 13.1):
+    - **No `list_objects`.** A listing is the base class's one batch of checks over the candidates,
+      and `lists_resources` stays false. OpenFGA's list stops at a maximum (1000 by default) and a
+      deadline (3 s) without saying it did, and lists every object of the type, so an agent a caller
+      may run could be missing from its catalog. OpenFGA's own guidance for a known, short list of
+      candidates is to check them.
+    - Two packaged files, where the spec had the DSL alone: a loader with no CLI (the live classes,
+      the Phase I example) needs the JSON.
+    - `timeout` must be more than 0.1 seconds (the SDK reads 100 ms or less as seconds), and an
+      `api_url` is checked here, since the SDK accepts any string.
+    - `subject.user` cannot be null for this backend.
+    - An error carries the HTTP status and OpenFGA's code beside the exception type; OpenFGA's own
+      message is logged at debug level only.
+  - The open point of iteration 31 is decided: the gate hands the level a run was admitted at to
+    the tool decisions. `Authorizer.check_tools(principal, agent_id, tools, level=None)` decides a
+    run's tools in one call (spec 10.2a): the default is what the gate did before, so a
+    bring-your-own authorizer is asked exactly as it was; `TieredAuthorizer` and `EngineAuthorizer`
+    decide from the level handed over. A run now asks for its level once, where it asked once, again
+    in `filter_tools`, and once more per refused tool. `EngineAuthorizer.MAPPING_MODEL` is new too:
+    the model a mapping is read as, for an engine with defaults of its own.
+  - Still one question per agent in a catalog listing: `narrow` asks `filter_tools` for each agent
+    listed, a level each. Left as it is; worth batching if a listing over a remote engine is slow.
+  - Tests: `test_authorizer_openfga.py` (212, and 92 `...Live` ones skipped without a server:
+    `AuthorizerContract` three times, `EngineToolContract` twice, who a caller is, the encoding, the
+    batch, each failure, each refused setting, the client, the model in both forms, the factory),
+    `test_config.py` (+19), `test_authorizer_static.py` (+9), `test_authorizer_tiered.py` (+5),
+    `test_authorizer_mapping.py` (+6), `test_authorizer_engine.py` (+19), `test_access_gate.py`
+    (+3), `test_runtime_principal.py` (+1), and 13 more in `test_authorizer_casbin.py` from the
+    contracts' new cases. 102 of 102 mutations caught (`iter32/mutate.py`). The venv has neither
+    SDK, so the openfga and casbin files are skipped in a plain run and were run through overlays.
+    Full suite in the venv: 8762 passed, 137 skipped.
+  - User docs: only the sentences that had become false (the reserved names in the identity page,
+    the README's `authorization.type`, the skills table). Owed to iteration 35 beside what its entry
+    lists: the `openfga` subsection (tuples under encoded names, the reserved placeholder, a form or
+    tag the model has no type for set to null, memberships sent from the token and never stored,
+    OpenFGA 1.8 or later, the two packaged files), and `check_tools` under *Bring your own
+    authorizer*.
 
 ### Iteration 33: `authzen`
 
@@ -1899,7 +1964,8 @@ and one PR (`feature/603-examples`), after Phase H merges. No framework change.
 
 - **Goal:** the same policy and the same assertions over `static`, `casbin`, `openfga` and `authzen`.
 - **Files:** `examples/api/authorization/{static,casbin,openfga,authzen}` (OpenFGA and Cerbos as compose
-  services).
+  services). The OpenFGA one loads the packaged `openfga_model.json` through the SDK and writes its
+  tuples under `OpenFGAAuthorizer.encode` names (iteration 32).
 - **Steps:** the spec's "Authorizers" sub-point.
 - **Verify:** `uv run pytest -s` in each (the container ones with docker running).
 

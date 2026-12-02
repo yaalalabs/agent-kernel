@@ -98,6 +98,65 @@ class TestTheToolPolicyOverASubclassLevel:
         assert authorizer.asked == 1
         assert await authorizer.filter_tools(ALICE, "triage", []) == []
 
+    @pytest.mark.asyncio
+    async def test_check_tools_decides_every_tool_with_its_reason_from_one_level_question(self):
+        authorizer = FixedLevels({"triage": WRITE}, TOOLS)
+
+        decisions = await authorizer.check_tools(ALICE, "triage", ["refund", "create", "purge", "export", "lookup"])
+
+        assert decisions == {
+            "refund": Decision(allowed=False, reason="Tool 'refund' requires level admin; the current principal has write"),
+            "create": Decision(allowed=True),
+            "purge": Decision(allowed=False, reason="Tool 'purge' is denied for agent 'triage'"),
+            "export": Decision(allowed=False, reason="Tool 'export' is not in the allow-list of agent 'triage'"),
+            "lookup": Decision(allowed=True),
+        }
+        assert list(decisions) == ["refund", "create", "purge", "export", "lookup"]
+        assert authorizer.asked == 1
+
+    @pytest.mark.asyncio
+    async def test_check_tools_handed_the_level_asks_for_none(self):
+        # The table would answer read: what decides is the level the caller was admitted at and hands over.
+        authorizer = FixedLevels({"triage": READ}, TOOLS)
+
+        decisions = await authorizer.check_tools(ALICE, "triage", ["refund", "create", "lookup"], WRITE)
+
+        assert {tool: decision.allowed for tool, decision in decisions.items()} == {"refund": False, "create": True, "lookup": True}
+        assert authorizer.asked == 0
+
+    @pytest.mark.asyncio
+    async def test_check_tools_with_no_level_refuses_every_tool_with_the_reason_check_tool_gives(self):
+        authorizer = FixedLevels({}, TOOLS)
+        tools = ["lookup", "purge"]
+
+        assert await authorizer.check_tools(ALICE, "triage", tools) == {tool: await authorizer.check_tool(ALICE, "triage", tool) for tool in tools}
+        assert (await authorizer.check_tools(ALICE, "triage", tools))[
+            "lookup"
+        ].reason == "Tool 'lookup' requires level read; the current principal has none"
+
+    @pytest.mark.asyncio
+    async def test_check_tools_applies_a_declared_tier_and_reads_the_declared_tiers_once(self):
+        reads = []
+
+        def declared(agent_id):
+            reads.append(agent_id)
+            return {"schedule_create": WRITE}
+
+        authorizer = FixedLevels({"triage": READ}, system_tiers=declared)
+
+        decisions = await authorizer.check_tools(ALICE, "triage", ["schedule_create", "lookup", "search"])
+
+        assert {tool: decision.allowed for tool, decision in decisions.items()} == {"schedule_create": False, "lookup": True, "search": True}
+        assert reads == ["triage"]
+
+    @pytest.mark.asyncio
+    async def test_check_tools_of_nothing_asks_nothing_and_a_tool_named_twice_is_decided_once(self):
+        authorizer = FixedLevels({"triage": WRITE}, TOOLS)
+
+        assert await authorizer.check_tools(ALICE, "triage", []) == {}
+        assert authorizer.asked == 0
+        assert list(await authorizer.check_tools(ALICE, "triage", ["lookup", "lookup"])) == ["lookup"]
+
     def test_validate_refuses_a_policy_naming_a_tool_the_hosted_agent_lacks_and_names_the_section(self):
         authorizer = FixedLevels({}, TOOLS, section="authorization.casbin")
 
