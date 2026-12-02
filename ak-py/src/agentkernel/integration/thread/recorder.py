@@ -5,11 +5,15 @@ around a ChatService execution-core run.
 
 import json
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from ...core.config import AKConfig
 from ...core.model import AgentPausedReplyAny, AgentReplyAny, AgentRequest, BaseChatRequest
 from .manager import ConversationThreadManager
 from .model import HITL_MEDIA_TYPE, ThreadAttachment
+
+if TYPE_CHECKING:  # pragma: no cover
+    from ...cost.model import Attribution
 
 
 class ThreadRecorder:
@@ -59,10 +63,21 @@ class ThreadRecorder:
             group_id=req.group_id,
             name=req.thread_name,
             first_prompt=req.prompt,
+            attribution=self._naming_attribution(req),
         )
         content, media_type = self._as_user_message(req)
         self._manager.append_message(req.session_id, "user", content, attachments=attachments, media_type=media_type)
         return requests, attachments
+
+    @staticmethod
+    def _naming_attribution(req: BaseChatRequest) -> "Attribution | None":
+        """Who a thread-naming call is billed to: the request's principal through the configured attributor, with a
+        cost block; None otherwise. Naming is not an agent call, so there is no agent id."""
+        if AKConfig.get().cost is None:
+            return None
+        from ...cost.manager import CostManager  # lazy: core never imports cost without a cost block
+
+        return CostManager.require().attribution_for(req.principal, req.session_id, req.request_id)
 
     @staticmethod
     def _as_user_message(req: BaseChatRequest) -> tuple[Any, str | None]:

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from test_cost_client import _in_run, cost_gateway  # noqa: F401  (cost_gateway is a fixture)
 
 from agentkernel.core.base import Session
 from agentkernel.core.config import AKConfig
@@ -149,3 +150,16 @@ class TestGuards(_AnalyzeCall):
 
         assert result == "No attachments found for the given IDs in this session"
         completion.assert_not_called()
+
+
+class TestCostBlock(_AnalyzeCall):
+    def test_the_analysis_goes_through_the_gateway_billed_to_the_run(self, tool_session, cost_gateway, monkeypatch):
+        monkeypatch.setattr(AKConfig.get().multimodal, "analysis_model", "openai/gpt-5")
+        att_id = self.save(tool_session, "cat.png", "image/png", url=REMOTE_IMAGE)
+
+        with patch("litellm.completion", return_value=_llm_response("analysis")) as completion:
+            assert _in_run("alice", "r-1")(lambda: analyze_attachments([att_id], "what is it?")) == "analysis"
+
+        kwargs = completion.call_args.kwargs
+        assert kwargs["api_base"] == "http://gateway.test/openai"
+        assert kwargs["extra_headers"]["x-user"] == "alice"

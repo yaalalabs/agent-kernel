@@ -7,6 +7,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from test_cost_client import cost_gateway  # noqa: F401  (a fixture)
 
 from agentkernel.core.base import Agent, Runner
 from agentkernel.core.config import AKConfig, _ThreadStoreConfig
@@ -191,8 +192,20 @@ class TestThreadRecorder:
 
         assert out_requests is rebuilt
         assert out_attachments is attachments
-        manager.get_or_create_thread.assert_called_once_with(session_id="s1", user_id="u1", group_id="g1", name="Chat", first_prompt="hi")
+        manager.get_or_create_thread.assert_called_once_with(
+            session_id="s1", user_id="u1", group_id="g1", name="Chat", first_prompt="hi", attribution=None
+        )
         manager.append_message.assert_called_once_with("s1", "user", "hi", attachments=attachments, media_type=None)
+
+    def test_pre_run_bills_naming_to_the_principal_with_a_cost_block(self, cost_gateway):
+        manager = MagicMock()
+        manager.store_attachments.return_value = ([], [])
+        req = BaseRunRequest(prompt="hi", session_id="s1", principal=U1, request_id="r-1")
+
+        ThreadRecorder(manager).pre_run(req, [AgentRequestText(prompt="hi")])
+
+        attribution = manager.get_or_create_thread.call_args.kwargs["attribution"]
+        assert (attribution.user_id, attribution.agent_id, attribution.session_id, attribution.request_id) == ("u1", None, "s1", "r-1")
 
     def test_post_run_appends_assistant_message(self):
         manager = MagicMock()

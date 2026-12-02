@@ -25,9 +25,14 @@ explicitly supplied (name_locked) — see docs/specs/348-conversation-thread-sup
 
 import importlib.util
 import logging
+from typing import TYPE_CHECKING
 
 from ...core.config import AKConfig
+from ...core.util.llm import litellm_client
 from ...core.util.reasoning import reasoning_off_params
+
+if TYPE_CHECKING:  # pragma: no cover
+    from ...cost.model import Attribution
 
 # Fallback when thread support is not configured (naming config unavailable).
 _DEFAULT_MAX_NAME_LENGTH = 80
@@ -70,18 +75,21 @@ class ThreadNamingStrategy:
         if uses_default_llm_naming and importlib.util.find_spec("litellm") is None:
             self._log.warning(_LITELLM_MISSING_WARNING)
 
-    def generate_name(self, prompt: str) -> str:
+    def generate_name(self, prompt: str, attribution: "Attribution | None" = None) -> str:
         """
         Generate a thread name from the first prompt via an LLM call, falling
         back to a truncated prompt prefix when the call cannot be made.
         :param prompt: The first prompt of the session.
+        :param attribution: Who the naming call is billed to, with a cost block; Agent Kernel's own user when None.
         :return: The generated thread name.
         """
         prompt = (prompt or "").strip()
         if not prompt:
             return ""
         try:
-            name = self._complete(self.build_instruction(prompt))
+            instruction = self.build_instruction(prompt)
+            # Only pass attribution when there is one, so a custom _complete(self, instruction) keeps working.
+            name = self._complete(instruction) if attribution is None else self._complete(instruction, attribution)
         except ImportError:
             self._log.warning(_LITELLM_MISSING_WARNING)
             return self._truncate(prompt)
@@ -108,18 +116,26 @@ class ThreadNamingStrategy:
             f"Message: {prompt}"
         )
 
-    def _complete(self, instruction: str) -> str:
+    def _complete(self, instruction: str, attribution: "Attribution | None" = None) -> str:
         """
         Make the naming LLM call via LiteLLM using thread.naming.model. API
-        keys are read from the environment (LiteLLM convention). Reusable by
-        custom strategies for their own naming logic.
+        keys are read from the environment (LiteLLM convention); with a cost
+        block the call goes through the gateway, billed to ``attribution``, or
+        to Agent Kernel's own user without one. Reusable by custom strategies
+        for their own naming logic.
         :param instruction: The instruction to send to the model.
+        :param attribution: Who the call is billed to, with a cost block.
         :return: The model's reply text.
         """
-        import litellm  # optional dependency — imported lazily so naming degrades to the fallback without it
+        config = AKConfig.get()
+        cost: dict = {}
+        if config.cost is not None:
+            from ...cost.model import SYSTEM_USER_ID, Attribution  # lazy: core never imports cost without a cost block
 
-        model = AKConfig.get().thread.naming.model
-        response = litellm.completion(
+            cost["attribution"] = attribution or Attribution(user_id=SYSTEM_USER_ID)
+        model = config.thread.naming.model
+        response = litellm_client().completion(
+            **cost,
             model=model,
             messages=[{"role": "user", "content": instruction}],
             max_tokens=50,

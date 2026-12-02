@@ -12,7 +12,7 @@ import pytest
 
 import agentkernel.cost.manager as manager_module
 from agentkernel.core.base import Agent, Session
-from agentkernel.core.config import _CostConfig, _CostGatewayConfig
+from agentkernel.core.config import AKConfig, _CostConfig, _CostGatewayConfig
 from agentkernel.core.model import Principal
 from agentkernel.core.util.factory import AKConfigError
 from agentkernel.cost import Attribution, CostManager, GatewayLiteLLM, LLMGateway
@@ -51,6 +51,17 @@ def gateway(monkeypatch):
     fake = _gateway()
     config = _CostConfig(gateway={"type": "fake", "base_url": _BASE_URL})
     monkeypatch.setattr(manager_module.AKConfig, "get", classmethod(lambda cls: SimpleNamespace(cost=config)))
+    monkeypatch.setattr(manager_module.LLMGatewayFactory, "create", staticmethod(lambda config: fake))
+    yield fake
+    CostManager.reset()
+
+
+@pytest.fixture
+def cost_gateway(monkeypatch):
+    """A cost block on the real AKConfig, served by the fake gateway: for the tests of GatewayLiteLLM's consumers,
+    whose own config (thread, multimodal, guardrail) stays real."""
+    fake = _gateway()
+    monkeypatch.setattr(AKConfig.get(), "cost", _CostConfig(gateway={"type": "fake", "base_url": _BASE_URL}))
     monkeypatch.setattr(manager_module.LLMGatewayFactory, "create", staticmethod(lambda config: fake))
     yield fake
     CostManager.reset()

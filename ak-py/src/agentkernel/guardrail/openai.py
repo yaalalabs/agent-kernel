@@ -10,6 +10,8 @@ from guardrails import GuardrailsOpenAI, GuardrailTripwireTriggered
 from ..core.base import Agent, Session
 from ..core.config import AKConfig
 from ..core.model import AgentReply, AgentReplyText, AgentRequest
+from ..core.util.factory import AKConfigError
+from ..secret.errors import SecretError
 from .guardrail import BaseGuardrailUtil, InputGuardrail, OutputGuardrail
 
 log = logging.getLogger("ak.guardrail.openai")
@@ -50,14 +52,36 @@ class BaseOpenAIGuardrail(ABC):
                     log.warning(f"Guardrail config file not found: {config_path}. Guardrails will be disabled.")
                     return
 
-                self._guardrails_client = GuardrailsOpenAI(config=config_file)
+                self._guardrails_client = GuardrailsOpenAI(config=config_file, **self._gateway_client_kwargs())
                 log.info(f"OpenAI {self._get_guardrail_type()} Guardrails initialized with config: {config_path}")
             else:
                 log.warning("No guardrail config path specified. Guardrails will be disabled.")
+        except (AKConfigError, SecretError):
+            raise  # a cost block that cannot be served fails startup instead of silently disabling the guardrail
         except ImportError as e:
             log.warning(f"openai-guardrails package not installed: {e}. Guardrails will be disabled.")
         except Exception as e:
             log.error(f"Failed to initialize OpenAI guardrails: {e}")
+
+    @staticmethod
+    def _gateway_client_kwargs() -> dict:
+        """With a cost block, the gateway's base URL and key for the guardrails client; else nothing (OpenAI's own)."""
+        if AKConfig.get().cost is None:
+            return {}
+        from ..cost.client import GatewayLiteLLM  # lazy: nothing imports cost without a cost block
+
+        call = GatewayLiteLLM().call_kwargs("openai/", {})
+        return {"base_url": call["api_base"], "api_key": call["api_key"]}
+
+    @staticmethod
+    def _gateway_call_kwargs() -> dict:
+        """With a cost block, the run's attribution headers for a check call. Read in the hook's coroutine, where the
+        run's context is live."""
+        if AKConfig.get().cost is None:
+            return {}
+        from ..cost.manager import CostManager
+
+        return {"extra_headers": CostManager.require().attribution_headers()}
 
 
 class OpenAIInputGuardrail(BaseGuardrailUtil, BaseOpenAIGuardrail, InputGuardrail):
@@ -101,6 +125,7 @@ class OpenAIInputGuardrail(BaseGuardrailUtil, BaseOpenAIGuardrail, InputGuardrai
                 # Run the synchronous guardrails client in executor to avoid blocking event loop
                 await asyncio.to_thread(
                     self._guardrails_client.chat.completions.create,
+                    **self._gateway_call_kwargs(),
                     model=AKConfig.get().guardrail.input.model,
                     messages=[{"role": "user", "content": input_text}],
                     # We only need the checks, not the reply. Every OpenAI chat model accepts max_completion_tokens
@@ -185,6 +210,7 @@ class OpenAIOutputGuardrail(BaseGuardrailUtil, BaseOpenAIGuardrail, OutputGuardr
                 # Run the synchronous guardrails client in executor to avoid blocking event loop
                 await asyncio.to_thread(
                     self._guardrails_client.chat.completions.create,
+                    **self._gateway_call_kwargs(),
                     model=AKConfig.get().guardrail.output.model,  # Model for guardrail checks
                     messages=[
                         {"role": "user", "content": agent_reply.prompt if hasattr(agent_reply, "prompt") else ""},

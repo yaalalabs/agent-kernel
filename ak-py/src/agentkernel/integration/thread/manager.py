@@ -6,9 +6,11 @@ enabled, saving attachment bytes into the existing AttachmentStore before the
 agent runs. A single shared instance is used by ChatService and ThreadRouter.
 """
 
+import functools
+import inspect
 import logging
 from threading import RLock
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from ...core.config import AKConfig
 from ...core.model import AgentRequest
@@ -18,6 +20,16 @@ from ...core.util.payload import JSONPayload
 from .model import MessagePage, Thread, ThreadAttachment, ThreadMessage, ThreadPage
 from .naming import ThreadNamingStrategy
 from .store import ThreadStore, ThreadStoreBuilder
+
+if TYPE_CHECKING:  # pragma: no cover
+    from ...cost.model import Attribution
+
+
+@functools.cache
+def _accepts_attribution(strategy_type: type) -> bool:
+    """Whether a naming strategy's generate_name takes ``attribution=``; a custom one written before cost may not."""
+    return "attribution" in inspect.signature(strategy_type.generate_name).parameters
+
 
 # Pagination defaults for message/thread listings (the cap lives in core.util.pagination).
 DEFAULT_MESSAGE_PAGE_SIZE = 50
@@ -89,6 +101,7 @@ class ConversationThreadManager:
         group_id: str | None = None,
         name: str | None = None,
         first_prompt: str | None = None,
+        attribution: "Attribution | None" = None,
     ) -> Thread:
         """
         Load the thread for a session_id, creating it on the session's first request.
@@ -104,6 +117,8 @@ class ConversationThreadManager:
                      name and locks it, otherwise the naming strategy derives one
                      from first_prompt at creation.
         :param first_prompt: The prompt of the creating request, used by the naming strategy.
+        :param attribution: Who the naming call is billed to, with a cost block. Passed only to a strategy whose
+                            generate_name accepts it.
         :return: The existing (possibly renamed) or newly created thread.
         :raises PermissionError: If the thread exists and user_id does not own it.
         """
@@ -121,11 +136,16 @@ class ConversationThreadManager:
             session_id=session_id,
             user_id=user_id,
             group_id=group_id,
-            name=name or self._naming.generate_name(first_prompt or ""),
+            name=name or self._generate_name(first_prompt or "", attribution),
             name_locked=name is not None,
         )
         self._log.info(f"Creating thread for session {session_id} (user {user_id})")
         return self._store.create(thread)
+
+    def _generate_name(self, first_prompt: str, attribution: "Attribution | None") -> str:
+        if attribution is not None and _accepts_attribution(type(self._naming)):
+            return self._naming.generate_name(first_prompt, attribution=attribution)
+        return self._naming.generate_name(first_prompt)
 
     def append_message(
         self,

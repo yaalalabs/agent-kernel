@@ -1,10 +1,11 @@
 from unittest.mock import Mock, patch
 
 import pytest
+from test_cost_client import cost_gateway  # noqa: F401  (a fixture)
 
 from agentkernel.core.base import Agent, Session
 from agentkernel.core.config import AKConfig
-from agentkernel.core.model import AgentReplyAny, AgentReplyImage, AgentReplyText, AgentRequestText
+from agentkernel.core.model import AgentReplyAny, AgentReplyImage, AgentReplyText, AgentRequestText, Principal
 from agentkernel.core.util.factory import AKConfigError
 from agentkernel.guardrail.guardrail import (
     BaseGuardrailUtil,
@@ -14,6 +15,7 @@ from agentkernel.guardrail.guardrail import (
     OutputGuardrailFactory,
 )
 from agentkernel.guardrail.openai import OpenAIInputGuardrail, OpenAIOutputGuardrail
+from agentkernel.secret import SecretNotFoundError
 
 
 @pytest.fixture
@@ -303,3 +305,44 @@ class TestBaseGuardrailUtil:
         """Image replies must have their caption text scanned, not silently skipped."""
         reply = AgentReplyImage(response="a caption", image_data="base64data", name="pic.png")
         assert BaseGuardrailUtil._extract_text_from_reply(reply) == "a caption"
+
+
+class TestCostBlock:
+    """Spec §8.4: with a cost block the guardrails client talks to the gateway, and each check carries the run's
+    attribution headers."""
+
+    @pytest.fixture
+    def config_file(self, tmp_path, monkeypatch):
+        path = tmp_path / "guardrails.json"
+        path.write_text("{}")
+        monkeypatch.setattr(AKConfig.get().guardrail.input, "config_path", str(path))
+        return path
+
+    def test_the_client_is_built_on_the_gateway(self, config_file, cost_gateway):
+        with patch("agentkernel.guardrail.openai.GuardrailsOpenAI") as client:
+            OpenAIInputGuardrail()
+
+        client.assert_called_once_with(config=config_file, base_url="http://gateway.test/openai", api_key="sk-config")
+
+    def test_a_missing_gateway_key_fails_construction(self, config_file, cost_gateway, monkeypatch):
+        monkeypatch.setattr(cost_gateway.config, "api_key", None)
+        with patch("agentkernel.guardrail.openai.GuardrailsOpenAI"), pytest.raises(SecretNotFoundError):
+            OpenAIInputGuardrail()
+
+    def test_without_cost_the_client_is_openai_s_own(self, config_file):
+        with patch("agentkernel.guardrail.openai.GuardrailsOpenAI") as client:
+            OpenAIInputGuardrail()
+
+        client.assert_called_once_with(config=config_file)
+
+    @pytest.mark.asyncio
+    async def test_a_check_carries_the_run_s_headers(self, mock_agent, sample_requests, cost_gateway):
+        guardrail = OpenAIInputGuardrail()
+        guardrail._guardrails_client = Mock()
+        session = Session("s-1")
+        session._publish_run(Principal(subject="alice", provider="oidc"), None, "r-1")
+        Session.current_session.set(session)
+
+        await guardrail.on_run(session, mock_agent, sample_requests)
+
+        assert guardrail._guardrails_client.chat.completions.create.call_args.kwargs["extra_headers"]["x-user"] == "alice"

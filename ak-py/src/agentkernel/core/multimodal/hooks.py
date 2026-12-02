@@ -10,8 +10,6 @@ This module provides a PreHook that:
 
 import logging
 
-import litellm
-
 from ...core.base import Agent, Session
 from ..config import AKConfig, _MultimodalConfig
 from ..hooks import PreHook
@@ -22,6 +20,7 @@ from ..model import (
     AgentRequestImage,
     AgentRequestText,
 )
+from ..util.llm import litellm_client
 from ..util.reasoning import reasoning_off_params
 from .source import AttachmentSource, ExtractedAttachment
 from .storage import AttachmentStorageManager
@@ -70,8 +69,8 @@ class MultimodalPreHook(PreHook):
 
             if mime_type.startswith("image/"):
                 # Use Vision model for images via LiteLLM
-                # litellm reads API keys from environment automatically (e.g. OPENAI_API_KEY)
-                response = await litellm.acompletion(
+                # litellm reads API keys from the environment (e.g. OPENAI_API_KEY); with a cost block, the gateway's
+                response = await litellm_client().acompletion(
                     model=model_name,
                     messages=[
                         {
@@ -95,7 +94,7 @@ class MultimodalPreHook(PreHook):
                 return description
 
             elif mime_type.startswith("application/pdf"):
-                resp = await litellm.acompletion(
+                resp = await litellm_client().acompletion(
                     model=model_name,
                     messages=[
                         {
