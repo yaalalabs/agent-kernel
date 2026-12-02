@@ -12,11 +12,12 @@ time and yields each as it is produced.
 """
 
 import asyncio
+import concurrent.futures
 import contextvars
 import logging
 import threading
 import warnings
-from collections.abc import AsyncGenerator, Coroutine, Generator
+from collections.abc import AsyncGenerator, Callable, Coroutine, Generator
 from typing import Any
 
 _log = logging.getLogger("ak.core.async_bridge")
@@ -40,6 +41,19 @@ def run_async_sync(coro: Coroutine) -> Any:
         asyncio.set_event_loop(asyncio.new_event_loop())
         return asyncio.run(coro)
     return loop.run_until_complete(coro)
+
+
+def run_on_own_loop(work: Callable[[], Coroutine[Any, Any, Any]]) -> Any:
+    """Run a coroutine to completion on a fresh loop in a worker thread, from any thread, inside a running loop or not.
+
+    ``run_async_sync`` cannot serve a caller inside a running loop: it calls ``run_until_complete`` on that loop, which
+    raises. The caller's thread blocks until the work finishes, so called from a serving loop it stalls that loop.
+
+    :param work: Builds the coroutine; it is called on the worker thread, so the coroutine binds to the fresh loop.
+    :return: The coroutine's result; its exception is raised here.
+    """
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(lambda: asyncio.run(work())).result()
 
 
 def iterate_async_sync(agen: AsyncGenerator) -> Generator[Any, None, None]:
