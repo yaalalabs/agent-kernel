@@ -186,6 +186,7 @@ class TestResourceMetadataDiscovery:
             api=SimpleNamespace(host="0.0.0.0", port=8000, custom_router_prefix="/custom"),
             a2a=SimpleNamespace(enabled=False),
             mcp=_MCPConfig(enabled=True, url="https://agents.example/mcp"),
+            cost=None,
         )
         monkeypatch.setattr("agentkernel.core.config.AKConfig.get", classmethod(lambda cls: cfg))
         monkeypatch.setattr("agentkernel.api.http.AKConfig.get", classmethod(lambda cls: cfg))
