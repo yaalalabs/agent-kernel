@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import http.client
 import json
 import os
 import re
@@ -20,7 +21,6 @@ import sys
 import threading
 import time
 import tomllib
-import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -576,7 +576,7 @@ class Advisories:
                 with urllib.request.urlopen(request, timeout=cls.TIMEOUT) as response:
                     vulns = json.load(response).get("vulns", [])
                 return sorted({str(v.get("id")) for v in vulns if not v.get("withdrawn")})
-            except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            except (OSError, ValueError, http.client.HTTPException):  # HTTPException: a cut-off reply
                 continue
         return None
 

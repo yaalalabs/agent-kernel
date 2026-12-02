@@ -1,5 +1,6 @@
 """dependency_caps.py `bounds`: every lock keeps a repo package's direct dependencies inside that package's bounds."""
 
+import http.client
 import io
 import json
 import re
@@ -788,6 +789,14 @@ class BoundsTest(unittest.TestCase):
         self.state.save("snapshot.json", {BAD: {"baz": "2.0"}})
         rows, _ = Reporter(self.repo, self.state, "1").version_rows({"examples/bad"})
         self.assertIn("| baz | examples/bad/pyproject.toml | 2.0 -> 1.4 (downgrade) |", rows)
+
+
+class AdvisoriesTest(unittest.TestCase):
+    def test_a_cut_off_reply_counts_as_not_checked(self):
+        cut_off = mock.patch("urllib.request.urlopen", side_effect=http.client.IncompleteRead(b"{"))
+        with cut_off as urlopen, mock.patch("time.sleep"):
+            self.assertIsNone(dependency_caps.Advisories.ask("litellm", "1.0.0"))
+        self.assertEqual(urlopen.call_count, dependency_caps.Advisories.ATTEMPTS)
 
 
 if __name__ == "__main__":
