@@ -23,7 +23,17 @@ from langfuse.api.observations.types import ObservationsV2Response
 
 from agentkernel.core.config import _CostGatewayConfig
 from agentkernel.core.util.factory import AKConfigError
-from agentkernel.cost import Attribution, LLMGatewayFactory, ModelUsage, SpendCursor, UsageQuery, UsageWindow
+from agentkernel.cost import (
+    Attribution,
+    LLMGatewayFactory,
+    ModelUsage,
+    SpendCursor,
+    SpendTotal,
+    UnsupportedCapabilityError,
+    UsageQuery,
+    UsageTruncatedError,
+    UsageWindow,
+)
 from agentkernel.cost.gateway.langfuse import LangfuseGateway
 from agentkernel.cost.testing import LLMGatewayContract
 from agentkernel.secret import SecretManager
@@ -301,9 +311,45 @@ class TestReads:
         gateway = _gateway(_FakeObservations())
         _seed(gateway, _usage("r1", _T0, provider_cost=None))
 
-        total = await gateway.total_spend("alice", UsageWindow(start=_T0, end=_T0 + timedelta(hours=1)))
+        result = await gateway.fetch_usage(UsageQuery(user_id="alice", start=_T0, end=_T0 + timedelta(hours=1)))
 
-        assert total.by_model["/gpt-4o"].unpriced_requests == 1
+        assert SpendTotal.from_rows(result.rows, "USD").by_model["/gpt-4o"].unpriced_requests == 1
+
+    @pytest.mark.asyncio
+    async def test_spend_is_not_read_as_one_aggregate(self):
+        # Langfuse can only sum rows, so budgets go through the spend ledger instead (windowed_spend not declared).
+        with pytest.raises(UnsupportedCapabilityError):
+            await _gateway().total_spend("alice", UsageWindow(start=_T0, end=_T0 + timedelta(hours=1)))
+
+    @pytest.mark.asyncio
+    async def test_since_reads_one_day_slice_per_batch(self):
+        gateway = _gateway(_FakeObservations())
+        _seed(gateway, _usage("d1", _T0 + timedelta(hours=1)), _usage("d3", _T0 + timedelta(days=2, hours=1)))
+        start = SpendCursor(timestamp=_T0, ids_at_timestamp=frozenset())
+        until = _T0 + timedelta(days=3)
+
+        rows, cursor, caught_up = await gateway.fetch_usage_since("alice", start, until)
+        assert ([row.row_id for row in rows], caught_up) == (["d1"], False)
+        filters = json.loads(gateway.fake.requests[-1].url.params["filter"])
+        assert {"type": "datetime", "column": "startTime", "operator": "<", "value": "2026-01-06T12:00:00.001Z"} in filters
+
+        # The day after d1 holds nothing: the cursor still moves to the end of that slice.
+        rows, cursor, caught_up = await gateway.fetch_usage_since("alice", cursor, until)
+        assert (rows, cursor, caught_up) == ([], SpendCursor(timestamp=_T0 + timedelta(days=1, hours=1), ids_at_timestamp=frozenset()), False)
+
+        rows, cursor, caught_up = await gateway.fetch_usage_since("alice", cursor, until)
+        assert ([row.row_id for row in rows], caught_up) == (["d3"], False)
+        rows, cursor, caught_up = await gateway.fetch_usage_since("alice", cursor, until)
+        assert (rows, caught_up) == ([], True)
+
+    @pytest.mark.asyncio
+    async def test_a_read_past_the_page_cap_is_truncated(self, monkeypatch):
+        monkeypatch.setattr("agentkernel.cost.gateway.langfuse._MAX_PAGES", 2)
+        gateway = _gateway(_FakeObservations(page_size=1))
+        _seed(gateway, *[_usage(f"r{n}", _T0 + timedelta(seconds=n)) for n in range(3)])
+
+        with pytest.raises(UsageTruncatedError):
+            await gateway.fetch_usage(UsageQuery(user_id="alice", start=_T0, end=_T0 + timedelta(hours=1)))
 
     @pytest.mark.asyncio
     async def test_since_returns_the_oldest_page_first(self):
@@ -326,6 +372,16 @@ class TestAuthAndFactory:
         with pytest.raises(AKConfigError, match="COST_GATEWAY_ADMIN_KEY"):
             await _gateway(backend, admin_key=admin_key).fetch_usage(UsageQuery(user_id="alice", start=_T0, end=_T0 + timedelta(seconds=1)))
         assert backend.requests == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("admin_key", [None, "sk-lf-only-a-secret"])
+    async def test_the_startup_probe_refuses_an_unusable_admin_key(self, admin_key):
+        with pytest.raises(AKConfigError, match="COST_GATEWAY_ADMIN_KEY"):
+            await _gateway(admin_key=admin_key).probe()
+
+    @pytest.mark.asyncio
+    async def test_the_startup_probe_accepts_a_usable_admin_key(self):
+        await _gateway().probe()
 
     def test_the_factory_builds_it(self, monkeypatch):
         monkeypatch.setattr(SecretManager, "current", classmethod(lambda cls: MagicMock()))

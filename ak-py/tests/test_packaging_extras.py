@@ -53,3 +53,9 @@ def test_the_cost_agentgateway_extra_ships_psycopg_and_the_cost_dependencies():
     """It is installed on its own, so it repeats the cost extra's requirements (no extra refers to another)."""
     assert {"psycopg", "httpx", "litellm"} <= _requirement_names("cost-agentgateway")
     assert _requirement_names("cost") <= _requirement_names("cost-agentgateway")
+
+
+def test_the_cost_agentgateway_extra_repeats_the_cost_pins_exactly():
+    """The two copies drift when someone bumps `cost` alone; the whole requirement, bounds included, must match."""
+    extras = tomllib.loads(PYPROJECT.read_text())["project"]["optional-dependencies"]
+    assert set(extras["cost"]) <= set(extras["cost-agentgateway"])

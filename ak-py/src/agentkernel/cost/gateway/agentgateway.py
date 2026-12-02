@@ -221,7 +221,7 @@ class AgentgatewayGateway(LLMGateway):
         params["user"] = self.gateway_user_id(user_id)
         sql = (
             f"SELECT gen_ai_provider_name AS provider, {_MODEL} AS model, COUNT(*) AS requests, "
-            "COALESCE(SUM(input_tokens), 0) AS input_tokens, COALESCE(SUM(output_tokens), 0) AS output_tokens, "
+            "COALESCE(SUM(GREATEST(input_tokens, cache_read_input_tokens)), 0) AS input_tokens, COALESCE(SUM(output_tokens), 0) AS output_tokens, "
             "COALESCE(SUM(cache_read_input_tokens), 0) AS cached_input_tokens, "
             "COALESCE(SUM(cost::numeric), 0) AS cost, SUM(CASE WHEN cost IS NULL THEN 1 ELSE 0 END) AS unpriced "
             f"FROM request_logs WHERE gen_ai_provider_name IS NOT NULL AND {' AND '.join(where)} GROUP BY 1, 2"

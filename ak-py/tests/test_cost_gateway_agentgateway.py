@@ -402,6 +402,21 @@ class TestAgentgatewayPostgresContract(LLMGatewayContract):
             pytest.skip(f"a Postgres request log has no {mode} failure")
 
     @pytest.mark.asyncio
+    async def test_the_aggregate_counts_input_as_at_least_the_cached_tokens(self, gateway):
+        """The SQL SUM must clamp per row, as SpendTotal.from_rows does, or pricing the aggregate under-charges."""
+        rows = [
+            _usage("a", _T0, user_id="alice", input_tokens=0, cached_input_tokens=100_000),
+            _usage("b", _T0 + timedelta(seconds=1), user_id="alice", input_tokens=1_000_000, cached_input_tokens=0),
+        ]
+        self.seed(gateway, rows)
+        window = UsageWindow(start=_T0, end=_T0 + timedelta(hours=1))
+
+        total = await gateway.total_spend("alice", window)
+
+        assert total == SpendTotal.from_rows(rows, "USD")
+        assert total.by_model["openai/gpt-4o-mini"].input_tokens == 1_100_000
+
+    @pytest.mark.asyncio
     async def test_the_probe_accepts_postgres_migration_3(self, gateway):
         await gateway.probe()
 

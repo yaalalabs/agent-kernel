@@ -14,18 +14,8 @@ from urllib.parse import quote
 import httpx
 
 from ...core.util.factory import AKConfigError
-from ..errors import UsageRetrievalError
-from ..model import (
-    Attribution,
-    GatewayCapabilities,
-    GatewayFilter,
-    ModelUsage,
-    SpendCursor,
-    SpendTotal,
-    UsageQuery,
-    UsageResult,
-    UsageWindow,
-)
+from ..errors import UsageRetrievalError, UsageTruncatedError
+from ..model import Attribution, GatewayCapabilities, GatewayFilter, ModelUsage, SpendCursor, UsageQuery, UsageResult
 from .base import LLMGateway
 from .http import GatewayHTTP
 
@@ -36,6 +26,11 @@ if TYPE_CHECKING:
 _OBSERVATIONS = "/api/public/v2/observations"
 _FIELDS = "core,basic,usage,model,metadata,trace_context"
 _PAGE_SIZE = 1000  # the route's maximum
+# One read never follows more pages than this; past it the read is truncated, and the usage view splits the window.
+_MAX_PAGES = 100
+# The spend ledger reads one slice of time per batch: observations come newest first, so a batch reads its whole range,
+# and an unbounded range would make a heavy user's catch-up read everything every time.
+_SLICE = timedelta(days=1)
 # Langfuse ignores a value over 1 KiB, and every context header once they total over 8 KiB. Four values of at most
 # 1 KiB each cannot reach 8 KiB, so only the per-value limit needs checking.
 _VALUE_LIMIT = 1024
@@ -55,12 +50,12 @@ class LangfuseGateway(LLMGateway):
         usage_retrieval=True,
         cost_retrieval=True,
         user_aggregation=True,
-        windowed_spend=True,
         agent_aggregation=True,
         session_filter=True,
         custom_metadata=True,
         streaming_usage=True,
         filters=frozenset({GatewayFilter.USER, GatewayFilter.SESSION, GatewayFilter.TIME_RANGE, GatewayFilter.MODEL}),
+        row_cap=_PAGE_SIZE * _MAX_PAGES,
     )
 
     def __init__(self, config: "_CostGatewayConfig", secrets: "SecretManager", *, transport: httpx.AsyncBaseTransport | None = None) -> None:
@@ -72,6 +67,10 @@ class LangfuseGateway(LLMGateway):
 
     async def close(self) -> None:
         await self._http.close()
+
+    async def probe(self) -> None:
+        """Fail at startup on an admin key that usage reads and budget checks could never use."""
+        self._auth()
 
     def attribution_headers(self, attribution: Attribution) -> dict[str, str]:
         """The ``langfuse-*`` context headers.
@@ -118,17 +117,21 @@ class LangfuseGateway(LLMGateway):
         rows = await self._observations(query.start, query.end, query.user_id, query.session_id, query.model)
         return UsageResult(rows=[row for row in rows if query.start <= row.timestamp < query.end])
 
-    async def total_spend(self, user_id: str, window: UsageWindow) -> SpendTotal:
-        # The metrics API has no cached-input measure, so the exact total is summed from the observations.
-        result = await self.fetch_usage(UsageQuery(user_id=user_id, start=window.start, end=window.end))
-        return SpendTotal.from_rows(result.rows, "USD")
-
     async def fetch_usage_since(self, user_id: str, cursor: SpendCursor | None, until: datetime) -> tuple[list[ModelUsage], SpendCursor | None, bool]:
-        # Observations come newest first, so the whole range is read and the oldest page cut from it. The gateway
-        # declares windowed_spend, so the spend ledger never calls this.
-        rows = await self._observations(cursor.timestamp if cursor else _EPOCH, until + _MILLISECOND, user_id, None, None)
-        remaining = self._next_batch(rows, cursor, until, complete=True)[0]
-        return self._next_batch(remaining[:_PAGE_SIZE], cursor, until, complete=len(remaining) <= _PAGE_SIZE)
+        """One batch from one slice of at most ``_SLICE`` after the cursor, so each batch reads a bounded range.
+
+        Observations come newest first, so the slice is read whole and its oldest page cut from it. A slice with no
+        rows left still moves the cursor to its end, so a catch-up over idle days makes progress.
+        """
+        slice_end = until if cursor is None else min(until, cursor.timestamp + _SLICE)
+        rows = await self._observations(cursor.timestamp if cursor else _EPOCH, slice_end + _MILLISECOND, user_id, None, None)
+        remaining = self._next_batch(rows, cursor, slice_end, complete=True)[0]
+        batch, next_cursor, slice_done = self._next_batch(remaining[:_PAGE_SIZE], cursor, slice_end, complete=len(remaining) <= _PAGE_SIZE)
+        if not slice_done or slice_end >= until:
+            return batch, next_cursor, slice_done
+        if not batch:
+            next_cursor = SpendCursor(timestamp=slice_end, ids_at_timestamp=frozenset())
+        return batch, next_cursor, False
 
     async def _observations(self, start: datetime, end: datetime, user_id: str | None, session_id: str | None, model: str | None) -> list[ModelUsage]:
         """Every generation with ``start ≤ startTime < end`` widened to whole milliseconds, oldest first."""
@@ -146,7 +149,7 @@ class LangfuseGateway(LLMGateway):
                 conditions.append({"type": "string", "column": column, "operator": "=", "value": value})
         params: dict[str, Any] = {"fields": _FIELDS, "limit": _PAGE_SIZE, "filter": json.dumps(conditions)}
         rows: list[ModelUsage] = []
-        while True:
+        for _ in range(_MAX_PAGES):
             body = await self._http.request("GET", _OBSERVATIONS, params=params, headers=self._auth())
             if not (isinstance(body, dict) and isinstance(body.get("data"), list) and isinstance(body.get("meta"), dict)):
                 raise UsageRetrievalError(
@@ -157,6 +160,7 @@ class LangfuseGateway(LLMGateway):
             if not next_cursor:  # an empty page that still carries a cursor is not the end
                 return sorted(rows, key=lambda row: (row.timestamp, row.row_id))
             params = {**params, "cursor": next_cursor}
+        raise UsageTruncatedError(f"usage from {start} to {end} needs more than {_MAX_PAGES} pages of observations")
 
     def _auth(self) -> dict[str, str]:
         key = self._admin_key()

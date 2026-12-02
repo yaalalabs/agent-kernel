@@ -144,8 +144,8 @@ cost:
   | | `litellm` `end_user` | `litellm` `customer_management` | `agentgateway` 1.7.x | `langfuse` |
   |---|---|---|---|---|
   | Usage rows (`usage_retrieval`) | yes | no (daily totals only) | yes | yes |
-  | `windowed_spend` | no | no | yes | yes |
-  | Fallback budget source | spend ledger | none (fallback budget is `AKConfigError`) | `total_spend` | `total_spend` |
+  | `windowed_spend` | no | no | yes | no (rows only; a sum would grow with row count) |
+  | Fallback budget source | spend ledger | none (fallback budget is `AKConfigError`) | `total_spend` | spend ledger |
   | `native_user_budget` | yes | yes | no | no |
   | `request_level_budget_check` | yes (reservation) | yes | no | no |
 
@@ -412,7 +412,7 @@ cost:
     - a run that starts under budget completes
   - Docs name the gateway and setting needed for strict enforcement.
 - Cost on the hot path, per run of a user with a fallback budget:
-  - `windowed_spend` gateways: one aggregate read (one SQL `SUM`, one metrics query), whatever the user's row count.
+  - `windowed_spend` gateways: one aggregate read (one SQL `SUM`), whatever the user's row count.
   - ledger gateways, in steady state:
     - two gateway reads: the settled rows since the cursor (usually none) and the unsettled range of at most
       `settle_lag`

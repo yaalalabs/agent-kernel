@@ -3,6 +3,7 @@ a fake /spend/logs/v2, the LLMGatewayContract, and the factory branch."""
 
 import json
 import logging
+import random
 import sys
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -201,6 +202,8 @@ class _FakeSpendLogs:
         self.requests: list[httpx.Request] = []
         self.failure: str | None = None
         self.override: dict | None = None  # a fixed /spend/logs/v2 body to return instead
+        self.shuffle_ties = False  # order rows sharing a startTime differently on every query
+        self._rng = random.Random(0)
         self.budgets: dict[str, dict] = {}
         self.customers: dict[str, dict] = {}
         self.posts: list[tuple[str, dict]] = []
@@ -232,7 +235,12 @@ class _FakeSpendLogs:
             and ("end_user" not in params or row["end_user"] == params["end_user"])
             and ("model" not in params or row["model"] == params["model"])
         ]
-        rows.sort(key=lambda row: (datetime.fromisoformat(row["startTime"]), row["request_id"]))
+        if self.shuffle_ties:
+            # Postgres orders rows sharing a startTime arbitrarily, and may order them differently on every query.
+            self._rng.shuffle(rows)
+            rows.sort(key=lambda row: datetime.fromisoformat(row["startTime"]))
+        else:
+            rows.sort(key=lambda row: (datetime.fromisoformat(row["startTime"]), row["request_id"]))
         page, size = int(params["page"]), int(params["page_size"])
         total = min(len(rows), 10_000)
         return httpx.Response(
@@ -397,12 +405,26 @@ class TestFetchUsage:
     async def test_pages_until_the_total_is_read(self):
         backend = _FakeSpendLogs()
         gateway = _reading_gateway(backend)
-        backend.rows = [_log(gateway, f"r{n:05d}", _T0 + timedelta(milliseconds=n)) for n in range(2500)]
+        backend.rows = [_log(gateway, f"r{n:05d}", _T0 + timedelta(milliseconds=10 * n)) for n in range(2500)]
 
-        result = await gateway.fetch_usage(_query())
+        result = await gateway.fetch_usage(_query(end=_T0 + timedelta(minutes=1)))
 
         assert [row.row_id for row in result.rows] == [f"r{n:05d}" for n in range(2500)]
-        assert [request.url.params["page"] for request in backend.requests] == ["1", "2", "3"]
+        # Pages follow the cursor, never page=N offsets.
+        assert len(backend.requests) > 1 and {request.url.params["page"] for request in backend.requests} == {"1"}
+
+    @pytest.mark.asyncio
+    async def test_rows_sharing_a_start_time_are_neither_repeated_nor_skipped_across_pages(self):
+        backend = _FakeSpendLogs()
+        backend.shuffle_ties = True
+        gateway = _reading_gateway(backend)
+        # Seven rows share each startTime, so the page edges at 1000 and 2000 fall inside groups of ties.
+        backend.rows = [_log(gateway, f"r{n:05d}", _T0 + timedelta(milliseconds=100 * (n // 7))) for n in range(2505)]
+
+        result = await gateway.fetch_usage(_query(end=_T0 + timedelta(minutes=1)))
+
+        ids = [row.row_id for row in result.rows]
+        assert len(ids) == len(set(ids)) == 2505
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("body", [{"data": [], "total": 10_000}, {"data": [], "total": 9_999, "total_is_capped": True}])
@@ -647,6 +669,9 @@ class TestBudgetSyncErrors:
         [
             (httpx.Response(401), UsageRetrievalError),
             (httpx.Response(500), UsageRetrievalError),
+            # load, not shape: retried in the background like a 5xx, so a busy proxy never fails startup
+            (httpx.Response(408), UsageRetrievalError),
+            (httpx.Response(429), UsageRetrievalError),
             (httpx.Response(422, json={"detail": "budget_duration invalid"}), AKConfigError),
             (httpx.Response(400, json={"detail": {"error": "max_budget must be a non-negative finite number"}}), AKConfigError),
         ],

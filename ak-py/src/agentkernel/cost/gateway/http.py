@@ -6,6 +6,7 @@ user ids), headers (they carry keys) or body.
 
 import asyncio
 import logging
+import threading
 from typing import Any
 
 import httpx
@@ -65,6 +66,8 @@ class GatewayHTTP:
         self._transport = transport
         self._client: httpx.AsyncClient | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
+        # The serving loop and the budget-sync thread's loop both call request(); the swap below must be atomic.
+        self._swap = threading.Lock()
         _REDACTOR.prefixes.add(str(httpx.URL(self._base_url)))  # normalised as httpx logs it (lower-case host)
 
     async def request(
@@ -84,16 +87,19 @@ class GatewayHTTP:
             or a body that is not JSON.
         """
         loop = asyncio.get_running_loop()
-        if self._client is None or self._loop is None or self._loop.is_closed():
-            self._client, self._loop = self._new_client(), loop
-        if self._loop is loop:
-            return await self._send(self._client, method, path, params, json, headers)
+        with self._swap:
+            if self._client is None or self._loop is None or self._loop.is_closed():
+                self._client, self._loop = self._new_client(), loop
+            client = self._client if self._loop is loop else None
+        if client is not None:
+            return await self._send(client, method, path, params, json, headers)
         async with self._new_client() as client:
             return await self._send(client, method, path, params, json, headers)
 
     async def close(self) -> None:
         """Close the shared client; one bound to another (possibly dead) loop is dropped instead."""
-        client, self._client = self._client, None
+        with self._swap:
+            client, self._client = self._client, None
         if client is not None and self._loop is asyncio.get_running_loop():
             await client.aclose()
 

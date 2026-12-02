@@ -47,6 +47,7 @@ _PAGE_SIZE = 1000  # the route's maximum
 _ROW_CAP = 10_000  # SPEND_LOGS_PAGINATION_COUNT_CAP: a total this high may be clamped
 _AGENT_TAG = "ak-agent:"
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_RETRYABLE_STATUSES = frozenset({408, 429})
 _DURATIONS = {BudgetPeriod.DAILY: "1d", BudgetPeriod.WEEKLY: "7d", BudgetPeriod.MONTHLY: "1mo"}
 _MIN_CUSTOMER_MANAGEMENT_VERSION = (1, 111)
 
@@ -118,19 +119,26 @@ class LiteLLMGateway(LLMGateway):
     # Usage reads (end_user only)
 
     async def fetch_usage(self, query: UsageQuery) -> UsageResult:
-        """Every row of ``/spend/logs/v2`` for the query, bounded exactly to ``[start, end)`` on the client."""
+        """Every row of ``/spend/logs/v2`` for the query, bounded exactly to ``[start, end)`` on the client.
+
+        Pages follow the tie-safe cursor, as ``fetch_usage_since`` does, never ``page=N`` offsets: rows sharing a
+        ``startTime`` have no stable order, and batched spend writes insert rows mid-read, so offsets could repeat or
+        skip a row.
+        """
         self._require("usage_retrieval")
         self._require_filters(query)
         rows: list[ModelUsage] = []
-        page = 1
+        cursor: SpendCursor | None = None
         while True:
-            body = await self._spend_logs(query.user_id, query.start, query.end, query.model, page)
-            if body["total"] >= _ROW_CAP or body.get("total_is_capped"):
+            body = await self._spend_logs(query.user_id, cursor.timestamp if cursor else query.start, query.end, query.model, 1)
+            if cursor is None and (body["total"] >= _ROW_CAP or body.get("total_is_capped")):
                 raise UsageTruncatedError(f"usage from {query.start} to {query.end} exceeds LiteLLM's {_ROW_CAP}-row cap")
-            rows += [row for row in map(self._row, body["data"]) if query.start <= row.timestamp < query.end]
-            if page * _PAGE_SIZE >= body["total"]:
+            page = [self._row(raw) for raw in body["data"]]
+            batch, next_cursor, caught_up = self._next_batch(page, cursor, query.end, complete=body["total"] <= _PAGE_SIZE)
+            rows += [row for row in batch if query.start <= row.timestamp < query.end]
+            if caught_up:
                 return UsageResult(rows=rows)
-            page += 1
+            cursor = next_cursor
 
     async def fetch_usage_since(self, user_id: str, cursor: SpendCursor | None, until: datetime) -> tuple[list[ModelUsage], SpendCursor | None, bool]:
         """One page from the cursor's second through ``until``'s, bounded exactly on the client."""
@@ -208,8 +216,12 @@ class LiteLLMGateway(LLMGateway):
 
     @staticmethod
     def _raise_if_rejected(error: UsageRetrievalError) -> None:
-        """A non-auth 4xx means the proxy refused the request's shape: a configuration error, not an outage."""
-        if error.status is not None and 400 <= error.status < 500 and not error.auth:
+        """A non-auth 4xx means the proxy refused the request's shape: a configuration error, not an outage.
+
+        408 and 429 are load, not shape: like a 5xx they are retried in the background, so a busy proxy during a
+        rollout never fails startup.
+        """
+        if error.status is not None and 400 <= error.status < 500 and error.status not in _RETRYABLE_STATUSES and not error.auth:
             # detail (the response text) stays on the cause, out of the message and the logs.
             raise AKConfigError(f"LiteLLM rejected POST {error.path} ({error.status}); the request's shape was refused") from error
 

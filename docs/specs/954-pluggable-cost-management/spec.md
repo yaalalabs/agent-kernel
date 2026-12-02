@@ -105,8 +105,10 @@ Found while detailing, and decided by the requester on 2026-11-17. `design.md` i
 27. **Langfuse reads follow the vendor, not the first sketch.** The route takes a `filter` JSON array
     (`fromStartTime`/`toStartTime`, not `fromTimestamp`), returns observations newest first, compares times at
     millisecond precision, and may return an empty page with a cursor. Reads filter `type = GENERATION`, widen bounds
-    to milliseconds and filter exactly, and sort on the client. The metrics API has no cached-input measure, so
-    `total_spend` sums observation rows. Header values go through `gateway_user_id` (a `langfuse-metadata` value that
+    to milliseconds and filter exactly, and sort on the client. The metrics API has no cached-input measure, so a
+    spend total could only sum observation rows, and that read grows with the user's row count. Langfuse therefore
+    does not declare `windowed_spend`: its budgets go through the spend ledger, fed by `fetch_usage_since` one
+    one-day slice at a time (§5.3, §12). Header values go through `gateway_user_id` (a `langfuse-metadata` value that
     still holds a colon is quoted under `ak~`, so it reverses exactly), and only the 1 KiB per-value
     limit is checked, since four values cannot reach 8 KiB (§5.3).
 
@@ -513,8 +515,10 @@ mode as its own subclass.
 - Request: `GET /spend/logs/v2` with `end_user=<user_id>`, `start_date`, `end_date`, optional `model`,
   `page_size=1000`, `sort_by=startTime` and `sort_order=asc` (parameters at `spend_management_endpoints.py:1734-1806`).
 - Authentication is `admin_key`, falling back to `api_key`.
-- Pages are read until `page × page_size ≥ total`. A `total` of 10 000 or more, or `total_is_capped` (1.105+), is a
-  `UsageTruncatedError`.
+- Pages follow the same tie-safe cursor as `fetch_usage_since` (below), always `page=1` from the cursor's second,
+  never `page=N` offsets: rows sharing a `startTime` have no stable order, and batched spend writes insert rows during
+  a read, so offsets could repeat or skip a row. A first-page `total` of 10 000 or more, or `total_is_capped`
+  (1.105+), is a `UsageTruncatedError`, which bounds one read; the view then splits the window (§13).
 - Rows are kept only when `start ≤ timestamp < end`, on the client: the request bounds are whole seconds (below), and
   a `UsageWindow` end is the next period's start.
 - The view sub-windows long ranges (§13).
@@ -565,7 +569,8 @@ when native sync applies).
    - The upsert is `POST /budget/new` (`budget_management_endpoints.py:29`), and on a 400 "already exists"
      `POST /budget/update` (`:122`). At 1.105.7 the texts are `Budget with id '…' already exists.` and
      `Customer already exists, …`; the 400's body reaches the adapter as `UsageRetrievalError.detail`. Any other
-     non-auth 4xx is a rejected shape and raises `AKConfigError` naming the path and status only; the response text
+     non-auth 4xx other than 408 and 429 is a rejected shape and raises `AKConfigError` naming the path and status
+     only (408 and 429 are load, retried in the background like a 5xx); the response text
      stays on the chained `UsageRetrievalError`, out of the message and the logs (Security).
    - The amount in the `budget_id` hash is normalized (`format(amount.normalize(), "f")`), so `10` and `10.00`
      share a row (deviation 25).
@@ -659,7 +664,7 @@ config:
 SELECT gen_ai_provider_name AS provider,
        COALESCE(gen_ai_response_model, gen_ai_request_model) AS model,
        COUNT(*) AS requests,
-       SUM(input_tokens), SUM(output_tokens), SUM(cache_read_input_tokens),
+       SUM(GREATEST(input_tokens, cache_read_input_tokens)), SUM(output_tokens), SUM(cache_read_input_tokens),   -- per-row clamp, as from_rows
        SUM(cost::numeric),
        SUM(CASE WHEN cost IS NULL THEN 1 ELSE 0 END) AS unpriced
 FROM request_logs
@@ -699,11 +704,13 @@ depends on (moved from design.md).
 
 **Capabilities**
 
-- `usage_retrieval`, `cost_retrieval`, `user_aggregation`, `windowed_spend`, `agent_aggregation`, `session_filter`,
-  `custom_metadata` and `streaming_usage`: all yes.
+- `usage_retrieval`, `cost_retrieval`, `user_aggregation`, `agent_aggregation`, `session_filter`, `custom_metadata`
+  and `streaming_usage`: all yes.
+- No `windowed_spend` (deviation 27): fallback budgets use the spend ledger.
 - No budgets.
 - `filters`: `{USER, SESSION, TIME_RANGE, MODEL}`.
-- `row_cap`: `None`, because v2 observations are cursor-paginated (limit ≤ 1000 per page).
+- `row_cap`: 100 000 (100 pages of 1000). One read follows at most 100 pages and then raises `UsageTruncatedError`,
+  so a server that keeps returning cursors cannot hang a read, and the view splits the window (§13).
 
 **Headers**
 
@@ -724,7 +731,7 @@ depends on (moved from design.md).
   formats.
 
 **Usage reads** use HTTP Basic with `admin_key` formatted `<public_key>:<secret_key>` (resolved per call; a missing
-key or one without `:` is an `AKConfigError`). Shapes are taken from the vendor SDK (`langfuse.api.observations`,
+key or one without `:` is an `AKConfigError`, raised by `probe` at startup). Shapes are taken from the vendor SDK (`langfuse.api.observations`,
 4.15.1) and the server query (`packages/shared/src/server/repositories/events.ts`), deviation 27:
 
 - `fetch_usage`: `GET /api/public/v2/observations` with `fields=core,basic,usage,model,metadata,trace_context`,
@@ -740,12 +747,14 @@ key or one without `:` is an `AKConfigError`). Shapes are taken from the vendor 
     `totalCost` → `provider_cost` (`None` is unpriced). Cached input tokens are the first of
     `usageDetails.input_cached_tokens`, `cache_read_input_tokens` or `input_cache_read` (**unverified**: the key
     depends on the ingestion path; pinned by the compatibility suite until a live check).
-- `total_spend` is `SpendTotal.from_rows(fetch_usage(window))`. The v2 metrics observations view has no
-  cached-input measure, so a metrics aggregate could not satisfy deviation 21; the metrics API is not used.
-- `fetch_usage_since` reads the range from the cursor's millisecond to `until` in full (the order is newest first),
-  sorts it, and returns the oldest 1000 rows. The gateway declares `windowed_spend`, so the ledger never calls it.
+- No `total_spend`. The v2 metrics observations view has no cached-input measure, so a metrics aggregate could not
+  satisfy deviation 21, and summing rows would grow with the user's row count (deviation 27).
+- `fetch_usage_since` reads one slice, from the cursor's millisecond to `min(until, cursor + 1 day)`, in full (the
+  order is newest first), sorts it, and returns the oldest 1000 rows. A slice with no rows left moves the cursor to
+  the slice's end and reports `caught_up = False` until the slice reaches `until`, so a catch-up over idle days still
+  advances; the ledger commits that cursor (§12.3).
 
-`probe` does nothing. Documented: `api_key` must be a service-account key, or `langfuse-user-id` is ignored.
+`probe` checks the `admin_key` shape and raises `AKConfigError` when usage reads could never use it. Documented: `api_key` must be a service-account key, or `langfuse-user-id` is ignored.
 
 ### 6. `GatewayLiteLLM` (`cost/client.py`)
 
@@ -1202,7 +1211,7 @@ Removed users are never deleted from the gateway. Documented.
 
 ### 12. Spend ledger (`cost/ledger/`)
 
-Used only when the gateway lacks `windowed_spend` (LiteLLM `end_user`). It is never constructed otherwise. A
+Used only when the gateway lacks `windowed_spend` (LiteLLM `end_user`, Langfuse). It is never constructed otherwise. A
 configured `ledger` block on a `windowed_spend` gateway logs a warning and is ignored. `customer_management` with a
 fallback budget is an `AKConfigError` (no per-member rows).
 
