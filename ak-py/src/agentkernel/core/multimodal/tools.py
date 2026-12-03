@@ -16,6 +16,7 @@ from collections.abc import Callable
 from ..config import AKConfig
 from ..model import AccessLevel, SystemTool
 from ..tool import ToolContext
+from ..util.llm import litellm_client
 from .storage import AttachmentStorageManager
 
 _log = logging.getLogger("ak.multimodal.tools")
@@ -73,9 +74,7 @@ def analyze_attachments(attachment_ids: list[str], prompt: str) -> str:
             else:
                 content.append({"type": "text", "text": f"\n[Document: {att.name} ({att.mime_type})]\n"})
 
-        import litellm
-
-        response = litellm.completion(
+        response = litellm_client().completion(
             model=model_name,
             messages=[{"role": "user", "content": content}],
         )

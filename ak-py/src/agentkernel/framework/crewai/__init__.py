@@ -14,3 +14,12 @@ except importlib.metadata.PackageNotFoundError:
     __version__ = "0.1.0"
 
 from .crewai import CrewAIModule, CrewAIToolBuilder
+
+
+def __getattr__(name: str):
+    # The cost binding loads LiteLLM, so it is imported on first use, not with the package.
+    if name == "GatewayCrewLLM":
+        from .cost import GatewayCrewLLM
+
+        return GatewayCrewLLM
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

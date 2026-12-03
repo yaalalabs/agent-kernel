@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from ..core.base import Agent, Session
 from ..core.config import AKConfig
-from ..core.meter import BudgetDecision, RunMeter
+from ..core.meter import BudgetDecision, RunMeter, RunMeterFactory
 from ..core.model import Principal
 from ..core.util.async_bridge import run_on_own_loop
 from ..core.util.factory import AKConfigError
@@ -332,9 +332,15 @@ class CostManager(RunMeter):
         """Drop the manager, stopping its background thread and closing the gateway. For tests."""
         with cls._lock:
             manager, cls._instance = cls._instance, None
+        RunMeterFactory.reset()  # the factory may hold this manager, whose gateway is about to close
         if manager is not None:
             manager.native.close()
             run_on_own_loop(manager.gateway.close)
+
+    @property
+    def ready(self) -> bool:
+        """Whether the gateway has answered its startup probe; until it has, usage reads are refused (§11.5)."""
+        return self._probe_ok
 
     # Attribution
 

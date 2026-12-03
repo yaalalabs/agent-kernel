@@ -5,11 +5,15 @@ around a ChatService execution-core run.
 
 import json
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from ...core.config import AKConfig
 from ...core.model import AgentPausedReplyAny, AgentReplyAny, AgentRequest, BaseChatRequest
 from .manager import ConversationThreadManager
 from .model import HITL_MEDIA_TYPE, ThreadAttachment
+
+if TYPE_CHECKING:  # pragma: no cover
+    from ...cost.model import Attribution
 
 
 class ThreadRecorder:
@@ -42,8 +46,9 @@ class ThreadRecorder:
         :param req: The originating chat request
         :param requests: The built AgentRequest list (may carry attachments)
         :return: Tuple of (rebuilt request list, stored ThreadAttachment references)
-        :raises PermissionError: If the request carries no authenticated principal, or the thread
-            exists and belongs to another principal (checked before any write)
+        :raises PermissionError: If the request carries no authenticated principal, the thread
+            exists and belongs to another principal, or (with a cost block) the principal is billed as the
+            reserved user id (all checked before any write)
         :raises ValueError: If attachments are rejected by config
         """
         principal = req.principal
@@ -52,6 +57,7 @@ class ThreadRecorder:
         # Ownership before any write: a request naming another user's session_id must not leave its
         # attachment bytes under that session before get_or_create_thread refuses it (spec 8.10).
         self._manager.get_thread(req.session_id, user_id=principal.subject)
+        attribution = self._naming_attribution(req)  # before any write: it refuses the reserved user id
         requests, attachments = self._manager.store_attachments(session_id=req.session_id, requests=requests)
         self._manager.get_or_create_thread(
             session_id=req.session_id,
@@ -59,10 +65,26 @@ class ThreadRecorder:
             group_id=req.group_id,
             name=req.thread_name,
             first_prompt=req.prompt,
+            attribution=attribution,
         )
         content, media_type = self._as_user_message(req)
         self._manager.append_message(req.session_id, "user", content, attachments=attachments, media_type=media_type)
         return requests, attachments
+
+    @staticmethod
+    def _naming_attribution(req: BaseChatRequest) -> "Attribution | None":
+        """Who a thread-naming call is billed to: the request's principal through the configured attributor, with a
+        cost block; None otherwise. Naming is not an agent call, so there is no agent id."""
+        if AKConfig.get().cost is None:
+            return None
+        from ...cost.manager import RESERVED_USER_MESSAGE, CostManager  # lazy: core never imports cost without a cost block
+        from ...cost.model import SYSTEM_USER_ID
+
+        attribution = CostManager.require().attribution_for(req.principal, req.session_id, req.request_id)
+        # The same rule as CostManager.check, applied before naming: the reserved user is never capped.
+        if attribution is not None and attribution.user_id == SYSTEM_USER_ID:
+            raise PermissionError(RESERVED_USER_MESSAGE)
+        return attribution
 
     @staticmethod
     def _as_user_message(req: BaseChatRequest) -> tuple[Any, str | None]:

@@ -614,6 +614,7 @@ class TestIdentityDependency:
                 enabled = False
 
             identity = None
+            cost = None
 
         return _Cfg
 

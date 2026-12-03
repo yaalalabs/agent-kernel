@@ -2,9 +2,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from test_cost_client import cost_gateway  # noqa: F401  (a fixture)
 
 from agentkernel.core.config import AKConfig, _ThreadNamingConfig, _ThreadStoreConfig
 from agentkernel.core.model import AgentRequestAttachmentRef, AgentRequestFile, AgentRequestImage, AgentRequestText
+from agentkernel.cost import Attribution
 from agentkernel.integration.thread import ConversationThreadManager, ThreadNamingStrategy
 from agentkernel.integration.thread.store.in_memory import InMemoryThreadStore
 
@@ -404,3 +406,78 @@ class TestLLMThreadNaming:
                 thread = thread_enabled_llm.get_or_create_thread("s1", "u1", first_prompt="What is the refund policy?")
         assert thread.name == "What is the refund policy?"  # truncation fallback
         assert "agentkernel[thread]" in caplog.text
+
+
+class TestNamingWithACostBlock:
+    """Spec §8.3: with a cost block the naming call goes through the gateway, billed to the request's user."""
+
+    def test_billed_to_the_given_attribution(self, thread_enabled_llm, cost_gateway):
+        with patch("litellm.completion", return_value=_llm_response("Title")) as completion:
+            thread = thread_enabled_llm.get_or_create_thread("s1", "u1", first_prompt="hi", attribution=Attribution(user_id="alice", session_id="s1"))
+
+        assert thread.name == "Title"
+        kwargs = completion.call_args.kwargs
+        assert kwargs["api_base"] == "http://gateway.test/openai"  # the bare name, qualified by its LiteLLM provider
+        assert kwargs["extra_headers"]["x-user"] == "alice"
+
+    def test_billed_to_agent_kernel_without_attribution(self, thread_enabled_llm, cost_gateway):
+        with patch("litellm.completion", return_value=_llm_response("Title")) as completion:
+            thread_enabled_llm.get_or_create_thread("s1", "u1", first_prompt="hi")
+
+        assert completion.call_args.kwargs["extra_headers"]["x-user"] == "ak-system"
+
+    def test_a_strategy_without_the_keyword_still_names(self, thread_enabled, cost_gateway):
+        class OldNaming(ThreadNamingStrategy):
+            def generate_name(self, prompt):
+                return f"old: {prompt}"
+
+        ConversationThreadManager.set_naming_strategy(OldNaming())
+        thread = ConversationThreadManager.get().get_or_create_thread("s1", "u1", first_prompt="hi", attribution=Attribution(user_id="alice"))
+
+        assert thread.name == "old: hi"
+
+    def test_a_strategy_without_the_keyword_still_bills_the_requester(self, thread_enabled, cost_gateway):
+        class OldNaming(ThreadNamingStrategy):
+            def generate_name(self, prompt):
+                return self._complete(self.build_instruction(prompt))
+
+        ConversationThreadManager.set_naming_strategy(OldNaming())
+        with patch("litellm.completion", return_value=_llm_response("Title")) as completion:
+            ConversationThreadManager.get().get_or_create_thread("s1", "u1", first_prompt="hi", attribution=Attribution(user_id="alice"))
+
+        assert completion.call_args.kwargs["extra_headers"]["x-user"] == "alice"
+
+    def test_a_keyword_only_complete_gets_the_attribution(self, thread_enabled, cost_gateway):
+        seen = []
+
+        class KeywordOnly(ThreadNamingStrategy):
+            def _complete(self, instruction, *, attribution=None):
+                seen.append(attribution)
+                return "Title"
+
+        ConversationThreadManager.set_naming_strategy(KeywordOnly())
+        alice = Attribution(user_id="alice")
+        thread = ConversationThreadManager.get().get_or_create_thread("s1", "u1", first_prompt="hi", attribution=alice)
+
+        assert thread.name == "Title" and seen == [alice]
+
+    def test_a_custom_complete_without_the_keyword_still_names(self, thread_enabled, cost_gateway):
+        class OwnCall(ThreadNamingStrategy):
+            def _complete(self, instruction):
+                return "From my own model"
+
+        ConversationThreadManager.set_naming_strategy(OwnCall())
+        thread = ConversationThreadManager.get().get_or_create_thread("s1", "u1", first_prompt="hi", attribution=Attribution(user_id="alice"))
+
+        assert thread.name == "From my own model"
+
+
+def test_a_custom_complete_without_attribution_still_names_without_cost(thread_enabled):
+    class OwnCall(ThreadNamingStrategy):
+        def _complete(self, instruction):
+            return "From my own model"
+
+    ConversationThreadManager.set_naming_strategy(OwnCall())
+    thread = ConversationThreadManager.get().get_or_create_thread("s1", "u1", first_prompt="hi")
+
+    assert thread.name == "From my own model"

@@ -69,13 +69,21 @@ class RunMeterFactory:
 
     @classmethod
     def get(cls) -> RunMeter:
-        """The meter, built on first use."""
+        """The meter, built on first use: ``CostManager`` with a ``cost`` block, else the no-op meter.
+
+        :raises AKConfigError: If the ``cost`` block cannot be served. Nothing is cached, so the next call raises again.
+        """
         if cls._instance is None:
             with cls._lock:
                 if cls._instance is None:
-                    # shortcut: always the no-op meter, so a configured `cost` block enforces nothing yet;
-                    # #973 builds CostManager here (lazy import) when AKConfig.get().cost is set.
-                    cls._instance = NoOpRunMeter()
+                    from .config import AKConfig
+
+                    meter: RunMeter | None = None
+                    if AKConfig.get().cost is not None:
+                        from ..cost.manager import CostManager  # lazy: core never imports cost without a cost block
+
+                        meter = CostManager.get()
+                    cls._instance = meter or NoOpRunMeter()
         return cls._instance
 
     @classmethod

@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 
 from ..core.config import AKConfig
+from ..core.meter import RunMeterFactory
 from ..identity.provider.request import RequestAuthenticator
 from .handler import AgentRESTRequestHandler, RESTRequestHandler
 
@@ -183,6 +184,10 @@ class RESTAPI:
         """
         if handlers is None:
             handlers = cls.get_default_handlers()
+        if AKConfig.get().cost is not None:
+            # Built with the app, so a cost block that cannot be served fails startup rather than every request on the
+            # serving loop. Guarded: without a cost block, get() would cache the no-op meter.
+            RunMeterFactory.get()
 
         routers = []
         self_authenticating = []

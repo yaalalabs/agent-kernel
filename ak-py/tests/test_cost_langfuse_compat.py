@@ -222,9 +222,29 @@ class TestHeaders:
     def test_model_base_url(self):
         gateway = _gateway()
 
-        assert gateway.model_base_url("anthropic/claude-sonnet-4-5") == "https://cloud.langfuse.com/anthropic/v1"
+        assert gateway.model_base_url("anthropic/claude-sonnet-4-5") == "https://cloud.langfuse.com/anthropic"
         assert gateway.model_base_url("openai/gpt-4o") == "https://cloud.langfuse.com/openai/v1"
         assert gateway.model_base_url("gpt-4o") == "https://cloud.langfuse.com/openai/v1"
+
+    def test_litellm_sends_anthropic_calls_to_the_messages_route_once(self, monkeypatch):
+        """LiteLLM appends /v1/messages to an Anthropic base itself (as the Claude CLI does), so the base must not end in /v1."""
+        import litellm
+        from litellm.llms.custom_httpx.http_handler import HTTPHandler
+
+        sent = []
+
+        def post(self, url, *args, **kwargs):
+            sent.append(url)
+            raise RuntimeError("not sent")
+
+        monkeypatch.setattr(HTTPHandler, "post", post)
+        model = "anthropic/claude-sonnet-4-5"
+        with pytest.raises(Exception):
+            litellm.completion(
+                model=model, messages=[{"role": "user", "content": "hi"}], api_base=_gateway().model_base_url(model), api_key="k", max_retries=0
+            )
+
+        assert sent == ["https://cloud.langfuse.com/anthropic/v1/messages"]
 
 
 class TestReads:

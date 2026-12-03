@@ -9,7 +9,7 @@ import pytest
 
 import agentkernel.cost.manager as manager_module
 from agentkernel.core.config import _CostConfig
-from agentkernel.core.meter import BudgetDecision, NoOpRunMeter, RunMeterFactory
+from agentkernel.core.meter import BudgetDecision, RunMeterFactory
 from agentkernel.core.model import Principal
 from agentkernel.core.util.factory import AKConfigError
 from agentkernel.cost import (
@@ -184,13 +184,13 @@ class TestProbe:
         gateway.probe = held_probe
         manager = _manager(budgets={"default": {"amount": "10"}, "on_error": "block"})
 
-        assert "did not answer its startup probe" in caplog.text and manager._probe_ok is False
+        assert "did not answer its startup probe" in caplog.text and manager._probe_ok is False and not manager.ready
         decision = await manager.policy.check(Attribution(user_id="alice"))
         assert decision == BudgetDecision.deny(UNVERIFIED_DENY_MESSAGE)  # unverified while the probe has not passed
 
         gate.set()
         _join(manager)
-        assert manager._probe_ok is True
+        assert manager._probe_ok is True and manager.ready
         assert ("budgets", {"ak-system": None}) in gateway.synced  # the native sync ran after the probe
 
     def test_an_unexpected_failure_in_the_background_is_retried_not_fatal(self, gateway, monkeypatch):
@@ -230,14 +230,14 @@ class TestSingleton:
         CostManager.reset()
         assert gateway.closed == 2 and CostManager._instance is None
 
-    def test_the_run_meter_stays_the_no_op_one(self, gateway, monkeypatch):
-        """Task 4 wires CostManager into runs; until then a cost block changes nothing."""
+    def test_the_run_meter_is_the_manager_until_reset(self, gateway, monkeypatch):
         config = _CostConfig(gateway=_GATEWAY)
         monkeypatch.setattr(manager_module.AKConfig, "get", classmethod(lambda cls: SimpleNamespace(cost=config)))
         RunMeterFactory.reset()
 
-        assert isinstance(RunMeterFactory.get(), NoOpRunMeter)
-        RunMeterFactory.reset()
+        assert RunMeterFactory.get() is CostManager.get()
+        CostManager.reset()
+        assert RunMeterFactory._instance is None  # never a manager whose gateway is closed
 
 
 class TestAttribution:

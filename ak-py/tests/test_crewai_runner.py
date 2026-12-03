@@ -2,6 +2,7 @@ import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from test_cost_client import cost_gateway  # noqa: F401  (a fixture)
 
 pytest.importorskip("crewai")
 
@@ -80,6 +81,21 @@ class TestCrewAIRunnerStructuredOutput:
         assert isinstance(reply, AgentReplyAny)
         assert reply.content == {"topic": "AI", "score": 9}
         assert reply.prompt == "research AI"
+
+    @pytest.mark.asyncio
+    async def test_a_gateway_llm_swapped_in_after_build_is_refused_on_the_run(self, cost_gateway):
+        from agentkernel.crewai import GatewayCrewLLM
+
+        runner = CrewAIRunner()
+        agent = _mock_agent(output_pydantic=ResearchReport)
+        agent.crew = [MagicMock(llm=GatewayCrewLLM(model="openai/gpt-5"), function_calling_llm=None)]
+
+        memory_patch, task_patch, crew_patch = _patches(runner, _crew_output(raw="{}"))
+        with memory_patch, task_patch as task, crew_patch:
+            reply = await runner.run(agent, Session("test-session"), [AgentRequestText(prompt="research AI")])
+
+        assert isinstance(reply, AgentReplyText)
+        task.assert_not_called()  # refused before the Task that would reach instructor exists
 
     @pytest.mark.asyncio
     async def test_json_dict_output_returns_agent_reply_any(self):

@@ -5,14 +5,22 @@ Iteration 1.5: every run carries a request id, from the request through ChatServ
 minted when absent and published as Session.get_request_id() for the run's duration.
 
 Iteration 1.6: Runtime asks the RunMeter before the pre-hooks; a deny ends the turn with the pre-hook halt shape and
-stores nothing. RunMeterFactory always returns the no-op meter until cost management builds a real one.
+stores nothing.
+
+Iteration 4.2 (#973): with a `cost` block RunMeterFactory hands out CostManager, so runs are budget-checked, the
+reserved `ak-system` user is denied, and a gateway refusal classifies as a budget error.
 """
 
+import os
 import re
+import subprocess
+import sys
 
 import pytest
 from pydantic import ValidationError
+from test_cost_manager import _Refused, gateway  # noqa: F401  (gateway is a fixture)
 
+from agentkernel.api.http import RESTAPI
 from agentkernel.core.base import Agent, Runner, Session
 from agentkernel.core.chat_service import AgentHandler, ChatService
 from agentkernel.core.config import AKConfig
@@ -35,6 +43,9 @@ from agentkernel.core.registry import AgentNotFoundError
 from agentkernel.core.runtime import Runtime
 from agentkernel.core.service import AgentService
 from agentkernel.core.session.in_memory import InMemorySessionStore
+from agentkernel.core.util.error_util import user_facing_error_message
+from agentkernel.core.util.factory import AKConfigError
+from agentkernel.cost.manager import RESERVED_USER_MESSAGE, CostManager
 
 
 class RequestIdRunner(Runner):
@@ -217,6 +228,19 @@ def meter(monkeypatch):
 
 
 @pytest.fixture
+def cost_block(monkeypatch, gateway):
+    """A real AKConfig with a `cost` block, served by the fake gateway; the meter is built on first use."""
+    monkeypatch.setattr(RunMeterFactory, "_instance", None)
+    monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
+    monkeypatch.setenv("AK_COST__GATEWAY__TYPE", "litellm")
+    monkeypatch.setenv("AK_COST__GATEWAY__BASE_URL", "http://litellm:4000")
+    AKConfig._reset()
+    yield gateway
+    CostManager.reset()
+    AKConfig._reset()
+
+
+@pytest.fixture
 def stored(runtime, monkeypatch):
     calls: list = []
     monkeypatch.setattr(runtime.sessions(), "store", lambda session: calls.append(session))
@@ -240,17 +264,62 @@ class TestRunMeterFactory:
         RunMeterFactory.reset()
         assert RunMeterFactory._instance is None
 
-    def test_a_cost_block_still_gets_the_no_op_meter(self, monkeypatch):
+    def test_a_cost_block_gets_the_cost_manager(self, cost_block):
+        assert RunMeterFactory.get() is CostManager.get()
+        assert RunMeterFactory.peek() is CostManager.get()
+
+    def test_the_rest_app_builds_the_cost_manager(self, cost_block):
+        RESTAPI.build_app(handlers=[])
+        assert RunMeterFactory._instance is CostManager.get()
+
+    def test_a_cost_block_that_cannot_be_served_fails_the_rest_app_build(self, cost_block, monkeypatch):
+        def refuse(config):
+            raise AKConfigError("bad gateway")
+
+        monkeypatch.setattr("agentkernel.cost.manager.LLMGatewayFactory.create", staticmethod(refuse))
+        with pytest.raises(AKConfigError, match="bad gateway"):
+            RESTAPI.build_app(handlers=[])
+
+    def test_without_a_cost_block_the_rest_app_caches_no_meter(self, monkeypatch):
+        monkeypatch.setattr(RunMeterFactory, "_instance", None)
+        RESTAPI.build_app(handlers=[])
+        assert RunMeterFactory._instance is None
+
+    def test_without_a_cost_block_the_meter_never_imports_the_cost_manager(self, monkeypatch):
         monkeypatch.setattr(RunMeterFactory, "_instance", None)
         monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
-        monkeypatch.setenv("AK_COST__GATEWAY__TYPE", "litellm")
-        monkeypatch.setenv("AK_COST__GATEWAY__BASE_URL", "http://litellm:4000")
+        monkeypatch.delitem(sys.modules, "agentkernel.cost.manager")
         AKConfig._reset()
         try:
-            assert AKConfig.get().cost is not None
+            assert AKConfig.get().cost is None
             assert isinstance(RunMeterFactory.get(), NoOpRunMeter)
+            assert "agentkernel.cost.manager" not in sys.modules
         finally:
             AKConfig._reset()
+
+    def test_without_a_cost_block_the_meter_loads_neither_cost_nor_litellm(self):
+        code = """
+import sys
+from agentkernel.core.config import AKConfig
+from agentkernel.core.meter import NoOpRunMeter, RunMeterFactory
+assert AKConfig.get().cost is None
+assert isinstance(RunMeterFactory.get(), NoOpRunMeter)
+loaded = [name for name in sys.modules if name.split(".")[0] == "litellm" or name.startswith("agentkernel.cost")]
+assert not loaded, f"loaded without a cost block: {loaded}"
+"""
+        env = {key: value for key, value in os.environ.items() if not key.startswith("AK_COST")}
+        env["AK_CONFIG_PATH_OVERRIDE"] = "/nonexistent/config.yaml"
+        subprocess.run([sys.executable, "-c", code], check=True, env=env, timeout=120)
+
+    def test_a_cost_block_that_cannot_be_served_is_not_cached(self, cost_block, monkeypatch):
+        def refuse(config):
+            raise AKConfigError("bad gateway")
+
+        monkeypatch.setattr("agentkernel.cost.manager.LLMGatewayFactory.create", staticmethod(refuse))
+        for _ in range(2):
+            with pytest.raises(AKConfigError, match="bad gateway"):
+                RunMeterFactory.get()
+        assert RunMeterFactory._instance is None
 
     @pytest.mark.asyncio
     async def test_the_no_op_meter_allows_and_recognises_nothing(self):
@@ -356,6 +425,47 @@ class TestRuntimeCheck:
         assert pausing.runner.resumed is False
         assert PausedRunState.get(session, paused.run_id) is not None
         assert "halted a resume" in caplog.text
+
+
+class TestActivation:
+    """The real factory and CostManager behind Runtime, with a fake gateway."""
+
+    @pytest.mark.asyncio
+    async def test_a_principal_runs(self, runtime, agent, cost_block):
+        reply = await runtime.run(agent, runtime.sessions().new("s1"), _REQUESTS, principal=Principal(subject="alice", provider="oidc"))
+        assert reply.response == "ok"
+        assert isinstance(RunMeterFactory.peek(), CostManager)
+
+    @pytest.mark.asyncio
+    async def test_the_reserved_user_cannot_run(self, runtime, agent, cost_block, stored):
+        session = runtime.sessions().new("s1")
+        stored.clear()  # new() stores the fresh session itself
+
+        reply = await runtime.run(agent, session, _REQUESTS, principal=Principal(subject="ak-system", provider="oidc"))
+
+        assert reply == AgentReplyText(response=RESERVED_USER_MESSAGE)
+        assert agent.runner.seen == [] and stored == []
+
+    @pytest.mark.asyncio
+    async def test_the_reserved_user_cannot_stream(self, runtime, agent, cost_block, stored):
+        session = runtime.sessions().new("s1")
+        stored.clear()
+
+        principal = Principal(subject="ak-system", provider="oidc")
+        chunks = [chunk async for chunk in runtime.stream(agent, session, _REQUESTS, principal=principal)]
+
+        assert [(chunk.error, chunk.done) for chunk in chunks] == [(RESERVED_USER_MESSAGE, True)]
+        assert agent.runner.seen == [] and stored == []
+
+    def test_a_gateway_refusal_is_a_budget_error_once_the_meter_is_built(self, cost_block):
+        RunMeterFactory.get()
+        try:
+            try:
+                raise _Refused()
+            except _Refused as refusal:
+                raise RuntimeError("model call failed") from refusal
+        except RuntimeError as error:
+            assert user_facing_error_message(error) == "Error: The usage budget for this request has been reached."
 
 
 class TestAuthorizationComesFirst:

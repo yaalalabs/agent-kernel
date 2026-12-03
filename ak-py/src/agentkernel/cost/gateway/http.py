@@ -31,7 +31,8 @@ class _GatewayQueryRedactor(logging.Filter):
 
 
 _REDACTOR = _GatewayQueryRedactor()
-logging.getLogger("httpx").addFilter(_REDACTOR)
+# First in line: litellm's own httpx filter renders the message and drops `record.args`, which this one reads.
+logging.getLogger("httpx").filters.insert(0, _REDACTOR)
 
 
 class GatewayHTTP:
