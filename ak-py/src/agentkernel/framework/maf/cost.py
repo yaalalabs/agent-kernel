@@ -55,15 +55,19 @@ class GatewayChatClient(FunctionInvocationLayer, ChatMiddlewareLayer, ChatTeleme
         call: dict[str, Any] = {"model": options.get("model") or self.model, "messages": _openai_messages(prompt)}
         call.update({key: options[key] for key in _PASSED_OPTIONS if options.get(key) is not None})
         if tools := options.get("tools"):
-            call["tools"] = [tool.to_json_schema_spec() if hasattr(tool, "to_json_schema_spec") else tool for tool in tools]
+            specs = [tool.to_json_schema_spec() if hasattr(tool, "to_json_schema_spec") else tool for tool in tools]
             choice = options.get("tool_choice")
-            if isinstance(choice, Mapping):  # {"mode": ..., "required_function_name": ...}
+            if isinstance(choice, Mapping):  # {"mode": ..., "required_function_name": ..., "allowed_tools": [...]}
+                if (allowed := choice.get("allowed_tools")) is not None:
+                    specs = [spec for spec in specs if spec.get("function", {}).get("name") in allowed]
                 name = choice.get("required_function_name")
                 choice = {"type": "function", "function": {"name": name}} if name else choice.get("mode")
-            if choice is not None:
-                call["tool_choice"] = choice
-            if options.get("allow_multiple_tool_calls") is not None:
-                call["parallel_tool_calls"] = options["allow_multiple_tool_calls"]
+            if specs:  # an empty tools list is an error to OpenAI, so no tools means no tool fields
+                call["tools"] = specs
+                if choice is not None:
+                    call["tool_choice"] = choice
+                if options.get("allow_multiple_tool_calls") is not None:
+                    call["parallel_tool_calls"] = options["allow_multiple_tool_calls"]
         return call
 
     async def _response(self, messages: Sequence[Message], options: Mapping[str, Any]) -> ChatResponse:

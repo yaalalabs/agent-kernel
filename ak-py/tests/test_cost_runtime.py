@@ -11,7 +11,9 @@ Iteration 4.2 (#973): with a `cost` block RunMeterFactory hands out CostManager,
 reserved `ak-system` user is denied, and a gateway refusal classifies as a budget error.
 """
 
+import os
 import re
+import subprocess
 import sys
 
 import pytest
@@ -283,7 +285,7 @@ class TestRunMeterFactory:
         RESTAPI.build_app(handlers=[])
         assert RunMeterFactory._instance is None
 
-    def test_without_a_cost_block_cost_is_never_imported(self, monkeypatch):
+    def test_without_a_cost_block_the_meter_never_imports_the_cost_manager(self, monkeypatch):
         monkeypatch.setattr(RunMeterFactory, "_instance", None)
         monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
         monkeypatch.delitem(sys.modules, "agentkernel.cost.manager")
@@ -294,6 +296,20 @@ class TestRunMeterFactory:
             assert "agentkernel.cost.manager" not in sys.modules
         finally:
             AKConfig._reset()
+
+    def test_without_a_cost_block_the_meter_loads_neither_cost_nor_litellm(self):
+        code = """
+import sys
+from agentkernel.core.config import AKConfig
+from agentkernel.core.meter import NoOpRunMeter, RunMeterFactory
+assert AKConfig.get().cost is None
+assert isinstance(RunMeterFactory.get(), NoOpRunMeter)
+loaded = [name for name in sys.modules if name.split(".")[0] == "litellm" or name.startswith("agentkernel.cost")]
+assert not loaded, f"loaded without a cost block: {loaded}"
+"""
+        env = {key: value for key, value in os.environ.items() if not key.startswith("AK_COST")}
+        env["AK_CONFIG_PATH_OVERRIDE"] = "/nonexistent/config.yaml"
+        subprocess.run([sys.executable, "-c", code], check=True, env=env, timeout=120)
 
     def test_a_cost_block_that_cannot_be_served_is_not_cached(self, cost_block, monkeypatch):
         def refuse(config):

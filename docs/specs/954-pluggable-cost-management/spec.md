@@ -145,8 +145,9 @@ Found while detailing, and decided by the requester on 2026-11-17. `design.md` i
 33. **CrewAI structured output is refused with the binding.** On CrewAI's LiteLLM path, a `response_model` call and
     `Converter.to_json` go through `InternalInstructor` → `instructor.from_litellm(litellm.completion)`, with no base
     URL, key or headers, so they would bypass the gateway. `GatewayCrewLLM.call` / `acall` raise `NotImplementedError`
-    for a `response_model`, and `CrewAIAgent` raises `AKConfigError` at build when `output_pydantic` or `output_json`
-    is set and a crew member's `llm` or `function_calling_llm` is a `GatewayCrewLLM`. Decided 2026-12-02 (§7.4).
+    for a `response_model`, positional or keyword, and `CrewAIAgent` raises `AKConfigError` when `output_pydantic` or
+    `output_json` is set and a crew member's `llm` or `function_calling_llm` is a `GatewayCrewLLM`: at build, in
+    either setter, and again on each run. Decided 2026-12-02 (§7.4).
 34. **`CostRunOptions` lives in `cost/run_options.py`, not `cost/client.py`.** `cost/client.py` imports LiteLLM at
     module scope and `cost/manager.py` does not, so an application that only adds headers to its own OpenAI,
     Pydantic AI or ADK client never loads LiteLLM (§7.8).
@@ -817,6 +818,7 @@ class GatewayLiteLLM:
     and `session.get_request_id()` through the `Attributor`
   - `None`: one warning per process ("LLM call outside any run sent unattributed"), and no AK headers
 - The result is `{**(extra_headers or {}), **gateway.attribution_headers(attribution)}`, so Agent Kernel's keys win.
+  A caller header whose name matches an attribution header case-insensitively is dropped first, so it never rides along.
 - `call_kwargs()` sets:
   - `api_base = gateway.model_base_url(model)`
   - `api_key = config.api_key or SecretManager.current().get(config.api_key_key)`, resolved per call (the secret
@@ -861,9 +863,9 @@ exceptions are smolagents and LangChain, where it is the framework's own `client
 |---|---|---|---|---|
 | 7.1 | openai-agents 0.20.0 | `GatewayLitellmModel(LitellmModel)` | `_merge_headers(self, model_settings)` (`agents/extensions/models/litellm_model.py:890`) | `client.headers(extra_headers=super()._merge_headers(model_settings))`. `base_url` and `api_key` come from the gateway and are passed to `LitellmModel.__init__` |
 | 7.2 | google-adk 2.13.0 | `GatewayLiteLLMClient(LiteLLMClient)` | `acompletion(self, model, messages, tools, **kwargs)` (`google/adk/models/lite_llm.py:1168`; ADK calls only this, `:4363`, `:4631`) | delegates to `GatewayLiteLLM.acompletion`, which keeps the request's own `extra_headers` (`:4170-4176`) under AK's and sets the gateway URL and key. Used as `LiteLlm(model=..., llm_client=GatewayLiteLLMClient())` |
-| 7.3 | smolagents 1.26.0 | `GatewayLiteLLMModel(LiteLLMModel)` | `create_client()` (`smolagents/models.py:1255`) | returns a `GatewayLiteLLM`: `LiteLLMModel` uses its client only for `completion(**kwargs)` (`:1287`, `:1331`), so `generate` and `generate_stream` both reach the gateway with the per-call key |
+| 7.3 | smolagents 1.26.0 | `GatewayLiteLLMModel(LiteLLMModel)` | `create_client()` (`smolagents/models.py:1255`) | returns a `GatewayLiteLLM`: `LiteLLMModel` uses its client only for `completion(**kwargs)` (`:1287`, `:1331`), so `generate` and `generate_stream` both reach the gateway with the per-call key. A caller-supplied `client` would replace it, so the constructor raises `ValueError` for one |
 | 7.4 | crewai 1.15.18 | `GatewayCrewLLM(LLM)` | `_prepare_completion_params(...)` (`crewai/llm.py:749`) | `__init__` forces `is_litellm=True` (`:394-517`). The params' `extra_headers` are merged |
-| 7.5 | agent-framework-core 1.24.0 | `GatewayChatClient(FunctionInvocationLayer, ChatMiddlewareLayer, ChatTelemetryLayer, BaseChatClient)` | `_inner_get_response(messages, stream, options, **kwargs)` (`agent_framework/_clients.py:485`) | prepends `options["instructions"]`, converts MAF messages to OpenAI-format dicts and calls `GatewayLiteLLM.acompletion`. Streaming yields one `ChatResponseUpdate` per LiteLLM chunk. Tools are sent as `to_json_schema_spec()` |
+| 7.5 | agent-framework-core 1.24.0 | `GatewayChatClient(FunctionInvocationLayer, ChatMiddlewareLayer, ChatTelemetryLayer, BaseChatClient)` | `_inner_get_response(messages, stream, options, **kwargs)` (`agent_framework/_clients.py:485`) | prepends `options["instructions"]`, converts MAF messages to OpenAI-format dicts and calls `GatewayLiteLLM.acompletion`. Streaming yields one `ChatResponseUpdate` per LiteLLM chunk. Tools are sent as `to_json_schema_spec()`, limited to `tool_choice["allowed_tools"]` when it is set; with none left, no tool fields are sent |
 | 7.6 | langchain-litellm 0.11.1 | `GatewayChatLiteLLM(ChatLiteLLM)` | `client` (`langchain_litellm/chat_models/litellm.py:1765-1787`): every call goes through `self.client.completion` / `acompletion` | an after-validator sets `client = GatewayLiteLLM()`, which keeps the caller's `extra_headers` under AK's and sets the gateway URL and key, like §7.3 |
 | 7.7 | claude-agent-sdk 0.2.179 | none (automatic) | `ClaudeRunner` options build (`framework/claude/claude.py:455-514`) | see below |
 | 7.8 | OpenAI / Pydantic AI / ADK, user's own client | `CostRunOptions.wrap(user_factory=None)` | `RunOptionsFactory` (`core/base.py:568`) | see below |
@@ -891,8 +893,8 @@ carry context to the model call:
 
 **7.4 Structured output is refused** (deviation 33). `response_model` calls and `Converter.to_json` go through
 CrewAI's `InternalInstructor` with plain `litellm.completion` (`crewai/utilities/internal_instructor.py:66-72`,
-`converter.py:150-188`), outside the binding. `GatewayCrewLLM` raises on a `response_model`, and `CrewAIAgent` refuses
-`output_pydantic` / `output_json` with a gateway LLM at build.
+`converter.py:150-188`), outside the binding. `GatewayCrewLLM` raises on a `response_model`, positional or keyword, and
+`CrewAIAgent` refuses `output_pydantic` / `output_json` with a gateway LLM at build, in the setters, and on each run.
 
 **7.2 ADK caveat, documented.** For OpenAI and Azure models, ADK uploads file parts with `litellm.acreate_file`, using
 `LiteLlm`'s own `api_base` / `api_key` or the environment, not the client (`lite_llm.py:1960-1990`). Those uploads skip
@@ -931,6 +933,9 @@ block is replayed, and the gateway forwards to the same provider, so replay is u
   - `ANTHROPIC_BASE_URL = gateway.model_base_url("anthropic/")`
   - `ANTHROPIC_API_KEY = resolved api_key`
   - `ANTHROPIC_CUSTOM_HEADERS = "\n".join(f"{k}: {v}" for k, v in headers.items())`
+- A truthy `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or `CLAUDE_CODE_USE_FOUNDRY`, in the process environment
+  or the run's `env`, raises `ValueError`: the CLI prefers that provider over `ANTHROPIC_BASE_URL`, so the run's calls
+  would bypass the gateway and its budget.
 - A header name or value holding `\r` or `\n` raises `ValueError`, never stripped. This is the only binding where the
   headers become one newline-joined string, and the session id, request id and principal claims are caller-controlled,
   so such a value would add a header line of its own.
@@ -958,14 +963,14 @@ class CostRunOptions:
   `agent.runner.name`:
   - OpenAI: `run_config.model_settings.extra_headers`. It copies the user's `RunConfig` with `dataclasses.replace`,
     or builds `RunConfig(model_settings=ModelSettings(extra_headers=...))` when there is none.
-  - Pydantic AI: `model_settings["extra_headers"]`, as a dict copy.
+  - Pydantic AI: `model_settings["extra_headers"]`, as a dict copy. The agent's own `model_settings["extra_headers"]`
+    are the base, since Pydantic AI merges run settings over the agent's shallowly and would drop them.
   - ADK: `run_config.http_options.headers`. `RunConfig.http_options` exists (`google/adk/agents/run_config.py:86`).
     It copies with `model_copy(update=...)`.
 - AK keys win at every level, and the user's own keys survive.
 - Any other runner raises `TypeError` naming the supported three.
-- `extra_headers` set on the native agent itself (an OpenAI `Agent(model_settings=...)`, a Pydantic AI agent's
-  `model_settings`) may be replaced by the run-level value rather than merged, depending on how the framework resolves
-  the two. Documented.
+- `extra_headers` set on the native OpenAI or Pydantic AI agent itself are carried into the run-level value, since
+  both frameworks replace them with it rather than merge.
 - Declared as `OpenAIModule(...).run_options(agent, CostRunOptions.wrap(my_factory))`.
 
 ### 8. Agent Kernel's own calls
@@ -1007,11 +1012,14 @@ The hook runs inside `Runtime` (after the budget check), so context-derived attr
   - The configured `Attributor` therefore decides the user id, as it does for the run (deviation 19).
   - The agent is `None`, since naming is not an agent call.
   - With no principal, `attribution_for` returns `None`, and `_complete` falls back to `ak-system`.
+  - An attribution billed as `ak-system` raises `PermissionError` before any write, the rule `check` applies to a run.
   - The attribution is passed as a new keyword `attribution=` to
     `ConversationThreadManager.get_or_create_thread` (`manager.py:85`).
 - That forwards it to `self._naming.generate_name(first_prompt or "", attribution=attribution)` (`:125`), which
-  forwards it to `_complete(instruction, attribution)` (`naming.py:110`).
-- `_complete` calls `GatewayLiteLLM().completion(..., attribution=attribution or Attribution(user_id=SYSTEM_USER_ID))`
+  forwards it to `_complete(instruction, attribution=attribution)` (`naming.py:110`).
+  - `_generate_name` also sets it on the `naming_attribution` context variable for the call, so a custom
+    `generate_name` that neither takes nor forwards it still bills the requester through `self._complete`.
+- `_complete` calls `GatewayLiteLLM().completion(..., attribution=attribution or naming_attribution.get() or Attribution(user_id=SYSTEM_USER_ID))`
   when cost is configured, and `litellm.completion` otherwise.
 - `generate_name` already catches `Exception` (`naming.py:87`) and falls back to the truncated prompt, so a native
   budget refusal names the thread by prefix and the chat continues.
@@ -1034,6 +1042,8 @@ When cost is configured:
 - Construction: `GuardrailsOpenAI(config=config_file, base_url=gateway.model_base_url("openai/"), api_key=resolved)`.
 - Each `chat.completions.create` call: `extra_headers=CostManager.require().attribution_headers()`. These run inside
   the pre- and post-hook span, so context is present.
+- A `SecretError` resolving the gateway key on an output check returns a safe error reply: the check never ran, so the
+  reply is not released unvalidated.
 
 Documented: the guardrail model name must exist on the gateway, and the library's internal check calls may reach the
 gateway unattributed (deviation 9).

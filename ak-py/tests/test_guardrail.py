@@ -361,3 +361,15 @@ class TestCostBlock:
 
         assert [call.kwargs["api_key"] for call in client.call_args_list] == ["sk-config", "sk-rotated"]
         guardrail._guardrails_client.chat.completions.create.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_an_unreadable_gateway_key_withholds_the_output(self, cost_gateway, mock_agent, sample_requests, sample_reply, monkeypatch):
+        # The check never ran, so the reply must not be released unvalidated.
+        guardrail = OpenAIOutputGuardrail()
+        guardrail._guardrails_client = Mock(api_key="sk-config")
+        monkeypatch.setattr(cost_gateway.config, "api_key", None)
+
+        reply = await guardrail.on_run(Session("s-1"), sample_requests, mock_agent, sample_reply)
+
+        assert isinstance(reply, AgentReplyText) and reply.response != sample_reply.response
+        guardrail._guardrails_client.chat.completions.create.assert_not_called()

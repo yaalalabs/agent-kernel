@@ -242,6 +242,13 @@ class OpenAIOutputGuardrail(BaseGuardrailUtil, BaseOpenAIGuardrail, OutputGuardr
         except ImportError:
             log.warning("openai-guardrails not available, skipping validation")
             return agent_reply
+        except SecretError as e:
+            # The gateway key cannot be read, so the check never ran: withhold the unvalidated reply.
+            log.error(f"Output guardrail could not reach the cost gateway: {e}")
+            return AgentReplyText(
+                response="I apologize, but I'm unable to provide a response at this time. Please try again or contact support if this issue continues.",
+                prompt=getattr(agent_reply, "prompt", ""),
+            )
         except Exception as e:
             log.error(f"Error during output guardrail validation: {e}")
             # On error, allow the reply to proceed rather than blocking

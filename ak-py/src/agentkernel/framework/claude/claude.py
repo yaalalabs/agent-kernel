@@ -8,6 +8,7 @@ import dataclasses
 import inspect
 import json
 import logging
+import os
 import typing
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -67,6 +68,8 @@ from ...trace import Trace
 FRAMEWORK = "claude"
 
 _log = logging.getLogger("ak.claude.runner")
+# The CLI prefers these cloud providers over ANTHROPIC_BASE_URL, so a cost-managed run must not set them.
+_CLOUD_PROVIDER_KEYS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
 
 
 class ClaudeSession:
@@ -547,23 +550,28 @@ class ClaudeRunner(BaseRunner):
             hooks = {event: list(matchers) for event, matchers in (declared.hooks or {}).items()}
             hooks.setdefault("PreToolUse", []).append(HookMatcher(matcher=None, hooks=[self._decision_hook(gated, resume_decision, refused)]))
             ak_owned["hooks"] = hooks
-        if gateway_env := self._gateway_env():
+        if gateway_env := self._gateway_env(declared.env):
             # The user's env survives; only the gateway's three keys override it.
             ak_owned["env"] = {**(declared.env or {}), **gateway_env}
         native: ClaudeAgentOptions = dataclasses.replace(spec.options, **self._native_kwargs(options, **ak_owned))
         return native
 
     @staticmethod
-    def _gateway_env() -> dict[str, str]:
+    def _gateway_env(declared_env: Mapping[str, str] | None = None) -> dict[str, str]:
         """
         The CLI environment that sends this run's model calls to the cost gateway (spec §7.7): its Anthropic base
         URL, its key, and the run's attribution headers. Empty without a ``cost`` block.
+        :param declared_env: The agent's declared ``env``, which the CLI reads over the process environment.
         :return: The env entries Agent Kernel owns for this run.
         :raises ValueError: If a header holds a CR or LF, which would add a header line of its own to the CLI's
-            newline-separated ``ANTHROPIC_CUSTOM_HEADERS``.
+            newline-separated ``ANTHROPIC_CUSTOM_HEADERS``; or if the CLI would select Bedrock, Vertex or Foundry,
+            which it prefers over ``ANTHROPIC_BASE_URL``, so the calls would bypass the gateway.
         """
         if AKConfig.get().cost is None:
             return {}
+        env = {**os.environ, **(declared_env or {})}
+        if selected := [key for key in _CLOUD_PROVIDER_KEYS if str(env.get(key, "")).strip().lower() in ("1", "true", "yes", "on")]:
+            raise ValueError(f"{', '.join(selected)} would send model calls around the cost gateway; unset it for a cost-managed run")
         from ...cost.client import GatewayLiteLLM  # lazy: loads LiteLLM, and only with a cost block
 
         client = GatewayLiteLLM()

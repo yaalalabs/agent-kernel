@@ -42,13 +42,15 @@ class GatewayCrewLLM(LLM):
         params["extra_headers"] = client.headers(extra_headers=params.get("extra_headers"))
         return params
 
-    # CrewAI and its converter always pass response_model by keyword.
-    def call(self, *args: Any, **kwargs: Any) -> Any:
-        if kwargs.get("response_model") is not None:
+    # Every parameter named, so a positional response_model is caught too.
+    def call(self, messages, tools=None, callbacks=None, available_functions=None, from_task=None, from_agent=None, response_model=None) -> Any:
+        if response_model is not None:
             raise NotImplementedError(STRUCTURED_OUTPUT_REFUSAL)
-        return super().call(*args, **kwargs)
+        return super().call(messages, tools, callbacks, available_functions, from_task, from_agent)
 
-    async def acall(self, *args: Any, **kwargs: Any) -> Any:
-        if kwargs.get("response_model") is not None:
+    async def acall(
+        self, messages, tools=None, callbacks=None, available_functions=None, from_task=None, from_agent=None, response_model=None
+    ) -> Any:
+        if response_model is not None:
             raise NotImplementedError(STRUCTURED_OUTPUT_REFUSAL)
-        return await super().acall(*args, **kwargs)
+        return await super().acall(messages, tools, callbacks, available_functions, from_task, from_agent)

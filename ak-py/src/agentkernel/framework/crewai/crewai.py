@@ -371,6 +371,8 @@ class CrewAIRunner(Runner):
             output_pydantic = getattr(agent, "output_pydantic", None)
             output_json = getattr(agent, "output_json", None)
             schema = output_pydantic or output_json
+            if schema is not None:  # a crew member's llm may have become a GatewayCrewLLM since the agent was built
+                CrewAIAgent._refuse_gateway_structured_output(agent.crew)
             expected_output = f"A structured response conforming to the {schema.__name__} schema" if schema is not None else "An answer is plain text"
             task = Task(
                 description=self._describe(prompt, transcript),
@@ -554,7 +556,7 @@ class CrewAIAgent(BaseAgent):
     @staticmethod
     def _refuse_gateway_structured_output(crew: list[Agent]) -> None:
         """Structured output with a GatewayCrewLLM would bypass the cost gateway (CrewAI sends it through instructor),
-        so it fails here, at agent build, rather than on a run.
+        so it fails here: at agent build, when a schema is set later, and again before each run with a schema.
 
         :raises AKConfigError: If any crew agent's llm or function_calling_llm is a GatewayCrewLLM.
         """
@@ -584,7 +586,10 @@ class CrewAIAgent(BaseAgent):
         """
         Sets the Pydantic model class forwarded to the Task built per run.
         :param model: The Pydantic model class, or None to disable structured output.
+        :raises AKConfigError: If ``model`` is set and a crew agent uses a GatewayCrewLLM.
         """
+        if model is not None:
+            self._refuse_gateway_structured_output(self._crew)
         self._output_pydantic = model
 
     @property
@@ -599,7 +604,10 @@ class CrewAIAgent(BaseAgent):
         """
         Sets the Pydantic model class forwarded to the Task built per run as its JSON output schema.
         :param model: The Pydantic model class, or None to disable structured output.
+        :raises AKConfigError: If ``model`` is set and a crew agent uses a GatewayCrewLLM.
         """
+        if model is not None:
+            self._refuse_gateway_structured_output(self._crew)
         self._output_json = model
 
     @property

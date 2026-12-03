@@ -57,7 +57,10 @@ class GatewayLiteLLM:
                 GatewayLiteLLM._warned_unattributed = True
                 self._log.warning("LLM call outside any run sent unattributed")
             return dict(extra_headers or {})
-        return {**(extra_headers or {}), **self.gateway.attribution_headers(attribution)}
+        attributed = self.gateway.attribution_headers(attribution)
+        # Header names are case-insensitive: a caller's "Langfuse-User-Id" must not ride alongside ours.
+        owned = {name.lower() for name in attributed}
+        return {**{k: v for k, v in (extra_headers or {}).items() if k.lower() not in owned}, **attributed}
 
     def call_kwargs(self, model: str, kwargs: dict) -> dict:
         """``kwargs`` with the gateway's base URL and key, and usage requested on streams."""

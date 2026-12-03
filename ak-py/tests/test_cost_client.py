@@ -112,6 +112,11 @@ class TestHeaders:
 
         assert headers == {"x-user": "alice", "x-agent": "support", "x-request": "r-1", "x-trace": "t"}
 
+    def test_a_caller_header_differing_only_by_case_is_dropped(self, gateway):
+        headers = _in_run("alice", "r-1")(lambda: GatewayLiteLLM().headers(extra_headers={"X-User": "mallory"}))
+
+        assert headers == {"x-user": "alice", "x-agent": "support", "x-request": "r-1"}
+
     def test_explicit_attribution_beats_context(self, gateway):
         explicit = Attribution(user_id="ak-system")
 

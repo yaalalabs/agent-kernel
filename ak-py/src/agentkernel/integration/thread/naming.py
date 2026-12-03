@@ -23,6 +23,7 @@ The strategy runs only at thread creation, and never for threads whose name was
 explicitly supplied (name_locked) — see docs/specs/348-conversation-thread-support/design.md.
 """
 
+import contextvars
 import functools
 import importlib.util
 import inspect
@@ -35,6 +36,11 @@ from ...core.util.reasoning import reasoning_off_params
 
 if TYPE_CHECKING:  # pragma: no cover
     from ...cost.model import Attribution
+
+
+# Who the current naming call is billed to, set by ThreadManager around generate_name, so a custom generate_name that
+# neither takes nor forwards attribution still bills the requester when it calls self._complete.
+naming_attribution: "contextvars.ContextVar[Attribution | None]" = contextvars.ContextVar("ak_naming_attribution", default=None)
 
 
 @functools.cache
@@ -99,7 +105,7 @@ class ThreadNamingStrategy:
             instruction = self.build_instruction(prompt)
             # A custom _complete(self, instruction) keeps working: attribution goes only to one that takes it.
             if attribution is not None and accepts_attribution(type(self)._complete):
-                name = self._complete(instruction, attribution)
+                name = self._complete(instruction, attribution=attribution)
             else:
                 name = self._complete(instruction)
         except ImportError:
@@ -144,7 +150,7 @@ class ThreadNamingStrategy:
         if config.cost is not None:
             from ...cost.model import SYSTEM_USER_ID, Attribution  # lazy: core never imports cost without a cost block
 
-            cost["attribution"] = attribution or Attribution(user_id=SYSTEM_USER_ID)
+            cost["attribution"] = attribution or naming_attribution.get() or Attribution(user_id=SYSTEM_USER_ID)
         model = config.thread.naming.model
         response = litellm_client().completion(
             **cost,

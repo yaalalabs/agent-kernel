@@ -16,7 +16,7 @@ from ...core.multimodal.storage import AttachmentStorageManager
 from ...core.util.pagination import clamp_limit, decode_cursor, encode_cursor
 from ...core.util.payload import JSONPayload
 from .model import MessagePage, Thread, ThreadAttachment, ThreadMessage, ThreadPage
-from .naming import ThreadNamingStrategy, accepts_attribution
+from .naming import ThreadNamingStrategy, accepts_attribution, naming_attribution
 from .store import ThreadStore, ThreadStoreBuilder
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -109,8 +109,8 @@ class ConversationThreadManager:
                      name and locks it, otherwise the naming strategy derives one
                      from first_prompt at creation.
         :param first_prompt: The prompt of the creating request, used by the naming strategy.
-        :param attribution: Who the naming call is billed to, with a cost block. Passed only to a strategy whose
-                            generate_name accepts it.
+        :param attribution: Who the naming call is billed to, with a cost block. Passed to a strategy whose
+                            generate_name accepts it, and to _complete through the naming context otherwise.
         :return: The existing (possibly renamed) or newly created thread.
         :raises PermissionError: If the thread exists and user_id does not own it.
         """
@@ -135,9 +135,13 @@ class ConversationThreadManager:
         return self._store.create(thread)
 
     def _generate_name(self, first_prompt: str, attribution: "Attribution | None") -> str:
-        if attribution is not None and accepts_attribution(type(self._naming).generate_name):
-            return self._naming.generate_name(first_prompt, attribution=attribution)
-        return self._naming.generate_name(first_prompt)
+        token = naming_attribution.set(attribution)  # reaches _complete from an override that does not take attribution
+        try:
+            if attribution is not None and accepts_attribution(type(self._naming).generate_name):
+                return self._naming.generate_name(first_prompt, attribution=attribution)
+            return self._naming.generate_name(first_prompt)
+        finally:
+            naming_attribution.reset(token)
 
     def append_message(
         self,

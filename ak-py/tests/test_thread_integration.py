@@ -207,6 +207,17 @@ class TestThreadRecorder:
         attribution = manager.get_or_create_thread.call_args.kwargs["attribution"]
         assert (attribution.user_id, attribution.agent_id, attribution.session_id, attribution.request_id) == ("u1", None, "s1", "r-1")
 
+    def test_pre_run_refuses_the_reserved_user_before_any_write(self, cost_gateway):
+        # A run billed as ak-system is denied later anyway; naming must not spend uncapped before that.
+        manager = MagicMock()
+        req = BaseRunRequest(prompt="hi", session_id="s1", principal=_principal("ak-system"))
+
+        with pytest.raises(PermissionError, match="reserved"):
+            ThreadRecorder(manager).pre_run(req, [AgentRequestText(prompt="hi")])
+
+        manager.store_attachments.assert_not_called()
+        manager.get_or_create_thread.assert_not_called()
+
     def test_post_run_appends_assistant_message(self):
         manager = MagicMock()
         recorder = ThreadRecorder(manager)

@@ -64,7 +64,9 @@ class CostRunOptions:
     @staticmethod
     def _pydanticai(model_settings: Any, headers: dict[str, str], agent: Agent) -> dict[str, Any]:
         settings = dict(model_settings or {})
-        settings["extra_headers"] = {**(settings.get("extra_headers") or {}), **headers}
+        # Pydantic AI merges run settings over the agent's shallowly, so the agent's own headers come along.
+        native = (getattr(getattr(agent, "agent", None), "model_settings", None) or {}).get("extra_headers") or {}
+        settings["extra_headers"] = {**native, **(settings.get("extra_headers") or {}), **headers}
         return settings
 
     @staticmethod

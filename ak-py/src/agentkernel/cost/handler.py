@@ -63,7 +63,7 @@ class UsageRESTRequestHandler(AuthorisedRESTRequestHandler):
             if user_id is not None and user_id != own_id:
                 raise HTTPException(status_code=403, detail="Usage can be read only for the caller's own user id")
             now = datetime.now(UTC)
-            window_end = self._parse("end", end) or now
+            window_end = (self._parse("end", end) or now).astimezone(UTC)
             # By default the start of end's month; an end exactly on a month's start means the month before it.
             month_of_end = window_end - timedelta(microseconds=1)
             window_start = self._parse("start", start) or month_of_end.replace(day=1, hour=0, minute=0, second=0, microsecond=0)

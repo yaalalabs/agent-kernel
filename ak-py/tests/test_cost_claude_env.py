@@ -50,6 +50,14 @@ def test_without_a_cost_block_the_env_is_untouched(runtime):
     assert _options(env={"DEBUG": "1"}).env == {"DEBUG": "1"}
 
 
+@pytest.mark.parametrize("inherited", [False, True])
+def test_a_cloud_provider_that_would_bypass_the_gateway_is_refused(runtime, cost_gateway, monkeypatch, inherited):
+    if inherited:
+        monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+    with pytest.raises(ValueError, match="CLAUDE_CODE_USE_BEDROCK"):
+        _options(env=None if inherited else {"CLAUDE_CODE_USE_BEDROCK": "true"})
+
+
 def test_a_line_break_in_an_attribution_header_is_refused(runtime, cost_gateway):
     with pytest.raises(ValueError, match="line break"):
         _options(subject="alice\nx-user: victim")

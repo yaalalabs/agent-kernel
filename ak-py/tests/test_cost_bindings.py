@@ -153,6 +153,12 @@ class TestSmolagents:
         with pytest.raises(AKConfigError):
             GatewayLiteLLMModel(model_id="openai/gpt-5")
 
+    def test_a_caller_s_client_is_refused(self, cost_gateway):
+        from agentkernel.smolagents import GatewayLiteLLMModel
+
+        with pytest.raises(ValueError, match="client"):
+            GatewayLiteLLMModel(model_id="openai/gpt-5", client=litellm)
+
 
 class _Report(BaseModel):
     summary: str
@@ -191,6 +197,10 @@ class TestCrewAI:
             llm.call("hello", response_model=_Report)
         with pytest.raises(NotImplementedError, match="structured output"):
             asyncio.run(llm.acall("hello", response_model=_Report))
+        with pytest.raises(NotImplementedError, match="structured output"):
+            llm.call("hello", None, None, None, None, None, _Report)
+        with pytest.raises(NotImplementedError, match="structured output"):
+            asyncio.run(llm.acall("hello", None, None, None, None, None, _Report))
 
     def test_an_agent_with_a_schema_and_a_gateway_llm_fails_at_build(self, cost_gateway):
         from agentkernel.crewai import GatewayCrewLLM
@@ -200,6 +210,17 @@ class TestCrewAI:
         with pytest.raises(AKConfigError, match="structured output"):
             CrewAIAgent._refuse_gateway_structured_output(crew)
         CrewAIAgent._refuse_gateway_structured_output([SimpleNamespace(llm="openai/gpt-5")])  # no binding: allowed
+
+    @pytest.mark.parametrize("attr", ["output_pydantic", "output_json"])
+    def test_a_schema_set_after_build_on_a_gateway_crew_is_refused(self, cost_gateway, attr):
+        from agentkernel.crewai import GatewayCrewLLM
+        from agentkernel.framework.crewai.crewai import CrewAIAgent
+
+        agent = object.__new__(CrewAIAgent)  # only the crew matters to the setter
+        agent._crew = [SimpleNamespace(llm=GatewayCrewLLM(model="openai/gpt-5"), function_calling_llm=None)]
+        with pytest.raises(AKConfigError, match="structured output"):
+            setattr(agent, attr, _Report)
+        setattr(agent, attr, None)  # clearing a schema is always allowed
 
     def test_needs_a_cost_block(self):
         from agentkernel.crewai import GatewayCrewLLM
@@ -323,6 +344,17 @@ class TestMicrosoftAgentFramework:
         with pytest.raises(AKConfigError):
             GatewayChatClient("openai/gpt-5")
 
+    @pytest.mark.parametrize("allowed, sent", [(["lookup"], ["lookup"]), ([], None)])
+    def test_allowed_tools_limits_the_tools_sent(self, cost_gateway, allowed, sent):
+        from agentkernel.maf import GatewayChatClient
+
+        tools = [{"type": "function", "function": {"name": name, "parameters": {}}} for name in ("lookup", "update")]
+        options = {"tools": tools, "tool_choice": {"mode": "auto", "allowed_tools": allowed}}
+        call = asyncio.run(GatewayChatClient("openai/gpt-5")._request([], options))
+
+        assert ([tool["function"]["name"] for tool in call.get("tools", [])] or None) == sent
+        assert ("tool_choice" in call) == bool(sent)
+
 
 class TestLangChain:
     @pytest.fixture(autouse=True)
@@ -439,6 +471,15 @@ class TestCostRunOptions:
 
         assert run_config.model_settings.extra_headers == {"x-tenant": "a", **_RUN_HEADERS}
 
+    def test_pydantic_ai_keeps_the_agent_s_own_headers(self, cost_gateway):
+        # Pydantic AI merges run settings over the agent's shallowly, so run-level extra_headers would drop them.
+        from agentkernel.cost import CostRunOptions
+
+        native = SimpleNamespace(model_settings={"extra_headers": {"x-tenant": "a", "x-user": "mallory"}})
+        settings = _resolve(CostRunOptions.wrap(), _stub_agent("pydanticai", native=native))["model_settings"]
+
+        assert settings["extra_headers"] == {"x-tenant": "a", **_RUN_HEADERS}
+
     def test_an_async_user_factory_is_awaited(self, cost_gateway):
         from agentkernel.cost import CostRunOptions
 
@@ -516,12 +557,13 @@ class TestCostRunOptions:
             seen.append(info.model_settings)
             return ModelResponse(parts=[TextPart("ok")])
 
-        agent = PydanticAIAgent("s", PydanticAIRunner(), PydanticAgent(model=FunctionModel(reply), name="s"))
+        native = PydanticAgent(model=FunctionModel(reply), name="s", model_settings={"extra_headers": {"x-tenant": "a"}})
+        agent = PydanticAIAgent("s", PydanticAIRunner(), native)
         agent.run_options_factory = CostRunOptions.wrap()
 
         _in_run("alice", "r-1")(lambda: asyncio.run(agent.runner.run(agent, Session("s"), [AgentRequestText(prompt="hi")])))
 
-        assert seen[0]["extra_headers"] == _RUN_HEADERS
+        assert seen[0]["extra_headers"] == {"x-tenant": "a", **_RUN_HEADERS}
 
     @pytest.mark.parametrize("stream", [False, True])
     def test_adk_runner_sends_them_to_the_model(self, cost_gateway, stream):
@@ -584,12 +626,13 @@ modules = [importlib.import_module(f"agentkernel.{module}") for module, _ in pre
 assert "litellm" not in sys.modules, "importing a framework package loaded litellm"
 for module, (_, name) in zip(modules, present.values()):
     assert getattr(module, name).__name__ == name
-try:
-    modules[0].NoSuchBinding
-except AttributeError:
-    pass
-else:
-    raise AssertionError("an unknown name resolved")
+if modules:
+    try:
+        modules[0].NoSuchBinding
+    except AttributeError:
+        pass
+    else:
+        raise AssertionError("an unknown name resolved")
 """
     env = {**os.environ, "AK_CONFIG_PATH_OVERRIDE": "/nonexistent/config.yaml"}
     subprocess.run([sys.executable, "-c", code], check=True, env=env, timeout=180)

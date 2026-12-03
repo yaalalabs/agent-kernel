@@ -385,7 +385,8 @@ cost:
     - Other gateways: enforced by the fallback check.
 - **Fallback enforcement** (every other budget):
   - `Runtime` calls `RunMeter.check(session, agent)` **before any pre-hook**, at `core/runtime.py:433` (run) and `:494` (stream).
-    An over-budget user spends nothing, not even on guardrail or multimodal calls.
+    An over-budget user spends nothing, not even on guardrail or multimodal calls. The one exception is the naming call
+    for a new, unnamed thread, which `ThreadRecorder.pre_run` makes before `Runtime` (see Attribution).
   - `check` reads the current period's `SpendTotal`, from `gateway.total_spend(user, current period)` or from the
     spend ledger (see LLM gateway), and compares it with the budget.
   - `deny`: no model call is made. Non-streamed runs return an `AgentReplyText` with the message, the pre-hook halt
@@ -496,7 +497,7 @@ cost:
   `GET /api/v1/usage?agent_id=&session_id=&start=&end=&model=&provider=` and returns a `UsageReport`.
 - Window:
   - `start` and `end` are ISO 8601 timestamps; one without a timezone is read as UTC.
-  - Defaults: `end` = now, `start` = the start of the current UTC calendar month.
+  - Defaults: `end` = now, `start` = the start of `end`'s UTC calendar month (`end` converted to UTC first).
   - The window may span at most 93 days (a quarter), a fixed limit and not a config field: it bounds how many
     gateway calls one request can fan out to when windows are split under row caps.
   - `start` after `end`, or a window over the limit: 400, naming the parameter.

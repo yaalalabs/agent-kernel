@@ -436,6 +436,31 @@ class TestNamingWithACostBlock:
 
         assert thread.name == "old: hi"
 
+    def test_a_strategy_without_the_keyword_still_bills_the_requester(self, thread_enabled, cost_gateway):
+        class OldNaming(ThreadNamingStrategy):
+            def generate_name(self, prompt):
+                return self._complete(self.build_instruction(prompt))
+
+        ConversationThreadManager.set_naming_strategy(OldNaming())
+        with patch("litellm.completion", return_value=_llm_response("Title")) as completion:
+            ConversationThreadManager.get().get_or_create_thread("s1", "u1", first_prompt="hi", attribution=Attribution(user_id="alice"))
+
+        assert completion.call_args.kwargs["extra_headers"]["x-user"] == "alice"
+
+    def test_a_keyword_only_complete_gets_the_attribution(self, thread_enabled, cost_gateway):
+        seen = []
+
+        class KeywordOnly(ThreadNamingStrategy):
+            def _complete(self, instruction, *, attribution=None):
+                seen.append(attribution)
+                return "Title"
+
+        ConversationThreadManager.set_naming_strategy(KeywordOnly())
+        alice = Attribution(user_id="alice")
+        thread = ConversationThreadManager.get().get_or_create_thread("s1", "u1", first_prompt="hi", attribution=alice)
+
+        assert thread.name == "Title" and seen == [alice]
+
     def test_a_custom_complete_without_the_keyword_still_names(self, thread_enabled, cost_gateway):
         class OwnCall(ThreadNamingStrategy):
             def _complete(self, instruction):
