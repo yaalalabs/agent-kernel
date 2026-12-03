@@ -98,6 +98,7 @@ def test_deploy_and_destroy_through_scripts(tmp_path, monkeypatch):
         "AK_BENCH_AUTH_SECRET": "cd" * 32,
         "AK_BENCH_HOST_SETTINGS": '{"max_cooldown_s": 60, "lambda_insights": true}',
         "AK_BENCH_OUTPUT": str(tmp_path / "out"),
+        "AK_BENCH_BUILD_AK_LOCAL": "false",
     }
 
     folder.destroy(env_for(tmp_path / "out"))

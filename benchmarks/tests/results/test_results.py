@@ -19,7 +19,7 @@ from ak_bench.results.common.layout import ResultsLayout
 from ak_bench.results.common.percentiles import PERCENTILES, percentiles
 from ak_bench.results.csv.per_request import PerRequestWriter
 from ak_bench.results.csv.per_window import PerWindowWriter, WindowGrid
-from ak_bench.results.metadata import RunMetadataWriter, StepMetadataWriter
+from ak_bench.results.metadata import APP_PYPROJECT, RunMetadataWriter, StepMetadataWriter
 from ak_bench.run.step_runner import StepRecord
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "step"
@@ -173,18 +173,30 @@ def test_window_grid_boundary_sample_falls_in_the_window_it_starts():
 
 def test_run_metadata(tmp_path, run_info, deployment):
     deployment.settings["host"] = "not-the-host"
-    RunMetadataWriter().write(tmp_path, run_info, at(0), deployment, (0.5, 2.0))
+    git = {"git_commit": "abc123", "git_dirty": True}
+    RunMetadataWriter().write(tmp_path, run_info, at(0), deployment, (0.5, 2.0), git, True)
 
     data = json.loads((tmp_path / "run-metadata.json").read_text())
     assert data["run_id"] == run_info.run_id and data["started"] == "2026-11-24T10:00:00.000Z"
     assert data["agent"] == "mock" and (data["mock_agent_min_delay_s"], data["mock_agent_max_delay_s"]) == (0.5, 2.0)
     assert data["region"] == "eu-west-1" and data["tiers"] is None and data["memory_mb"] == 512
-    assert data["ak_version"]
+    assert data["ak_version"] and data["ak_source"] == "local"
+    assert (data["git_commit"], data["git_dirty"]) == ("abc123", True)
     assert data["host"] == run_info.host  # a host setting can't replace a harness field
 
-    RunMetadataWriter().write(tmp_path, run_info, at(0), deployment, None)
+    RunMetadataWriter().write(tmp_path, run_info, at(0), deployment, None, git, False)
     data = json.loads((tmp_path / "run-metadata.json").read_text())
-    assert data["agent"] == "real" and data["mock_agent_min_delay_s"] is None
+    assert data["agent"] == "real" and data["mock_agent_min_delay_s"] is None and data["ak_source"] == "pypi"
+    assert data["ak_version"] == RunMetadataWriter.pinned_ak_version()  # the deployed release, not the harness's ak-py
+
+
+def test_pinned_ak_version_reads_the_app_pin():
+    assert f'"agentkernel=={RunMetadataWriter.pinned_ak_version()}"' in APP_PYPROJECT.read_text()
+
+
+def test_git_state_reads_this_checkout():
+    git = RunMetadataWriter.git_state()
+    assert len(git["git_commit"]) == 40 and isinstance(git["git_dirty"], bool)
 
 
 def test_step_metadata(tmp_path, config, host, run_info, record):

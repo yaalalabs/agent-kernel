@@ -488,6 +488,7 @@ class ScriptEnv:
     mock_delays: tuple[float, float] | None
     host_settings: dict[str, Any]
     output_dir: Path
+    build_ak_local: bool = False
     def as_env(self) -> dict[str, str]: ...
 ```
 
@@ -497,8 +498,8 @@ class ScriptEnv:
   started meanwhile from running `destroy.sh` on the same state at the same time (`destroy.sh` fails, `finish` exits 1,
   and can be run again).
 - `as_env()` sets `AK_BENCH_DEPLOYMENT_ID`, `AK_BENCH_AUTH_SECRET`, `AK_BENCH_HOST_SETTINGS` (JSON of
-  `host_settings.<host>`, `{}` when absent), `AK_BENCH_OUTPUT` (the deployment directory), and
-  `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` / `AK_BENCH_MOCK_AGENT_MAX_DELAY_S` only for the mock agent. `destroy.sh` gets the
+  `host_settings.<host>`, `{}` when absent), `AK_BENCH_OUTPUT` (the deployment directory), `AK_BENCH_BUILD_AK_LOCAL`
+  (`true` / `false`, from `--build-ak-local`), and `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` / `AK_BENCH_MOCK_AGENT_MAX_DELAY_S` only for the mock agent. `destroy.sh` gets the
   same variables (Terraform destroy may need the same inputs); after a finished teardown the secret is gone from
   `state.json`, so a second `destroy.sh` gets an empty `AK_BENCH_AUTH_SECRET`.
 - Exit code ≠ 0, or no / unreadable `deployment.json` after `deploy.sh` → `ScriptFailed` naming the script and code.
@@ -517,7 +518,7 @@ class ScriptEnv:
   "deployment": { "endpoint": "...", "resources": {}, "queues": {}, "logs": {}, "settings": {} },
   "auth_secret": "<hex>",
   "load_steps": [1, 10, 100, 1000],
-  "mock_delays": null, "host_settings": {},
+  "mock_delays": null, "host_settings": {}, "build_ak_local": false,
   "deploy_started": "...", "deploy_finished": "...",
   "steps": { "steady/1": { "started": "...", "before_end": "...", "t_load_up": "...", "t_load_down": "...",
                            "ended": "...", "cooldown_max_reached": false } },
@@ -567,7 +568,8 @@ class DeploymentLock:                   # one command at a time per deployment; 
   `confirm()` (`input()` y/N; `--yes` passes `lambda _: True`), clears the lock, logs a run-log `WARNING`. On a lock
   from this machine with a live process it refuses (that process can be stopped instead); with no lock it says so and
   exits 0.
-- **Script inputs:** `mock_delays` and `host_settings` are the values `deploy.sh` got, saved so `destroy.sh` gets the
+- **Script inputs:** `mock_delays`, `host_settings` and `build_ak_local` (read with a default of `false`, so a
+  `state.json` from before it still works) are the values `deploy.sh` got, saved so `destroy.sh` gets the
   same inputs even when `ak-bench.yaml` changed since.
 - **Secret lifetime:** `auth_secret` is written by `deploy` and deleted from `state.json` by `finish` once
   `destroy.sh` exits 0 (`design.md`: not kept after the run).
@@ -578,13 +580,13 @@ Each command is a class built by `BenchCli` with the loaded `BenchConfig`, the r
 has one `execute(...)` method. `Run` composes the others.
 
 ```python
-class Deploy:   def execute(self, host, mode, message_type, run_id: str | None) -> str: ...  # returns deployment id
+class Deploy:   def execute(self, host, mode, message_type, run_id: str | None, build_ak_local: bool = False) -> str: ...  # returns deployment id
 class Step:     def execute(self, deployment_id, test_type, step: int, replace: bool) -> None: ...
                 def force_unlock(self, deployment_id, yes: bool) -> None: ...
 class Plot:     def execute(self, deployment_id: str | None, run_id: str | None) -> None: ...
 class Finish:   def execute(self, deployment_id) -> bool: ...        # returns "post-run needed"
 class PostRun:  def execute(self, deployment_id: str | None, run_id: str | None) -> None: ...
-class Run:      def execute(self, hosts, modes, message_types, steps) -> None: ...
+class Run:      def execute(self, hosts, modes, message_types, steps, build_ak_local: bool = False) -> None: ...  # passed to every deploy
 ```
 
 **`Deploy.execute`**, in this order (everything up to step 6 runs before any script):
@@ -596,7 +598,8 @@ class Run:      def execute(self, hosts, modes, message_types, steps) -> None: .
 5. Run id: `--run-id` or a new one; refuse (`BenchConfigError`) when `<run-id>/.../<mode>/<message-type>/state.json`
    already exists.
 6. Secret: `secrets.token_hex(32)` (32 random bytes).
-7. Record `deploy_started`, create `state.json` (no `deployment` yet), take the deployment lock, run `deploy.sh`.
+7. Record `deploy_started`, create `state.json` (no `deployment` yet), take the deployment lock, read the git state
+   (commit, and whether the tree is dirty) before `deploy.sh` can change the tree, run `deploy.sh`.
 8. On `ScriptFailed` (or any other `Exception`): run-log `ERROR`, run `destroy.sh` (its own failure is logged, not
    raised over the first one), record `teardown_at`, then raise. Not on `KeyboardInterrupt`: no `destroy.sh`;
    `state.json` already holds the deployment id, `auth_secret` and deploy inputs, so a later `finish` runs
@@ -1042,7 +1045,10 @@ and graphs comparing the steps" section (decided 2026-11-25).
 #### Metadata (`results/metadata.py`)
 
 - `run-metadata.json` (by `Deploy`): run id, deployment id, start time, host, platform, mode, message type, AK
-  version (`importlib.metadata.version("agentkernel")`) and git commit (`git rev-parse HEAD`, empty when unavailable),
+  version (the deployed one: the `agentkernel==` pin in `benchmarks/app/pyproject.toml`, or with `--build-ak-local`
+  `importlib.metadata.version("agentkernel")`, the ak-py the harness runs with), git commit (`git rev-parse HEAD`, empty when unavailable),
+  `git_dirty` (`git status --porcelain` not empty: uncommitted or untracked changes; `null` when git can't tell),
+  `ak_source` (`local` with `--build-ak-local`, else `pypi`),
   agent (`mock` / `real`) and both delays, then every #786 Run metadata field from `deployment.settings`; a field the
   host doesn't give is written as `null`.
 - `step-metadata.json` (by `Step`): test type, step, min / max send interval and load time (steady only: `null` for

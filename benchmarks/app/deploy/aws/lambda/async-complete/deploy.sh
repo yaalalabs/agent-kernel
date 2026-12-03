@@ -17,16 +17,26 @@ except Exception: print(True)' "${AK_BENCH_HOST_SETTINGS:-}")"
 
 # $1 = the entry file, which is also the app's pyproject extra holding that function's dependencies; $2 = "image" for
 # the folder the Dockerfile builds, else a zip. Only the agent runner imports agent.py, so only it gets the agent's
-# files. The app takes agentkernel from this branch's ak-py: --no-editable copies it into the package instead of
-# linking to the source.
+# files. agentkernel is the PyPI release the app's pyproject pins, or with AK_BENCH_BUILD_AK_LOCAL=true the ak-py/dist wheel, installed the way
+# the examples' `local` mode does; the export leaves out the app's path source for ak-py and names agentkernel instead.
 create_deployment_package() {
 	local entrypoint="$1" dist="$W/dist_$1"
 	echo "Creating $entrypoint deployment package..."
 	pushd ../../../.. # benchmarks/app
 	rm -rf "$dist" "$dist.zip"
 	mkdir -p "$dist"
-	uv export --extra "$entrypoint" --no-hashes --no-dev --no-editable >"$W/requirements.txt"
-	uv pip install -r "$W/requirements.txt" --target="$dist" "${LAMBDA_TARGET[@]}"
+	uv export --extra "$entrypoint" --no-hashes --no-dev --no-emit-package agentkernel >"$W/requirements.txt"
+	echo "$AK_REQUIREMENT" >>"$W/requirements.txt"
+	if [ "$BUILD_AK_LOCAL" != true ]; then
+		uv pip install -r "$W/requirements.txt" --target="$dist" "${LAMBDA_TARGET[@]}"
+	else
+		uv pip install -r "$W/requirements.txt" --target="$dist" --find-links ../../ak-py/dist --upgrade-package agentkernel --reinstall-package agentkernel "${LAMBDA_TARGET[@]}"
+		# Never deploy code other than the working tree, whatever uv resolved or reused from its cache
+		diff -rq -x __pycache__ ../../ak-py/src/agentkernel "$dist/agentkernel" || {
+			echo "agentkernel in dist_$entrypoint is not ak-py's working tree" >&2
+			exit 1
+		}
+	fi
 	cp identity.py config.yaml "deploy/aws/lambda/async-complete/$entrypoint.py" "$dist/" # config.yaml names identity.py
 	if [ "$entrypoint" = agent_runner ]; then cp agent.py mock_agent.py "$dist/"; fi
 	if [ "${2:-}" = image ]; then
@@ -40,6 +50,16 @@ create_deployment_package() {
 	popd || exit 1
 }
 
+BUILD_AK_LOCAL="${AK_BENCH_BUILD_AK_LOCAL:-false}"
+# The app's pinned release (benchmarks/app/pyproject.toml); the harness records the same pin as ak_version
+AK_REQUIREMENT="$(python3 -c 'import sys, tomllib
+deps = tomllib.load(open(sys.argv[1], "rb"))["project"]["dependencies"]
+print(next(d for d in deps if d.replace(" ", "").startswith("agentkernel==")))' ../../../../pyproject.toml)"
+if [ "$BUILD_AK_LOCAL" = true ]; then # a fresh wheel from the working tree, as ak-py/build.sh builds it; never an older one
+	(cd ../../../../../../ak-py && rm -rf dist && uv build)
+	# Pinned to the wheel's version, so a higher PyPI release can't win over it
+	AK_REQUIREMENT="agentkernel==$(basename ../../../../../../ak-py/dist/agentkernel-*.whl | cut -d- -f2)"
+fi
 mkdir -p "$W"
 create_deployment_package request_handler
 create_deployment_package agent_runner image

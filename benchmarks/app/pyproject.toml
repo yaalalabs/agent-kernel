@@ -4,7 +4,8 @@ version = "0.1.0"
 description = "Agent Kernel benchmark app: the mock agent (or a real OpenAI agent) behind signed bench tokens"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+# The release deployed without --build-ak-local; tests and local runs use ../../ak-py (the source below ignores this pin)
+dependencies = ["agentkernel==0.10.2"]
 
 [project.optional-dependencies]
 # Per-tier dependency sets; each deployment folder installs a tier with `uv export --extra <name>`.

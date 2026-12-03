@@ -153,6 +153,9 @@ dev = [
 name = "ak-bench-app"
 version = "0.1.0"
 source = { virtual = "." }
+dependencies = [
+    { name = "agentkernel" },
+]
 
 [package.optional-dependencies]
 agent-runner = [
@@ -177,6 +180,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "agentkernel", editable = "../../ak-py" },
     { name = "agentkernel", extras = ["aws"], marker = "extra == 'response-handler'", editable = "../../ak-py" },
     { name = "agentkernel", extras = ["aws"], marker = "extra == 'ws-connection-handler'", editable = "../../ak-py" },
     { name = "agentkernel", extras = ["aws", "api"], marker = "extra == 'request-handler'", editable = "../../ak-py" },

@@ -15,6 +15,8 @@ FORCE_UNLOCK_HELP = (
     "dead (its process was killed or the machine is gone); prints who held the lock and since when, and asks for confirmation"
 )
 
+BUILD_AK_LOCAL_HELP = "deploy agentkernel built from the ak-py working tree (default: the PyPI release)"
+
 
 class BenchCli:
     """argparse front end: one sub-command per command class."""
@@ -50,7 +52,7 @@ class BenchCli:
     def _execute(args: argparse.Namespace, ctx: tuple) -> None:
         match args.command:
             case "deploy":
-                Deploy(*ctx).execute(args.host, args.mode, args.message_type, args.run_id)
+                Deploy(*ctx).execute(args.host, args.mode, args.message_type, args.run_id, args.build_ak_local)
             case "step" if args.force_unlock:
                 Step(*ctx).force_unlock(args.deployment, args.yes)
             case "step":
@@ -62,7 +64,7 @@ class BenchCli:
             case "post-run":
                 PostRun(*ctx).execute(args.deployment, args.run_id)
             case "run":
-                Run(*ctx).execute(args.host, args.mode, args.message_type, args.steps)
+                Run(*ctx).execute(args.host, args.mode, args.message_type, args.steps, args.build_ak_local)
 
     def _check_step_args(self, args: argparse.Namespace) -> None:
         if args.force_unlock:
@@ -86,6 +88,7 @@ class BenchCli:
         deploy.add_argument("--mode", required=True)
         deploy.add_argument("--message-type", required=True)
         deploy.add_argument("--run-id", help="put the deployment in this existing run (default: a new run id)")
+        deploy.add_argument("--build-ak-local", action="store_true", help=BUILD_AK_LOCAL_HELP)
 
         step = sub.add_parser("step", help="run one step on a deployment")
         step.add_argument("--deployment", required=True)
@@ -109,6 +112,7 @@ class BenchCli:
         run.add_argument("--mode", action="append", help="repeatable; default: config modes, else all")
         run.add_argument("--message-type", action="append", help="repeatable; default: config message_types, else all")
         run.add_argument("--steps", type=int, action="append", help="repeatable; a subset of the config load_steps")
+        run.add_argument("--build-ak-local", action="store_true", help=BUILD_AK_LOCAL_HELP)
         return parser
 
 

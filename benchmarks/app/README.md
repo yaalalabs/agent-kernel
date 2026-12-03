@@ -18,8 +18,10 @@ under [deploy/](deploy/) packages and configures it.
   runner's does `import agent`: the request handler leaves an agent its registry doesn't know to the runner.
 - **Dependencies:** one [pyproject.toml](pyproject.toml) extra per tier (`request_handler`, `agent_runner`,
   `response_handler`, `ws_connection_handler`), installed by the deployment folder with `uv export --extra <tier>`,
-  like the examples. Only `agent_runner` has the `openai` extra and only `request_handler` the `api` extra. The app
-  takes `agentkernel` from this branch's `ak-py/`.
+  like the examples. Only `agent_runner` has the `openai` extra and only `request_handler` the `api` extra. Tests and
+  local runs take `agentkernel` from this branch's `ak-py/`; a deployment takes the PyPI release pinned in `dependencies` (`agentkernel==<version>`; the path source ignores
+  the pin), or with
+  `--build-ak-local` from the `ak-py/` working tree.
 
 ## Test
 

@@ -1,5 +1,6 @@
 import json
 import subprocess
+import tomllib
 from datetime import datetime
 from importlib.metadata import version
 from pathlib import Path
@@ -10,6 +11,8 @@ from ak_bench.hosts.host import Deployment, Host, RunInfo
 from ak_bench.results.common.keyed_csv import KeyedCsv
 from ak_bench.results.common.percentiles import METHOD
 from ak_bench.run.step_runner import StepRecord
+
+APP_PYPROJECT = Path(__file__).resolve().parents[2] / "app" / "pyproject.toml"
 
 
 class JsonFile:
@@ -28,7 +31,16 @@ class RunMetadataWriter:
     # #786 Run metadata fields the host gives through deployment.json `settings`; one it doesn't give is written as null
     HOST_FIELDS = ("region", "tiers", "transport", "session_store", "resource_usage", "front_door")
 
-    def write(self, deployment_dir: Path, run: RunInfo, started: datetime, deployment: Deployment, mock_delays: tuple[float, float] | None) -> None:
+    def write(
+        self,
+        deployment_dir: Path,
+        run: RunInfo,
+        started: datetime,
+        deployment: Deployment,
+        mock_delays: tuple[float, float] | None,
+        git: dict[str, Any],
+        build_ak_local: bool,
+    ) -> None:
         data = {
             "run_id": run.run_id,
             "deployment_id": run.deployment_id,
@@ -37,8 +49,9 @@ class RunMetadataWriter:
             "platform": run.platform,
             "mode": run.mode,
             "message_type": run.message_type,
-            "ak_version": version("agentkernel"),
-            "git_commit": self._git_commit(),
+            "ak_version": version("agentkernel") if build_ak_local else self.pinned_ak_version(),
+            **git,
+            "ak_source": "local" if build_ak_local else "pypi",
             "agent": "real" if mock_delays is None else "mock",
             "mock_agent_min_delay_s": mock_delays and mock_delays[0],
             "mock_agent_max_delay_s": mock_delays and mock_delays[1],
@@ -48,12 +61,24 @@ class RunMetadataWriter:
         JsonFile.write(deployment_dir / "run-metadata.json", data | {k: v for k, v in host_values.items() if k not in data})
 
     @staticmethod
-    def _git_commit() -> str:
+    def pinned_ak_version() -> str:
+        """The agentkernel release the app's pyproject pins: what a deploy without --build-ak-local installs."""
+        deps = tomllib.loads(APP_PYPROJECT.read_text())["project"]["dependencies"]
+        return next(d.split("==")[1].strip() for d in deps if d.replace(" ", "").startswith("agentkernel=="))
+
+    @classmethod
+    def git_state(cls) -> dict[str, Any]:
+        """git_commit, and git_dirty: uncommitted or untracked changes (null when git can't tell)."""
+        status = cls._git("status", "--porcelain")
+        return {"git_commit": cls._git("rev-parse", "HEAD") or "", "git_dirty": None if status is None else status != ""}
+
+    @staticmethod
+    def _git(*args: str) -> str | None:
         try:
-            out = subprocess.run(["git", "rev-parse", "HEAD"], check=False, cwd=Path(__file__).parent, capture_output=True, text=True, timeout=10)
+            out = subprocess.run(["git", *args], check=False, cwd=Path(__file__).parent, capture_output=True, text=True, timeout=10)
         except (OSError, subprocess.SubprocessError):
-            return ""
-        return out.stdout.strip() if out.returncode == 0 else ""
+            return None
+        return out.stdout.strip() if out.returncode == 0 else None
 
 
 class StepMetadataWriter:

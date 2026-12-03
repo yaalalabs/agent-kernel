@@ -303,7 +303,9 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   `finish` can't tear down under a running step, and a step can't start on a deployment being torn down. A lock whose
   process is gone on the same machine is stale and taken over, with a run-log entry. `run` holds no lock of its own;
   each command it calls takes and releases it.
-- `deploy --host --mode --message-type [--run-id]`:
+- `deploy --host --mode --message-type [--run-id] [--build-ak-local]`:
+  - `--build-ak-local` deploys agentkernel built from the ak-py working tree instead of PyPI (#786 Deployment
+    folders); `run` takes it too and passes it to every deploy;
   - new run id unless `--run-id`; refuses a host × mode × message type that already has a deployment in that run;
   - checks the `mock_agent` rules, `StageFetchers.validate()` and the deployment folder before deploying;
   - makes the signing secret, runs `deploy.sh`, reads `deployment.json`;

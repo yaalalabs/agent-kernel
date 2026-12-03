@@ -74,6 +74,7 @@ class Command:
             tuple(delays) if delays else None,
             data.get("host_settings") or {},
             state.path.parent,
+            data.get("build_ak_local", False),
         )
         folder = DeploymentFolder(self.deploy_root, data["platform"], data["host"], data["mode"], data["message_type"])
         run_log.info(f"running destroy.sh in {folder.path}")
@@ -101,7 +102,7 @@ class Deploy(Command):
         folder.check()
         return host_obj, delays, folder
 
-    def execute(self, host: str, mode: str, message_type: str, run_id: str | None) -> str:
+    def execute(self, host: str, mode: str, message_type: str, run_id: str | None, build_ak_local: bool = False) -> str:
         host_obj, delays, folder = self.check(host, mode, message_type)
         if run_id is not None and not self.RUN_ID.fullmatch(run_id):
             raise BenchConfigError(f"--run-id '{run_id}' must match ^[A-Za-z0-9_]+$")
@@ -126,6 +127,7 @@ class Deploy(Command):
                 # Saved so destroy.sh gets the same inputs even if ak-bench.yaml changed since
                 "mock_delays": delays,
                 "host_settings": host_settings,
+                "build_ak_local": build_ak_local,
                 "deploy_started": KeyedCsv.cell(started),
                 "deploy_finished": None,
                 "steps": {},
@@ -135,7 +137,7 @@ class Deploy(Command):
         )
         run_log = self._run_log(run_id, "deploy")
         run_log.info(f"deploying {deployment_id} into {deployment_dir}")
-        env = ScriptEnv(deployment_id, state.read()["auth_secret"], delays, host_settings, deployment_dir)
+        env = ScriptEnv(deployment_id, state.read()["auth_secret"], delays, host_settings, deployment_dir, build_ak_local)
         with DeploymentLock(state, run_log, "deploy"):
             self._deploy(state, folder, env, run_log, started, delays)
         run_log.info(f"deployed {deployment_id}")
@@ -146,13 +148,14 @@ class Deploy(Command):
         self, state: DeploymentState, folder: DeploymentFolder, env: ScriptEnv, run_log: RunLog, started: datetime, delays: tuple[float, float] | None
     ) -> None:
         try:
-            run_log.info(f"running deploy.sh in {folder.path}")
+            git = RunMetadataWriter.git_state()  # before deploy.sh, which may change the tree
+            run_log.info(f"running deploy.sh in {folder.path} (agentkernel from {'the local ak-py build' if env.build_ak_local else 'PyPI'})")
             deployment = folder.deploy(env)
             run_log.info(f"deploy.sh done in {(self._now() - started).total_seconds():.0f} s; endpoint {deployment.endpoint}")
             with state.update() as d:
                 d["deployment"] = deployment.to_json()
                 d["deploy_finished"] = KeyedCsv.cell(self._now())
-            RunMetadataWriter().write(state.path.parent, state.run_info(), started, deployment, delays)
+            RunMetadataWriter().write(state.path.parent, state.run_info(), started, deployment, delays, git, env.build_ak_local)
             run_log.info(f"wrote run metadata to {state.path.parent}")
         except Exception as e:  # not on Ctrl-C: state.json already holds what `finish` needs to run destroy.sh
             run_log.error(f"deploy failed: {type(e).__name__}: {e}; running destroy.sh for what it may have created")
@@ -305,7 +308,9 @@ class Run(Command):
         self.plot = Plot(config, results_root, deploy_root)
         self.finish = Finish(config, results_root, deploy_root)
 
-    def execute(self, hosts: list[str] | None, modes: list[str] | None, message_types: list[str] | None, steps: list[int] | None) -> None:
+    def execute(
+        self, hosts: list[str] | None, modes: list[str] | None, message_types: list[str] | None, steps: list[int] | None, build_ak_local: bool = False
+    ) -> None:
         hosts = hosts or self.config.hosts or HostRegistry.names()
         modes = modes or self.config.modes or list(dict.fromkeys(m for m, _ in DriverFactory.BUILTINS))
         message_types = message_types or self.config.message_types or list(dict.fromkeys(t for _, t in DriverFactory.BUILTINS))
@@ -327,7 +332,7 @@ class Run(Command):
         )
         for i, combination in enumerate(combinations, 1):
             run_log.info(f"deployment {i}/{len(combinations)}: {'-'.join(combination)}")
-            deployment_id = self.deploy.execute(*combination, run_id)
+            deployment_id = self.deploy.execute(*combination, run_id, build_ak_local)
             try:
                 planned = [(test_type, n) for n in selected for test_type in self.config.test_types]
                 for k, (test_type, n) in enumerate(planned, 1):

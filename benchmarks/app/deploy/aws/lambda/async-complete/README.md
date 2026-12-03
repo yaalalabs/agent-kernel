@@ -44,8 +44,9 @@ runs `deploy.sh`; `ak-bench finish` (or a failed deploy) runs `destroy.sh`. The 
   environment variable on a function, and are also kept in the Terraform state (encrypted S3 backend). The folder
   grants the connection handler the same `ssm:GetParameter` on `/ak/<id>/*` the module gives the other three.
 - One package per function, built like the examples' `dist_*` packages: the function's extra from the app's
-  [pyproject.toml](../../../../pyproject.toml) (`uv export --extra <entry file>`), with `agentkernel` built from this
-  branch's `ak-py/`, as Lambda Python 3.12 x86_64 wheels. Only the agent runner gets `agent.py` / `mock_agent.py` and
+  [pyproject.toml](../../../../pyproject.toml) (`uv export --extra <entry file>`), with `agentkernel` the PyPI release that file pins, or with
+  `--build-ak-local` from a wheel `deploy.sh` builds fresh from the `ak-py/` working tree (checked against
+  `ak-py/src/agentkernel`; see the [contract](../../../README.md#rules)), as Lambda Python 3.12 x86_64 wheels. Only the agent runner gets `agent.py` / `mock_agent.py` and
   the `openai` extra; only the request handler gets the `api` extra (FastAPI). `deploy.sh` prints each package's size.
   - Agent runner: an **image** (`package_type = "Image"`). `deploy.sh` leaves the folder `dist_agent_runner` with
     the [Dockerfile](Dockerfile) (base `public.ecr.aws/lambda/python:3.12`, `CMD agent_runner.handler`); the module

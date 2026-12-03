@@ -42,6 +42,7 @@ Both scripts get the same variables, on top of the caller's environment:
 | `AK_BENCH_AUTH_SECRET` | The token signing secret for this deployment. Empty for a `destroy.sh` run after a finished teardown |
 | `AK_BENCH_HOST_SETTINGS` | JSON of `host_settings.<host>` from `ak-bench.yaml`, `{}` when absent |
 | `AK_BENCH_OUTPUT` | The deployment's results directory; `deploy.sh` writes `deployment.json` here |
+| `AK_BENCH_BUILD_AK_LOCAL` | `true` with `--build-ak-local`, else `false`: where `deploy.sh` takes agentkernel from (see Rules) |
 | `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` / `AK_BENCH_MOCK_AGENT_MAX_DELAY_S` | Only with the mock agent; pass both to the app unchanged |
 
 ## Output: `$AK_BENCH_OUTPUT/deployment.json`
@@ -65,5 +66,12 @@ Written by `deploy.sh` on success. A missing or unreadable file is a failure.
   config) and let the app resolve it from there. **No component may set an `AK_BENCH_AUTH_SECRET` environment
   variable**: an environment variable wins over the store in Agent Kernel's secret resolution, so it would bypass the
   store.
+- **agentkernel is installed the way the examples do.** With `AK_BENCH_BUILD_AK_LOCAL=false`, the PyPI release
+  pinned in `benchmarks/app/pyproject.toml` (`agentkernel==<version>` in `dependencies`). With `true`,
+  rebuild `ak-py/dist` from the working tree first (`rm -rf dist && uv build` in `ak-py`), pin `agentkernel` to the
+  built wheel's version (so a higher PyPI release can't win), install with `--find-links <ak-py>/dist
+  --upgrade-package agentkernel --reinstall-package agentkernel`, and fail if the package's `agentkernel` folder
+  differs from `ak-py/src/agentkernel`.
+  Never install from the app's path source for ak-py: uv reuses a cached build of it.
 - **Host-specific config belongs to the folder.** Transport, secret provider, `secret.prefix` and deployment blocks
   are set here (environment variables or the folder's own config), not in the app's `config.yaml`.

@@ -18,6 +18,7 @@ class ScriptEnv:
     mock_delays: tuple[float, float] | None
     host_settings: dict[str, Any]
     output_dir: Path
+    build_ak_local: bool = False
 
     def as_env(self) -> dict[str, str]:
         env = {
@@ -25,6 +26,7 @@ class ScriptEnv:
             "AK_BENCH_AUTH_SECRET": self.auth_secret,
             "AK_BENCH_HOST_SETTINGS": json.dumps(self.host_settings),
             "AK_BENCH_OUTPUT": str(self.output_dir.resolve()),  # scripts run with cwd = the deployment folder
+            "AK_BENCH_BUILD_AK_LOCAL": str(self.build_ak_local).lower(),
         }
         if self.mock_delays is not None:
             env["AK_BENCH_MOCK_AGENT_MIN_DELAY_S"] = str(self.mock_delays[0])

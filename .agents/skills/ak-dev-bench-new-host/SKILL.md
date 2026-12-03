@@ -159,6 +159,10 @@ Inputs (environment variables; any `AK_BENCH_*` from the caller's shell is remov
 - `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` / `AK_BENCH_MOCK_AGENT_MAX_DELAY_S`: only with the mock agent; pass both to the
   app unchanged. Absent = real agent.
 - `AK_BENCH_OUTPUT`: where `deploy.sh` writes `deployment.json`.
+- `AK_BENCH_BUILD_AK_LOCAL`: `true` / `false`. Install agentkernel exactly as `aws/lambda/async-complete/deploy.sh`
+  does: the PyPI release pinned in `benchmarks/app/pyproject.toml` when `false`; when `true`, rebuild `ak-py/dist` first, pin `agentkernel` to the built wheel's version,
+  install with the examples' `local` flags and fail
+  if the package's `agentkernel` differs from `ak-py/src/agentkernel`. Never install from the app's path source.
 
 `deployment.json` (read by `Deployment.from_json`; all five keys required):
 
