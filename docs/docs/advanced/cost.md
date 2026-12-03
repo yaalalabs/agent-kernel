@@ -302,3 +302,6 @@ and [AWS Containerized](../deployment/aws-containerized.md#cost-management-spend
 - [`examples/api/cost-litellm`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/cost-litellm):
   an OpenAI Agents SDK agent behind a LiteLLM proxy in Docker Compose, with two signed-in users, the usage route
   and a tiny budget that is exceeded.
+- [`examples/api/cost-agentgateway`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/cost-agentgateway):
+  the same agent behind Agentgateway, with its request log in Postgres read through a read-only role, and the budget
+  checked by Agent Kernel from the spend the database totals.

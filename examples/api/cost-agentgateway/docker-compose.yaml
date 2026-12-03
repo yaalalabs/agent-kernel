@@ -13,9 +13,10 @@ services:
     volumes:
       # Creates ak_reader, the read-only role Agent Kernel reads usage with.
       - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
-    # Published on 5433 so it never clashes with a local Postgres: the app reads usage from it.
+    # Published on 5433 so it never clashes with a local Postgres: the app reads usage from it. Every port in this
+    # file is bound to loopback: the gateway authenticates no client, so it must not be reachable from other machines.
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -d agentgateway -U agentgateway"]
       interval: 2s
@@ -32,10 +33,10 @@ services:
     environment:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     ports:
-      - "4000:4000"
+      - "127.0.0.1:4000:4000"
       # Readiness probe (/healthz/ready). The image has no shell, so compose cannot health-check it;
       # app_test.py polls this instead.
-      - "15021:15021"
+      - "127.0.0.1:15021:15021"
     depends_on:
       postgres:
         condition: service_healthy

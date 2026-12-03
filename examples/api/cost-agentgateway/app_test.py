@@ -80,9 +80,10 @@ async def http_client():
     if not os.environ.get("OPENAI_API_KEY"):
         pytest.skip("OPENAI_API_KEY is not set; skipping integration test")
 
-    _compose("up", "-d", "--wait")
     proc = None
     try:
+        # Inside the try, so a stack that only partly started is still taken down.
+        _compose("up", "-d", "--wait")
         # The app checks the gateway's request-log schema at startup, which the gateway creates before it is ready.
         _wait_for(GATEWAY_READY_URL, "agentgateway")
         proc = subprocess.Popen(
@@ -135,6 +136,13 @@ async def test_a_call_shows_up_in_the_callers_usage(http_client):
 
 
 async def test_a_tiny_budget_is_exceeded(http_client):
+    # Her spend starts at 0, under the limit: the first call must go through, or a check that refuses
+    # everyone would pass this test.
+    resp = await http_client.chat("Say hello.", token=ALICE_TOKEN)
+    assert resp.status_code == 200, resp.text
+    first = resp.json()["result"]
+    assert first not in (AK_REFUSAL, UNVERIFIED), f"alice's first call was refused: {first!r}"
+
     deadline = time.monotonic() + 60
     reply = None
     while time.monotonic() < deadline:
