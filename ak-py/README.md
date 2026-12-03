@@ -822,7 +822,7 @@ only when they reach the gateway: use a framework binding (`GatewayLitellmModel`
 a `block` budget itself; otherwise OAK compares the user's spend for the period with the limit, through a spend
 ledger when the gateway cannot answer it directly. The usage route is mounted by the application —
 `RESTAPI.run(handlers=[AgentRESTRequestHandler(), UsageRESTRequestHandler()])` — and needs an `identity` block.
-See `examples/api/cost-litellm` and the [cost management guide](https://kernel.yaala.ai/docs/advanced/cost).
+See `examples/api/cost-litellm`, `examples/api/cost-agentgateway` and the [cost management guide](https://kernel.yaala.ai/docs/advanced/cost).
 
 - **Gateway Type**
   - **Field**: `cost.gateway.type`

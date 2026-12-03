@@ -118,7 +118,7 @@ Agentgateway 1.7.x, checked at startup.
 cost:
   gateway:
     type: agentgateway
-    base_url: http://agentgateway:3000
+    base_url: http://agentgateway:4000/v1   # the llm listener; the OpenAI API is under /v1
     database:
       url_key: AGW_DB_URL         # the secret holding the database URL (or set url directly)
 ```
@@ -301,3 +301,6 @@ and [AWS Containerized](../deployment/aws-containerized.md#cost-management-spend
 - [`examples/api/cost-litellm`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/cost-litellm):
   an OpenAI Agents SDK agent behind a LiteLLM proxy in Docker Compose, with two signed-in users, the usage route
   and a tiny budget that is exceeded.
+- [`examples/api/cost-agentgateway`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/cost-agentgateway):
+  the same agent behind Agentgateway, with its request log in Postgres read through a read-only role, and the budget
+  checked by Agent Kernel from the spend the database totals.

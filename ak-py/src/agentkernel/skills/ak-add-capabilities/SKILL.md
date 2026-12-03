@@ -1928,7 +1928,7 @@ Notes:
   UTC; its key must be allowed to call `/budget/*` and `/customer/*`.
 - On AWS, `create_dynamodb_cost_ledger_table = true` provisions a DynamoDB ledger; `config.yaml` still
   declares `cost.budgets.ledger.type: dynamodb`.
-- See `examples/api/cost-litellm` and https://kernel.yaala.ai/docs/advanced/cost.
+- See `examples/api/cost-litellm`, `examples/api/cost-agentgateway` and https://kernel.yaala.ai/docs/advanced/cost.
 
 ---
 

@@ -1,0 +1,36 @@
+# Cost management: every model call goes through Agentgateway, billed to the caller.
+cost:
+  gateway:
+    type: agentgateway
+    # Agentgateway serves the OpenAI API under /v1.
+    base_url: http://localhost:4000/v1
+    # Usage is read straight from Agentgateway's request-log database, as a read-only role. The URL is not
+    # written here: it is the secret AGW_DB_URL, from the environment by default (or
+    # /ak/<prefix>/agw_db_url with `secret.provider.type: aws_ssm`). Postgres needs the cost-agentgateway extra.
+    database:
+      url_key: AGW_DB_URL
+    # The model call key is the secret COST_GATEWAY_API_KEY. This example's gateway does not check it.
+  budgets:
+    # Everyone gets 1 USD a month; alice gets a tiny budget, so one call takes her over it. Agentgateway has
+    # no per-user budgets, so Agent Kernel checks them itself before each run, from the spend the database
+    # totals for the period. No spend ledger is needed for that.
+    default:
+      amount: 1
+      period: monthly
+    users:
+      alice:
+        amount: 0.000001
+        period: monthly
+
+# Who may call. Usage is read and budgets are kept per principal, so every route here needs a bearer
+# token. The static provider maps each credential to a principal; the values are the secrets
+# ALICE_TOKEN and BOB_TOKEN, from the environment by default.
+identity:
+  provider:
+    type: static
+    static:
+      principals:
+        ALICE_TOKEN:
+          subject: alice
+        BOB_TOKEN:
+          subject: bob

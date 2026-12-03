@@ -1,0 +1,26 @@
+# Agentgateway settings. Agent Kernel's cost management needs the gateway to log requests to a database it
+# can read, and to record who each call is for: Agent Kernel sends x-ak-user-id, x-ak-agent-id,
+# x-ak-session-id and x-ak-request-id on every call, and the mappings below store them with the call.
+
+config:
+  logging:
+    database:
+      url: postgresql://agentgateway:agentgateway@postgres:5432/agentgateway
+  standardAttributes:
+    user: request.headers["x-ak-user-id"]
+    group: request.headers["x-ak-agent-id"]
+    session: request.headers["x-ak-session-id"]
+
+frontendPolicies:
+  accessLog:
+    database:
+      add:
+        ak.request_id: request.headers["x-ak-request-id"]
+
+llm:
+  port: 4000
+  models:
+    - name: gpt-4.1-mini
+      provider: openAI
+      params:
+        apiKey: $OPENAI_API_KEY
