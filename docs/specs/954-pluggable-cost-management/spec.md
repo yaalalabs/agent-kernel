@@ -1805,7 +1805,8 @@ carries the gateway name, the path and the status.
 - **Startup**: about `D + 2` admin round trips held synchronously (`D` distinct budgets). Per-user rows are written on
   the background thread (§11.4, §15).
 - **Per run, fallback on a `windowed_spend` gateway**: one aggregate read on Agentgateway Postgres (SQL `SUM`); on
-  Agentgateway SQLite and Langfuse, a read of the user's rows for the period (deviations 26, 27).
+  Agentgateway SQLite, a read of the user's rows for the period (deviation 26). Langfuse has no `windowed_spend`
+  (deviation 27): it uses the ledger, below.
 - **Per run, fallback on a ledger gateway**: as listed in §12.3.
 - The budget read is bounded at 10 s (§11.3).
 - `GatewayHTTP` holds one `httpx.AsyncClient` per gateway, created lazily on the loop that first uses it. A call

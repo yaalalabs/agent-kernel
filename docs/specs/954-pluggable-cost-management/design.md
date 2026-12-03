@@ -146,22 +146,24 @@ cost:
   | Usage rows (`usage_retrieval`) | yes | no (daily totals only) | yes | yes |
   | `windowed_spend` | no | no | yes | no (rows only; a sum would grow with row count) |
   | Fallback budget source | spend ledger | none (fallback budget is `AKConfigError`) | `total_spend` | spend ledger |
-  | `native_user_budget` | yes | yes | no | no |
+  | `native_user_budget` | yes | no (sync deferred, spec.md deviation 25) | no | no |
   | `request_level_budget_check` | yes (reservation) | yes | no | no |
 
   Headers, routes, refusal signatures and the setup each gateway needs from its operator are in spec.md §5.
 
   - Per-gateway mode notes, operator config and schema pins are in spec.md §5. The requirement-level points:
     - LiteLLM `end_user` is the default (open source, every stable release). `customer_management` needs LiteLLM
-      1.111+, which is checked at startup. Without Enterprise it is capped at 5 orgs × 5 teams × 5 members, and it
-      supports native budgets only. Documented.
+      1.111+, which is checked at startup. Without Enterprise it is capped at 5 orgs × 5 teams × 5 members. Its
+      native budget sync is deferred (spec.md deviation 25), so until the follow-up this mode only attributes calls,
+      and a `budgets` block with it is an `AKConfigError`. Documented.
     - Agentgateway 1.7.x: the adapter pins the request-log schema at startup and refuses unknown migrations. It reads
       the database read-only (SQLite through stdlib; Postgres behind the `cost-agentgateway` extra). It needs the
       documented `standardAttributes` mapping of the `x-ak-*` headers. An uncatalogued model is priced at $0, which
       looks like free spend. Documented.
     - Langfuse 4.75.0+ (or Cloud), gateway beta: a compatibility suite pins its contract. The adapter derives the
-      OpenAI or Anthropic base from the model's provider. It refuses attribution headers over Langfuse's 1 KiB per
-      value and 8 KiB total limits, rather than have them silently dropped.
+      OpenAI or Anthropic base from the model's provider. It refuses an attribution header value over Langfuse's
+      1 KiB limit, rather than have it silently dropped. Four values cannot reach Langfuse's 8 KiB total, so that is
+      not checked.
 - `LLMGatewayFactory` follows the `core/util/factory.py` shape: `if/elif` built-ins, `require_extra`, `resolve_dotted`
   for BYO, `AKConfigError` otherwise.
 - `LLMGatewayContract` (`cost/testing.py`) checks every built-in against its declaration:
@@ -329,7 +331,7 @@ cost:
 
 ### Budgets
 
-- `BudgetPolicy` ABC: `check(ctx, attribution) -> BudgetDecision`, one of `allow`, `warn(message)` or
+- `BudgetPolicy` ABC: `check(attribution) -> BudgetDecision`, one of `allow`, `warn(message)` or
   `deny(message)`.
   - Built-ins: `static` (the `budgets` block) and `none`, used when there is no `budgets` block.
   - BYO via dotted path.
@@ -379,10 +381,10 @@ cost:
       (`/customer/new` or `/customer/update` with the default budget's `budget_id`), cached per process: one or two
       admin calls on that user's first run. A failed upsert falls back to the fallback check for that run. `max_end_user_budget_id` is not used: at 1.95.1 a value
       written through `/config/update` is never applied by the proxy.
-    - `customer_management`: written as the organization's default budget template.
+    - `customer_management`: none until its budget sync lands (spec.md deviation 25).
     - Other gateways: enforced by the fallback check.
 - **Fallback enforcement** (every other budget):
-  - `Runtime` calls `RunMeter.check(ctx)` **before any pre-hook**, at `core/runtime.py:433` (run) and `:494` (stream).
+  - `Runtime` calls `RunMeter.check(session, agent)` **before any pre-hook**, at `core/runtime.py:433` (run) and `:494` (stream).
     An over-budget user spends nothing, not even on guardrail or multimodal calls.
   - `check` reads the current period's `SpendTotal`, from `gateway.total_spend(user, current period)` or from the
     spend ledger (see LLM gateway), and compares it with the budget.
@@ -412,7 +414,9 @@ cost:
     - a run that starts under budget completes
   - Docs name the gateway and setting needed for strict enforcement.
 - Cost on the hot path, per run of a user with a fallback budget:
-  - `windowed_spend` gateways: one aggregate read (one SQL `SUM`), whatever the user's row count.
+  - `windowed_spend` gateways: on Agentgateway Postgres, one aggregate read (one SQL `SUM`), whatever the user's
+    row count. On Agentgateway SQLite, `total_spend` reads and sums the period's rows, so its cost grows with them
+    (spec.md deviation 26).
   - ledger gateways, in steady state:
     - two gateway reads: the settled rows since the cursor (usually none) and the unsettled range of at most
       `settle_lag`
@@ -519,7 +523,7 @@ cost:
   - It owns the gateway, attributor, pricing source, budget policy and `UsageView`.
   - It syncs native budgets at startup.
   - It implements `RunMeter`.
-- `RunMeter` is an ABC in `core/` with two calls: `check(ctx) -> BudgetDecision` and `is_budget_refusal(error) ->
+- `RunMeter` is an ABC in `core/` with two calls: `check(session, agent) -> BudgetDecision` and `is_budget_refusal(error) ->
   bool`.
   - `RunMeterFactory` returns `CostManager` (imported lazily inside the enabled-check) or a no-op meter.
   - Core never imports `cost/` at module scope.
