@@ -1,3 +1,4 @@
+import builtins
 from unittest.mock import Mock, patch
 
 import pytest
@@ -14,6 +15,29 @@ from agentkernel.guardrail.guardrail import (
     OutputGuardrailFactory,
 )
 from agentkernel.guardrail.openai import OpenAIInputGuardrail, OpenAIOutputGuardrail
+
+
+@pytest.fixture
+def no_litellm(monkeypatch):
+    """Imports of litellm fail, as on an install with only the openai extra (which doesn't depend on it)."""
+    real_import = builtins.__import__
+
+    def _no_litellm(name, *args, **kwargs):
+        if name == "litellm":
+            raise ImportError(name)
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _no_litellm)
+
+
+def _reasoning_effort_rejection():
+    """The 400 OpenAI sends to a model without reasoning that is asked for reasoning_effort."""
+    import httpx
+    import openai
+
+    response = httpx.Response(400, request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions"))
+    message = "Unsupported parameter: 'reasoning_effort' is not supported with this model."
+    return openai.BadRequestError(message, response=response, body={"message": message, "param": "reasoning_effort"})
 
 
 @pytest.fixture
@@ -227,9 +251,9 @@ class TestOpenAIInputGuardrail:
         assert isinstance(guardrail, InputGuardrail)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("model", ["gpt-6-luna", "gpt-4.1-mini"])
-    async def test_check_call_params_do_not_depend_on_the_model(self, monkeypatch, mock_session, mock_agent, sample_requests, model):
-        """The check call sends max_completion_tokens, which reasoning and non-reasoning models both accept."""
+    @pytest.mark.parametrize("model, reasoning", [("gpt-6-luna", "none"), ("gpt-4.1-mini", None)])
+    async def test_check_call_turns_reasoning_off_where_the_model_can(self, monkeypatch, mock_session, mock_agent, sample_requests, model, reasoning):
+        """max_completion_tokens caps reasoning tokens too, so a reasoning model is sent reasoning_effort="none"."""
         monkeypatch.setattr(AKConfig.get().guardrail.input, "model", model)
         guardrail = OpenAIInputGuardrail()
         guardrail._guardrails_client = Mock()
@@ -239,9 +263,35 @@ class TestOpenAIInputGuardrail:
         assert result == sample_requests
         kwargs = guardrail._guardrails_client.chat.completions.create.call_args.kwargs
         assert kwargs["model"] == model
-        assert kwargs["max_completion_tokens"] == 1
+        assert kwargs["max_completion_tokens"] == 16
         assert "max_tokens" not in kwargs
-        assert "reasoning_effort" not in kwargs
+        assert kwargs.get("reasoning_effort") == reasoning
+
+    @pytest.mark.asyncio
+    async def test_without_litellm_a_reasoning_model_still_gets_reasoning_off(
+        self, monkeypatch, no_litellm, mock_session, mock_agent, sample_requests
+    ):
+        """The openai extra doesn't install LiteLLM, and the 16-token check cap must not be spent on reasoning."""
+        monkeypatch.setattr(AKConfig.get().guardrail.input, "model", "gpt-6-luna")
+        guardrail = OpenAIInputGuardrail()
+        guardrail._guardrails_client = Mock()
+
+        assert await guardrail.on_run(mock_session, mock_agent, sample_requests) == sample_requests
+        assert guardrail._guardrails_client.chat.completions.create.call_args.kwargs["reasoning_effort"] == "none"
+
+    @pytest.mark.asyncio
+    async def test_without_litellm_a_model_rejecting_reasoning_effort_is_checked_without_it(
+        self, monkeypatch, no_litellm, mock_session, mock_agent, sample_requests
+    ):
+        """The check still runs, rather than every request coming back as "unable to process your request"."""
+        monkeypatch.setattr(AKConfig.get().guardrail.input, "model", "gpt-4.1-mini")
+        guardrail = OpenAIInputGuardrail()
+        guardrail._guardrails_client = Mock()
+        create = guardrail._guardrails_client.chat.completions.create
+        create.side_effect = [_reasoning_effort_rejection(), Mock()]
+
+        assert await guardrail.on_run(mock_session, mock_agent, sample_requests) == sample_requests
+        assert [c.kwargs.get("reasoning_effort") for c in create.call_args_list] == ["none", None]
 
 
 class TestOpenAIOutputGuardrail:
@@ -266,9 +316,11 @@ class TestOpenAIOutputGuardrail:
         assert isinstance(guardrail, OutputGuardrail)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("model", ["gpt-6-luna", "gpt-4.1-mini"])
-    async def test_check_call_params_do_not_depend_on_the_model(self, monkeypatch, mock_session, mock_agent, sample_requests, sample_reply, model):
-        """The check call sends max_completion_tokens, which reasoning and non-reasoning models both accept."""
+    @pytest.mark.parametrize("model, reasoning", [("gpt-6-luna", "none"), ("gpt-4.1-mini", None)])
+    async def test_check_call_turns_reasoning_off_where_the_model_can(
+        self, monkeypatch, mock_session, mock_agent, sample_requests, sample_reply, model, reasoning
+    ):
+        """max_completion_tokens caps reasoning tokens too, so a reasoning model is sent reasoning_effort="none"."""
         monkeypatch.setattr(AKConfig.get().guardrail.output, "model", model)
         guardrail = OpenAIOutputGuardrail()
         guardrail._guardrails_client = Mock()
@@ -279,9 +331,35 @@ class TestOpenAIOutputGuardrail:
         kwargs = guardrail._guardrails_client.chat.completions.create.call_args.kwargs
         assert kwargs["model"] == model
         assert kwargs["messages"][-1] == {"role": "assistant", "content": "I'm doing great!"}
-        assert kwargs["max_completion_tokens"] == 1
+        assert kwargs["max_completion_tokens"] == 16
         assert "max_tokens" not in kwargs
-        assert "reasoning_effort" not in kwargs
+        assert kwargs.get("reasoning_effort") == reasoning
+
+    @pytest.mark.asyncio
+    async def test_without_litellm_a_reasoning_model_still_gets_reasoning_off(
+        self, monkeypatch, no_litellm, mock_session, mock_agent, sample_requests, sample_reply
+    ):
+        """A failed output check lets the reply through unchecked, so the cap must not be spent on reasoning either."""
+        monkeypatch.setattr(AKConfig.get().guardrail.output, "model", "gpt-6-luna")
+        guardrail = OpenAIOutputGuardrail()
+        guardrail._guardrails_client = Mock()
+
+        assert await guardrail.on_run(mock_session, sample_requests, mock_agent, sample_reply) == sample_reply
+        assert guardrail._guardrails_client.chat.completions.create.call_args.kwargs["reasoning_effort"] == "none"
+
+    @pytest.mark.asyncio
+    async def test_without_litellm_a_model_rejecting_reasoning_effort_is_checked_without_it(
+        self, monkeypatch, no_litellm, mock_session, mock_agent, sample_requests, sample_reply
+    ):
+        """The rejected call is sent again, so the reply is still checked rather than passed through on the error."""
+        monkeypatch.setattr(AKConfig.get().guardrail.output, "model", "gpt-4.1-mini")
+        guardrail = OpenAIOutputGuardrail()
+        guardrail._guardrails_client = Mock()
+        create = guardrail._guardrails_client.chat.completions.create
+        create.side_effect = [_reasoning_effort_rejection(), Mock()]
+
+        assert await guardrail.on_run(mock_session, sample_requests, mock_agent, sample_reply) == sample_reply
+        assert [c.kwargs.get("reasoning_effort") for c in create.call_args_list] == ["none", None]
 
 
 class TestBaseGuardrailUtil:

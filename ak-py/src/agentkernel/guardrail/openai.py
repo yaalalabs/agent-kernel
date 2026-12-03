@@ -10,9 +10,14 @@ from guardrails import GuardrailsOpenAI, GuardrailTripwireTriggered
 from ..core.base import Agent, Session
 from ..core.config import AKConfig
 from ..core.model import AgentReply, AgentReplyText, AgentRequest
+from ..core.util.reasoning import DirectReasoningOffCall
 from .guardrail import BaseGuardrailUtil, InputGuardrail, OutputGuardrail
 
 log = logging.getLogger("ak.guardrail.openai")
+
+# Output cap on the model call that carries a guardrail check: only the checks matter, not the reply. Newer OpenAI models
+# (gpt-6-luna) reject a cap of 1 with "Could not finish the message", while 8 and above is accepted.
+_CHECK_MAX_COMPLETION_TOKENS = 16
 
 
 class BaseOpenAIGuardrail(ABC):
@@ -22,6 +27,8 @@ class BaseOpenAIGuardrail(ABC):
 
     def __init__(self):
         self._guardrails_client: GuardrailsOpenAI | None = None
+        # The check call goes through the OpenAI client, not LiteLLM, so reasoning is turned off without needing LiteLLM.
+        self._reasoning_off = DirectReasoningOffCall()
         self._initialize_guardrails()
 
     @abstractmethod
@@ -99,13 +106,16 @@ class OpenAIInputGuardrail(BaseGuardrailUtil, BaseOpenAIGuardrail, InputGuardrai
             try:
                 # Check input against configured guardrails
                 # Run the synchronous guardrails client in executor to avoid blocking event loop
+                input_model = AKConfig.get().guardrail.input.model
                 await asyncio.to_thread(
+                    self._reasoning_off.create,
                     self._guardrails_client.chat.completions.create,
-                    model=AKConfig.get().guardrail.input.model,
+                    model=input_model,
                     messages=[{"role": "user", "content": input_text}],
                     # We only need the checks, not the reply. Every OpenAI chat model accepts max_completion_tokens
-                    # (reasoning models reject max_tokens), and it caps reasoning tokens too.
-                    max_completion_tokens=1,
+                    # (reasoning models reject max_tokens), and it caps reasoning tokens too, so a reasoning model
+                    # gets reasoning turned off or it spends the whole cap on thinking and the call fails.
+                    max_completion_tokens=_CHECK_MAX_COMPLETION_TOKENS,
                 )
                 # If we get here, no guardrail was triggered
                 log.debug("Input passed guardrail validation")
@@ -183,16 +193,19 @@ class OpenAIOutputGuardrail(BaseGuardrailUtil, BaseOpenAIGuardrail, OutputGuardr
             try:
                 # Check output against configured guardrails
                 # Run the synchronous guardrails client in executor to avoid blocking event loop
+                output_model = AKConfig.get().guardrail.output.model
                 await asyncio.to_thread(
+                    self._reasoning_off.create,
                     self._guardrails_client.chat.completions.create,
-                    model=AKConfig.get().guardrail.output.model,  # Model for guardrail checks
+                    model=output_model,  # Model for guardrail checks
                     messages=[
                         {"role": "user", "content": agent_reply.prompt if hasattr(agent_reply, "prompt") else ""},
                         {"role": "assistant", "content": output_text},
                     ],
                     # We only need the checks, not the reply. Every OpenAI chat model accepts max_completion_tokens
-                    # (reasoning models reject max_tokens), and it caps reasoning tokens too.
-                    max_completion_tokens=1,
+                    # (reasoning models reject max_tokens), and it caps reasoning tokens too, so a reasoning model
+                    # gets reasoning turned off or it spends the whole cap on thinking and the call fails.
+                    max_completion_tokens=_CHECK_MAX_COMPLETION_TOKENS,
                 )
                 # If we get here, no guardrail was triggered
                 log.debug("Output passed guardrail validation")

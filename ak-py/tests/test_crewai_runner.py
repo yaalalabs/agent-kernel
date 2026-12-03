@@ -300,14 +300,14 @@ class TestCrewAIRunnerRun:
             # First turn has no history
             assert task_cls.call_args.kwargs["description"] == "Who won the 1996 cricket world cup?"
 
-            crew_cls.return_value.kickoff_async.return_value.raw = "India, Pakistan and Sri Lanka"
-            reply = await runner.run(mock_agent, session, [AgentRequestText(prompt="Which countries hosted the tournament?")])
-            assert reply.response == "India, Pakistan and Sri Lanka"
+            crew_cls.return_value.kickoff_async.return_value.raw = "Arjuna Ranatunga"
+            reply = await runner.run(mock_agent, session, [AgentRequestText(prompt="Who captained that team? Answer with only the captain's name.")])
+            assert reply.response == "Arjuna Ranatunga"
 
             description = task_cls.call_args.kwargs["description"]
             assert "User: Who won the 1996 cricket world cup?" in description
             assert "Assistant: Sri Lanka" in description
-            assert description.endswith("Current request:\nWhich countries hosted the tournament?")
+            assert description.endswith("Current request:\nWho captained that team? Answer with only the captain's name.")
 
     @pytest.mark.asyncio
     async def test_transcript_is_capped(self):
