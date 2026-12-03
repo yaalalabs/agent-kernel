@@ -801,7 +801,7 @@ Identical infrastructure to REST Sync. The difference is purely in `RequestHandl
 
 Set `execution_mode = "async"` (with `queue_mode = true`, and `message_type = "delta"` for
 chunk-by-chunk delivery) to combine the queue
-pipeline above with a WebSocket API Gateway instead of an HTTP API:
+pipeline above with a WebSocket API Gateway instead of the REST API gateway:
 
 1. Client connects to `wss://<endpoint>/<stage>?token=<credential>`. The entrypoint is
    `AWSWebsocketAPI.run()`, which hands off to `IOHandler.run`; `$connect` authenticates the token through the identity provider (an

@@ -296,7 +296,7 @@ if __name__ == "__main__":
 ```
 
 Remember to list the schedule paths in `gateway_endpoints` — the gateway only proxies paths it is
-told about. ECS WebSocket mode creates no HTTP API, so the management routes are not reachable there.
+told about. ECS WebSocket mode creates no REST API gateway, so the management routes are not reachable there.
 
 On **AWS serverless** the Lambda router is not FastAPI, so `ScheduleRESTRequestHandler` cannot be
 mounted. Register the same routes with `@Lambda.register("/schedules", method="GET")` and
