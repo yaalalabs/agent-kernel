@@ -1,0 +1,137 @@
+"""End-to-end test of cost management against a real LiteLLM proxy.
+
+The proxy and its Postgres come from docker-compose.yaml; app.py is started the way you would start
+it by hand. bob makes one call and reads it back from /api/v1/usage; alice, whose budget is tiny, is
+refused once one call has taken her over it.
+
+Skipped when Docker or an OpenAI key is unavailable.
+"""
+
+import asyncio
+import os
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+import httpx
+import pytest
+import pytest_asyncio
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")  # uses a single session for all tests
+
+HERE = Path(__file__).parent
+API_URL = "http://localhost:8000"
+# The credential values of the two principals in config.yaml, and the proxy's development master key
+# from docker-compose.yaml. app.py is started with these exact values below.
+ALICE_TOKEN = "alice-token"
+BOB_TOKEN = "bob-token"
+GATEWAY_KEY = "sk-ak-example"
+
+# alice's refusal comes from one of two places, both as a normal reply. Once Agent Kernel has synced her
+# budget to the proxy, the proxy refuses the model call; until then, Agent Kernel's own check refuses
+# the run (its default message, as config.yaml sets none).
+PROXY_REFUSAL = "Error: The usage budget for this request has been reached."
+AK_REFUSAL = "Your usage budget for this period has been reached."
+UNVERIFIED = "Your usage budget could not be verified. Please try again later."
+
+
+class APITestClient:
+    def __init__(self, url):
+        self.url = url
+
+    async def chat(self, prompt, token):
+        payload = {"prompt": prompt, "session_id": str(uuid.uuid4()), "agent": "assistant"}
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            return await client.post(f"{self.url}/api/v1/chat", json=payload, headers=self._headers(token))
+
+    async def usage(self, token):
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            return await client.get(f"{self.url}/api/v1/usage", headers=self._headers(token))
+
+    @staticmethod
+    def _headers(token):
+        return {"Authorization": f"Bearer {token}"} if token is not None else {}
+
+
+def _compose(*args: str) -> None:
+    subprocess.run(["docker", "compose", "-f", str(HERE / "docker-compose.yaml"), *args], check=True)
+
+
+def _wait_for_api(timeout: float = 60.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            if httpx.get(f"{API_URL}/health", timeout=2.0).status_code == 200:
+                return
+        except httpx.HTTPError:
+            pass
+        time.sleep(1)
+    raise TimeoutError("the app never became healthy")
+
+
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
+async def http_client():
+    if shutil.which("docker") is None:
+        pytest.skip("Docker is not installed or not in PATH")
+    if not os.environ.get("OPENAI_API_KEY"):
+        pytest.skip("OPENAI_API_KEY is not set; skipping integration test")
+
+    _compose("up", "-d", "--wait")
+    proc = subprocess.Popen(
+        [sys.executable, "app.py"],
+        cwd=HERE,
+        stdout=sys.stdout,
+        stderr=sys.stderr,
+        env={**os.environ, "ALICE_TOKEN": ALICE_TOKEN, "BOB_TOKEN": BOB_TOKEN, "COST_GATEWAY_API_KEY": GATEWAY_KEY},
+    )
+    try:
+        _wait_for_api()
+        yield APITestClient(API_URL)
+    finally:
+        proc.terminate()
+        proc.wait()
+        _compose("down", "-v")
+
+
+async def test_usage_requires_a_credential(http_client):
+    resp = await http_client.usage(token=None)
+    assert resp.status_code == 401
+
+
+async def test_a_call_shows_up_in_the_callers_usage(http_client):
+    resp = await http_client.chat("What is the capital of France?", token=BOB_TOKEN)
+    assert resp.status_code == 200
+    reply = resp.json()["result"]
+    assert "paris" in reply.lower(), f"unexpected reply: {reply!r}"
+
+    deadline = time.monotonic() + 60  # the proxy writes spend in batches
+    while True:
+        resp = await http_client.usage(token=BOB_TOKEN)
+        assert resp.status_code == 200, resp.text
+        report = resp.json()
+        if sum(agent["requests"] for agent in report["agents"]) >= 1:
+            break
+        assert time.monotonic() < deadline, f"the call never showed up in the usage report: {report}"
+        await asyncio.sleep(2)
+
+    assert report["user_id"] == "bob"
+    assert [agent["agent_id"] for agent in report["agents"]] == ["assistant"]
+    assert float(report["total_cost"]) > 0
+    assert report["total_input_tokens"] > 0 and report["total_output_tokens"] > 0
+
+
+async def test_a_tiny_budget_is_exceeded(http_client):
+    deadline = time.monotonic() + 90
+    reply = None
+    while time.monotonic() < deadline:
+        resp = await http_client.chat("Say hello.", token=ALICE_TOKEN)
+        assert resp.status_code == 200, resp.text
+        reply = resp.json()["result"]
+        assert reply != UNVERIFIED, "the budget check could not read alice's spend from the proxy"
+        if reply in (PROXY_REFUSAL, AK_REFUSAL):
+            return
+        await asyncio.sleep(3)  # each attempt is a billed call: give the proxy's spend time to land
+    pytest.fail(f"alice was never refused; last reply: {reply!r}")

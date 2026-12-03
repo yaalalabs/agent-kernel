@@ -436,6 +436,52 @@ create_dynamodb_schedule_table = true
 - See the [scheduling guide](https://kernel.yaala.ai/docs/advanced/scheduling) for the application
   side.
 
+### Cost management
+
+| Variable | Description | Type | Default | Required |
+|---|---|---|---|---|
+| `create_dynamodb_cost_ledger_table` | Create the DynamoDB cost spend-ledger table (partition `user_id`, no sort key, no GSI, TTL on `expiry_time`) and inject its generated name as `AK_COST__BUDGETS__LEDGER__DYNAMODB__TABLE_NAME` into the REST service and agent runner tasks | `bool` | `false` | no |
+
+```hcl
+create_dynamodb_cost_ledger_table = true
+```
+
+The table is the spend ledger that [cost management](https://kernel.yaala.ai/docs/advanced/cost) uses
+to enforce per-user budgets when the gateway cannot report windowed spend itself (LiteLLM `end_user`
+with a fallback budget). The gateway and its databases are your own infrastructure; Terraform creates
+only this table.
+
+- Both task roles get a policy granting `dynamodb:DescribeTable`, `GetItem` and `PutItem` on the
+  table ARN only: the budget check runs wherever the agent runs (the REST service when
+  `queue_mode = false`, the agent runner when `queue_mode = true`).
+- **Terraform injects only the table name**, never `AK_COST__BUDGETS__LEDGER__TYPE` or any other
+  `cost` field (the same rule as `thread.type`). The application's committed `config.yaml` selects
+  the ledger:
+
+  ```yaml
+  cost:
+    gateway:
+      type: litellm
+      base_url: https://litellm.internal.example.com
+    attribution:
+      type: end_user
+    budgets:
+      default: {amount: 5, currency: USD, period: monthly}
+      ledger:
+        type: dynamodb
+  ```
+
+  Set the flag only together with this block. Without a `cost` block, the injected table name alone
+  materialises one, which then fails validation for its missing `gateway`: the task fails at
+  startup, loudly, never silently.
+- **Gateway credentials need no Terraform change.** With `ssm_enabled = true` and
+  `secret.provider.type: aws_ssm`, they resolve from SSM Parameter Store. Create these as
+  `SecureString`: `/ak/<prefix>/cost_gateway_api_key`, `/ak/<prefix>/cost_gateway_admin_key` (when
+  usage reads need a separate key) and, for Agentgateway, `/ak/<prefix>/agw_db_url`.
+- **Network**: the tasks must reach the gateway's `base_url` (and the Agentgateway database, when
+  used) through the existing VPC and NAT. Open the gateway's security group to the ECS service and
+  agent runner security groups (see [Security Groups](#security-groups)).
+
 ## Deployment Modes
 
 | Name | Description | Type | Default | Required |
@@ -771,6 +817,10 @@ output "schedule_group_arn"            # EventBridge Scheduler schedule-group AR
 output "scheduler_execution_role_arn"  # Role Scheduler assumes to deliver triggers to the Input Queue
 output "schedule_table_name"           # DynamoDB schedule store table name
 output "schedule_table_arn"            # DynamoDB schedule store table ARN
+
+# Cost management only (`create_dynamodb_cost_ledger_table`); null otherwise
+output "cost_ledger_table_name"  # DynamoDB cost spend-ledger table name
+output "cost_ledger_table_arn"   # DynamoDB cost spend-ledger table ARN
 ```
 
 ## Requirements

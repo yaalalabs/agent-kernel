@@ -479,6 +479,7 @@ downstream calls](https://kernel.yaala.ai/docs/next/advanced/identity-and-access
 | `create_valkey_cluster` | Create a Valkey (ElastiCache) cluster for Agent session memory | `bool` | `false` | no |
 | `create_dynamodb_memory_table` | Enable DynamoDB table for session storage | `bool` | `false` | no |
 | `create_dynamodb_thread_table` | Create a DynamoDB table for conversation thread storage and inject its generated name as `AK_THREAD__DYNAMODB__TABLE_NAME` into both Lambdas. Thread support is enabled by the application declaring `thread.type: dynamodb` in `config.yaml`; setting this flag alone leaves threads on the in-memory backend. Note that enabling threads requires an authenticated caller: an `identity` block in `config.yaml` and a bearer token on every chat request. | `bool` | `false` | no |
+| `create_dynamodb_cost_ledger_table` | Create a DynamoDB table for the cost-management spend ledger (partition `user_id`, no sort key, no GSI, TTL on `expiry_time`) and inject its generated name as `AK_COST__BUDGETS__LEDGER__DYNAMODB__TABLE_NAME` into the request handler (unless `queue_mode = true`) and the agent runner. Set it only together with a `cost` block in `config.yaml` that declares `cost.budgets.ledger.type: dynamodb`. See [Cost management](#cost-management). | `bool` | `false` | no |
 | `enable_scheduling` | Create the EventBridge Scheduler schedule group and the execution role Scheduler assumes to deliver triggers to the Input Queue, grant both Lambda roles `scheduler:*Schedule` + `iam:PassRole` on them, and inject `AK_SCHEDULE__PROVIDER__EVENTBRIDGE__GROUP_NAME` / `__ROLE_ARN` / `__QUEUE_ARN`. **Requires `queue_mode = true`**, and flips the Input Queue to content-based deduplication (Scheduler cannot set a `MessageDeduplicationId`). The capability is enabled by the application declaring `schedule.provider.type: eventbridge` in `config.yaml`; setting this flag alone leaves scheduling on the in-process `local` provider. | `bool` | `false` | no |
 | `ssm_enabled` | Grant the Lambdas that resolve framework credentials (the request handler, which runs the agent when `queue_mode = false` and verifies messaging-integration webhooks, and, when `queue_mode = true`, the agent runner and the response handler, which delivers integration replies; plus the authorizer, whose identity provider resolves its credentials; never the WebSocket connection handler) `ssm:GetParameter` on `arn:aws:ssm:<region>:<account>:parameter/ak/<prefix>/*` and inject `AK_SECRET__PREFIX = <prefix>`. The capability is enabled by the application declaring `secret.provider.type: aws_ssm` in `config.yaml`, which then resolves a key such as `OPENAI_API_KEY` from `/ak/<prefix>/openai_api_key` whenever the environment variable of that name is unset or empty. **Terraform does not create the parameters**: create them yourself as `SecureString` (AWS-managed `alias/aws/ssm` key). | `bool` | `false` | no |
 | `create_dynamodb_schedule_table` | Create a DynamoDB table for scheduled-task storage (partition `task_id`, no sort key, no GSI, TTL on `expiry_time`) and inject its generated name as `AK_SCHEDULE__STORE__DYNAMODB__TABLE_NAME` into both Lambdas. Requires the application to declare `schedule.store.type: dynamodb` in `config.yaml`. | `bool` | `false` | no |
@@ -706,6 +707,44 @@ are egress-all:
 - `agent_runner.security_group_id`: used by the agent runner Lambda only.
 - `response_handler.security_group_id`: used by the response handler Lambda only.
 
+### Cost management
+
+`create_dynamodb_cost_ledger_table = true` provisions the spend ledger that
+[cost management](https://kernel.yaala.ai/docs/advanced/cost) uses to enforce per-user budgets when the
+gateway cannot report windowed spend itself (LiteLLM `end_user` with a fallback budget). The
+gateway and its databases are your own infrastructure; Terraform creates only this table.
+
+- The table gets a policy and an attachment on every Lambda that runs the agent: the request handler
+  when `queue_mode = false`, the agent runner when `queue_mode = true`. The policy grants
+  `dynamodb:DescribeTable`, `GetItem` and `PutItem` on the table ARN only.
+- **Terraform injects only the table name**, never `AK_COST__BUDGETS__LEDGER__TYPE` or any other
+  `cost` field (the same rule as `thread.type`). The application's committed `config.yaml` selects
+  the ledger:
+
+  ```yaml
+  cost:
+    gateway:
+      type: litellm
+      base_url: https://litellm.internal.example.com
+    attribution:
+      type: end_user
+    budgets:
+      default: {amount: 5, currency: USD, period: monthly}
+      ledger:
+        type: dynamodb
+  ```
+
+  Set the flag only together with this block. Without a `cost` block, the injected table name alone
+  materialises one, which then fails validation for its missing `gateway`: the Lambda fails at
+  startup, loudly, never silently.
+- **Gateway credentials need no Terraform change.** With `ssm_enabled = true` and
+  `secret.provider.type: aws_ssm`, they resolve from SSM Parameter Store. Create these as
+  `SecureString`: `/ak/<prefix>/cost_gateway_api_key`, `/ak/<prefix>/cost_gateway_admin_key` (when
+  usage reads need a separate key) and, for Agentgateway, `/ak/<prefix>/agw_db_url`.
+- **Network**: the agent-running Lambdas must reach the gateway's `base_url` (and the Agentgateway
+  database, when used) through the existing VPC and NAT. Open the gateway's security group to their
+  security groups (see [Security Groups](#security-groups)).
+
 ## 📤 Outputs
 
 | Name | Description |
@@ -738,6 +777,8 @@ are egress-all:
 | `scheduler_execution_role_arn` | ARN of the role Scheduler assumes to deliver triggers to the Input Queue (null unless `enable_scheduling`) |
 | `schedule_table_name` | DynamoDB schedule store table name (null unless `create_dynamodb_schedule_table`) |
 | `schedule_table_arn` | DynamoDB schedule store table ARN (null unless `create_dynamodb_schedule_table`) |
+| `cost_ledger_table_name` | DynamoDB cost spend-ledger table name (null unless `create_dynamodb_cost_ledger_table`) |
+| `cost_ledger_table_arn` | DynamoDB cost spend-ledger table ARN (null unless `create_dynamodb_cost_ledger_table`) |
 | `agent_runner_lambda_role_arn` | ARN of the agent runner Lambda execution role (returns null when `queue_mode = false`) |
 | `agent_runner_lambda_role_name` | Name of the agent runner Lambda execution role (returns null when `queue_mode = false`) |
 | `input_queue_arn` | ARN of the input SQS queue (returns null when `queue_mode = false`) |

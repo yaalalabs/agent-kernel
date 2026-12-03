@@ -184,3 +184,8 @@ e2e:
       path: examples/transport/nats
     - type: containerized
       path: examples/transport/pubsub
+
+    # Starts a LiteLLM proxy and its Postgres with docker compose, and skips itself when Docker or
+    # OPENAI_API_KEY is unavailable. Resolves the cost extra from the branch wheel, like the above.
+    - type: containerized
+      path: examples/api/cost-litellm

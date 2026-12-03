@@ -1,0 +1,26 @@
+# LiteLLM proxy settings. Agent Kernel's cost management needs the proxy to have a database (spend
+# logs, customers, budgets), a key that may call /budget/* and /customer/*, usage on streamed replies,
+# and budgets in UTC (litellm_settings.timezone left unset).
+
+model_list:
+  - model_name: gpt-4.1-mini
+    litellm_params:
+      model: openai/gpt-4.1-mini
+      api_key: os.environ/OPENAI_API_KEY
+  # Answers with a fixed text without calling OpenAI, billed at gpt-4.1-mini's price. The live
+  # gateway test (ak-py/tests/test_cost_litellm_live.py) uses it so it needs no provider key.
+  - model_name: ak-mock
+    litellm_params:
+      model: openai/gpt-4.1-mini
+      api_key: not-used
+      mock_response: pong
+
+litellm_settings:
+  always_include_stream_usage: true
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+  # Demo only: spend rows are written every second instead of the default batch interval, so the
+  # example's usage report shows a call at once. Leave the default in production.
+  proxy_batch_write_at: 1
