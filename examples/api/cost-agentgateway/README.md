@@ -15,8 +15,9 @@ What it shows:
   (by default the current UTC month), totalled and grouped by agent. A caller can read only their own. Agent
   Kernel reads it straight from Agentgateway's database, as a read-only role.
 - **Per-user budgets.** Everyone gets 1 USD a month (`budgets.default`). alice gets a tiny budget
-  (`budgets.users.alice`), so one call takes her over it, and her next run is refused with a normal reply (HTTP
-  200): `Your usage budget for this period has been reached.`
+  (`budgets.users.alice`), so one call takes her over it. Her later runs are refused, with a normal reply (HTTP
+  200), once that call's spend appears in the gateway's request log: `Your usage budget for this period has been
+  reached.`
 
 Agentgateway has no per-user budgets of its own, so the refusal always comes from Agent Kernel: before each run
 it totals the user's spend for the period in the gateway's database and refuses the run before the agent
@@ -63,7 +64,7 @@ Run the REST API with the two tokens, the read-only database URL and a gateway k
 
     ALICE_TOKEN=alice-token BOB_TOKEN=bob-token \
       AGW_DB_URL=postgresql://ak_reader:ak_reader@localhost:5433/agentgateway \
-      COST_GATEWAY_API_KEY=not-checked python app.py
+      COST_GATEWAY_API_KEY=not-checked uv run python app.py
 
 At startup the app checks that the gateway's request log is at a schema version it can read (Agentgateway
 1.7.x), and fails to start otherwise.

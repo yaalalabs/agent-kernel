@@ -14,7 +14,8 @@ What it shows:
 - **The usage route.** `UsageRESTRequestHandler` serves `GET /api/v1/usage`: the caller's own usage over a window
   (by default the current UTC month), totalled and grouped by agent. A caller can read only their own.
 - **Per-user budgets.** Everyone gets 1 USD a month (`budgets.default`). alice gets a tiny budget
-  (`budgets.users.alice`), so one call takes her over it, and her next run is refused with a normal reply.
+  (`budgets.users.alice`), so one call takes her over it. Her later runs are refused, with a normal reply, once the
+  proxy has written that call's spend.
 
 The refusal comes from one of two places, both answered as HTTP 200:
 
@@ -65,7 +66,7 @@ Install local dependencies in development mode using:
 
 Run the REST API with the two tokens and the proxy key:
 
-    ALICE_TOKEN=alice-token BOB_TOKEN=bob-token COST_GATEWAY_API_KEY=sk-ak-example python app.py
+    ALICE_TOKEN=alice-token BOB_TOKEN=bob-token COST_GATEWAY_API_KEY=sk-ak-example uv run python app.py
 
 Chat as bob:
 

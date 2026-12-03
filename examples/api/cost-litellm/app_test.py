@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 import uuid
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import httpx
@@ -39,20 +40,20 @@ UNVERIFIED = "Your usage budget could not be verified. Please try again later."
 
 
 class APITestClient:
-    def __init__(self, url):
+    def __init__(self, url: str) -> None:
         self.url = url
 
-    async def chat(self, prompt, token):
+    async def chat(self, prompt: str, token: str | None) -> httpx.Response:
         payload = {"prompt": prompt, "session_id": str(uuid.uuid4()), "agent": "assistant"}
         async with httpx.AsyncClient(timeout=60.0) as client:
             return await client.post(f"{self.url}/api/v1/chat", json=payload, headers=self._headers(token))
 
-    async def usage(self, token):
+    async def usage(self, token: str | None) -> httpx.Response:
         async with httpx.AsyncClient(timeout=30.0) as client:
             return await client.get(f"{self.url}/api/v1/usage", headers=self._headers(token))
 
     @staticmethod
-    def _headers(token):
+    def _headers(token: str | None) -> dict[str, str]:
         return {"Authorization": f"Bearer {token}"} if token is not None else {}
 
 
@@ -73,7 +74,7 @@ def _wait_for_api(timeout: float = 60.0) -> None:
 
 
 @pytest_asyncio.fixture(scope="session", loop_scope="session")
-async def http_client():
+async def http_client() -> AsyncIterator[APITestClient]:
     if shutil.which("docker") is None:
         pytest.skip("Docker is not installed or not in PATH")
     if not os.environ.get("OPENAI_API_KEY"):
@@ -95,16 +96,20 @@ async def http_client():
     finally:
         if proc is not None:
             proc.terminate()
-            proc.wait()
+            try:
+                proc.wait(timeout=30)  # uvicorn waits for open requests; do not let one hold the stack up
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
         _compose("down", "-v")
 
 
-async def test_usage_requires_a_credential(http_client):
+async def test_usage_requires_a_credential(http_client: APITestClient) -> None:
     resp = await http_client.usage(token=None)
     assert resp.status_code == 401
 
 
-async def test_a_call_shows_up_in_the_callers_usage(http_client):
+async def test_a_call_shows_up_in_the_callers_usage(http_client: APITestClient) -> None:
     resp = await http_client.chat("What is the capital of France?", token=BOB_TOKEN)
     assert resp.status_code == 200
     reply = resp.json()["result"]
@@ -126,7 +131,7 @@ async def test_a_call_shows_up_in_the_callers_usage(http_client):
     assert report["total_input_tokens"] > 0 and report["total_output_tokens"] > 0
 
 
-async def test_a_tiny_budget_is_exceeded(http_client):
+async def test_a_tiny_budget_is_exceeded(http_client: APITestClient) -> None:
     # Her spend starts at 0, under the limit: the first call must go through, or a check that refuses
     # everyone would pass this test.
     resp = await http_client.chat("Say hello.", token=ALICE_TOKEN)

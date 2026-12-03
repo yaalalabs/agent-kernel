@@ -150,7 +150,7 @@ For a direct LiteLLM call, `agentkernel.cost.GatewayLiteLLM().completion(...)` /
 the gateway with the current run's attribution. For any other client, add
 `CostManager.require().attribution_headers()` to its request inside a run.
 
-OAK's own model calls are covered too: multimodal descriptions and `analyze_attachments` are billed to the run's
+OAK's own model calls are covered too: [multimodal](multimodal.md) descriptions and `analyze_attachments` are billed to the run's
 user, OpenAI guardrails go through the gateway, and thread naming is billed to the requester (or to the reserved
 user `ak-system` when there is none, which no budget ever limits).
 
