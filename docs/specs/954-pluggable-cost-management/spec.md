@@ -865,7 +865,7 @@ exceptions are smolagents and LangChain, where it is the framework's own `client
 | 7.2 | google-adk 2.13.0 | `GatewayLiteLLMClient(LiteLLMClient)` | `acompletion(self, model, messages, tools, **kwargs)` (`google/adk/models/lite_llm.py:1168`; ADK calls only this, `:4363`, `:4631`) | delegates to `GatewayLiteLLM.acompletion`, which keeps the request's own `extra_headers` (`:4170-4176`) under AK's and sets the gateway URL and key. Used as `LiteLlm(model=..., llm_client=GatewayLiteLLMClient())` |
 | 7.3 | smolagents 1.26.0 | `GatewayLiteLLMModel(LiteLLMModel)` | `create_client()` (`smolagents/models.py:1255`) | returns a `GatewayLiteLLM`: `LiteLLMModel` uses its client only for `completion(**kwargs)` (`:1287`, `:1331`), so `generate` and `generate_stream` both reach the gateway with the per-call key. A caller-supplied `client` would replace it, so the constructor raises `ValueError` for one |
 | 7.4 | crewai 1.15.18 | `GatewayCrewLLM(LLM)` | `_prepare_completion_params(...)` (`crewai/llm.py:749`) | `__init__` forces `is_litellm=True` (`:394-517`). The params' `extra_headers` are merged |
-| 7.5 | agent-framework-core 1.24.0 | `GatewayChatClient(FunctionInvocationLayer, ChatMiddlewareLayer, ChatTelemetryLayer, BaseChatClient)` | `_inner_get_response(messages, stream, options, **kwargs)` (`agent_framework/_clients.py:485`) | prepends `options["instructions"]`, converts MAF messages to OpenAI-format dicts and calls `GatewayLiteLLM.acompletion`. Streaming yields one `ChatResponseUpdate` per LiteLLM chunk. Tools are sent as `to_json_schema_spec()`, limited to `tool_choice["allowed_tools"]` when it is set; with none left, no tool fields are sent |
+| 7.5 | agent-framework-core 1.24.0 | `GatewayChatClient(FunctionInvocationLayer, ChatMiddlewareLayer, ChatTelemetryLayer, BaseChatClient)` | `_inner_get_response(messages, stream, options, **kwargs)` (`agent_framework/_clients.py:485`) | prepends `options["instructions"]`, converts MAF messages to OpenAI-format dicts and calls `GatewayLiteLLM.acompletion`. Streaming yields one `ChatResponseUpdate` per LiteLLM chunk. Tools are sent as `to_json_schema_spec()`, limited to `tool_choice["allowed_tools"]` when it is set; with none left, no tool fields are sent, and a `required` choice raises `ValueError` |
 | 7.6 | langchain-litellm 0.11.1 | `GatewayChatLiteLLM(ChatLiteLLM)` | `client` (`langchain_litellm/chat_models/litellm.py:1765-1787`): every call goes through `self.client.completion` / `acompletion` | an after-validator sets `client = GatewayLiteLLM()`, which keeps the caller's `extra_headers` under AK's and sets the gateway URL and key, like §7.3 |
 | 7.7 | claude-agent-sdk 0.2.179 | none (automatic) | `ClaudeRunner` options build (`framework/claude/claude.py:455-514`) | see below |
 | 7.8 | OpenAI / Pydantic AI / ADK, user's own client | `CostRunOptions.wrap(user_factory=None)` | `RunOptionsFactory` (`core/base.py:568`) | see below |
@@ -932,7 +932,11 @@ block is replayed, and the gateway forwards to the same provider, so replay is u
   `ak_env` holds:
   - `ANTHROPIC_BASE_URL = gateway.model_base_url("anthropic/")`
   - `ANTHROPIC_API_KEY = resolved api_key`
-  - `ANTHROPIC_CUSTOM_HEADERS = "\n".join(f"{k}: {v}" for k, v in headers.items())`
+  - `ANTHROPIC_AUTH_TOKEN = ""` and `CLAUDE_CODE_OAUTH_TOKEN = ""`: the CLI's bearer-token sources, blanked so the gateway
+    key is the only credential sent
+  - `ANTHROPIC_CUSTOM_HEADERS = "\n".join(f"{k}: {v}" for k, v in headers.items())`, where `headers` is the user's own
+    `ANTHROPIC_CUSTOM_HEADERS` (process env, then declared env) parsed and merged under the attribution headers through
+    `GatewayLiteLLM.headers`, so unrelated headers survive and attribution wins case-insensitively
 - A truthy `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or `CLAUDE_CODE_USE_FOUNDRY`, in the process environment
   or the run's `env`, raises `ValueError`: the CLI prefers that provider over `ANTHROPIC_BASE_URL`, so the run's calls
   would bypass the gateway and its budget.
@@ -942,7 +946,7 @@ block is replayed, and the gateway forwards to the same provider, so replay is u
 - The `ANTHROPIC_CUSTOM_HEADERS` newline-separated `Name: Value` format is **unverified**; the CLI is not vendored in
   `.venv`. A test asserts the value the adapter builds, and the e2e example pins that the CLI accepts it.
 - `env` is added to the `ak_owned` dict (`claude.py:478`) so AK's keys are written last. It is **not** added to
-  `RESERVED_RUN_OPTIONS` (`:947-958`): a user `env` still passes, and only the three AK keys override it.
+  `RESERVED_RUN_OPTIONS` (`:947-958`): a user `env` still passes, and only the AK keys above override it.
 - A missing api key (`config.api_key` empty and no `api_key_key` secret) raises the secret error from
   `GatewayLiteLLM.call_kwargs` the first time the agent runs, as for every other binding. The key is resolved per run like the other secret fields, so a
   rotated secret is picked up (deviation 13).
@@ -963,8 +967,10 @@ class CostRunOptions:
   `agent.runner.name`:
   - OpenAI: `run_config.model_settings.extra_headers`. It copies the user's `RunConfig` with `dataclasses.replace`,
     or builds `RunConfig(model_settings=ModelSettings(extra_headers=...))` when there is none.
-  - Pydantic AI: `model_settings["extra_headers"]`, as a dict copy. The agent's own `model_settings["extra_headers"]`
-    are the base, since Pydantic AI merges run settings over the agent's shallowly and would drop them.
+  - Pydantic AI: a run-level `model_settings` callable. Pydantic AI merges run settings over the agent's shallowly,
+    so run-level `extra_headers` would drop the agent's. The callable resolves the user's run settings (dict or
+    callable) and takes `ctx.model_settings["extra_headers"]`, the model's, agent's and capabilities' settings already
+    merged (`pydantic_ai/agent/__init__.py:1422-1442`), as the base. A callable agent `model_settings` works the same.
   - ADK: `run_config.http_options.headers`. `RunConfig.http_options` exists (`google/adk/agents/run_config.py:86`).
     It copies with `model_copy(update=...)`.
 - AK keys win at every level, and the user's own keys survive.
@@ -1463,7 +1469,8 @@ class UsageRESTRequestHandler(AuthorisedRESTRequestHandler):
      parameter that is present and differs from it: 403.
   4. Parse `start` and `end` with `datetime.fromisoformat`. A naive timestamp is read as UTC. A parse failure is a 400
      naming the parameter.
-  5. Defaults: `end = now`, `start = start of the current UTC month`. `start >= end` is a 400 (`"start must be before
+  5. Defaults: `end = now`, `start = start of end's UTC month` (`end` converted to UTC first; an `end` whose UTC
+     conversion overflows is a 400, `"end is out of range"`). `start >= end` is a 400 (`"start must be before
      end"`), and `end - start > MAX_WINDOW` is a 400 (`"window exceeds 93 days"`).
   6. `CostManager.require().view.report(UsageQuery(user_id=user_id, ...), principal)`.
 - Exception mapping:
