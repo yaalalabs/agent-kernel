@@ -3,19 +3,18 @@
 Builds [spec.md](spec.md) in eleven iterations. Section names below are `spec.md` sections. Each iteration adds its own
 tests and leaves both projects green:
 
-- harness: `cd benchmarks && uv run pytest -q`
-- app: `cd benchmarks/app && uv run pytest -q`
+- harness: `cd benchmark && uv run pytest -q`
+- app: `cd benchmark/app && uv run pytest -q`
 
-Before starting: the `TraceStage` / `TraceLine` parser comes from #911, which is on this branch but not yet on
-`develop`. Merge #911 first (or keep this branch on top of it), or Iteration 3 has nothing to import.
+Before starting: the `TraceStage` / `TraceLine` parser comes from #911, on `develop` since #1002.
 
 No file under `ak-py/` changes in any iteration.
 
 ## Iteration 1: Project skeleton and config
 
-- **Goal:** `benchmarks/` installs with uv, `ak-bench --help` runs, and `ak-bench.yaml` loads into `BenchConfig`
+- **Goal:** `benchmark/` installs with uv, `ak-bench --help` runs, and `ak-bench.yaml` loads into `BenchConfig`
   with every rule of `design.md` Configuration.
-- **Files:** `benchmarks/pyproject.toml`, `uv.lock`, `README.md` (install + test commands only for now),
+- **Files:** `benchmark/pyproject.toml`, `uv.lock`, `README.md` (install + test commands only for now),
   `ak-bench.example.yaml`, `ak_bench/__init__.py`, `errors.py`, `config.py`, `cli.py` (sub-commands parsed, each
   still raising "not implemented"), `tests/conftest.py` (`fast_config`), `tests/test_config.py`
 - **Steps:**
@@ -28,22 +27,22 @@ No file under `ak-py/` changes in any iteration.
   5. Add `BenchCli` with the global flags and the six sub-commands' arguments, and `main()` (Commands → CLI).
 - **Verify:** `uv run ak-bench --help`; `uv run pytest tests/test_config.py -q`
 
-## Iteration 2: Platform base, CSV store, run log, host registry
+## Iteration 2: Fetcher contracts and host types, CSV store, run log, host registry
 
 - **Goal:** a mock host made of one mock fetcher per family loads, validates, and each family stores its rows by key,
   thread-safely.
-- **Files:** `ak_bench/fetchers/core/{info_fetcher,scaling,resources,trace,transport,cost,fetchers}.py`,
+- **Files:** `ak_bench/fetchers/core/{base,scaling,resources,trace,queue_depth,cost,fetcher_schedule}.py`,
   `hosts/host.py`, `hosts/registry.py`, `results/common/keyed_csv.py`, `run/run_log.py`, `run/fetcher_invoker.py`,
-  `tests/mocks/fetchers.py`, `tests/mocks/host.py`, `tests/fetchers/core/test_stage_fetchers.py`,
+  `tests/mocks/fetchers.py`, `tests/mocks/host.py`, `tests/fetchers/core/test_fetcher_schedule.py`,
   `tests/fetchers/core/test_family_store.py`, `tests/fetchers/core/test_is_settled.py`, `tests/test_registries.py` (host part)
 - **Steps:**
-  1. Add the dataclasses, `RunInfo`, `Deployment` (`from_json` / `to_json`), `Host` (Platform base).
-  2. Add `KeyedCsv` with the per-path lock and temp-file write (Platform base → `KeyedCsv`).
-  3. Add `InfoFetcher` (`fetch_and_store`, `is_settled`, `has_value`) and the five family bases with their `store()`
-     and `is_settled()` (Platform base → family table).
-  4. Add `StageFetchers` (`all`, `validate`) with the three refusal rules.
+  1. Add the dataclasses, `RunInfo`, `Deployment` (`from_json` / `to_json`), `Host` (Fetcher contracts and host types).
+  2. Add `KeyedCsv` with the per-path lock and temp-file write (Fetcher contracts and host types → `KeyedCsv`).
+  3. Add `BaseFetcher` (`fetch_and_store`, `is_settled`, `has_value`) and the five family bases with their `store()`
+     and `is_settled()` (Fetcher contracts and host types → family table).
+  4. Add `FetcherSchedule` (`all`, `validate`) with the four refusal rules.
   5. Add `RunLog` (Run log) and `FetcherInvoker` (Step runner → `FetcherInvoker`).
-  6. Add `HostRegistry` with an empty `_BUILTINS`; `get()` runs `validate()` (Registries).
+  6. Add `HostRegistry` with an empty `_BUILTINS`; `Deploy.check` and `Step` run `validate()`, `get()` doesn't (Registries).
   7. Add the mock fetchers and `mock_host()` (Testing → Fixtures).
 - **Verify:** `uv run pytest tests/fetchers/core tests/test_registries.py -q`
 
@@ -51,8 +50,8 @@ No file under `ak-py/` changes in any iteration.
 
 Independent of Iterations 1–2; can be built in parallel.
 
-- **Goal:** `benchmarks/app/` runs the mock agent or the real agent, and accepts only signed tokens.
-- **Files:** `benchmarks/app/pyproject.toml`, `uv.lock`, `README.md`, `agent.py`, `config.yaml`, `mock_agent.py`,
+- **Goal:** `benchmark/app/` runs the mock agent or the real agent, and accepts only signed tokens.
+- **Files:** `benchmark/app/pyproject.toml`, `uv.lock`, `README.md`, `agent.py`, `config.yaml`, `mock_agent.py`,
   `identity.py`, `app/deploy/README.md`, `app/tests/test_mock_agent.py`,
   `app/tests/test_identity.py`
 - **Steps:**
@@ -64,7 +63,7 @@ Independent of Iterations 1–2; can be built in parallel.
      `config.yaml`).
   5. Write `app/deploy/README.md` with the deployment-folder script contract, including "no component sets
      `AK_BENCH_AUTH_SECRET`" (Deployment folders).
-- **Verify:** `cd benchmarks/app && uv run pytest -q`
+- **Verify:** `cd benchmark/app && uv run pytest -q`
 
 ## Iteration 4: Load generator and WebSocket complete driver
 
@@ -130,7 +129,7 @@ Independent of Iterations 1–2; can be built in parallel.
 - **Files:** `ak_bench/results/graphs/{plots,step_graphs,cost_graph}.py`, `tests/results/test_plots.py`
 - **Steps:**
   1. Add `StepPlots` with the #786 drawing rules, `Agg` backend, temp-file write, per-graph error
-     logging (Graphs); use `Scratches/25.Benchmarking-Design/graph-examples/plot_examples.py` for layout only.
+     logging (Graphs).
   2. Add `CostReport`.
 - **Verify:** `uv run pytest tests/results/test_plots.py -q`
 
@@ -147,7 +146,7 @@ Independent of Iterations 1–2; can be built in parallel.
   3. Add `Plot`, `Finish` (deletes `auth_secret` after a good teardown), `PostRun`.
   4. Add `Run` (dry check of every combination, step order, `Finish` after a failed step or plot, none on Ctrl-C).
   5. Wire the CLI: `BenchError` → exit 1, `KeyboardInterrupt` → exit 130; `DeploymentLock` logs the Ctrl-C `WARNING`.
-  6. Finish `benchmarks/README.md`: commands, `ak-bench.yaml` reference, when to use `--force-unlock`.
+  6. Finish `benchmark/README.md`: commands, `ak-bench.yaml` reference, when to use `--force-unlock`.
 - **Verify:** `uv run pytest tests/run/test_commands.py tests/run/test_teardown_guarantee.py -q` (the mock host exists only
   inside the tests, so there is no by-hand `ak-bench run` until the AWS issues add a real host)
 
@@ -158,21 +157,27 @@ Independent of Iterations 1–2; can be built in parallel.
 - **Steps:**
   1. Add the "Test benchmark harness" step after "Test ak-py" in the `unit-tests` job (Consumer changes).
   2. Run both full suites; check that no test needs network beyond `127.0.0.1` or a cloud account.
-  3. Add the "Test benchmark app" step with `working-directory: benchmarks/app` (O8, decided yes 2026-11-25).
-- **Verify:** `cd benchmarks && uv run pytest -q`; `cd benchmarks/app && uv run pytest -q`; the PR's `unit-tests`
+  3. Add the "Test benchmark app" step with `working-directory: benchmark/app` (O8, decided yes 2026-11-25).
+- **Verify:** `cd benchmark && uv run pytest -q`; `cd benchmark/app && uv run pytest -q`; the PR's `unit-tests`
   job shows both new steps passing.
 
 ## Iteration 11: Sync docs and skills
 
-- `AGENTS.md:28-49` (Repo map): add a `benchmarks/` line next to `e2e/` (`ak-bench` harness + benchmarked app, see
-  `benchmarks/README.md`).
-- `.agents/skills/ak-dev-testing-conventions/SKILL.md:531` (`test-reusable.yaml` description): add that `unit-tests`
-  also runs `uv run pytest` in `benchmarks/` and `benchmarks/app/`.
+- `AGENTS.md:28-49` (Repo map): add a `benchmark/` line next to `e2e/` (`ak-bench` harness + benchmarked app, see
+  `benchmark/README.md`).
+- `.agents/skills/ak-dev-testing-conventions/SKILL.md:577` (`test-reusable.yaml` description): add that `unit-tests`
+  also runs `uv run pytest` in `benchmark/` and `benchmark/app/`.
+- `AGENTS.md` (dev skills table): add a row for the `ak-dev-bench-*` skills.
+- New dev skills under `.agents/skills/`: `ak-dev-bench-architecture`, `ak-dev-bench-change-harness`,
+  `ak-dev-bench-new-fetcher`, `ak-dev-bench-new-host`, `ak-dev-bench-new-client-driver`.
+- `Makefile`: `lint-benchmark` / `lint-benchmark-check` (ruff check + format over `benchmark/`), called by
+  `lint-all` / `lint-check-all`.
+- Changelog fragment `changelog.d/912.added.md`.
 - No update needed (checked):
-  - `.agents/skills/ak-dev-code-quality/SKILL.md:305` and `docs/docs/core-concepts/configuration.md:368` describe the
+  - `.agents/skills/ak-dev-code-quality/SKILL.md:307` and `docs/docs/core-concepts/configuration.md:398` describe the
     `TRACE` level from #911; this issue doesn't change it.
   - `ak-dev-architecture`: the harness is outside the `agentkernel` package and adds no AK component.
   - Docs website and bundled skills (`ak-py/src/agentkernel/skills/`): the benchmark is an AK-team tool, not a user
     feature.
-  - `Scratches/25.Benchmarking-Design/testing-checklist.md` and #786 `design.md` already cover `--force-unlock`.
+  - `benchmark/README.md` and #786 `design.md` already cover `--force-unlock`.
 - Run the `ak-dev-sync-docs-from-branch` and `ak-dev-sync-skills-from-branch` flows before merge to confirm.

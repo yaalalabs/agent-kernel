@@ -1,7 +1,7 @@
 ---
 name: ak-dev-bench-architecture
 description: >
-  Map of the ak-bench benchmark harness (benchmarks/): how a run flows (deploy, step, plot, finish, post-run),
+  Map of the ak-bench benchmark harness (benchmark/): how a run flows (deploy, step, plot, finish, post-run),
   where each piece of code lives (fetchers/, hosts/, load/, run/, results/, app/deploy/), the extension seams
   (fetchers, hosts, deployment folders, client drivers) and the rules every change to the harness follows
   (record and report only, the harness never calls a cloud API, built-ins only, stateless fetchers). Use this
@@ -16,7 +16,7 @@ metadata:
 
 # ak-bench Harness Architecture
 
-`benchmarks/` is the AK team's benchmark harness (`ak-bench` CLI) and the app it deploys (`benchmarks/app/`). It is
+`benchmark/` is the AK team's benchmark harness (`ak-bench` CLI) and the app it deploys (`benchmark/app/`). It is
 its own uv project, not part of the `agentkernel` package, and imports only AK's public API (`agentkernel.core`,
 `agentkernel.identity`, `agentkernel.secret`, `agentkernel.<framework>`), never AK internals.
 
@@ -25,8 +25,8 @@ Design sources (read the section you touch before changing it):
 - `docs/specs/786-benchmark-system/design.md`: the system design (what is measured, the run flow, hosts, client
   drivers, deployment folders, results, graphs). Its `research/` folder has the per-platform research.
 - `docs/specs/912-ak-benchmark-harness/`: `design.md`, `spec.md`, `plan.md` for the harness core as built.
-- `benchmarks/README.md`: commands and every `ak-bench.yaml` key.
-- `benchmarks/app/deploy/README.md`: the deployment-folder script contract.
+- `benchmark/README.md`: commands and every `ak-bench.yaml` key.
+- `benchmark/app/deploy/README.md`: the deployment-folder script contract.
 
 ## Which skill for which change
 
@@ -41,7 +41,7 @@ Most new hosts need new fetchers first, and every new host or driver needs deplo
 the folders.
 
 A new platform (GCP, Azure, Kubernetes) is the fetcher skill for each source it needs, then the host skill. A new
-transport (Pub/Sub, Kafka) is a `TransportCollector` fetcher plus the deployment folders that use it.
+transport (Pub/Sub, Kafka) is a `QueueDepthFetcher` subclass plus the deployment folders that use it.
 
 Anything that isn't one of these plug-ins changes code every host shares: use `ak-dev-bench-change-harness`.
 Anything that judges results (thresholds, alerts, auto-tuning) is out of scope: see the rules below.
@@ -53,7 +53,7 @@ it must be correct and must not break what exists. Every `ak-dev-bench-*` skill 
 
 1. **Understand and scope.** Restate what will be measured or changed and which skill(s) apply. Read the #786
    design sections the change touches and the code you will change (and its callers and tests).
-2. **Baseline.** Before editing, run `cd benchmarks && uv run pytest -q` and `cd benchmarks/app && uv run pytest -q`
+2. **Baseline.** Before editing, run `(cd benchmark && uv run pytest -q)` and `(cd benchmark/app && uv run pytest -q)` from the repo root
    and note any failure that already exists, so you neither hide nor get blamed for it.
 3. **Research** (each skill lists what to find out for its kind of change). Rules:
    - Verify every external fact (API names and fields, metric names, resolutions, publish delays, quotas, limits,
@@ -77,13 +77,13 @@ it must be correct and must not break what exists. Every `ak-dev-bench-*` skill 
 6. **Verify.**
    - Both test suites green (and no new failure compared to the baseline), new tests for the new code, ruff check and
      format clean on the files you changed (format only your own files).
-   - Search for every consumer of anything you changed (`grep` the name across `benchmarks/`) and confirm each still
+   - Search for every consumer of anything you changed (`grep` the name across `benchmark/`) and confirm each still
      works.
    - Go through the skill's checklist item by item.
    - Cloud code you couldn't run: say so plainly. The by-hand cloud run is the person's step unless they ask you to
      run it.
-7. **Docs.** The #786 design (and its research notes), `benchmarks/README.md`, `ak-bench.example.yaml`,
-   `benchmarks/app/deploy/README.md` as the change needs, and this skill set if a rule changed. If a local
+7. **Docs.** The #786 design (and its research notes), `benchmark/README.md`, `ak-bench.example.yaml`,
+   `benchmark/app/deploy/README.md` as the change needs, and this skill set if a rule changed. If a local
    `Scratches/25.Benchmarking-Design/` folder exists (not in git), it is the main design folder: read its
    `AGENT-INSTRUCTIONS.md` and update it together with #786.
 8. **Report.** What changed (files), what the research found and the sources, what was decided and why, what was
@@ -102,7 +102,7 @@ and analysis read the files by name:
 ## Run flow
 
 ```
-deploy   -> HostRegistry.get(host) validates the host's fetcher lists, DriverFactory checks mode x message type,
+deploy   -> FetcherSchedule.validate checks the host's fetcher lists (also before each step; never on teardown), DriverFactory checks mode x message type,
             fetchers.<name> keys are checked, the deployment folder must exist  (all before any script runs)
          -> app/deploy/<platform>/<host>/<mode>-<message-type>/deploy.sh writes deployment.json -> Deployment, saved in state.json
 step     -> StepRunner: every client's ClientDriver connects -> before window (during_step fetchers start polling)
@@ -121,10 +121,10 @@ Each command holds the deployment's lock in `state.json`; `run` chains them per 
 ```
 ak_bench/
   fetchers/                 the ONLY code that calls a cloud / platform SDK
-    core/                   contracts: InfoFetcher + the five family bases and their result dataclasses, StageFetchers
+    core/                   contracts: BaseFetcher + the five family bases and their result dataclasses, FetcherSchedule
     <platform>/             aws/, later gcp/, azure/, kubernetes/: named after the system the code CALLS, not where AK runs
       common/               shared helpers that aren't contracts (SDK session, log-query helper); only when needed
-      <family>/             scaling/, resources/, trace/, transport/, cost/: one file per implementation
+      <family>/             scaling/, resources/, trace/, queue_depth/, cost/: one file per implementation
   hosts/                    which fetchers each host uses; no fetching code
     host.py                 Host, Deployment, RunInfo
     registry.py             HostRegistry: built-in name -> Host
@@ -147,15 +147,15 @@ source (`ecs_api.py`), class names stay full (`EcsApiScalingInfoFetcher`); `test
 |---|---|---|---|---|
 | `ScalingInfoFetcher` | `ScalingInfo(samples: [CountSample], spans: [WorkerSpan])` | `scaling-samples.csv`, `worker-spans.csv` | every tier's latest `running` == its starting value | any `running` sample |
 | `ResourceUsageFetcher` | `ResourceUsage(samples: [ResourceSample])` | `resource-usage.csv` | – | always |
-| `TraceCollector` | `TraceInfo(stages: {request_id: {TraceStage: ts}})` | `stage-timestamps.csv` | – | always |
-| `TransportCollector` | `QueueInfo(samples: [QueueDepth])` | `queue-depth.csv` | every queue's latest `waiting == in_flight == 0` | any sample |
+| `TraceFetcher` | `TraceInfo(stages: {request_id: {TraceStage: ts}})` | `stage-timestamps.csv` | – | always |
+| `QueueDepthFetcher` | `QueueInfo(samples: [QueueDepth])` | `queue-depth.csv` | every queue's latest `waiting == in_flight == 0` | any sample |
 | `CostFetcher` | `CostInfo(items: [CostItem])` | `cost.csv` | – | always |
 
 The family base writes `store()` (upsert by key through `KeyedCsv`, so a row stored twice is stored once) and, where
 it can, `is_settled()`. A platform subclass writes `fetch()` only. Only families with `is_settled()` can sit in
 `cooldown_checks`.
 
-## Where a fetcher runs: the host's `StageFetchers` lists
+## Where a fetcher runs: the host's `FetcherSchedule` lists
 
 | List | When | `fetch()` window | `results` folder |
 |---|---|---|---|
@@ -182,8 +182,8 @@ The list picks the window; the fetcher never knows which list it is in. One obje
 - **Fetchers are stateless and thread-safe.** `run` and `deployment` are `fetch()` parameters; nothing per-call is
   kept on `self`.
 - **Fetcher names are unique per host.** The name keys the CSV rows and columns, so two fetchers with one name
-  overwrite each other's rows. `StageFetchers.validate()` refuses a missing name but does **not** yet refuse a
-  duplicate (the design asks for it), so check it yourself.
+  overwrite each other's rows. `FetcherSchedule.validate()` refuses a missing name and two distinct fetchers with one
+  name (the same object in several lists is fine).
 - **A tier is a key of `deployment.resources`.** Adding a tier is a `deployment.json` change only; fetchers loop over
   tiers and CSVs / graphs lay out columns per tier.
 - **Failures never stop the run.** `FetcherInvoker` logs a failing fetcher to the run log and carries on; its columns
@@ -194,12 +194,12 @@ The list picks the window; the fetcher never knows which list it is in. One obje
 ## Tests and checks
 
 ```bash
-cd benchmarks && uv run pytest -q          # harness, cloud-free; runs in CI (test-reusable.yaml)
-cd benchmarks/app && uv run pytest -q      # the benchmarked app; runs in CI
-cd benchmarks && uv run ruff check . && uv run ruff format --check .
+(cd benchmark && uv run pytest -q)        # harness, cloud-free; runs in CI (test-reusable.yaml)
+(cd benchmark/app && uv run pytest -q)    # the benchmarked app; runs in CI
+make lint-benchmark-check                 # ruff check + format over benchmark/; runs in CI (lint-check-all)
 ```
 
-CI runs only `pytest` for both projects; ruff is not run on `benchmarks/` in CI, so run it yourself. No test may
+CI runs `pytest` for both projects, and `make lint-check-all` includes `lint-benchmark-check`. No test may
 need a cloud account, a cloud region or network beyond `127.0.0.1`. Test folders have no `__init__.py`, so every
 test file name must be unique across `tests/` (pytest refuses two `test_cloudwatch_metric.py` in different folders). Tests register the mock host with
 `monkeypatch.setitem(HostRegistry._BUILTINS, "mock", mock_host())` (`tests/mocks/host.py`) and use the scripted mock
@@ -208,7 +208,7 @@ fetchers in `tests/mocks/fetchers.py`.
 ## Docs to keep in sync
 
 - A change to what is measured, a new host, fetcher or driver: update `docs/specs/786-benchmark-system/design.md`
-  (Hosts table, Client drivers, the per-platform research) and `benchmarks/README.md` if a command or config key
+  (Hosts table, Client drivers, the per-platform research) and `benchmark/README.md` if a command or config key
   changes.
-- A new deployment-folder input or output: `benchmarks/app/deploy/README.md` and the #786 Deployment folders section.
+- A new deployment-folder input or output: `benchmark/app/deploy/README.md` and the #786 Deployment folders section.
 - A new extension pattern or a rule learned while building one: update the matching `ak-dev-bench-*` skill.

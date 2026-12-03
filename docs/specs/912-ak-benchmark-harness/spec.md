@@ -1,8 +1,8 @@
 # #912: Benchmark harness (`ak-bench` core) — Implementation Spec
 
-Builds the cloud-independent part of the #786 benchmark system: a new top-level `benchmarks/` uv project with the
-`ak_bench` package and its `ak-bench` console script, plus the benchmarked app in `benchmarks/app/` (its own uv
-project). The design idea: every platform-specific read is an `InfoFetcher` placed in one of a host's five lists, every
+Builds the cloud-independent part of the #786 benchmark system: a new top-level `benchmark/` uv project with the
+`ak_bench` package and its `ak-bench` console script, plus the benchmarked app in `benchmark/app/` (its own uv
+project). The design idea: every platform-specific read is an `BaseFetcher` placed in one of a host's five lists, every
 deployment is a folder of scripts, and everything else (load, timing, step flow, CSVs, graphs) is
 shared code that only sees the ABCs, so the AWS issues under #917 add fetchers, a registry entry and deployment folders
 with no harness change.
@@ -17,7 +17,7 @@ in [Decisions made while detailing](#decisions-made-while-detailing) for the rev
 ### Project layout
 
 ```
-benchmarks/
+benchmark/
 ├── pyproject.toml              # project "ak-bench", console script ak-bench, path source on ../ak-py
 ├── uv.lock
 ├── README.md                   # how to install, run the tests, and the ak-bench.yaml reference
@@ -29,13 +29,13 @@ benchmarks/
 │   ├── errors.py               # BenchError and its subclasses
 │   ├── fetchers/               # the only code that calls a cloud / platform SDK (none in this issue)
 │   │   └── core/               # the contracts and their result types
-│   │       ├── info_fetcher.py # InfoFetcher
+│   │       ├── base.py         # BaseFetcher
 │   │       ├── scaling.py      # ScalingInfoFetcher, ScalingInfo, CountSample, WorkerSpan
 │   │       ├── resources.py    # ResourceUsageFetcher, ResourceUsage, ResourceSample
-│   │       ├── trace.py        # TraceCollector, TraceInfo
-│   │       ├── transport.py    # TransportCollector, QueueInfo, QueueDepth
+│   │       ├── trace.py        # TraceFetcher, TraceInfo
+│   │       ├── queue_depth.py  # QueueDepthFetcher, QueueInfo, QueueDepth
 │   │       ├── cost.py         # CostFetcher, CostInfo, CostItem
-│   │       └── stage_fetchers.py # StageFetchers: the five lists + validate()
+│   │       └── fetcher_schedule.py # FetcherSchedule: the five lists + validate()
 │   ├── hosts/
 │   │   ├── host.py             # Host, Deployment, RunInfo
 │   │   └── registry.py         # HostRegistry (built-in names only; empty in this issue)
@@ -84,8 +84,8 @@ benchmarks/
 └── tests/
     ├── conftest.py             # fixtures below
     ├── mocks/
-    │   ├── fetchers.py         # MockScalingFetcher, MockResourceFetcher, MockTraceCollector,
-    │   │                       # MockTransportCollector, MockCostFetcher, RaisingFetcher, WrongTypeFetcher
+    │   ├── fetchers.py         # MockScalingFetcher, MockResourceFetcher, MockTraceFetcher,
+    │   │                       # MockQueueDepthFetcher, MockCostFetcher, RaisingFetcher, WrongTypeFetcher
     │   ├── host.py             # mock_host(): a Host built from the mock fetchers
     │   ├── ws_server.py        # MockWsServer: local echo server
     │   └── deploy/mock-async-complete/   # deploy.sh / destroy.sh writing a deployment.json for MockWsServer
@@ -101,12 +101,12 @@ benchmarks/
 - One file per implementation. Module-level functions: only `percentiles()` (results/common/percentiles.py) and the console
   script entry `main()` (cli.py); see [Module-level functions](#module-level-functions).
 - The mock deployment folder lives under `tests/`, not `app/deploy/`, so a real `ak-bench run` can never pick it.
-  `DeploymentFolder` takes its root as a parameter (CLI `--deploy-root`, default `benchmarks/app/deploy/`), and the
+  `DeploymentFolder` takes its root as a parameter (CLI `--deploy-root`, default `benchmark/app/deploy/`), and the
   tests point it at `tests/mocks/deploy/`.
 
 ### Dependencies and tooling
 
-`benchmarks/pyproject.toml`:
+`benchmark/pyproject.toml`:
 
 ```toml
 [project]
@@ -116,6 +116,7 @@ requires-python = ">=3.12,<3.14"           # same range as ak-py (ak-py/pyprojec
 dependencies = [
     "agentkernel",                          # TraceStage, TraceLine (path source below)
     "pydantic>=2.11.7,<3.0.0",              # same floor as ak-py
+    "pydantic-settings>=2.10.1,<3.0.0",     # BenchConfig, same floor as ak-py
     "pyyaml>=6.0.2,<7.0.0",
     "numpy>=2.0,<3.0",
     "matplotlib>=3.9,<4.0",
@@ -140,13 +141,13 @@ line-length = 150
 
 - `agentkernel` without extras: `core/logger.py` imports only `core/config.py` (`ak-py/src/agentkernel/core/logger.py:1-9`),
   so no optional SDK is pulled in. No cloud SDK; the AWS issues add `boto3` to this file.
-- Pins match ak-py where both use a library (`pydantic`, `pyyaml`, `pytest-asyncio`, `ruff`; `ak-py/pyproject.toml:16,18,194,242`).
+- Pins match ak-py where both use a library (`pydantic`, `pydantic-settings`, `pyyaml`, `pytest-asyncio`, `ruff`; `ak-py/pyproject.toml:16-18,201,249`).
 - matplotlib is used with the `Agg` backend (set in `results/graphs/` before `pyplot` is imported), so plotting works headless
   in CI.
 
-`benchmarks/app/pyproject.toml`: like `e2e/app/pyproject.toml` (`package = false`, `requires-python = ">=3.12"`), with
+`benchmark/app/pyproject.toml`: like `e2e/app/pyproject.toml` (`package = false`, `requires-python = ">=3.12"`), with
 `agentkernel[api,openai]` from the path source `../../ak-py` (the real agent is an OpenAI agent, see
-[Mock agent app](#mock-agent-app)); dev group `pytest`, `pytest-asyncio`. The AWS issues add the extras their
+[Mock agent app](#mock-agent-app-benchmarkapp)); dev group `pytest`, `pytest-asyncio`. The AWS issues add the extras their
 packaging needs (`aws`, ...).
 
 ### Errors (`errors.py`)
@@ -154,7 +155,7 @@ packaging needs (`aws`, ...).
 ```python
 class BenchError(Exception): ...                 # every refusal / failure the CLI turns into exit code 1
 class BenchConfigError(BenchError): ...          # ak-bench.yaml and CLI argument problems
-class HostRefused(BenchError): ...               # StageFetchers.validate() failures
+class HostRefused(BenchError): ...               # FetcherSchedule.validate() failures
 class StepRefused(BenchError): ...               # folder exists, unknown step, torn-down deployment, post-run before finish
 class DeploymentLocked(BenchError): ...          # another command holds the deployment lock
 class ScriptFailed(BenchError): ...              # deploy.sh / destroy.sh exit code != 0, or missing deployment.json
@@ -182,7 +183,7 @@ class StepRunConfig(BaseModel):
     max_cooldown_s: float = 2700
     after_step_wait_s: float = 60
     client_timeout_s: float = 300
-    time_window_s: float                     # required: "no default" in #786
+    time_window_s: float                     # required: "no default" in #786; >= 1e-6 (timedelta rounds smaller to 0)
     cooldown_poll_interval_s: float = 10     # new key (design.md)
     cooldown_lookback_s: float = 180         # new key (design.md)
 
@@ -197,7 +198,8 @@ class FetcherSettings(BaseModel):
 
 class FetchersConfig(RootModel[dict[str, FetcherSettings]]):
     # validator: "default" must be present (fetchers.default.poll_interval_s is required)
-    def poll_interval_for(self, name: str) -> float: ...   # fetchers.<name>, else fetchers.default
+    def poll_interval_for(self, name: str, own: float | None = None) -> float: ...
+    # fetchers.<name> when listed, else `own` (the fetcher's constructor poll_interval_s), else fetchers.default
     def check_names(self, known: set[str]) -> None: ...    # every key except "default" in known, else BenchConfigError
 
 class HostSettings(BaseModel):
@@ -234,8 +236,9 @@ class BenchConfig(BaseSettings):
 - **Required keys:** `step_run.time_window_s` and `fetchers.default.poll_interval_s`. A file without them fails at load
   with the key path in the message.
 - **`fetchers.<name>` check:** `FetchersConfig.check_names(known)`, where `known` is the union of `f.name` over every
-  list of every selected host. Called by `Deploy` and `Run` after the hosts are resolved, before any script runs.
-  Message: `fetchers.aws.ecs-api: no fetcher of the selected hosts has this name; known: aws.ecs_api, sqs`.
+  list of every **registered** host (`HostRegistry.names()`), so one `ak-bench.yaml` can hold keys for every host and a
+  typo is still caught. Called by `Deploy.check` (so by `Run` for each combination too), before any script runs. The
+  message names the key and the known names.
 - **`mock_agent` rules** (`MockAgentConfig.delays()`, called by `Deploy` before anything runs; a missing block is
   `None` → real agent):
 
@@ -267,8 +270,9 @@ class HostRegistry:
 
 - No `register()` method and no dotted-path branch (built-ins only, `design.md` Registries). Tests add the mock host
   with `monkeypatch.setitem(HostRegistry._BUILTINS, "mock", mock_host())`.
-- `get()` calls `host.fetchers.validate(name)` before returning, so every command that loads a host validates it
-  before deploying anything.
+- `get()` does not validate. `Deploy.check` (before any script) and `Step` (before a step) call
+  `host.fetchers.validate(name)`; `finish`, `plot`, `post-run`, `step --force-unlock` and `DeploymentState.locate`
+  don't, so a deployment can always be torn down after its host's fetchers change.
 
 **Driver factory (`load/driver/factory.py`):**
 
@@ -287,7 +291,7 @@ class DriverFactory:
 
 ### Fetcher contracts and host types (`fetchers/core/`, `hosts/host.py`)
 
-Dataclasses (fields as in #786 and `Scratches/25.Benchmarking-Design/implementation/code-layout.md`; all timestamps are
+Dataclasses (fields as in #786; all timestamps are
 timezone-aware UTC `datetime`s):
 
 ```python
@@ -337,10 +341,10 @@ class CostItem:       period_start: datetime; period_end: datetime; service: str
 class CostInfo:       items: list[CostItem] = ...
 ```
 
-**`InfoFetcher[T]`:**
+**`BaseFetcher[T]`:**
 
 ```python
-class InfoFetcher(ABC, Generic[T]):
+class BaseFetcher(ABC, Generic[T]):
     name: str                                   # registered name; class attribute or set in __init__
     result_type: ClassVar[type]                 # set once per family base
 
@@ -352,7 +356,7 @@ class InfoFetcher(ABC, Generic[T]):
     def store(self, result: T, results: Path) -> None: ...
 
     def is_settled(self, now: T, start: T | None) -> bool:
-        raise NotImplementedError               # only ScalingInfoFetcher / TransportCollector override it
+        raise NotImplementedError               # only ScalingInfoFetcher / QueueDepthFetcher override it
 
     def has_value(self, result: T) -> bool:
         return True                             # overridden by the two cooldown families
@@ -366,10 +370,16 @@ class InfoFetcher(ABC, Generic[T]):
 ```
 
 - `fetch()` is synchronous (it runs in a worker thread, see [Step runner](#step-runner-runstep_runnerpy)).
+- `fetch()` is stateless and thread-safe: one fetcher object can run in its `during_step` tracker thread and the
+  cool-down thread at the same time (the mock host lists `transport` and `scaling` in both). It should bound its own
+  I/O: the harness sets no timeout on a cool-down fetch, so a hung one delays the next maximum cool-down check.
 - `results` is a directory: the step folder for the step lists, the host × mode × message type folder for
   `after_all_steps` / `after_teardown`.
-- `is_settled(now, start)` receives `start=None` when the starting read failed; both implementations return `False`
-  then (`design.md`: not met until the maximum cool-down).
+- A failed or empty starting read leaves `start=None`, and `StepEndCheck` then treats the check as not met without
+  reading it (`design.md`: not met until the maximum cool-down), so `is_settled` is never called with `start=None` by
+  the harness.
+- A `QueueDepthFetcher` returns a sample for every queue in `deployment.queues` on every read, as a
+  `ScalingInfoFetcher` does for its tiers.
 - `has_value(result)` exists so `StepEndCheck` can tell "read returned no value" (not met + run-log entry) apart from
   "read returned a value that is not settled" without reading the result type itself.
 
@@ -379,14 +389,14 @@ class InfoFetcher(ABC, Generic[T]):
 |---|---|---|---|---|
 | `ScalingInfoFetcher` | `scaling-samples.csv` `ts, tier, count_type, value, fetcher`; `worker-spans.csv` `tier, worker, started, stopped, extra, fetcher` | `ts, tier, count_type, fetcher`; `tier, worker, fetcher` | `start` not None, and for every tier with a `running` sample in `start`: the latest `running` value in `now` equals the latest in `start` (a tier missing from `now` → False) | any `running` sample |
 | `ResourceUsageFetcher` | `resource-usage.csv` `ts, tier, worker, metric, stat, value, fetcher` | `ts, tier, worker, metric, stat, fetcher` | – | – |
-| `TraceCollector` | `stage-timestamps.csv` `request_id, stage, ts` | `request_id, stage` | – | – |
-| `TransportCollector` | `queue-depth.csv` `ts, queue, waiting, in_flight, fetcher` | `ts, queue, fetcher` | every queue's latest sample (by `ts`) in `now` has `waiting == 0 and in_flight == 0`; `start` unused | any sample |
+| `TraceFetcher` | `stage-timestamps.csv` `request_id, stage, ts` | `request_id, stage` | – | – |
+| `QueueDepthFetcher` | `queue-depth.csv` `ts, queue, waiting, in_flight, fetcher` | `ts, queue, fetcher` | every queue's latest sample (by `ts`) in `now` has `waiting == 0 and in_flight == 0`, and every queue in `start` has a sample in `now` (a missing queue → False) | any sample |
 | `CostFetcher` | `cost.csv` `period_start, period_end, service, usd, metric, fetcher` | `period_start, period_end, service, metric, fetcher` | – | – |
 
 - `ScalingInfoFetcher` also declares `count_types: frozenset[str]`.
 - `ResourceUsageFetcher` also declares `metrics: frozenset[tuple[str, str]]`, the `(metric, stat)` pairs it gives
   (e.g. `{("cpu_pct", "max"), ("mem_pct", "max")}`). Used only to lay out empty columns for a fetcher that stored
-  nothing (see [Per-time-window CSV](#per-time-window-csv-resultsper_windowpy)), the same way `count_types` does for
+  nothing (see [Per-time-window CSV](#per-time-window-csv-resultscsvper_windowpy)), the same way `count_types` does for
   scaling.
 - Value formats in every CSV: datetimes as ISO 8601 UTC with milliseconds and `Z`
   (`2026-11-23T10:04:00.000Z`, the AK trace-line format); `None` as an empty cell; `extra` as compact JSON.
@@ -413,32 +423,34 @@ class KeyedCsv:
 - **Per-operation cost:** each upsert rewrites the file. A `during_step` poll adds a handful of rows to a file that
   grows to (step seconds ÷ poll interval) × tiers rows, i.e. thousands, not millions; accepted.
 
-**`StageFetchers` and `Host`:**
+**`FetcherSchedule` and `Host`:**
 
 ```python
 @dataclass
-class StageFetchers:
-    during_step: list[InfoFetcher] = field(default_factory=list)
-    cooldown_checks: list[InfoFetcher] = field(default_factory=list)
-    after_step: list[InfoFetcher] = field(default_factory=list)
-    after_all_steps: list[InfoFetcher] = field(default_factory=list)
-    after_teardown: list[InfoFetcher] = field(default_factory=list)
+class FetcherSchedule:
+    during_step: list[BaseFetcher] = field(default_factory=list)
+    cooldown_checks: list[BaseFetcher] = field(default_factory=list)
+    after_step: list[BaseFetcher] = field(default_factory=list)
+    after_all_steps: list[BaseFetcher] = field(default_factory=list)
+    after_teardown: list[BaseFetcher] = field(default_factory=list)
 
-    def all(self) -> list[InfoFetcher]: ...     # every distinct fetcher object, first-seen order
+    def all(self) -> list[BaseFetcher]: ...     # every distinct fetcher object, first-seen order
     def validate(self, host: str) -> None: ...
 
 @dataclass(frozen=True)
 class Host:
     platform: str
-    fetchers: StageFetchers
+    fetchers: FetcherSchedule
 ```
 
-`StageFetchers.validate(host)` raises `HostRefused` naming the host and fetcher when:
+`FetcherSchedule.validate(host)` raises `HostRefused` naming the host and fetcher when:
 
-1. a fetcher in `cooldown_checks` doesn't override `is_settled()` (`type(f).is_settled is InfoFetcher.is_settled`);
+1. a fetcher in `cooldown_checks` doesn't override `is_settled()` (`type(f).is_settled is BaseFetcher.is_settled`);
 2. a `ScalingInfoFetcher` in `cooldown_checks` doesn't have `"running"` in `count_types`;
 3. a fetcher in any list has no non-empty `name` (added: the name is the CSV column and config key, so a nameless
-   fetcher is refused at load rather than failing mid-step).
+   fetcher is refused at load rather than failing mid-step);
+4. two distinct fetcher objects share a `name` (the message names both classes): rows are keyed by name, so one would
+   overwrite the other. The same object in several lists is one fetcher (`all()` yields it once).
 
 ### Run log (`run/run_log.py`)
 
@@ -469,7 +481,7 @@ class ResultsLayout:
 - `step-<N>` is zero-padded to `len(str(max(load_steps)))` digits, using the load steps saved in `state.json`
   (e.g. `[1, 10, 100, 1000]` → `step-0001`).
 - Folders are created only when written to (only what ran gets a folder).
-- `--results-dir` (default `./results`) sets `root`.
+- `--results-dir` (default `benchmark/results`, anchored to the package like `--deploy-root`, so it is always covered by `benchmark/.gitignore` whatever the working directory; `state.json` holds the auth secret) sets `root`.
 
 ### Deployment folders (`run/deployment_folder.py`)
 
@@ -492,19 +504,24 @@ class ScriptEnv:
     def as_env(self) -> dict[str, str]: ...
 ```
 
-- Scripts run as `subprocess.run(["bash", script], cwd=folder, env=os.environ | env.as_env())`, stdout / stderr
+- Scripts run as `subprocess.run(["bash", script], cwd=folder, env=base | env.as_env())`, where `base` is
+  `os.environ` without any `AK_BENCH_*` variable (so a stale mock-delay variable in the shell can't switch the agent); stdout / stderr
   inherited (Terraform output stays visible), no timeout. No Ctrl-C handling of their own: the script gets the
   terminal's `SIGINT` too, and the harness does not wait for it to finish. Terraform's state lock stops a `finish`
   started meanwhile from running `destroy.sh` on the same state at the same time (`destroy.sh` fails, `finish` exits 1,
   and can be run again).
-- `as_env()` sets `AK_BENCH_DEPLOYMENT_ID`, `AK_BENCH_AUTH_SECRET`, `AK_BENCH_HOST_SETTINGS` (JSON of
-  `host_settings.<host>`, `{}` when absent), `AK_BENCH_OUTPUT` (the deployment directory), `AK_BENCH_BUILD_AK_LOCAL`
-  (`true` / `false`, from `--build-ak-local`), and `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` / `AK_BENCH_MOCK_AGENT_MAX_DELAY_S` only for the mock agent. `destroy.sh` gets the
+- `as_env()` sets `AK_BENCH_DEPLOYMENT_ID`, `AK_BENCH_AUTH_SECRET`, `AK_BENCH_HOST_SETTINGS` (JSON of the extra keys
+  of `host_settings.<host>`, without `max_cooldown_s`, which is the harness's; `{}` when absent), `AK_BENCH_OUTPUT` (the deployment directory),
+  `AK_BENCH_BUILD_AK_LOCAL` (`true` / `false`, from `--build-ak-local`), and
+  `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` / `AK_BENCH_MOCK_AGENT_MAX_DELAY_S` only for the mock agent. `destroy.sh` gets the
   same variables (Terraform destroy may need the same inputs); after a finished teardown the secret is gone from
   `state.json`, so a second `destroy.sh` gets an empty `AK_BENCH_AUTH_SECRET`.
+- Name clash: `AK_BENCH_HOST_SETTINGS` is also the environment variable `BenchConfig` reads for its `host_settings`
+  field (`env_prefix="AK_BENCH_"`). A value left exported in a shell (e.g. while debugging a `deploy.sh`) overrides
+  `host_settings` in `ak-bench.yaml`; unset it before running `ak-bench`.
 - Exit code ≠ 0, or no / unreadable `deployment.json` after `deploy.sh` → `ScriptFailed` naming the script and code.
 - The script contract (inputs, `deployment.json` fields, Terraform state per deployment id, the auth secret in the
-  cloud's secret store and never on a component's environment) is written into `benchmarks/app/deploy/README.md` for
+  cloud's secret store and never on a component's environment) is written into `benchmark/app/deploy/README.md` for
   the AWS issues; the harness does not check what a script does inside.
 
 ### State (`run/state.py`)
@@ -562,8 +579,9 @@ class DeploymentLock:                   # one command at a time per deployment; 
 - **Release:** `DeploymentLock.__exit__` clears the lock on every exit (done, error, `KeyboardInterrupt`). On
   `KeyboardInterrupt`, if `teardown_at` is unset, it then logs run-log
   ``WARNING "interrupted: <deployment id> was not torn down and its resources may still be running; `ak-bench finish --deployment <deployment id>` tears them down"``.
-  This is the only Ctrl-C handling in the commands: nothing is torn down, and every `state.json` write is an atomic
-  replace, so the file is never half-written.
+  This is the only Ctrl-C handling in the commands: nothing is torn down, and every `state.json` write is atomic (an update
+  replaces the file; `create` writes a temp file and hard-links it into place, which also refuses an existing
+  file), so no command ever reads a half-written file.
 - **`force_unlock`:** prints `deployment lock held by pid <pid> on <host> since <since> (<command>)`, asks
   `confirm()` (`input()` y/N; `--yes` passes `lambda _: True`), clears the lock, logs a run-log `WARNING`. On a lock
   from this machine with a live process it refuses (that process can be stopped instead); with no lock it says so and
@@ -591,8 +609,8 @@ class Run:      def execute(self, hosts, modes, message_types, steps, build_ak_l
 
 **`Deploy.execute`**, in this order (everything up to step 6 runs before any script):
 
-1. `HostRegistry.get(host)` (validates the fetchers) and `DriverFactory.driver_class(mode, message_type)`.
-2. `config.fetchers.check_names(...)` over the selected host's fetchers.
+1. `HostRegistry.get(host)`, `host.fetchers.validate(host)` and `DriverFactory.driver_class(mode, message_type)`.
+2. `config.fetchers.check_names(...)` over the fetchers of every registered host.
 3. `config.mock_agent.delays()` (the mock-agent rules).
 4. `DeploymentFolder(...).check()`.
 5. Run id: `--run-id` or a new one; refuse (`BenchConfigError`) when `<run-id>/.../<mode>/<message-type>/state.json`
@@ -601,7 +619,8 @@ class Run:      def execute(self, hosts, modes, message_types, steps, build_ak_l
 7. Record `deploy_started`, create `state.json` (no `deployment` yet), take the deployment lock, read the git state
    (commit, and whether the tree is dirty) before `deploy.sh` can change the tree, run `deploy.sh`.
 8. On `ScriptFailed` (or any other `Exception`): run-log `ERROR`, run `destroy.sh` (its own failure is logged, not
-   raised over the first one), record `teardown_at`, then raise. Not on `KeyboardInterrupt`: no `destroy.sh`;
+   raised over the first one), record `teardown_at` only if `destroy.sh` succeeded (a failed teardown leaves it
+   unset, so `finish` can retry), then raise. Not on `KeyboardInterrupt`: no `destroy.sh`;
    `state.json` already holds the deployment id, `auth_secret` and deploy inputs, so a later `finish` runs
    `destroy.sh` for it (with no `deployment` saved, its fetchers get an empty `Deployment`).
 9. Save `deployment`, `deploy_finished`; write `run-metadata.json`; print the deployment id.
@@ -613,7 +632,7 @@ class Run:      def execute(self, hosts, modes, message_types, steps, build_ak_l
 2. Read the state under the lock; refuse if `teardown_at` is set or `deploy.sh` never finished.
 3. Refuse a `step` not in the saved `load_steps` (message lists them) or a test type other than `steady` / `burst`.
 4. Step folder exists: refuse without `--replace`; with it, delete the folder.
-5. `StepRunner.run(...)` → `StepRecord`.
+5. `host.fetchers.validate(host)`, then `StepRunner.run(...)` → `StepRecord`.
 6. Save the step window to `state.json`; write `per-request.csv`, `per-time-window.csv`, `step-metadata.json`. No
    graphs: every graph is drawn by `plot` (and the `finish` / `post-run` re-plots).
 7. A failure in 5–6 leaves the partial folder.
@@ -622,11 +641,15 @@ class Run:      def execute(self, hosts, modes, message_types, steps, build_ak_l
 `state.json`), under each deployment's lock, draws every step's graphs from its CSVs, and the cost graph when
 `cost.csv` exists.
 
-**`Finish.execute`:** under the deployment lock, `FetcherInvoker` runs `after_all_steps` for (deploy start, now) into the deployment directory;
-re-plots if any of them stored without error; runs `destroy.sh`; on success records `teardown_at` and deletes
-`auth_secret`; prints `post-run needed: <list of after_teardown fetcher names>` or `post-run not needed`. A
+**`Finish.execute`:** under the deployment lock, refuses (`StepRefused "<id> was torn down at <ts>"`) a deployment
+whose `teardown_at` is set, so a second `finish` can't move `teardown_at` (and the `post-run` cost window) past the
+real teardown. Otherwise `FetcherInvoker` runs `after_all_steps` for (deploy start, now) into the deployment directory;
+re-plots if any of them stored without error; runs `destroy.sh` (also when the re-plot raises an error, which is
+re-raised after the teardown; not on Ctrl-C, which tears nothing down); on success records `teardown_at` and deletes
+`auth_secret`; prints `post-run needed: <list of after_teardown fetcher names>` or `post-run not needed` (also before a
+re-plot error is re-raised). A
 `ScriptFailed` is logged as run-log `ERROR "destroy.sh failed (exit <n>): resources may be left running"` and
-re-raised (exit code 1). A second `finish` after a failure runs `destroy.sh` again.
+re-raised (exit code 1). A second `finish` after a failure runs `destroy.sh` again (`teardown_at` is only set on success).
 
 **`PostRun.execute`:** for each deployment (one, or every one of the run) with `teardown_at` set: runs
 `after_teardown` for (deploy start, teardown end) into the deployment directory, re-plots. Refuses a deployment with
@@ -653,7 +676,7 @@ group: (`--test-type`, `--step`, `--replace`) or `--force-unlock [--yes]`; its `
 `--force-unlock` (only once the command on the other machine is known to be dead). `BenchError` → message on stderr,
 exit 1; `KeyboardInterrupt` → exit 130.
 
-### Mock agent app (`benchmarks/app/`)
+### Mock agent app (`benchmark/app/`)
 
 ```python
 class MockRunner(Runner):
@@ -679,7 +702,7 @@ class MockAgent(Agent):
 ```
 
 - `Runner` (`ak-py/src/agentkernel/core/base.py:337`) has abstract `run()` (`:491`) and `stream()` (`:574`);
-  `Agent` is at `:603`; the shape follows `DummyRunner` / `DummyAgent` (`ak-py/tests/test_pipeline_request_handler.py:35,51`).
+  `Agent` is at `:603`; the shape follows `DummyRunner` / `DummyAgent` (`ak-py/tests/test_pipeline_request_handler.py:36,52`).
 - No state on `self` besides the two delays; no timing; nothing written to the session.
 - **`mock_delays()` (`mock_agent.py`):** reads `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` / `AK_BENCH_MOCK_AGENT_MAX_DELAY_S`
   (empty counts as unset) → `(min, max)` or `None`. The values come from `ak-bench.yaml` `mock_agent`, already checked
@@ -691,7 +714,7 @@ class MockAgent(Agent):
   carries the request id, see [WebSocket complete driver](#websocket-complete-driver-loaddriverws_completepy)). Exactly one
   of the two set → the app raises at import (a broken deployment, not a silent real agent; `deploy` already refuses
   this case).
-- `Runtime.run` calls the runner (`core/runtime.py:546`) and saves the session after the post-hooks (`:555`), so the
+- `Runtime.run` calls the runner (`core/runtime.py:631`, `agent.runner.run`) and saves the session after the post-hooks (`:640`, `sessions().store`), so the
   hooks and the in-memory save stay in the measured `AGENT_START` → `AGENT_DONE` span.
 - **`config.yaml`:** `session.type: in_memory`, `logging.ak.level: TRACE`, `execution.mode: async`,
   `execution.message_type: complete`, `identity.provider.type: identity.BenchIdentityProvider` with
@@ -725,7 +748,7 @@ class BenchIdentityProvider(IdentityProvider):
 ```
 
 - Built by AK's factory through the dotted-path branch, which passes the whole provider block
-  (`identity/provider/factory.py:57-59`); the block keeps extra keys (`core/config.py:1489-1490`).
+  (`identity/provider/factory.py:61-63`, `resolve_dotted`); the block keeps extra keys (`core/config.py:1487-1491`, `_IdentityProviderConfig`).
 - The secret resolves once at construction through `SecretManager.get` (`secret/manager.py:60`): environment, then
   cache, then the configured provider. On AWS the deployment folder sets `secret.provider.type: aws_ssm`; a set
   `AK_BENCH_AUTH_SECRET` environment variable would win over the store (`core/config.py:1411`), which is why no
@@ -801,28 +824,30 @@ class ClientDriver(ABC):
 - Sending and receiving are separate: `send()` writes the frame and returns; the receive task calls `on_event` for
   every response event. A mode with no chunks emits `first_chunk` and `complete` with the same timestamps.
 - `trace_stages` gives the stage order used for the per-request durations, so a stage a mode never logs is simply not
-  in its chain (see [Per-request CSV](#per-request-csv-resultsper_requestpy)).
+  in its chain (see [Per-request CSV](#per-request-csv-resultscsvper_requestpy)).
 
 #### WebSocket complete driver (`load/driver/ws_complete.py`)
 
 - `connect()`: `websockets.connect(<endpoint with ?token=<token> added to its query>)`, then starts the receive task.
-  A refused token closes the socket (`pipeline/ws/handler.py:192-212`); `connect()` raises in that case (see below).
-- `send()`: one text frame, AK's chat frame (`pipeline/ws/handler.py:215-254`):
+  A refused token closes the socket (`pipeline/ws/handler.py:199-218`, `_authenticate`) after the handshake, so
+  `connect()` waits `AUTH_GRACE_S = 0.5` s for that close and raises if it comes. So every connect takes at least
+  0.5 s, and a refusal that arrives later counts as connected: that client's requests then end as `error`.
+- `send()`: one text frame, AK's chat frame (`pipeline/ws/handler.py:228-252`, `_dispatch`):
   `{"request_id": <id>, "body": {"session_id": <session id>, "prompt": <prompt>}}`. No `route` key: the default chat
-  route is taken when `route` is absent (`:226`); on API Gateway the frame goes to the `$default` route
+  route is taken when `route` is absent (`:241-242`); on API Gateway the frame goes to the `$default` route
   (`route_selection_expression = "$request.body.route"`, `ak-deployment/ak-aws/serverless/modules/websocket-api-gateway/main.tf:15`),
   which the AWS deployment folders wire to the chat handler.
 - Receive task, per JSON frame (only reply frames count, so an unexpected frame ends as `timeout`, never as a false `ok`):
-  - `type == "CHAT_QUEUED"`: ignored; it carries the request id but is the acknowledgement (`pipeline/ws/handler.py:275-283`).
+  - `type == "CHAT_QUEUED"`: ignored; it carries the request id but is the acknowledgement (`pipeline/ws/handler.py:293-301`, end of `_handle_chat`).
   - `type == "CHAT_RESPONSE"`: emits `first_chunk` + `complete`, or `error` (with the frame's `error` text) when the
-    body has an `error` key (agent error reply, `pipeline/agent_runner.py:122,166`).
-  - `type == "SYSTEM_RESPONSE"` with an `error` key (permanent delivery failure, `pipeline/response_handler.py:141-146`)
-    or `status == "FAILED"` (enqueue failure, `pipeline/ws/handler.py:270,297-298`): emits `error` with the frame's
+    body has an `error` key (agent error reply, `pipeline/agent_runner.py:165,209`).
+  - `type == "SYSTEM_RESPONSE"` with an `error` key (permanent delivery failure, `pipeline/response_handler.py:154-158`)
+    or `status == "FAILED"` (enqueue failure, `pipeline/ws/handler.py:289,315-316`, `_send_system`): emits `error` with the frame's
     `error` / `message` text.
   - Reply matching, in order, within the connection's in-flight requests:
     1. the frame's `request_id`, if it is in flight;
     2. else the in-flight request id that appears in the frame text. A complete reply body is
-       `{"result": str(reply), "session_id": ...}` with no request id (`core/chat_service.py:381,394`); the prompt is
+       `{"result": str(reply), "session_id": ...}` with no request id (`core/chat_service.py:394-399`, `ResponseBuilder.build_response`); the prompt is
        the request id and the mock agent echoes it, so it appears in `result`;
     3. else, for an error reply (`error` key or `status == "FAILED"`) with exactly one request in flight, that
        request. AK's enqueue-failure `{"status": "FAILED", "message": "Request processing failed"}` and agent-error
@@ -880,13 +905,14 @@ class LoadResult:
 - **`run()`**:
   - builds every request up front (`request_id = uuid4().hex`, prompt = the request id, `scheduled_send = start +
     offset`), so request ids are known before they are sent;
-  - one sender task per client: `sleep_until(scheduled)` on the monotonic clock, then `driver.send()`; sets `sent` /
-    `sent_mono` after the write. A failed client, or a `send()` that raises, marks that request `error` (and, for a
-    failed connect, every request of the client);
+  - one sender task per client: `sleep_until(scheduled)` on the monotonic clock, sets `sent` /
+    `sent_mono`, then `driver.send()`. Taken just before the send, as AK's trace lines are: the server can log
+    `REQUEST_HANDLER_START` (and a reply can arrive) before `send()` returns, which would give negative durations. A failed client, or a `send()` that raises, marks
+    that request `error` (and, for a failed connect, every request of the client);
   - one timeout watcher task: every 0.5 s marks `timeout` any request with `sent_mono + client_timeout_s` passed and
     no status;
   - `on_event` (receive side) fills `first_chunk` / `complete` and status `ok` / `error` for a pending request only;
-  - `t_load_up` = the earliest `sent`; burst `t_load_down` = when every request is settled (`run()` awaits that);
+  - `t_load_up` = the earliest `sent` (the start of `run()` when no request was sent, e.g. every connect failed); burst `t_load_down` = when every request is settled (`run()` awaits that);
     steady `t_load_down` = `t_load_up + load_time_s`,
     and `run()` returns then, while late replies and timeouts keep updating the records in the background until
     `close()`.
@@ -923,17 +949,18 @@ class StepRunner:
 6. Cool-down: loop `StepEndCheck.poll(now)` every `cooldown_poll_interval_s` until it returns a `StepEnd`;
    `ended = StepEnd.at`.
 7. Stop tracking: set the stop event; each task does one last `fetch_and_store(last poll, now)` and exits;
-   `asyncio.wait(tasks, timeout=30)`; pending tasks are cancelled (their worker thread finishes on its own, its
-   result is discarded) and a run-log `WARNING` names the fetcher.
+   `asyncio.wait(tasks, timeout=30)`; pending tasks are cancelled (their worker thread finishes on its own and
+   can still store its rows: a known limit) and a run-log `WARNING` names the fetcher.
 8. `LoadGenerator.close()`.
 9. Sleep `after_step_wait_s`; then `fetch_and_store(started, ended)` once per `after_step` fetcher, one after another,
    each in a worker thread through `FetcherInvoker`.
 10. If any request timed out: run-log `WARNING "responses for <count> requests were not received within the timeout of <client_timeout_s> s"`.
 
 - **Tracking task** (one per `during_step` fetcher): `last = started`; loop: `now`; `invoker.fetch_and_store(f,
-  "during_step", last, now)` via `asyncio.to_thread`; `last = now`; return if stopped; else wait for the stop event
-  with timeout `config.fetchers.poll_interval_for(f.name)` (the fetcher's own `poll_interval_s` wins when set). Each
-  poll covers (last poll, now), so nothing is fetched twice.
+  "during_step", last, now)` via `asyncio.to_thread`; `last = now` only when that returned `True` (a failed poll's
+  interval is read again by the next poll, and the keyed store replaces any rows a partial attempt wrote); return if
+  stopped; else wait for the stop event with timeout `config.fetchers.poll_interval_for(f.name, f.poll_interval_s)`.
+  Each successful poll covers (last successful poll, now), so nothing is missed or stored twice.
 - **Threads:** every `fetch()` / `store()` runs via `asyncio.to_thread` (default executor), so a slow cloud call never
   blocks the event loop that drives the sends and receives. `asyncio.run()` is called once per `step` command.
 - The step's CSVs and `step-metadata.json` are written by the `Step` command from the
@@ -944,8 +971,8 @@ class StepRunner:
 ```python
 class FetcherInvoker:
     def __init__(self, run: RunInfo, deployment: Deployment, run_log: RunLog): ...
-    def fetch_and_store(self, f: InfoFetcher, list_name: str, start, end, results: Path) -> bool: ...
-    def fetch(self, f: InfoFetcher, list_name: str, start, end) -> tuple[bool, Any]: ...
+    def fetch_and_store(self, f: BaseFetcher, list_name: str, start, end, results: Path) -> bool: ...
+    def fetch(self, f: BaseFetcher, list_name: str, start, end) -> tuple[bool, Any]: ...
 ```
 
 - `fetch()` raises the same `FetcherTypeError` when the result is not the family's type, so a cool-down read of the
@@ -963,7 +990,7 @@ class StepEnd:
     max_reached: bool
 
 class StepEndCheck:
-    def __init__(self, checks: list[InfoFetcher], invoker: FetcherInvoker, all_settled: Callable[[], bool],
+    def __init__(self, checks: list[BaseFetcher], invoker: FetcherInvoker, all_settled: Callable[[], bool],
                  lookback_s: float, max_cooldown_s: float): ...
     def start(self, now: datetime) -> None: ...                       # starting values
     def poll(self, now: datetime, t_load_down: datetime) -> StepEnd | None: ...
@@ -1045,7 +1072,7 @@ and graphs comparing the steps" section (decided 2026-11-25).
 #### Metadata (`results/metadata.py`)
 
 - `run-metadata.json` (by `Deploy`): run id, deployment id, start time, host, platform, mode, message type, AK
-  version (the deployed one: the `agentkernel==` pin in `benchmarks/app/pyproject.toml`, or with `--build-ak-local`
+  version (the deployed one: the `agentkernel==` pin in `benchmark/app/pyproject.toml`, or with `--build-ak-local`
   `importlib.metadata.version("agentkernel")`, the ak-py the harness runs with), git commit (`git rev-parse HEAD`, empty when unavailable),
   `git_dirty` (`git status --porcelain` not empty: uncommitted or untracked changes; `null` when git can't tell),
   `ak_source` (`local` with `--build-ak-local`, else `pypi`),
@@ -1067,8 +1094,7 @@ class CostReport:     def draw(self, deployment_dir: Path) -> None: ...      # g
 - Files and content as #786 Graphs: per step `01-stage-times`, `02-stage-breakdown`, `03-timeline`,
   `04-every-request` (steady only), `05-resource-usage`; billed cost by service. Drawing rules (six percentiles,
   `whis=(0, 100)` boxes with a p99 marker, bands with p50 and dashed p99 lines, one panel per tier / stage / queue, no
-  twin axes, no threshold lines) are #786's; `Scratches/25.Benchmarking-Design/graph-examples/plot_examples.py` is the
-  layout reference.
+  twin axes, no threshold lines) are #786's.
 - `04-every-request`'s bands are the percentiles of the `ok` requests **sent** in each window, computed from
   `per-request.csv`, matching its send-time x axis (`per-time-window.csv` groups latency by completion, which suits
   `03-timeline`).
@@ -1090,11 +1116,11 @@ class CostReport:     def draw(self, deployment_dir: Path) -> None: ...      # g
 
   ```yaml
   - name: Test benchmark harness
-    working-directory: benchmarks
+    working-directory: benchmark
     run: uv run pytest
 
   - name: Test benchmark app
-    working-directory: benchmarks/app
+    working-directory: benchmark/app
     run: uv run pytest
   ```
 
@@ -1128,11 +1154,11 @@ Departures from house patterns, as `design.md` already records them:
 
 For the reviewer: none changes a `design.md` requirement, but each fills a gap it leaves.
 
-1. **`InfoFetcher.has_value()`** on the two cool-down families, so "returned no value" can be logged without the
+1. **`BaseFetcher.has_value()`** on the two cool-down families, so "returned no value" can be logged without the
    harness reading a result type.
 2. **`ResourceUsageFetcher.metrics`** (`(metric, stat)` pairs), parallel to `count_types`, so a resource fetcher that
    failed every time still gets empty columns.
-3. **`StageFetchers.validate()` also refuses a fetcher without a `name`.**
+3. **`FetcherSchedule.validate()` also refuses a fetcher without a `name`, and two fetchers with the same `name`.**
 4. **Carry-forward limit for non-polled series** = the series' smallest sample gap (no new fetcher parameter).
 5. **`REQUEST_HANDLER_START_s`** = client sent → `REQUEST_HANDLER_START` (the chain starts at the client), and the stage chain
    comes from `ClientDriver.trace_stages`.
@@ -1147,6 +1173,13 @@ For the reviewer: none changes a `design.md` requirement, but each fills a gap i
 9. **Global CLI flags** `--config`, `--results-dir`, `--deploy-root` (CLI flags, not config keys).
 10. **`auth_secret` removed from `state.json`** by a successful `finish`; the file is `0600` until then.
 11. **Max cool-down checked first in each poll**, so a check that keeps failing can't hold the step open.
+12. **Poll interval order:** `fetchers.<name>.poll_interval_s` when the yaml lists the fetcher, else the fetcher's own
+    constructor `poll_interval_s`, else `fetchers.default` (design.md: the yaml value is the fetcher's interval; the
+    constructor value is only a host's default for it).
+13. **`fetchers.<name>` keys are checked against every registered host**, not only the selected one, so one
+    `ak-bench.yaml` serves every host.
+14. **A transport read returns a sample for every queue in `deployment.queues`**, and `is_settled` is false when a
+    queue of the starting read is missing from the latest one.
 
 ## Error handling
 
@@ -1154,7 +1187,9 @@ For the reviewer: none changes a `design.md` requirement, but each fills a gap i
 |---|---|---|
 | `ak-bench.yaml` missing / invalid YAML / unknown key / missing required key | `BenchConfig.get()` | `BenchConfigError` naming the key path; exit 1; nothing runs |
 | unknown host / no driver for mode × message type | `HostRegistry.get`, `DriverFactory` | `BenchConfigError` naming the built-ins |
-| invalid host fetcher lists | `StageFetchers.validate` | `HostRefused` naming host and fetcher, before deploy |
+| invalid host fetcher lists (incl. a duplicate name) | `FetcherSchedule.validate` | `HostRefused` naming host and fetcher, before deploy and before a step |
+| `finish` on a torn-down deployment | `Finish` | `StepRefused "<id> was torn down at <ts>"`; `teardown_at` kept |
+| `step_run.time_window_s` <= 0 | `StepRunConfig` | `BenchConfigError` at load |
 | unknown `fetchers.<name>` | `FetchersConfig.check_names` | `BenchConfigError` naming key and known names, before deploy |
 | `mock_agent` half set / negative / min > max | `MockAgentConfig.delays` | `BenchConfigError` naming the key, before deploy |
 | missing deployment folder or script | `DeploymentFolder.check` | `BenchConfigError` naming the path, before deploy |
@@ -1174,15 +1209,15 @@ For the reviewer: none changes a `design.md` requirement, but each fills a gap i
 | Ctrl-C during any command (`deploy`, `step`, `plot`, `finish`, `post-run`, `run`) | `DeploymentLock`, CLI | nothing torn down (no `destroy.sh`, `teardown_at` unset); lock released; run-log `WARNING` naming the deployment id and `ak-bench finish --deployment <id>` (none when `teardown_at` is already set, e.g. in `post-run`); `run` stops without `Finish`; exit 130 |
 | exception or Ctrl-C during any command | every command | deployment lock released; a failed step keeps its partial folder |
 | `BenchIdentityProvider` without a secret | app startup | `RuntimeError` at build |
-| bad token | `BenchIdentityProvider.authenticate` | `AuthenticationError` → AK closes the socket (`pipeline/ws/handler.py:192-212`) |
+| bad token | `BenchIdentityProvider.authenticate` | `AuthenticationError` → AK closes the socket (`pipeline/ws/handler.py:199-218`, `_authenticate`) |
 
 Missing optional dependencies don't apply: every harness dependency is required, and no cloud SDK is imported.
 
 ## Testing
 
 All tests run without a cloud account or network beyond `127.0.0.1`. Async tests use `@pytest.mark.asyncio`
-(`ak-dev-testing-conventions`, Async Test Patterns). Run with `cd benchmarks && uv run pytest` (and
-`cd benchmarks/app && uv run pytest` for the app).
+(`ak-dev-testing-conventions`, Async Test Patterns). Run with `cd benchmark && uv run pytest` (and
+`cd benchmark/app && uv run pytest` for the app).
 
 **Fixtures (`tests/conftest.py`, `tests/mocks/`):**
 
@@ -1206,19 +1241,19 @@ All tests run without a cloud account or network beyond `127.0.0.1`. Async tests
 
 | File | Asserts |
 |---|---|
-| `test_config.py` | defaults equal the #786 example; env vars override the file; other `AK_BENCH_` variables ignored; `get()` singleton; `--config` sets the path; unknown top-level key named; missing `step_run.time_window_s` / `fetchers.default` named; unknown key named; `host_settings.x.anything` accepted; `max_cooldown_for` override; `check_names` refuses `aws.ecs-api` listing known names; `mock_agent` table (both / neither / one / negative / min > max) |
-| `test_registries.py` | unknown host / driver error lists built-ins; `HostRegistry.get` runs `validate` |
-| `fetchers/core/test_stage_fetchers.py` | `validate` refuses: cooldown fetcher without `is_settled`, scaling without `running`, nameless fetcher (message names host + fetcher); `fetch_and_store` wrong type → `FetcherTypeError` naming fetcher, expected, returned |
+| `test_config.py` | defaults equal the #786 example; env vars override the file; other `AK_BENCH_` variables ignored; `get()` singleton; `--config` sets the path; unknown top-level key named; missing `step_run.time_window_s` / `fetchers.default` named; unknown key named; `host_settings.x.anything` accepted; `max_cooldown_for` override; `poll_interval_for` order (`fetchers.<name>`, then the fetcher's own, then `default`); `time_window_s` <= 0 refused; `check_names` refuses `aws.ecs-api` listing known names; `mock_agent` table (both / neither / one / negative / min > max) |
+| `test_registries.py` | unknown host / driver error lists built-ins; `HostRegistry.get` does not run `validate` |
+| `fetchers/core/test_fetcher_schedule.py` | `validate` refuses: cooldown fetcher without `is_settled`, scaling without `running`, nameless fetcher, two fetchers with one name (message names host + fetcher); `fetch_and_store` wrong type → `FetcherTypeError` naming fetcher, expected, returned |
 | `fetchers/core/test_family_store.py` | each family writes its file and columns; a second store with the same key replaces the row (all five families, incl. spans latest-wins); two threads storing 500 rows each into one file lose none |
-| `fetchers/core/test_is_settled.py` | scaling: equal / higher / missing tier / `start=None`; transport: zero / waiting / in-flight / multiple queues, latest sample wins |
+| `fetchers/core/test_is_settled.py` | scaling: equal / higher / missing tier / `start=None`; transport: zero / waiting / in-flight / multiple queues, latest sample wins, a queue of `start` missing from `now` → not settled |
 | `run/test_step_end_check.py` | order (requests → checks in list order, later not fetched while earlier fails); settle window (holds only after `settle_window_s` of consecutive ok polls); a raising read and an empty read reset the run and log; empty `cooldown_checks` ends once requests settle; max cool-down with host override → `max_reached` |
 | `load/test_schedule.py` | burst: one offset per client; steady: gaps within [min, max], next = previous scheduled + gap, none > `load_time_s`, min = max gives a fixed interval, per-client draws differ |
 | `load/test_load_generator.py` (MockWsServer) | all connects finish before `run()`; burst sends one request per client, all within a few ms; N clients → N distinct users and tokens, one connection each; request ids unique and in the prompt; responses matched without request id in the frame; dropped reply → `timeout` after `client_timeout_s`; refused connect → that client's requests `error`, others `ok`; latency from monotonic clock; a late send doesn't shift later scheduled sends |
 | `load/test_ws_complete_driver.py` (MockWsServer sends AK's id-less FAILED and `error` replies) | frame shape; token in query; `CHAT_QUEUED` ignored; `SYSTEM_RESPONSE` FAILED and `error`-key replies → `error`; one in flight + id-less FAILED or `error` reply → `error` with its text; two in flight + id-less error reply → neither settled, `WARNING` logged, both left to time out; duplicate reply dropped |
-| `run/test_step_runner.py` | connect happens before `before` starts; `during_step` windows are contiguous (last poll, now) and a final poll after stop; a hanging tracker is cancelled after the stop timeout (patched to 0.2 s); `after_step` gets (step start, step end) after the wait; a raising fetcher → empty columns + run-log entry, step completes; the missing-responses `WARNING` text and count |
+| `run/test_step_runner.py` | connect happens before `before` starts; `during_step` windows are contiguous (last poll, now) and a final poll after stop; a failed poll's interval is read again by the next poll; a hanging tracker is cancelled after the stop timeout (patched to 0.2 s); `after_step` gets (step start, step end) after the wait; a raising fetcher → empty columns + run-log entry, step completes; the missing-responses `WARNING` text and count |
 | `run/test_state_and_lock.py` | stale lock (dead pid, this host) taken over with log; live lock refused; other-host lock refused; `--force-unlock` prints holder, honours `--yes` / declined prompt, logs; lock released on success, exception and `KeyboardInterrupt` |
-| `run/test_commands.py` (mock folder + MockWsServer) | full deploy → step (steady and burst) → plot → finish → post-run produces every CSV, every graph, `run-metadata.json`, `step-metadata.json`, `cost.csv` and the cost graph; script env contains the contract variables (mock delays only with `mock_agent`); `state.json` round-trips `Deployment` unchanged and loses `auth_secret` after finish; refusals: existing step folder without `--replace` (and `--replace` replaces folder + row), step not in saved load steps, every command refused while another holds the deployment lock, `run --steps 7` before any deploy, unknown `fetchers.<name>` and missing folder before any script; existing host × mode × message type in a run id refused |
-| `run/test_teardown_guarantee.py` | `run` with a step that raises → `destroy.sh` ran and the error surfaces (also when `destroy.sh` then fails); `deploy.sh` failure → `destroy.sh` ran, exit 1; `destroy.sh` failure → run-log `ERROR`, exit 1, `finish` can run again; Ctrl-C in `deploy`, `step` and `run` → no `destroy.sh`, lock released, `teardown_at` unset, one run-log `WARNING` with the deployment id, exit 130, and `run` calls no `finish`; `finish` tears down a deployment whose `deploy.sh` was interrupted |
+| `run/test_commands.py` (mock folder + MockWsServer) | full deploy → step (steady and burst) → plot → finish → post-run produces every CSV, every graph, `run-metadata.json`, `step-metadata.json`, `cost.csv` and the cost graph; script env contains the contract variables (mock delays only with `mock_agent`); `state.json` round-trips `Deployment` unchanged and loses `auth_secret` after finish; refusals: existing step folder without `--replace` (and `--replace` replaces folder + row), step not in saved load steps, every command refused while another holds the deployment lock, `run --steps 7` before any deploy, unknown `fetchers.<name>` and missing folder before any script (a `fetchers.<name>` of another registered host is accepted); existing host × mode × message type in a run id refused |
+| `run/test_teardown_guarantee.py` | `run` with a step that raises → `destroy.sh` ran and the error surfaces (also when `destroy.sh` then fails); `deploy.sh` failure → `destroy.sh` ran, exit 1; `destroy.sh` failure → run-log `ERROR`, exit 1, `finish` can run again; Ctrl-C in `deploy`, `step` and `run` → no `destroy.sh`, lock released, `teardown_at` unset, one run-log `WARNING` with the deployment id, exit 130, and `run` calls no `finish`; `finish` tears down a deployment whose `deploy.sh` was interrupted; a second `finish` is refused and keeps `teardown_at`; `finish` tears down when the re-plot raises, and still prints whether post-run is needed; Ctrl-C during that re-plot tears nothing down; `finish` tears down after the host's fetchers stopped validating |
 | `results/test_results.py` (recorded CSV fixtures) | percentiles match `numpy.percentile(..., method="linear")` and are empty for no data; per-request durations incl. `REQUEST_HANDLER_START_s`, `CLIENT_RECEIVED_s`, empty `AGENT_FIRST_CHUNK_s`; per-window Tx / Rx / errors / timeouts / latency; carry-forward limit (poll interval, and sample gap for after-step series); declared-but-empty columns for a fetcher that stored nothing; step folder padding |
 | `results/test_plots.py` | every phase-1 graph file is produced from recorded data, including one with all-empty resource data (panels drawn, not skipped); cost graph only when `cost.csv` exists |
 | `load/test_token_cross_check.py` | a `TokenSigner` token is accepted by `BenchIdentityProvider` (imports the app module by path; the app's dependencies are a subset of the harness's) |
@@ -1238,8 +1273,8 @@ All tests run without a cloud account or network beyond `127.0.0.1`. Async tests
 | Mock agent app | Mock agent app |
 | Client authentication | Client authentication; State (secret lifetime) |
 | Load generator and client driver | Load generator and client driver |
-| `InfoFetcher` and families | Platform base; Step runner (`FetcherInvoker`) |
-| Deployment folders, deployment and hosts | Deployment folders; Platform base (`Deployment`, `Host`) |
+| `BaseFetcher` and families | Fetcher contracts and host types; Step runner (`FetcherInvoker`) |
+| Deployment folders, deployment and hosts | Deployment folders; Fetcher contracts and host types (`Deployment`, `Host`) |
 | Step runner | Step runner |
 | Step-end check | Step-end check |
 | Commands and state | Commands; State; Run log |

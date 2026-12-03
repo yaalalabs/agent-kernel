@@ -1,7 +1,7 @@
 # #912: Benchmark harness (`ak-bench` core)
 
 Builds the shared, cloud-independent part of the #786 benchmark system: the `ak-bench` CLI in a new top-level
-`benchmarks/` project, the mock agent app, the load generator with the WebSocket complete driver, the `InfoFetcher`
+`benchmark/` project, the mock agent app, the load generator with the WebSocket complete driver, the `BaseFetcher`
 base and its five families, the step runner and step-end check, the commands and their state, the per-step CSVs
 and graphs. Nothing here calls a cloud API; every part is tested with a mock host (mock deployment folder, mock
 fetchers) and a local mock WebSocket server. The AWS deployment folders and fetchers come in their own issues and plug in
@@ -13,49 +13,48 @@ of restating them, and only adds what the harness build needs to pin down. Part 
 
 ## Motivation
 
-- #786 defines what the benchmark measures and how a run flows; nothing of it exists yet (no `benchmarks/` directory).
+- #786 defines what the benchmark measures and how a run flows; nothing of it exists yet (no `benchmark/` directory).
   The AWS host issues under #917 need the shared harness first, so they only add deployment folders and fetchers.
 - Precedent for a standalone project outside the `agentkernel` package: `e2e/app/pyproject.toml` (uv,
   `package = false`, depends on published `agentkernel[...]`, `:8`).
-- The trace parser the `TraceCollector` family needs is in place from #911 (on this branch, not yet on `develop`):
-  `TRACE` (`ak-py/src/agentkernel/core/logger.py:12`), `TraceStage` (`:16`), `TraceLine.parse()` (`:47`), which
+- The trace parser the `TraceFetcher` family needs is in place from #911 (on `develop` since #1002):
+  `TRACE` (`ak-py/src/agentkernel/core/logger.py:12`), `TraceStage` (`:16`), `TraceLine.parse()` (`:49`), which
   returns `None` for non-trace lines and unknown stages.
 - The harness and the app import only AK's public API (`agentkernel.core`, `agentkernel.identity`,
   `agentkernel.secret`, `agentkernel.<framework>`), never AK internals such as `core/util/` or private config classes.
 - The mock agent needs no AK change:
   - `Runner` ABC (`core/base.py:337`) with abstract `run()` (`:491`) and `stream()` (`:574`).
-  - `Runtime.run` calls `agent.runner.run()` (`core/runtime.py:546`), then saves the session (`:555`), so hooks and
+  - `Runtime.run` calls `agent.runner.run()` (`core/runtime.py:631`, `Runtime.run`), then saves the session (`:640`, `sessions().store`), so hooks and
     the session save still run around the mock delay.
-  - Same shape as `DummyRunner` / `DummyAgent` (`ak-py/tests/test_pipeline_request_handler.py:35,51`); reply type
+  - Same shape as `DummyRunner` / `DummyAgent` (`ak-py/tests/test_pipeline_request_handler.py:36,52`); reply type
     `AgentReplyAny` (`core/model.py:216`).
 - The client can set `request_id` itself: the shared WS handler uses the frame's `request_id` when given
-  (`pipeline/ws/handler.py:254`); the Lambda WS path requires one (`deployment/aws/serverless/core/router/ws_lambda.py:405-406`).
-- Replies are pushed to every connection of the reply's user (`pipeline/response_handler.py:282-284`), and the user
+  (`pipeline/ws/handler.py:256`, `_handle_chat`); the Lambda WS path requires one (`deployment/aws/serverless/core/router/ws_lambda.py:430-431`).
+- Replies are pushed to every connection of the reply's user (`pipeline/response_handler.py:286-288`, `ResponseHandler._broadcast`), and the user
   is the connection's authenticated principal (`pipeline/ws/handler.py:148-152`), so clients must never share a user.
 - A WebSocket connection without a `token` query parameter, or with one the identity provider refuses, is closed
-  (`pipeline/ws/handler.py:192-212`).
+  (`pipeline/ws/handler.py:199-218`, `_authenticate`).
 - Deploying with a `deploy.sh` next to the Terraform files is the repo's existing pattern
   (`examples/aws-serverless/websocket-openai/deploy/deploy.sh`), so a deployment needs no Python deployer class.
 - The built-in `static` provider needs one stored secret per user (`identity/provider/static.py:43-56`, values must be
   unique, `:52-54`): 1000 clients would mean 1000 secrets. A bring-your-own provider is a dotted path in
-  `identity.provider.type` (`identity/provider/factory.py:57-59`) and reads its own settings from the provider block
-  (`core/config.py:1489-1490`).
+  `identity.provider.type` (`identity/provider/factory.py:61-63`, `resolve_dotted`) and reads its own settings from the provider block
+  (`core/config.py:1487-1491`, `_IdentityProviderConfig`, `extra="allow"`).
 
 ## Requirements
 
 ### Project
 
-- New top-level `benchmarks/` directory, its own `pyproject.toml` (uv), not part of the `agentkernel` package.
+- New top-level `benchmark/` directory, its own `pyproject.toml` (uv), not part of the `agentkernel` package.
   - Console script `ak-bench`.
   - Depends on `agentkernel` from the repo's `ak-py/` (uv path source), for `TraceStage` and `TraceLine`, so the
     harness and its CI tests always use the parser that matches the branch's log format. Data and plotting libraries
     (numpy, matplotlib) are this project's dependencies only. No cloud SDK is needed by anything in this issue.
-  - Layout (one file per implementation, per #786 Hosts and `Scratches/25.Benchmarking-Design/implementation/code-layout.md`):
-    - Split by role (`Scratches/25.Benchmarking-Design/implementation/code-layout.md` Folder rules): `fetchers/` is
-      the only code that calls a cloud SDK, `results/` only reads and writes files. A `core/` folder only where there
+  - Layout (one file per implementation, per #786 Hosts):
+    - Split by role: `fetchers/` is the only code that calls a cloud SDK, `results/` only reads and writes files. A `core/` folder only where there
       are contracts, a `common/` folder for shared helpers that aren't contracts; neither is created empty.
-    - `fetchers/core/`: `info_fetcher.py` (`InfoFetcher`), one file per family with its dataclasses (`scaling.py`,
-      `resources.py`, `trace.py`, `transport.py`, `cost.py`), `stage_fetchers.py` (`StageFetchers`). No platform folder
+    - `fetchers/core/`: `base.py` (`BaseFetcher`), one file per family with its dataclasses (`scaling.py`,
+      `resources.py`, `trace.py`, `queue_depth.py`, `cost.py`), `fetcher_schedule.py` (`FetcherSchedule`). No platform folder
       (`fetchers/aws/`, ...) in this issue; they come with the AWS issues.
     - `hosts/`: `host.py` (`Host`, `Deployment`, `RunInfo`), `registry.py` (the host registry).
     - `load/`: load generator, `ClientDriver`, the WebSocket complete driver, the driver factory.
@@ -89,10 +88,11 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   - Keys marked "no default" there (`step_run.time_window_s`, `fetchers.default.poll_interval_s`) are required;
     a missing one is a load-time error naming the key.
   - Unknown keys are refused, naming the key.
-- `fetchers.<name>.poll_interval_s`, else `fetchers.default.poll_interval_s`, is the poll interval of the fetcher
-  registered as `<name>` when it runs in `during_step`.
-  - A `<name>` that no fetcher of the selected hosts has (e.g. a typo, `aws.ecs-api`) is refused before anything is
-    deployed, naming the key and the known fetcher names.
+- The poll interval of the fetcher registered as `<name>` when it runs in `during_step`: `fetchers.<name>.poll_interval_s`
+  when set, else the fetcher's own constructor `poll_interval_s`, else `fetchers.default.poll_interval_s`.
+  - A `<name>` that no fetcher of any registered host has (e.g. a typo, `aws.ecs-api`) is refused before anything is
+    deployed, naming the key and the known fetcher names. Checked against every host, so one `ak-bench.yaml` can hold
+    keys for every host.
 - `host_settings.<host>.max_cooldown_s`, when set, overrides `step_run.max_cooldown_s` for that host.
 - `mock_agent`:
   - both `min_delay` and `max_delay` set → mock agent;
@@ -114,7 +114,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
 
 ### Mock agent app
 
-- `MockRunner(Runner)` and `MockAgent(Agent)` in `benchmarks/app/`, registered with the runtime like any agent. No AK
+- `MockRunner(Runner)` and `MockAgent(Agent)` in `benchmark/app/`, registered with the runtime like any agent. No AK
   code change.
 - The delays are owned by `ak-bench.yaml` `mock_agent` (checked by `ak-bench`); `deploy` passes them to the app as
   `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` and `AK_BENCH_MOCK_AGENT_MAX_DELAY_S`. `MockRunner` reads the two variables once, at
@@ -129,7 +129,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
 
 ### Client authentication (signed tokens)
 
-- `BenchIdentityProvider(IdentityProvider)` in `benchmarks/app/`, named in the app's config as
+- `BenchIdentityProvider(IdentityProvider)` in `benchmark/app/`, named in the app's config as
   `identity.provider.type: <its dotted path>`. No AK code change.
 - **One auth token per user, one user per token.** A client (one simulated user with its own WebSocket
   connection) is numbered 1..N; its user (the `user id` column in the CSVs) is `bench-<N>`; its token is
@@ -143,7 +143,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
     the key (`secret_key: AK_BENCH_AUTH_SECRET`), resolved once when the provider is built. No component may set an
     `AK_BENCH_AUTH_SECRET` environment variable, since a set variable wins over the store (`core/config.py:1411`).
   - Every component gets read access, not only the WebSocket handler: AK builds the identity provider on demand in
-    other places too (`api/handler.py:64`), and this provider fails at build without its secret.
+    other places too (`api/handler.py:84`, `IdentityProviderFactory.get()`), and this provider fails at build without its secret.
   - The load generator gets it from `state.json`, so `step` can sign tokens without redeploying.
   - It only opens a deployment that `finish` tears down, so it is not kept anywhere after the run.
 - `authenticate(credential)`:
@@ -197,10 +197,11 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   - No send is scheduled after `load_time_s`.
 - Fetcher work never runs on the load generator's event loop (see Step runner), so polls don't delay sends.
 
-### `InfoFetcher` and families
+### `BaseFetcher` and families
 
-- `InfoFetcher[T]` (ABC, generic):
-  - constructor: `poll_interval_s` (None = from `ak-bench.yaml`), `settle_window_s` (default 0);
+- `BaseFetcher[T]` (ABC, generic):
+  - constructor: `poll_interval_s` (the host's default for it; `fetchers.<name>` in `ak-bench.yaml` overrides it, None
+    = `fetchers.default`), `settle_window_s` (default 0);
   - `name`: the registered name, used in CSV column names and `fetchers.<name>` config;
   - abstract `fetch(run, deployment, start, end) -> T`: the only method a platform subclass writes; reads, stores
     nothing; synchronous;
@@ -215,26 +216,27 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   |---|---|---|---|
   | `ScalingInfoFetcher` | `ScalingInfo` (`CountSample`s, `WorkerSpan`s) | `scaling-samples.csv`, `worker-spans.csv` | every tier's latest `running` count == its starting count |
   | `ResourceUsageFetcher` | `ResourceUsage` (`ResourceSample`s) | `resource-usage.csv` | – |
-  | `TraceCollector` | `TraceInfo` (`{request_id: {stage: ts}}`) | `stage-timestamps.csv` | – |
-  | `TransportCollector` | `QueueInfo` (`QueueDepth` samples) | `queue-depth.csv` | every queue's latest reading has 0 waiting and 0 in flight (start unused) |
+  | `TraceFetcher` | `TraceInfo` (`{request_id: {stage: ts}}`) | `stage-timestamps.csv` | – |
+  | `QueueDepthFetcher` | `QueueInfo` (`QueueDepth` samples) | `queue-depth.csv` | every queue's latest reading has 0 waiting and 0 in flight (start unused) |
   | `CostFetcher` | `CostInfo` (`CostItem`s) | `cost.csv` | – |
 
   - `ScalingInfoFetcher` also has `count_types` (e.g. `{"desired", "running"}`).
-  - Dataclass fields as in #786 Scaling, Resource usage, Cost and `Scratches/25.Benchmarking-Design/implementation/code-layout.md`.
+  - Dataclass fields as in #786 Scaling, Resource usage and Cost.
 - No duplicate rows: `store()` writes by key and replaces a row with the same key instead of adding it:
   - counts: `ts, tier, count_type, fetcher`; spans: `tier, worker, fetcher` (latest wins);
   - resource usage: `ts, tier, worker, metric, stat, fetcher`; queue depth: `ts, queue, fetcher`;
   - stage timestamps: `request_id, stage`; cost: `period_start, period_end, service, metric, fetcher`.
 - `store()` is safe when two fetchers write the same file at once (`during_step` tasks run in parallel threads).
-- `StageFetchers`: the five lists `during_step`, `cooldown_checks`, `after_step`, `after_all_steps`, `after_teardown`; one
+- `FetcherSchedule`: the five lists `during_step`, `cooldown_checks`, `after_step`, `after_all_steps`, `after_teardown`; one
   fetcher object can be in several. Each list passes its own window to `fetch()`:
   - `during_step`: (last poll, now); `cooldown_checks`: (now − `cooldown_lookback_s`, now);
   - `after_step`: (step start, step end); `after_all_steps`: (deploy start, now);
     `after_teardown`: (deploy start, teardown end).
-- `StageFetchers.validate(host)`, run when the host is loaded, before anything is deployed; refuses the host, naming the
-  host and the fetcher, when:
+- `FetcherSchedule.validate(host)`, run before anything is deployed and before each step (not on teardown, so a changed
+  host never blocks `finish`); refuses the host, naming the host and the fetcher, when:
   - a fetcher in `cooldown_checks` doesn't override `is_settled()`;
-  - a `ScalingInfoFetcher` in `cooldown_checks` doesn't have `"running"` in `count_types`.
+  - a `ScalingInfoFetcher` in `cooldown_checks` doesn't have `"running"` in `count_types`;
+  - two distinct fetchers share a `name` (rows are keyed by name).
 - A fetcher that raises in a storing list leaves its columns empty, writes a run-log entry (fetcher, list, error),
   and the run carries on. This includes the wrong-type error from `fetch_and_store()`.
 
@@ -247,7 +249,8 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   - inputs as environment variables of the script process: `AK_BENCH_DEPLOYMENT_ID` (the tag value
     `<run-id>-<host>-<mode>-<message-type>`), `AK_BENCH_AUTH_SECRET`, `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` /
     `AK_BENCH_MOCK_AGENT_MAX_DELAY_S` (only for the mock agent), `AK_BENCH_HOST_SETTINGS` (JSON of
-    `host_settings.<host>`), `AK_BENCH_OUTPUT` (where `deploy.sh` writes its result);
+    `host_settings.<host>`'s extra keys, without `max_cooldown_s`; also the name of `BenchConfig`'s env var for
+    `host_settings`, so don't leave it exported in the shell that runs `ak-bench`), `AK_BENCH_OUTPUT` (where `deploy.sh` writes its result);
   - `deploy.sh` writes `deployment.json` to `AK_BENCH_OUTPUT`: `endpoint` (URL), `resources` `{tier: ids}`,
     `queues` `{"input": ids, "output": ids}`, `logs` `{component: source}`, `settings` (the host values for
     `run-metadata.json`);
@@ -256,7 +259,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
     folder never share state.
 - `Deployment` dataclass, read from `deployment.json`: `endpoint` (URL only; tokens come from Client
   authentication), `resources`, `queues`, `logs`, `settings`; saved in `state.json` and read back unchanged.
-- `Host` dataclass: `platform`, `fetchers` (`StageFetchers`). The harness never branches on host kind.
+- `Host` dataclass: `platform`, `fetchers` (`FetcherSchedule`). The harness never branches on host kind.
 - The harness imports no cloud SDK; it only runs the scripts and reads `deployment.json`.
 
 ### Step runner (`StepRunner`)
@@ -265,7 +268,8 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   connections opened first; see Load generator). The step start (and its graphs' time axis) is the start of `before`.
 - `before` lasts `before_window_s`; live tracking starts at its start.
 - Live tracking: one background task per `during_step` fetcher, from the start of `before`:
-  - `fetch_and_store(last poll, now)` every `poll_interval_s`, each in a worker thread;
+  - `fetch_and_store(last successful poll, now)` every `poll_interval_s`, each in a worker thread (a failed poll's
+    interval is read again by the next one);
   - at step end: stop flag, one last `fetch_and_store`, then any task not done within 30 s is cancelled.
 - Starting values: at the end of `before`, one plain `fetch()` per `cooldown_checks` fetcher, kept in memory, nothing
   stored. A failed read here = no starting value; that fetcher's check is not met until the maximum cool-down.
@@ -307,7 +311,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   - `--build-ak-local` deploys agentkernel built from the ak-py working tree instead of PyPI (#786 Deployment
     folders); `run` takes it too and passes it to every deploy;
   - new run id unless `--run-id`; refuses a host × mode × message type that already has a deployment in that run;
-  - checks the `mock_agent` rules, `StageFetchers.validate()` and the deployment folder before deploying;
+  - checks the `mock_agent` rules, `FetcherSchedule.validate()` and the deployment folder before deploying;
   - makes the signing secret, runs `deploy.sh`, reads `deployment.json`;
   - writes `run-metadata.json` and `state.json`; prints the deployment id `<run-id>-<host>-<mode>-<message-type>`;
   - if `deploy.sh` fails, runs `destroy.sh` for what it may have created, records the failure in the run log, and
@@ -316,8 +320,8 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   - `--step` must be one of the load steps saved in `state.json`;
   - `step --deployment <id> --force-unlock` (decided 2026-11-23) clears a lock held from **another machine**, which
     this machine can't check: it prints who held the lock and since when, asks for confirmation (`--yes` skips the
-    prompt), clears it, writes a run-log entry, and runs no step. Documented in the command's `--help` and in the
-    testing checklist (when to use it: only once the command on the other machine is known to be dead);
+    prompt), clears it, writes a run-log entry, and runs no step. Documented in the command's `--help` and in
+    `benchmark/README.md` (when to use it: only once the command on the other machine is known to be dead);
   - refuses an existing step folder unless `--replace` (which replaces the folder);
   - no warm-up option, and `run` runs no warm-up step (decided 2026-11-23); if a run needs one, it's added by hand
     to the run script (#786 Selecting what to run).
@@ -376,8 +380,6 @@ of restating them, and only adds what the harness build needs to pin down. Part 
     `05-resource-usage`;
   - billed cost per run by service (`results/graphs/cost_graph.py`), drawn when `cost.csv` exists.
   - A graph whose data is all empty (e.g. no CPU source) is still drawn with empty panels, not skipped.
-- `Scratches/25.Benchmarking-Design/graph-examples/plot_examples.py` is the reference for layout, not production
-  code.
 
 ### Testing
 
@@ -388,7 +390,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   - a full deploy → step → plot → finish → post-run cycle against the mock host;
   - burst sends one request per client, all N at once; steady follows the scheduled-send rule;
   - step-end order, settle window, failed read restarting the window, max cool-down, stale-lock takeover, `--force-unlock`;
-  - `StageFetchers.validate()` refuses an invalid host before deploy;
+  - `FetcherSchedule.validate()` refuses an invalid host before deploy;
   - a failing fetcher → empty columns, run-log entry, run carries on;
   - the missing-responses `WARNING`;
   - `step` refusals (existing folder without `--replace`, step not in saved load steps, concurrent step);
@@ -406,7 +408,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
     and every command is refused while another holds it;
   - an unknown `fetchers.<name>` key and a missing deployment folder are refused before anything runs.
 - The harness and app tests run in CI: two steps in `.github/workflows/test-reusable.yaml` (called by `test.yaml` on
-  every PR and push to `develop`) run `uv run pytest` in `benchmarks/` and in `benchmarks/app/`. Only the cloud-free
+  every PR and push to `develop`) run `uv run pytest` in `benchmark/` and in `benchmark/app/`. Only the cloud-free
   tests; no benchmark run.
 
 ## Non-goals
@@ -422,7 +424,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
 ## Open questions
 
 Resolved 2026-11-23: O1 (connect before `before`), O4 (raw file names), O5 (two new `step_run` keys with defaults),
-O6 (`benchmarks/app/` as its own project), O7 (harness tests in the test workflow), O3 (no bring-your-own driver:
+O6 (`benchmark/app/` as its own project), O7 (harness tests in the test workflow), O3 (no bring-your-own driver:
 built-ins only), O2 (signed tokens, one per user; see Client authentication); written into the requirements above.
 
 Resolved 2026-11-25: O8 (the app's tests run in CI too: a running benchmark would not catch a mock agent with wrong

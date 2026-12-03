@@ -2,7 +2,7 @@
 name: ak-dev-bench-new-client-driver
 description: >
   Step-by-step guide for adding a new execution mode or message type to the ak-bench benchmark harness
-  (benchmarks/ak_bench/load/driver/): a new ClientDriver that talks to the deployed AK app over another transport
+  (benchmark/ak_bench/load/driver/): a new ClientDriver that talks to the deployed AK app over another transport
   or reply shape, e.g. WebSocket streaming (delta chunks), REST async, SSE. Use this skill when ak-bench must
   benchmark a mode × message type other than async + complete. Covers the ClientDriver contract (connect, send,
   close, response events), reply matching, trace_stages and the per-request durations, DriverFactory registration,
@@ -40,7 +40,7 @@ driver, most facts come from this repo; cite `file:line` for each:
   API handlers under `ak-py/src/agentkernel/api/` for HTTP): the exact request frame or body, every frame or
   response it sends back (acks, chunks, final reply, errors), which ones carry the request id, and how failures
   look (enqueue failure, agent error, permanent delivery failure).
-- **How a client authenticates** on that API with the bench token (`benchmarks/app/identity.py`,
+- **How a client authenticates** on that API with the bench token (`benchmark/app/identity.py`,
   `ak-py/src/agentkernel/identity/`).
 - **Which `TRACE` stages the request path logs** for this mode (grep the trace points for `TraceStage` in `ak-py`),
   in order: this is `trace_stages`.
@@ -113,7 +113,7 @@ The contract (`load/driver/base.py`, #786 "Client drivers"):
 - **Failures are events, not exceptions.** An app-reported failure is an `error` event. The receive task must not
   die on one bad frame; a closed connection ends it quietly (the remaining requests time out).
 - **Asyncio only, no threads.** Thousands of clients run on one event loop: no blocking calls, no per-request
-  threads. Pick an asyncio client library already in `benchmarks/pyproject.toml` (`websockets`); add one (with a
+  threads. Pick an asyncio client library already in `benchmark/pyproject.toml` (`websockets`); add one (with a
   bounded range, then `uv lock`) only if the transport needs it.
 - **Read the app's real frame / response shapes** from the AK handler that serves the mode (e.g.
   `ak-py/src/agentkernel/pipeline/ws/handler.py` for WebSocket) and cite the lines in a comment where the shape is
@@ -162,13 +162,13 @@ def driver_class(mode: str, message_type: str) -> type[ClientDriver]:
 ## Step 4: Deployment folders
 
 For each host that should run the mode, add `app/deploy/<platform>/<host>/<mode>-<message-type>/` following
-`ak-dev-bench-new-host` Step 2 and `benchmarks/app/deploy/README.md`. Mode-specific app config (streaming on, the
+`ak-dev-bench-new-host` Step 2 and `benchmark/app/deploy/README.md`. Mode-specific app config (streaming on, the
 REST route, the API front door) lives in the folder, not in `app/config.yaml`. `deployment.json`'s `endpoint` must
 be what this driver connects to.
 
 ## Step 5: Tests (local only, `127.0.0.1`)
 
-Put tests in `benchmarks/tests/load/test_<transport>_<message_type>_driver.py`.
+Put tests in `benchmark/tests/load/test_<transport>_<message_type>_driver.py`.
 
 - A local mock of the app's endpoint in `tests/mocks/` that behaves like AK for this mode: accepts only tokens signed
   with the test secret (`TokenSigner`), replies after a delay with the real frame shapes, and can drop, fail, error,
@@ -181,13 +181,13 @@ Put tests in `benchmarks/tests/load/test_<transport>_<message_type>_driver.py`.
   `timeout`.
 - Update `tests/test_registries.py`: the factory returns the new class, and the "built-ins" list in
   `test_unknown_driver_lists_builtins` includes it.
-- `cd benchmarks && uv run pytest -q` and ruff must pass.
+- `(cd benchmark && uv run pytest -q)` and `make lint-benchmark-check` must pass.
 
 ## Step 6: Docs
 
 - #786 `design.md` "Client drivers": the mode is now built-in, its trace-stage chain, and any timing caveat (e.g.
   what "first chunk" means for it).
-- `benchmarks/README.md` and `ak-bench.example.yaml`: the new `modes` / `message_types` values.
+- `benchmark/README.md` and `ak-bench.example.yaml`: the new `modes` / `message_types` values.
 
 ## Checklist
 

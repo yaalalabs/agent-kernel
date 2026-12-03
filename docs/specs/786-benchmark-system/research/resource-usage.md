@@ -43,7 +43,7 @@ class ResourceUsage:
     samples: list[ResourceSample] = field(default_factory=list)
 
 
-class ResourceUsageFetcher(InfoFetcher[ResourceUsage]):
+class ResourceUsageFetcher(BaseFetcher[ResourceUsage]):
     """One way of reading worker CPU / memory from one platform."""
 
     name: str    # registry name, e.g. "aws.ecs_service_metrics"; used in the CSV column names
@@ -54,10 +54,10 @@ class ResourceUsageFetcher(InfoFetcher[ResourceUsage]):
         Written once here, not per subclass.
         """
 
-    # fetch(run, deployment, start, end) -> ResourceUsage: abstract, from InfoFetcher; each subclass writes it
+    # fetch(run, deployment, start, end) -> ResourceUsage: abstract, from BaseFetcher; each subclass writes it
 ```
 
-- Extends `InfoFetcher[T]`, the base class every fetcher shares (see
+- Extends `BaseFetcher[T]`, the base class every fetcher shares (see
   [pluggable per-platform collectors](platform-scaling-and-cost.md#pluggable-per-platform-collectors)):
   constructor parameters `poll_interval_s` and `settle_window_s`, `fetch()` (the only method a subclass writes) and
   `fetch_and_store()`. `ResourceUsageFetcher` only adds `store()`. It has no `is_settled()`, so it can't be in the
@@ -241,7 +241,7 @@ The standard `AWS/Lambda` metrics have no CPU or memory metric. Two sources, bot
     the Lambda Insights layer ARN (per region and architecture). Our Terraform has a `layers` variable on all four functions (request handler, agent runner,
     response handler, WebSocket connection handler) and the authorizer, so no Terraform change. AWS publishes the
     ARNs as a table per version, with no lookup API, so a Terraform module shared by every Lambda deployment folder
-    (`benchmarks/app/deploy/aws/lambda/modules/lambda_insights`, decided 2026-12-01) holds a region → ARN map for one pinned
+    (`benchmark/app/deploy/aws/lambda/modules/lambda_insights`, decided 2026-12-01) holds a region → ARN map for one pinned
     version; an unlisted region fails the deploy (decided 2026-11-27, #914).
   - Container-image functions (the agent runner, `package_type = "Image"`, decided 2026-11-30, #914): layers don't
     apply; the deployment folder's Dockerfile installs the extension from AWS's `lambda-insights-extension.rpm`

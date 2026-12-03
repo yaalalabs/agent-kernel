@@ -1,13 +1,13 @@
 # #914: AWS Lambda benchmark host (`lambda`, WebSocket complete) — Implementation Spec
 
 How the approved [design.md](design.md) is built: the deployment folder
-`benchmarks/app/deploy/aws/lambda/async-complete/`, the shared AWS code under `benchmarks/ak_bench/fetchers/aws/`, the
-`lambda` host bundle in `benchmarks/ak_bench/hosts/aws.py` (with the billed cost from Cost Explorer in its
+`benchmark/app/deploy/aws/lambda/async-complete/`, the shared AWS code under `benchmark/ak_bench/fetchers/aws/`, the
+`lambda` host bundle in `benchmark/ak_bench/hosts/aws.py` (with the billed cost from Cost Explorer in its
 `after_teardown` list), and the one harness fix (the chat route in the WebSocket
 frame). The design is the requirements source; this document says how each requirement is met. Everything plugs in
-through the existing seams: the deployment folder script contract (`benchmarks/app/deploy/README.md`), the five
-`InfoFetcher` families (`benchmarks/ak_bench/fetchers/core/`) and `HostRegistry`
-(`benchmarks/ak_bench/hosts/registry.py:10`). No `ak-py/` or `ak-deployment/` file changes.
+through the existing seams: the deployment folder script contract (`benchmark/app/deploy/README.md`), the five
+`BaseFetcher` families (`benchmark/ak_bench/fetchers/core/`) and `HostRegistry`
+(`benchmark/ak_bench/hosts/registry.py:10`). No `ak-py/` or `ak-deployment/` file changes.
 
 Dev skills this follows: `ak-dev-bench-new-host`, `ak-dev-bench-new-fetcher`, `ak-dev-bench-architecture`.
 File layout follows `Scratches/25.Benchmarking-Design/implementation/code-layout.md` ("aws/").
@@ -17,7 +17,7 @@ File layout follows `Scratches/25.Benchmarking-Design/implementation/code-layout
 ### Layout of new and changed files
 
 ```
-benchmarks/
+benchmark/
 ├── pyproject.toml                         # + boto3 dependency
 ├── ak-bench.example.yaml                  # - fetchers.aws.ecs_api
 ├── README.md                              # lambda host, caller IAM (incl. ce:GetCostAndUsage), cost tag
@@ -32,8 +32,8 @@ benchmarks/
 │       │   ├── cloudwatch_logs.py         # LogsInsights, LogsInsightsLimitError
 │       │   ├── cloudwatch_metrics.py      # MetricData
 │       │   └── periods.py                 # DelayedPeriods
-│       ├── transport/sqs.py               # SqsTransportCollector
-│       ├── trace/cloudwatch_logs.py       # CloudWatchLogsTraceCollector
+│       ├── transport/sqs.py               # SqsQueueDepthFetcher
+│       ├── trace/cloudwatch_logs.py       # CloudWatchLogsTraceFetcher
 │       ├── scaling/
 │       │   ├── cloudwatch_metric.py       # CloudWatchMetricScalingInfoFetcher
 │       │   └── lambda_log_streams.py      # LambdaLogStreamsScalingInfoFetcher (not bound)
@@ -69,12 +69,12 @@ Terraform inputs of `deploy.sh` and `destroy.sh` the same, the second holds the 
 deployment folder (decided 2026-12-01). No pre-Terraform check
 script (decided 2026-11-29): a bad input fails in Terraform or AWS, and `destroy.sh` cleans up.
 
-### Deployment folder `benchmarks/app/deploy/aws/lambda/async-complete/`
+### Deployment folder `benchmark/app/deploy/aws/lambda/async-complete/`
 
 #### Working files
 
 All per-deployment files live under `W = $AK_BENCH_OUTPUT/lambda/` (`AK_BENCH_OUTPUT` is the deployment's results
-directory, `results/<run-id>/aws/lambda/async/complete/`, `benchmarks/ak_bench/run/commands.py:107,134`):
+directory, `results/<run-id>/aws/lambda/async/complete/`, `benchmark/ak_bench/run/commands.py:107,134`):
 
 | Path | What | Written by | Removed by |
 |---|---|---|---|
@@ -130,7 +130,7 @@ Same shape as the examples' `deploy.sh` (`examples/aws-serverless/openai/deploy/
    uv picks wheels for the Lambda runtime, not the machine running the script (no `--only-binary`, like the
    serverless examples, decided 2026-11-29).
 2. `create_deployment_package <entry>` for `request_handler`, `agent_runner`, `response_handler`,
-   `ws_connection_handler`; each, from `benchmarks/app/` (`pushd ../../../..`):
+   `ws_connection_handler`; each, from `benchmark/app/` (`pushd ../../../..`):
    - `rm -rf` and `mkdir -p "$W/dist_<entry>"`;
    - `uv export --no-hashes --no-dev --no-editable > "$W/requirements.txt"` (the app's dependencies as they are, like
      the examples' export; `--no-editable` writes the app's local `ak-py` as `../../ak-py` instead of `-e ../../ak-py`,
@@ -390,7 +390,7 @@ Billed cost (added with `aws.cost_explorer`):
   `post-run` again.
 - "Left after teardown": the `/aws/lambda-insights` log group's charges aren't in `cost.csv` (untagged, shared).
 
-`benchmarks/README.md` (with the caller IAM list the design adds there): `ce:GetCostAndUsage` and the cost allocation
+`benchmark/README.md` (with the caller IAM list the design adds there): `ce:GetCostAndUsage` and the cost allocation
 tag prerequisite.
 
 ### Shared AWS code (`fetchers/aws/common/`)
@@ -507,12 +507,12 @@ constructor argument. Every fetcher returns an empty result for an empty `deploy
 **before** reading `settings["region"]` (`finish` after a failed deploy passes `Deployment("", {}, {}, {}, {})`,
 `run/commands.py:52`).
 
-#### `SqsTransportCollector` (`transport/sqs.py`, `name = "sqs"`)
+#### `SqsQueueDepthFetcher` (`transport/sqs.py`, `name = "sqs"`)
 
 ```python
-class SqsTransportCollector(TransportCollector):
+class SqsQueueDepthFetcher(QueueDepthFetcher):
     name = "sqs"
-    def __init__(self, clients: AwsClients, **kwargs): ...   # poll_interval_s / settle_window_s through InfoFetcher
+    def __init__(self, clients: AwsClients, **kwargs): ...   # poll_interval_s / settle_window_s through BaseFetcher
     def fetch(self, run, deployment, start, end) -> QueueInfo:
         # per (queue, ids) in deployment.queues.items():
         #   GetQueueAttributes(QueueUrl=ids["url"], AttributeNames=[ApproximateNumberOfMessages,
@@ -520,9 +520,9 @@ class SqsTransportCollector(TransportCollector):
         #   -> QueueDepth(ts=end, queue=queue, waiting=int(Messages) + int(MessagesDelayed), in_flight=int(MessagesNotVisible))
 ```
 
-`is_settled()` / `has_value()` come from `TransportCollector` (`fetchers/core/transport.py:30-35`).
+`is_settled()` / `has_value()` come from `QueueDepthFetcher` (`fetchers/core/queue_depth.py:30-35`).
 
-#### `CloudWatchLogsTraceCollector` (`trace/cloudwatch_logs.py`, `name = "aws.cloudwatch_logs"`)
+#### `CloudWatchLogsTraceFetcher` (`trace/cloudwatch_logs.py`, `name = "aws.cloudwatch_logs"`)
 
 - One `LogsInsights.query(sorted(set(deployment.logs.values())), 'fields @message | filter @message like "- TRACE - ["',
   start, end)` (no `align_s`: a non-`stats` query, so `recordsMatched` is exact and splits are by second).
@@ -532,7 +532,7 @@ class SqsTransportCollector(TransportCollector):
   message).
 
 The name isn't stored in `stage-timestamps.csv` (no fetcher column, `fetchers/core/trace.py:20`); it exists for
-`StageFetchers.validate` and the run log.
+`FetcherSchedule.validate` and the run log.
 
 #### `CloudWatchMetricScalingInfoFetcher` (`scaling/cloudwatch_metric.py`)
 
@@ -669,8 +669,8 @@ class CostExplorerCostFetcher(CostFetcher):
 
 ```python
 clients = AwsClients()
-sqs = SqsTransportCollector(clients, settle_window_s=60)
-traces = CloudWatchLogsTraceCollector(clients)
+sqs = SqsQueueDepthFetcher(clients, settle_window_s=60)
+traces = CloudWatchLogsTraceFetcher(clients)
 concurrent = CloudWatchMetricScalingInfoFetcher(clients, "AWS/Lambda", "ConcurrentExecutions", "FunctionName")
 lambda_insights = LambdaInsightsResourceFetcher(clients)
 report_memory = LambdaReportMemoryResourceFetcher(clients)
@@ -681,7 +681,7 @@ cost = CostExplorerCostFetcher(clients)
 HOSTS: dict[str, Host] = {
     "lambda": Host(
         platform="aws",
-        fetchers=StageFetchers(
+        fetchers=FetcherSchedule(
             during_step=[sqs],
             cooldown_checks=[sqs, concurrent],
             after_step=[traces, concurrent, lambda_insights, report_memory],
@@ -695,7 +695,7 @@ HOSTS: dict[str, Host] = {
 - No `poll_interval_s` passed: `sqs` takes `fetchers.sqs.poll_interval_s` or `fetchers.default` from `ak-bench.yaml`.
 - `registry.py`: `from ak_bench.hosts import aws`; `_BUILTINS: ClassVar[dict[str, Host]] = {**aws.HOSTS}`; the
   docstring drops "ecs / lambda are added by the AWS issues" for "ecs comes with #915".
-- Import order is safe: `hosts/aws.py` → `fetchers/...` → `fetchers/core/info_fetcher.py` → `hosts/host.py`, which
+- Import order is safe: `hosts/aws.py` → `fetchers/...` → `fetchers/core/base.py` → `hosts/host.py`, which
   imports no registry (`hosts/host.py:6-7`).
 
 ### Consumer changes
@@ -721,8 +721,8 @@ HOSTS: dict[str, Host] = {
   unchecked (`run/commands.py:108-109`); the folder now validates it.
 - **`ak-bench.example.yaml`:** the `aws.ecs_api` block (`:25-26`) is removed; `fetchers.sqs` stays (it is a `lambda`
   fetcher name, so `Deploy.check` accepts it, `run/commands.py:95`).
-- **`benchmarks/pyproject.toml`:** `"boto3>=1.41.4,<2.0.0"` in `dependencies` (same range as `agentkernel[aws]`,
-  `benchmarks/uv.lock` shows `boto3>=1.41.4,<2.0.0` under the `aws` extra); then `uv lock`.
+- **`benchmark/pyproject.toml`:** `"boto3>=1.41.4,<2.0.0"` in `dependencies` (same range as `agentkernel[aws]`,
+  `benchmark/uv.lock` shows `boto3>=1.41.4,<2.0.0` under the `aws` extra); then `uv lock`.
 
 ### Behavioural changes
 
@@ -737,7 +737,7 @@ HOSTS: dict[str, Host] = {
    "post-run not needed"; `post-run` on it writes `cost.csv` and the billed cost graph (intentional: the billed cost,
    #786 Cost). The `finish` / `post-run` code is unchanged (`run/commands.py:253-255,269-275`).
 
-**Non-changes:** the `deployment.json` / `state.json` / CSV layouts; the script contract; `InfoFetcher` and family
+**Non-changes:** the `deployment.json` / `state.json` / CSV layouts; the script contract; `BaseFetcher` and family
 signatures; `app/` code and `config.yaml`; every `ak-py` and `ak-deployment` file.
 
 ## Error handling
@@ -772,7 +772,7 @@ report only; the first-run check measures the trace split for the 1000 step. `aw
 
 ## Testing
 
-All cloud-free; `cd benchmarks && uv run pytest -q` and `uv run ruff check . && uv run ruff format --check .`.
+All cloud-free; `cd benchmark && uv run pytest -q` and `uv run ruff check . && uv run ruff format --check .`.
 Test files are named uniquely (the test folders have no `__init__.py`). SDK calls are stubbed with
 `botocore.stub.Stubber` on real clients built offline (`boto3.client(service, region_name="eu-west-1",
 aws_access_key_id="x", aws_secret_access_key="x")`), handed to the fetcher through a `FakeClients` whose `get()`
@@ -785,7 +785,7 @@ returns them; `LogsInsights(poll_s=0)` in tests; the metric fetcher's clock thro
 | `tests/fetchers/aws/common/test_aws_common_logs_insights.py` | `@timestamp` half-open filter prepended with ms values; whole-second `startTime`/`endTime` rounded out; a 10,000-row result split into `ceil(recordsMatched / 10,000)` sub-queries whose filters chain without gaps or overlaps; split points on `align_s` multiples, clamped to the boundary inside the range when the equal-width point floors to `start` or before; a sub-range still at the limit split again (recursion); a one-bin (or one-second) range at the limit raises `LogsInsightsLimitError`; `Failed` raises; `Running` polled until `Complete`; pages read until no `nextToken` (2,500 rows in pages of 1,000); pages adding up to 10,000 rows still split; paging stops on an empty page with a token and at 10,000 rows |
 | `tests/fetchers/aws/common/test_aws_common_metric_data.py` | all queries in one `GetMetricData` call with `ScanBy=TimestampAscending`; `NextToken` followed; a query with no datapoints → `{}`; `Forbidden` / `InternalError` raise |
 | `tests/fetchers/aws/common/test_aws_common_periods.py` | `window()` floors, clips at `now − delay`, moves a short read back one period |
-| `tests/fetchers/aws/transport/test_aws_transport_sqs.py` | both queues read by URL; attributes → ints, `waiting` = visible + delayed, `in_flight` = not visible; one sample per queue at `end`; `is_settled()` true only when every count of both queues is 0 (visible, delayed, in flight); empty `queues` → no call |
+| `tests/fetchers/aws/queue_depth/test_aws_queue_depth_sqs.py` | both queues read by URL; attributes → ints, `waiting` = visible + delayed, `in_flight` = not visible; one sample per queue at `end`; `is_settled()` true only when every count of both queues is 0 (visible, delayed, in flight); empty `queues` → no call |
 | `tests/fetchers/aws/trace/test_aws_trace_cloudwatch_logs.py` | parsing via `TraceLine`, non-trace lines skipped, all log groups in one query, earliest stage kept for a repeated stage, line timestamp used (not `@timestamp`) |
 | `tests/fetchers/aws/scaling/test_aws_scaling_cloudwatch_metric.py` | period-end `ts`; missing minute → 0 once older than `metric_delay_s`; newer minutes left out; short read moved back; idle lookback → zeros; one query per tier with `FunctionName`; a datapoint off the grid raises; empty `resources` → no samples and no call; `name == "aws.cloudwatch_metric.ConcurrentExecutions"`; `is_settled` through the base |
 | `tests/fetchers/aws/scaling/test_aws_scaling_lambda_log_streams.py` | rows per bin = running count; the same missing-period cases with `log_delay_s`; `period_s=120` queries `bin(2m)`; a bin off the grid raises; `period_s` 30, 90 and 3660 refused |

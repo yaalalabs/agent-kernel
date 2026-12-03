@@ -1,23 +1,23 @@
 # #914: AWS Lambda benchmark host (`lambda`, WebSocket complete)
 
-Adds the first real host to `ak-bench`: the deployment folder `benchmarks/app/deploy/aws/lambda/async-complete/`, which
+Adds the first real host to `ak-bench`: the deployment folder `benchmark/app/deploy/aws/lambda/async-complete/`, which
 deploys the benchmark app on AWS Lambda + SQS in queue mode with WebSocket complete delivery; the shared AWS fetcher
 code (`fetchers/aws/`) that reads queue depth, trace lines, worker counts, memory and the billed cost (Cost Explorer);
 and the `lambda` entry in the host registry. Built on the #912 harness; everything plugs in through the deployment folder script contract, the
-`InfoFetcher` families and `HostRegistry`. **One harness fix is needed, against the issue's "adds no harness change":**
+`BaseFetcher` families and `HostRegistry`. **One harness fix is needed, against the issue's "adds no harness change":**
 the WebSocket complete driver must send `"route": "chat"` in each frame, or API Gateway never routes it to the chat
 handler (see Motivation and "Harness fix").
 
 The system design is `docs/specs/786-benchmark-system/design.md` (PR #893): sections "Hosts", "Deployment folders",
 "Scaling", "Resource usage", "Cost", "Throughput and latency" and "Check on the first runs". This document cites them instead
-of restating them and pins down what the Lambda build needs. Script contract: `benchmarks/app/deploy/README.md`.
+of restating them and pins down what the Lambda build needs. Script contract: `benchmark/app/deploy/README.md`.
 Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/platform-scaling-and-cost.md` and
 `research/resource-usage.md`.
 
 ## Motivation
 
-- `HostRegistry._BUILTINS` is empty (`benchmarks/ak_bench/hosts/registry.py:10`) and there are no deployment folders
-  (`benchmarks/app/deploy/README.md:5`), so `ak-bench deploy` has nothing to deploy. #786 builds `lambda` first
+- `HostRegistry._BUILTINS` is empty (`benchmark/ak_bench/hosts/registry.py:10`) and there are no deployment folders
+  (`benchmark/app/deploy/README.md:5`), so `ak-bench deploy` has nothing to deploy. #786 builds `lambda` first
   (#786 Scope, build order).
 - The serverless Terraform module already has what the folder needs, so no `ak-deployment/` change:
   - queue mode + `execution_mode = "async"` + `message_type` (`ak-deployment/ak-aws/serverless/variables.tf:34,56,70`);
@@ -31,13 +31,13 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - **Blocker: frames without a `route` never reach the chat handler on API Gateway.** The WebSocket API selects the
   route by `$request.body.route` (`modules/websocket-api-gateway/main.tf:15`); a frame without it goes to `$default`
   (`:32-36`), whose handler answers "Route ... not found" without enqueuing (`ws_lambda.py:328-338`). The #912 driver
-  sends `{"request_id", "body"}` with no `route` (`benchmarks/ak_bench/load/driver/ws_complete.py:48`). The shared
+  sends `{"request_id", "body"}` with no `route` (`benchmark/ak_bench/load/driver/ws_complete.py:48`). The shared
   WebSocket handler (ECS / Kubernetes) treats a missing `route` and `route == chat_route` the same way
   (`pipeline/ws/handler.py:241-242`), so adding `"route": "chat"` works on every host. The module sets
   `AK_WEBSOCKET_API__CHAT_ROUTE` from `ws_chat_route`, default `chat` (`state.tf:547,637`, `variables.tf:242`).
-- **Blocker: every function imports the agent.** Each entry file does `import agent` (`benchmarks/app/README.md:15-17`).
+- **Blocker: every function imports the agent.** Each entry file does `import agent` (`benchmark/app/README.md:15-17`).
   Without both delay variables, `agent.py` builds the real OpenAI agent and resolves `OPENAI_API_KEY`
-  (`benchmarks/app/agent.py:10-19`), which raises when it isn't stored (`secret/manager.py:74-75`). With the delays
+  (`benchmark/app/agent.py:10-19`), which raises when it isn't stored (`secret/manager.py:74-75`). With the delays
   only on the agent runner (as the issue says), the other three functions would fail at import in a mock run.
 - **The WebSocket URL output has no stage.** `websocket_api_endpoint_url` is the API's `api_endpoint`
   (`modules/websocket-api-gateway/outputs.tf:3-5`); the stage name is a separate output (`outputs.tf`
@@ -49,12 +49,12 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   handler never gets it" (`variables.tf:199`; no SSM policy in `modules/ws-connection-handler/main.tf`). But
   `$connect` is where the bench token is checked (`deployment/aws/serverless/akwsconnectionhandler.py:10`,
   `core/router/ws_lambda.py:181`), and `BenchIdentityProvider` refuses to build without its secret
-  (`benchmarks/app/identity.py:19-21`). The folder adds that grant itself.
+  (`benchmark/app/identity.py:19-21`). The folder adds that grant itself.
 - **Gap: name lengths.** The module names IAM roles `<prefix>-<function_name>-lambda-role`
   (`modules/ws-connection-handler/main.tf:15`, `modules/response-handler/main.tf:65`, ...). IAM role names are at most
   64 characters ([IAM quotas](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html)). A default
   deployment id is 38 characters (`20261127T101500Z-lambda-async-complete`, run id format
-  `benchmarks/ak_bench/run/commands.py:65`), so with the default `ws-connection-handler` name the role is 73
+  `benchmark/ak_bench/run/commands.py:65`), so with the default `ws-connection-handler` name the role is 73
   characters.
 - The queues are FIFO by default (`variables.tf:486`). The WebSocket path uses the session id as the message group
   (`deployment/aws/serverless/akresponsehandler.py:157`). For a FIFO event source, Lambda's concurrency is capped by
@@ -63,7 +63,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   session, so N clients give N groups.
 - The queue transport type is not injected by the module (only queue URLs, `modules/request-handler/main.tf:417,420`,
   `modules/agent-runner/main.tf:360-361`), and `app/config.yaml` leaves host keys out on purpose
-  (`benchmarks/app/config.yaml:1-2`), so the folder sets it.
+  (`benchmark/app/config.yaml:1-2`), so the folder sets it.
 - Lambda Insights layer ARNs differ per region, architecture and version, with no lookup API; AWS publishes them as
   tables ([x86-64](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Lambda-Insights-extension-versionsx86-64.html)).
 - Logs Insights returns at most 10,000 rows per query by default (100,000 with `limit` and paging); `GetQueryResults`
@@ -75,16 +75,16 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   1000-client step sends about 100,000 requests (1000 clients × 300 s ÷ 3 s average gap), about 8 trace lines each,
   so the trace read must split its time range too, not only the resource reads.
 - **Billed cost has a home but no AWS fetcher.** The `CostFetcher` family and its `store()` writing `cost.csv` exist
-  (`benchmarks/ak_bench/fetchers/core/cost.py:24-32`); `post-run` runs the host's `after_teardown` list for (deploy
+  (`benchmark/ak_bench/fetchers/core/cost.py:24-32`); `post-run` runs the host's `after_teardown` list for (deploy
   start, teardown) and re-plots (`run/commands.py:269-275`); `finish` prints whether post-run is needed
   (`:253-254`); the cost graph draws `cost.csv` (`results/graphs/cost_graph.py:10-18`). The `lambda` host's
   `after_teardown` is empty (`hosts/aws.py:28`, "Cost Explorer comes with #916"), so a Lambda run has no billed cost.
-- The example config sets `fetchers.aws.ecs_api` (`benchmarks/ak-bench.example.yaml:25`), and `deploy` refuses a
+- The example config sets `fetchers.aws.ecs_api` (`benchmark/ak-bench.example.yaml:25`), and `deploy` refuses a
   `fetchers.<name>` key that the deployed host doesn't have, so the example can't deploy `lambda` until `ecs` exists.
 
 ## Requirements
 
-### Deployment folder `benchmarks/app/deploy/aws/lambda/async-complete/`
+### Deployment folder `benchmark/app/deploy/aws/lambda/async-complete/`
 
 - Files: Terraform (`main.tf`, `variables.tf`, `outputs.tf`, `providers.tf`), `deploy.sh`, `destroy.sh`, one entry
   file per function, and a `README.md` (prerequisites: Terraform, uv, zip, AWS credentials).
@@ -119,7 +119,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - **Packaging (zip):** one zip per function, `dist_<entry file>.zip`, built the way the examples build their `dist_*`
   packages (decided 2026-11-29). The four hold the same dependencies (every function imports `agent`) and differ in
   their entry file. Zips, not images (the `openai` example), because the Lambda Insights layer only applies to zips.
-  - Dependencies of `benchmarks/app/` plus `agentkernel[aws]`, with `agentkernel` built from the repo's `ak-py/` (not
+  - Dependencies of `benchmark/app/` plus `agentkernel[aws]`, with `agentkernel` built from the repo's `ak-py/` (not
     editable), installed for the Lambda runtime (Python 3.12, x86_64 manylinux wheels).
   - The app's dependencies as they are: the benchmark doesn't trim them (decided 2026-11-29). With
     `agentkernel[api,openai]` (the `openai` extra pulls `openai-guardrails` and spaCy) each zip is 116 MB zipped /
@@ -190,7 +190,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   - FIFO stays on (AK default), recorded in `settings`; no DLQ (AK default).
 - **Lambda Insights** (`host_settings.lambda.lambda_insights`, default `true` when the key is absent):
   - `true`: the layer ARN for the region (x86_64, one pinned extension version) goes into `layers` of all four
-    functions. A Terraform module shared by every Lambda folder (`benchmarks/app/deploy/aws/lambda/modules/lambda_insights`,
+    functions. A Terraform module shared by every Lambda folder (`benchmark/app/deploy/aws/lambda/modules/lambda_insights`,
     decided 2026-12-01) holds a region → ARN map copied from AWS's table for that version; a region not in the map
     fails the plan, naming the region and the setting to switch it off.
   - `false`: no layer.
@@ -228,9 +228,9 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - **Left after teardown (recorded in the README, not removed):** the account-wide `/aws/lambda-insights` log group,
   which the extension creates and every Lambda Insights function in the account shares. It carries no run tag.
 
-### Shared AWS code (`benchmarks/ak_bench/fetchers/aws/`, reused by #915)
+### Shared AWS code (`benchmark/ak_bench/fetchers/aws/`, reused by #915)
 
-- `boto3` added to `benchmarks/pyproject.toml` `dependencies` with a bounded range (same lower bound as
+- `boto3` added to `benchmark/pyproject.toml` `dependencies` with a bounded range (same lower bound as
   `agentkernel[aws]`).
 - **`common/`**, helpers, not contracts:
   - `AwsClients`: thread-safe cache of boto3 clients per (service, region), created on first use under a lock (boto3
@@ -264,13 +264,13 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
     - Used by all four log-based fetchers, so "splits the time range" is written once.
   - `MetricData.get(queries, start, end, period_s) -> {id: {period_start: value}}`: `GetMetricData` with paging, all
     tiers in one call.
-- **`SqsTransportCollector`** (`sqs`, `transport/sqs.py`):
+- **`SqsQueueDepthFetcher`** (`sqs`, `transport/sqs.py`):
   - per key of `deployment.queues`: `GetQueueAttributes` `ApproximateNumberOfMessages` +
     `ApproximateNumberOfMessagesDelayed` → `waiting`, `ApproximateNumberOfMessagesNotVisible` → `in_flight`; one
     `QueueDepth` at `end` per queue. A delayed message (delay queue) isn't picked up yet, so it counts as waiting and
     the cool-down never reads a queue with a message on hold as empty; AK's queues have no delay (0 s default) (decided 2026-11-29, #914);
   - `settle_window_s = 60` is set in the host, not in the class.
-- **`CloudWatchLogsTraceCollector`** (`trace/cloudwatch_logs.py`):
+- **`CloudWatchLogsTraceFetcher`** (`trace/cloudwatch_logs.py`):
   - one query over every log group in `deployment.logs` for (start, end): `fields @message | filter @message like
     "- TRACE - ["`;
   - each `@message` parsed with `TraceLine.parse` (`agentkernel.core`); `None` is skipped; the stage time is the
@@ -291,7 +291,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
     `after_step_wait_s` (default 60 s) is shorter, the last minute or so of the cool-down is never stored and the
     worker-count graph ends early. Lambda runs set `after_step_wait_s ≥ metric_delay_s` (testing checklist; no code).
 - **Run-log on failure, never a fallback value:** every fetcher lets SDK errors raise; `FetcherInvoker` logs them and
-  the columns stay empty (`benchmarks/ak_bench/run/fetcher_invoker.py:19-35`).
+  the columns stay empty (`benchmark/ak_bench/run/fetcher_invoker.py:19-35`).
 
 ### Lambda resource usage fetchers (`fetchers/aws/resources/`), memory only
 
@@ -336,7 +336,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 #786 "Cost" is the source; this pins down the Lambda host's part. No harness change: `post-run`, `cost.csv`, the
 `CostFetcher` contract and the cost graph exist (see Motivation).
 
-- A `CostFetcher` in `benchmarks/ak_bench/fetchers/aws/cost/cost_explorer.py`; `name = "aws.cost_explorer"`; takes
+- A `CostFetcher` in `benchmark/ak_bench/fetchers/aws/cost/cost_explorer.py`; `name = "aws.cost_explorer"`; takes
   the shared `AwsClients`.
 - **Query:** AWS Cost Explorer `GetCostAndUsage`:
   - filter: tag `ak-bench-run-id` = the deployment id (`<run-id>-<host>-<mode>-<message-type>`, `run.deployment_id`),
@@ -360,7 +360,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   aws.cost_explorer`). `post-run` writes `cost.csv` in the deployment folder and draws the billed cost graph; it can
   be run again.
 - **Whole deployment only:** every step together, never per step (one tag value per deployment, #786 Cost).
-- **Prerequisites and permissions** (in the folder README and `benchmarks/README.md`):
+- **Prerequisites and permissions** (in the folder README and `benchmark/README.md`):
   - `ak-bench-run-id` activated once as a cost allocation tag in the billing / management account; without it the
     filter returns nothing;
   - the harness caller needs `ce:GetCostAndUsage`.
@@ -368,16 +368,16 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   pages per deployment. The `/aws/lambda-insights` log group is shared and untagged, so its ingestion isn't in
   `cost.csv` (see "Left after teardown"; checked under R7).
 
-### `lambda` host (`benchmarks/ak_bench/hosts/aws.py`)
+### `lambda` host (`benchmark/ak_bench/hosts/aws.py`)
 
-- `HOSTS = {"lambda": Host(platform="aws", fetchers=StageFetchers(...))}`, merged into `HostRegistry._BUILTINS`.
+- `HOSTS = {"lambda": Host(platform="aws", fetchers=FetcherSchedule(...))}`, merged into `HostRegistry._BUILTINS`.
 - One object per fetcher, shared by the lists (and later by `ecs`):
 
   | List | Fetchers, in order |
   |---|---|
   | `during_step` | `sqs` |
   | `cooldown_checks` | `sqs` (`settle_window_s = 60`), `aws.cloudwatch_metric.ConcurrentExecutions` |
-  | `after_step` | trace collector, `aws.cloudwatch_metric.ConcurrentExecutions`, `aws.lambda_insights`, `aws.lambda_report_memory` |
+  | `after_step` | trace fetcher, `aws.cloudwatch_metric.ConcurrentExecutions`, `aws.lambda_insights`, `aws.lambda_report_memory` |
   | `after_all_steps` | none |
   | `after_teardown` | `aws.cost_explorer` |
 
@@ -393,7 +393,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - The driver test and the mock WebSocket server (`tests/mocks/ws_server.py`) check that every frame carries it.
 - No other harness change.
 
-### Tests (cloud-free, `benchmarks/tests/`)
+### Tests (cloud-free, `benchmark/tests/`)
 
 - Every fetcher, with `botocore.stub.Stubber` or a fake client; test files named uniquely
   (`test_aws_<family>_<source>.py`):
@@ -418,16 +418,16 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 
 ### Docs, skills, changelog and config
 
-- `benchmarks/ak-bench.example.yaml`: drop `fetchers.aws.ecs_api` (back with #915), so the example deploys `lambda`.
+- `benchmark/ak-bench.example.yaml`: drop `fetchers.aws.ecs_api` (back with #915), so the example deploys `lambda`.
 - **Harness-only wording, written for #912 when no host existed; #914 replaces it** (the first host):
-  - `benchmarks/README.md:7`: "no built-in host yet; ... come with the AWS issues (#917)" → the `lambda` host and
+  - `benchmark/README.md:7`: "no built-in host yet; ... come with the AWS issues (#917)" → the `lambda` host and
     its folder (`ecs` comes with #915); plus the harness caller's IAM permissions (`sqs:GetQueueAttributes`,
     `logs:StartQuery`, `logs:GetQueryResults`, `cloudwatch:GetMetricData`, `ce:GetCostAndUsage`, plus what Terraform
     needs to deploy) and the cost allocation tag prerequisite.
-  - `benchmarks/README.md:58`: the `deploy --host ecs` example → `--host lambda`.
-  - `benchmarks/app/deploy/README.md:5`: "There are none yet: they come with the host issues" → names
+  - `benchmark/README.md:58`: the `deploy --host ecs` example → `--host lambda`.
+  - `benchmark/app/deploy/README.md:5`: "There are none yet: they come with the host issues" → names
     `aws/lambda/async-complete/`.
-  - `benchmarks/ak_bench/hosts/registry.py:8` docstring: "ecs / lambda are added by the AWS issues" → "ecs comes with
+  - `benchmark/ak_bench/hosts/registry.py:8` docstring: "ecs / lambda are added by the AWS issues" → "ecs comes with
     #915". The `(none)` branch of the unknown-host error stays (it is generic).
   - `changelog.d/912.added.md`: drop "No built-in host ships yet" (#912 is unreleased, not in `CHANGELOG.md`).
   - `.agents/skills/ak-dev-bench-new-host/SKILL.md:194-196` ("once `_BUILTINS` holds real hosts, update
@@ -458,7 +458,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   a real-agent run, and for the billed cost: `ak-bench-run-id` activated as a cost allocation tag and
   `ce:GetCostAndUsage` for the caller. Its "Running a benchmark" `post-run` line says it writes the billed cost about a
   day after `finish` (today: "re-plots only until cost (#916)").
-- `benchmarks/app/README.md` / `app/deploy/README.md`: the mock delay variables go to every component that imports
+- `benchmark/app/README.md` / `app/deploy/README.md`: the mock delay variables go to every component that imports
   `agent`, not only the agent runner.
 
 ### Acceptance

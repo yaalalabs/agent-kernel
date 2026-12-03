@@ -1,7 +1,7 @@
 # #914: AWS Lambda benchmark host (`lambda`, WebSocket complete) — Implementation Plan
 
 Order of work for [spec.md](spec.md) (requirements: [design.md](design.md)). Each iteration leaves
-`cd benchmarks && uv run pytest -q` green. Tests for new code land with the code (cloud-free, stubbed SDK); the
+`cd benchmark && uv run pytest -q` green. Tests for new code land with the code (cloud-free, stubbed SDK); the
 "Tests" iteration closes the gaps and runs the whole suite. The deployment folder is checked by hand in the
 acceptance run, not in CI.
 
@@ -17,8 +17,8 @@ acceptance run, not in CI.
 ## Iteration 1: Chat route in the WebSocket frame
 
 - **Goal:** every frame the driver sends carries `"route": "chat"`; the mock server proves it.
-- **Files:** `benchmarks/ak_bench/load/driver/ws_complete.py`, `benchmarks/tests/mocks/ws_server.py`,
-  `benchmarks/tests/load/test_ws_complete_driver.py`.
+- **Files:** `benchmark/ak_bench/load/driver/ws_complete.py`, `benchmark/tests/mocks/ws_server.py`,
+  `benchmark/tests/load/test_ws_complete_driver.py`.
 - **Steps:**
   1. Add `CHAT_ROUTE = "chat"` to the driver and put it in the frame (spec: Consumer changes).
   2. Mock server: a frame whose `route` isn't `"chat"` gets the `$default` `SYSTEM_RESPONSE`, no `CHAT_QUEUED` or
@@ -30,7 +30,7 @@ acceptance run, not in CI.
 ## Iteration 2: `boto3` and the shared AWS helpers
 
 - **Goal:** `fetchers/aws/common/` exists and is tested; nothing uses it yet.
-- **Files:** `benchmarks/pyproject.toml`, `benchmarks/uv.lock`; new `ak_bench/fetchers/aws/__init__.py`,
+- **Files:** `benchmark/pyproject.toml`, `benchmark/uv.lock`; new `ak_bench/fetchers/aws/__init__.py`,
   `common/__init__.py`, `common/session.py`, `common/cloudwatch_logs.py`, `common/cloudwatch_metrics.py`,
   `common/periods.py`; tests `tests/fetchers/aws/common/test_aws_common_{session,logs_insights,metric_data,periods}.py`.
 - **Steps:**
@@ -49,13 +49,13 @@ acceptance run, not in CI.
 ## Iteration 3: Queue depth and trace fetchers
 
 - **Goal:** `sqs` and `aws.cloudwatch_logs` return `QueueInfo` / `TraceInfo` from stubbed clients.
-- **Files:** new `fetchers/aws/transport/{__init__,sqs}.py`, `fetchers/aws/trace/{__init__,cloudwatch_logs}.py`;
-  tests `tests/fetchers/aws/transport/test_aws_transport_sqs.py`,
+- **Files:** new `fetchers/aws/queue_depth/{__init__,sqs}.py`, `fetchers/aws/trace/{__init__,cloudwatch_logs}.py`;
+  tests `tests/fetchers/aws/queue_depth/test_aws_queue_depth_sqs.py`,
   `tests/fetchers/aws/trace/test_aws_trace_cloudwatch_logs.py`.
 - **Steps:**
-  1. `SqsTransportCollector` (spec: `SqsTransportCollector`).
-  2. `CloudWatchLogsTraceCollector`: one query over all log groups, `TraceLine.parse`, line timestamp, earliest stage
-     kept (spec: `CloudWatchLogsTraceCollector`).
+  1. `SqsQueueDepthFetcher` (spec: `SqsQueueDepthFetcher`).
+  2. `CloudWatchLogsTraceFetcher`: one query over all log groups, `TraceLine.parse`, line timestamp, earliest stage
+     kept (spec: `CloudWatchLogsTraceFetcher`).
   3. Tests per the Testing table.
 - **Verify:** `uv run pytest -q tests/fetchers/aws/transport tests/fetchers/aws/trace`.
 
@@ -104,7 +104,7 @@ acceptance run, not in CI.
 - **Verify:** `uv run pytest -q tests/hosts tests/test_registries.py tests/test_config.py` (`test_config.py` loads
   the example file, `:49`).
 
-## Iteration 7: Deployment folder `benchmarks/app/deploy/aws/lambda/async-complete/`
+## Iteration 7: Deployment folder `benchmark/app/deploy/aws/lambda/async-complete/`
 
 - **Goal:** `deploy.sh` / `destroy.sh` follow the script contract; bad inputs fail in Terraform (validations, output
   precondition) or AWS.
@@ -134,7 +134,7 @@ acceptance run, not in CI.
 - **Steps:**
   1. Walk the spec's Testing table and changed-tests list; add what's missing.
   2. Check test file names are unique across `tests/` (no `__init__.py` in the test folders).
-- **Verify:** `cd benchmarks && uv run pytest -q && uv run ruff check . && uv run ruff format --check .`
+- **Verify:** `cd benchmark && uv run pytest -q && uv run ruff check . && uv run ruff format --check .`
 
 ## Iteration 9: Billed cost (`aws.cost_explorer`)
 
@@ -142,7 +142,7 @@ acceptance run, not in CI.
   `ak-bench-run-id` tag) and the billed cost graph; R7 answered.
 - **Files:** new `ak_bench/fetchers/aws/cost/{__init__,cost_explorer}.py`; `ak_bench/hosts/aws.py`; new
   `tests/fetchers/aws/cost/test_aws_cost_cost_explorer.py`; `tests/hosts/test_aws_hosts.py`;
-  `app/deploy/aws/lambda/async-complete/README.md`; `benchmarks/README.md`; `changelog.d/914.added.md`.
+  `app/deploy/aws/lambda/async-complete/README.md`; `benchmark/README.md`; `changelog.d/914.added.md`.
 - **Steps:**
   1. `CostExplorerCostFetcher`: request, every page, Logs Insights usage dropped, rows per day × service (spec:
      `CostExplorerCostFetcher`).
@@ -155,7 +155,7 @@ acceptance run, not in CI.
        `__init__.py` in the new test folder;
      - `tests/hosts/test_aws_hosts.py`: `LAMBDA_LISTS["after_teardown"] = ["aws.cost_explorer"]`.
   4. Folder README: cost prerequisites (tag activation, `ce:GetCostAndUsage`), the `post-run` line, no-`cost.csv`
-     advice, the untagged log group (spec: Folder `README.md`); `benchmarks/README.md`: `ce:GetCostAndUsage` and the
+     advice, the untagged log group (spec: Folder `README.md`); `benchmark/README.md`: `ce:GetCostAndUsage` and the
      tag prerequisite; the changelog fragment mentions the billed cost.
   5. Activate `ak-bench-run-id` as a cost allocation tag before iteration 10's deploy, if not yet.
   6. By hand, about a day after iteration 10's `finish` (which prints `post-run needed: aws.cost_explorer`):
@@ -191,20 +191,20 @@ Everything in design.md "Docs, skills, changelog and config". Every #914 change 
 #786 `design.md` and `Scratches/25.Benchmarking-Design/` in the same turn (both artifacts republished).
 
 - **Harness-only wording from #912, now out of date** (written when no host existed):
-  - `benchmarks/README.md:7`: the "no built-in host yet ... (#917)" status line → the `lambda` host and its folder,
+  - `benchmark/README.md:7`: the "no built-in host yet ... (#917)" status line → the `lambda` host and its folder,
     `ecs` with #915; add the harness caller's IAM permissions (`sqs:GetQueueAttributes`, `logs:StartQuery`,
     `logs:GetQueryResults`, `cloudwatch:GetMetricData`, plus what Terraform needs).
-  - `benchmarks/README.md:58`: the `deploy --host ecs` example → `--host lambda`.
-  - `benchmarks/app/deploy/README.md:5`: "There are none yet: they come with the host issues" → names
+  - `benchmark/README.md:58`: the `deploy --host ecs` example → `--host lambda`.
+  - `benchmark/app/deploy/README.md:5`: "There are none yet: they come with the host issues" → names
     `aws/lambda/async-complete/`.
-  - `benchmarks/ak_bench/hosts/registry.py:8` docstring: already changed in iteration 6.
+  - `benchmark/ak_bench/hosts/registry.py:8` docstring: already changed in iteration 6.
   - `changelog.d/912.added.md`: drop "No built-in host ships yet" (#912 is unreleased).
   - `.agents/skills/ak-dev-bench-new-host/SKILL.md:194-196` and `:212`: the "once `_BUILTINS` holds real hosts" and
     "once the first host lands" notes are done; describe today's registry tests (`built-ins: lambda, mock`,
     `_BUILTINS` patched to `{}` for `(none)`) and point to `hosts/aws.py` / `aws/lambda/async-complete/` as the
     reference host.
 - **Other docs:**
-  - `benchmarks/app/deploy/README.md:30` and `benchmarks/app/README.md:6-10`: the mock delays go unchanged to every
+  - `benchmark/app/deploy/README.md:30` and `benchmark/app/README.md:6-10`: the mock delays go unchanged to every
     component that imports `agent`.
   - Docs website: no `ak-bench` page (`grep -rl ak-bench docs/src docs/docs` is empty), no change.
 - **Other dev skills** (`.agents/skills/`):
@@ -224,7 +224,7 @@ Everything in design.md "Docs, skills, changelog and config". Every #914 change 
 
 ## Final verification
 
-- `cd benchmarks && uv run pytest -q && uv run ruff check . && uv run ruff format --check .`
+- `cd benchmark && uv run pytest -q && uv run ruff check . && uv run ruff format --check .`
 - Iteration 10's acceptance list holds.
 - Billed cost: `finish` printed `post-run needed: aws.cost_explorer`; `post-run` about a day later wrote `cost.csv`
   and the cost graph for the deployment; R7 recorded.

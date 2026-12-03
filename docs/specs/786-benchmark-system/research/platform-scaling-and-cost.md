@@ -12,7 +12,7 @@ Azure Monitor; AWS Cost Explorer vs. GCP BigQuery billing export vs. Azure Cost 
 are coming later, so the platform-specific parts are kept behind interfaces and everything else is shared:
 
 Deploying isn't part of the host: each host × mode × message type has a deployment folder
-(`benchmarks/app/deploy/<platform>/<host>/<mode>-<message-type>/`, Terraform + `deploy.sh` / `destroy.sh`; no `Deployer` class,
+(`benchmark/app/deploy/<platform>/<host>/<mode>-<message-type>/`, Terraform + `deploy.sh` / `destroy.sh`; no `Deployer` class,
 decided 2026-11-23, #912). `deploy.sh` writes `deployment.json`, read into the `Deployment` the fetchers get:
 `endpoint` (URL only), `resources: {tier: resource id}`, `queues: {"input": ids, "output": ids}`,
 `logs: {component: log source}`, `settings` (autoscaling settings + worker size, saved in run metadata).
@@ -21,14 +21,14 @@ decided 2026-11-23, #912). `deploy.sh` writes `deployment.json`, read into the `
 Host (registered by built-in name, e.g. "ecs", "lambda", later "cloud_run", "aca")
 ├── ScalingInfoFetchers one or more per host; each reads worker counts one way (see Scaling info fetchers below)
 ├── ResourceUsageFetchers one or more per host; each reads worker CPU / memory one way (see resource-usage.md)
-├── TraceCollector      fetch(run, deployment, start, end) -> TraceInfo  (stage timestamps per request, from the AK trace logs)
+├── TraceFetcher      fetch(run, deployment, start, end) -> TraceInfo  (stage timestamps per request, from the AK trace logs)
 ├── CostFetcher         fetch(run, deployment, start, end) -> CostInfo  (billed cost rows; one per cloud; empty if no bill)
-└── TransportCollector  fetch(run, deployment, start, end) -> QueueInfo  (queue depth: waiting, in flight, per queue;
+└── QueueDepthFetcher  fetch(run, deployment, start, end) -> QueueInfo  (queue depth: waiting, in flight, per queue;
                         picked by transport: sqs, later pubsub, servicebus)
 ```
 
 - **One base class for everything read from the platform:** `ScalingInfoFetcher`, `ResourceUsageFetcher`,
-  `TraceCollector`, `TransportCollector` and `CostFetcher` all extend the generic `InfoFetcher[T]`, so they have the
+  `TraceFetcher`, `QueueDepthFetcher` and `CostFetcher` all extend the generic `BaseFetcher[T]`, so they have the
   same methods and parameters:
   - constructor parameters `poll_interval_s` (used when the fetcher is in `during_step`) and `settle_window_s` (used
     in `cooldown_checks`, default 0);
@@ -36,7 +36,7 @@ Host (registered by built-in name, e.g. "ecs", "lambda", later "cloud_run", "aca
   - `store(result: T, results)`: written once in each family base, since each stores a different type;
   - `is_settled(now: T, start: T) -> bool`: written once in the family bases that can answer it (scaling,
     transport), for the cool-down check;
-  - `fetch_and_store(...)`: written once in `InfoFetcher`; calls `fetch()`, then `store()`.
+  - `fetch_and_store(...)`: written once in `BaseFetcher`; calls `fetch()`, then `store()`.
   - Each family base fixes `T`: `ScalingInfo`, `ResourceUsage`, `TraceInfo`, `QueueInfo`, `CostInfo` (dataclasses). A
     type checker flags a subclass whose `fetch()` returns another type, and `fetch_and_store` raises a clear error if
     it does at runtime.
@@ -44,7 +44,7 @@ Host (registered by built-in name, e.g. "ecs", "lambda", later "cloud_run", "aca
     [Scaling info fetchers](#scaling-info-fetchers-pluggable)). Deploying isn't a fetcher's job: the deployment
     folders do it.
 - **Where each fetcher runs is set by the host, not the fetcher** (decided 2026-11-06, replaces the `live_track`
-  parameter): the host's `StageFetchers` holds five lists. A fetcher never knows which list it's in; the list picks the
+  parameter): the host's `FetcherSchedule` holds five lists. A fetcher never knows which list it's in; the list picks the
   time window passed to `fetch()`, and one fetcher can be in several lists.
 
   | List | When it runs | Window passed to `fetch()` |
@@ -63,8 +63,8 @@ Host (registered by built-in name, e.g. "ecs", "lambda", later "cloud_run", "aca
   CSV writing and graphs. It only sees the common return types above.
 - **Per-platform code:** only the API calls that fill those types. A field with no source on a platform (e.g. `desired`
   on Lambda) is returned as empty and the column stays blank.
-- **Reuse within a platform family:** e.g. the Cost Explorer cost fetcher, the CloudWatch Logs trace collector and the SQS
-  transport collector are shared by Lambda and ECS.
+- **Reuse within a platform family:** e.g. the Cost Explorer cost fetcher, the CloudWatch Logs trace fetcher and the SQS
+  queue depth fetcher are shared by Lambda and ECS.
 - **Adding GCP or Azure** = implement these for the new host and register it. No changes to the harness, CSVs
   or plots.
 - Worker counts come only from the platform side (APIs, metrics, logs). Nothing in AK or the mock agent
@@ -115,11 +115,11 @@ with history. Live tracking runs from the start of "before" to the end of the co
   and a later check only runs once the earlier ones hold:
   1. **All requests settled (client; built in, always first):** every request sent in the step has a response or has timed out. This alone
      covers requests that completed normally.
-  2. **Pipeline empty (`SqsTransportCollector` in `cooldown_checks`):** both queues hold nothing, counting messages still being processed.
+  2. **Pipeline empty (`SqsQueueDepthFetcher` in `cooldown_checks`):** both queues hold nothing, counting messages still being processed.
      The queue ids come from `deployment.queues` (`{"input": ids, "output": ids}`, written by `deploy.sh` into `deployment.json`).
      This covers requests the client gave up on (timed out) that are still inside AK, so they don't finish during
      the next step.
-     - `TransportCollector.is_settled()`: both queues read 0 waiting and 0 in flight. It must hold **in every poll of
+     - `QueueDepthFetcher.is_settled()`: both queues read 0 waiting and 0 in flight. It must hold **in every poll of
        the last `settle_window_s`**, a constructor parameter of every fetcher that the harness applies the same way
        for any fetcher, so it has no transport-specific code (decided 2026-11-05). A transport with exact counts sets
        0 (one poll is enough).
@@ -238,12 +238,12 @@ class, `ScalingInfoFetcher`, so a new way can be added for any host without touc
     instead of being added again. So a row written twice (e.g. a fetcher in more than one storing list, such as
     `after_step` and `after_all_steps`) is stored once, and the later read (e.g. a Logs Insights window that got more
     events) updates that window's value.
-  - `fetch_and_store(...)`: written once in `InfoFetcher`, the base class of every fetcher (see
+  - `fetch_and_store(...)`: written once in `BaseFetcher`, the base class of every fetcher (see
     [Pluggable per-platform collectors](#pluggable-per-platform-collectors)); calls `fetch()`, then `store()`.
   - Constructor parameters: `poll_interval_s` (how often the fetcher is polled when it's in `during_step`; default
     from `ak-bench.yaml` (`fetchers.default.poll_interval_s`), settable per fetcher (`fetchers.<name>.poll_interval_s`), since sources differ: e.g. the ECS API has request rate limits) and
     `settle_window_s` (see the cool-down rule above).
-    - A `fetchers.<name>` key that no fetcher of the selected hosts has is refused before deploying, naming the key
+    - A `fetchers.<name>` key that no fetcher of any registered host has is refused before deploying, naming the key
       and the known fetcher names (decided 2026-11-23, #912).
   - `is_settled(now, start)`: written once in `ScalingInfoFetcher`: every tier's running count equals its starting
     count.
@@ -291,7 +291,7 @@ class, `ScalingInfoFetcher`, so a new way can be added for any host without touc
 - **Reuse across platforms:** generic fetchers take constructor parameters instead of being rewritten, e.g. one cloud
   metric fetcher per monitoring backend (CloudWatch, Cloud Monitoring, Azure Monitor) given the metric name, and one
   "distinct instance ids in the logs" fetcher per log backend given the id field. The log-based ones share the log
-  fetching code with the TraceCollector for the same backend.
+  fetching code with the TraceFetcher for the same backend.
 - **A count with no fetcher** on a platform (e.g. `desired` on Lambda) stays empty.
 
 Class sketch and a worked example: to be specified in the implementation spec (written after this design is approved).
@@ -496,7 +496,7 @@ What a run **actually cost**, read from the cloud's bill (on AWS, for the whole 
 ### How the cost code is split
 
 - **Cost fetcher** (`CostFetcher`, decided 2026-11-06; replaces the separate billing reader): an
-  `InfoFetcher[CostInfo]` like every other fetcher, one per cloud (AWS: `CostExplorerCostFetcher`). `CostInfo` = rows
+  `BaseFetcher[CostInfo]` like every other fetcher, one per cloud (AWS: `CostExplorerCostFetcher`). `CostInfo` = rows
   of `CostItem(period_start, period_end, service, usd, metric)`; empty where a platform has no bill, and the cost
   columns stay blank.
 - **Where it runs is the host's choice:** a platform whose bill can be read per step puts it in `after_step` (each

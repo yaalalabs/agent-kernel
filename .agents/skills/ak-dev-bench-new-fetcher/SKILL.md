@@ -1,10 +1,10 @@
 ---
 name: ak-dev-bench-new-fetcher
 description: >
-  Step-by-step guide for adding a new fetcher to the ak-bench benchmark harness (benchmarks/ak_bench/fetchers/):
+  Step-by-step guide for adding a new fetcher to the ak-bench benchmark harness (benchmark/ak_bench/fetchers/):
   a new way to read worker counts, CPU / memory, queue depth, TRACE lines or cost from a platform (AWS, GCP, Azure,
   Kubernetes, a broker). Use this skill when a host needs data the existing fetchers don't read, e.g. a Cloud Run
-  scaling fetcher, a Pub/Sub transport collector or a Kubernetes replica fetcher. Covers picking the family,
+  scaling fetcher, a Pub/Sub queue depth fetcher or a Kubernetes replica fetcher. Covers picking the family,
   writing fetch() only, timestamps and tiers, thread safety, naming, config, binding it to a host's lists, and
   cloud-free tests.
 license: Apache-2.0
@@ -58,8 +58,8 @@ Record the comparison, the choice and the rejected options with source links in
 |---|---|---|
 | Worker counts (desired / running) and worker start / stop times | `ScalingInfoFetcher` (`fetchers/core/scaling.py`) | `ScalingInfo` |
 | CPU / memory per worker or per tier | `ResourceUsageFetcher` (`fetchers/core/resources.py`) | `ResourceUsage` |
-| AK `TRACE` lines (request-path stage timestamps) | `TraceCollector` (`fetchers/core/trace.py`) | `TraceInfo` |
-| Pipeline queue depth | `TransportCollector` (`fetchers/core/transport.py`) | `QueueInfo` |
+| AK `TRACE` lines (request-path stage timestamps) | `TraceFetcher` (`fetchers/core/trace.py`) | `TraceInfo` |
+| Pipeline queue depth | `QueueDepthFetcher` (`fetchers/core/queue_depth.py`) | `QueueInfo` |
 | Billed or estimated cost | `CostFetcher` (`fetchers/core/cost.py`) | `CostInfo` |
 
 If the data fits none of them, stop: a new family changes `fetchers/core/`, `results/` and the #786 design. Raise
@@ -67,14 +67,14 @@ it as a design change, not a fetcher.
 
 ## Step 2: Put the file in the right folder
 
-`benchmarks/ak_bench/fetchers/<platform>/<family>/<source>.py`
+`benchmark/ak_bench/fetchers/<platform>/<family>/<source>.py`
 
-- `<platform>` is the system the code **calls**, not where AK runs: SQS is `aws/transport/sqs.py`; a Kubernetes
+- `<platform>` is the system the code **calls**, not where AK runs: SQS is `aws/queue_depth/sqs.py`; a Kubernetes
   replica fetcher is `kubernetes/scaling/deployment_replicas.py` and serves EKS, GKE and AKS; a Kafka lag reader is
-  `kafka/transport/...`.
-- `<family>` is named like the `fetchers/core/` file: `scaling`, `resources`, `trace`, `transport`, `cost`.
+  `kafka/queue_depth/...`.
+- `<family>` is named like the `fetchers/core/` file: `scaling`, `resources`, `trace`, `queue_depth`, `cost`.
 - The file name names the source (`ecs_api.py`, `cloudwatch_metric.py`), no `_scaling` suffix. The class name is full:
-  `<Source><Family base>` (e.g. `EcsApiScalingInfoFetcher`, `SqsTransportCollector`, `CostExplorerCostFetcher`).
+  `<Source><Family base>` (e.g. `EcsApiScalingInfoFetcher`, `SqsQueueDepthFetcher`, `CostExplorerCostFetcher`).
 - Create a folder (with an empty `__init__.py`) only when you add its first file. Helpers shared by several fetchers
   of one platform (SDK session, a log-query helper) go in `<platform>/common/`, not in `core/`.
 
@@ -106,13 +106,12 @@ class AcaReplicasScalingInfoFetcher(ScalingInfoFetcher):
         return info
 ```
 
-Contract (`fetchers/core/info_fetcher.py`):
+Contract (`fetchers/core/base.py`):
 
 - **Write `fetch()` only.** It reads and returns; it never writes files. `store()`, `is_settled()`, `has_value()` and
   `fetch_and_store()` come from the family base. Returning another type is refused with `FetcherTypeError`.
 - **`name`** is required and must be unique across the host: rows are keyed by it, so two fetchers with one name
-  overwrite each other. `StageFetchers.validate` refuses a missing name but does not yet check duplicates; check
-  them yourself. Convention: `<platform>.<source>`, plus a suffix for a parameterised generic one
+  overwrite each other. `FetcherSchedule.validate` refuses a missing name and a duplicate one. Convention: `<platform>.<source>`, plus a suffix for a parameterised generic one
   (`aws.cloudwatch_metric.ConcurrentExecutions`). Set it as a class attribute, or in `__init__` when it depends on the
   parameters.
 - **Window:** `fetch()` gets `(start, end)` from the list it is in (see the architecture skill). Read exactly that
@@ -120,7 +119,7 @@ Contract (`fetchers/core/info_fetcher.py`):
   sample at `end` and belongs in `during_step`.
 - **Timestamps:** timezone-aware UTC `datetime`. A value the source gives per period (a metric datapoint, a
   `bin()` row) gets `ts` = the **end** of the period, because it is only known once the period is over. Such a
-  fetcher sets `self.period_s` (an `InfoFetcher` attribute): `per-time-window.csv` then fills each sample across the
+  fetcher sets `self.period_s` (an `BaseFetcher` attribute): `per-time-window.csv` then fills each sample across the
   period **before** its `ts` (`WindowGrid.fill_periods`), however many samples there are.
 - **Late data:** a source that publishes with a delay must not report a recent period as 0. Clip the read to
   `now - <delay>` (a constructor parameter with a measured default) so a missing recent period is left out, not zero;
@@ -138,7 +137,7 @@ Contract (`fetchers/core/info_fetcher.py`):
   `run.deployment_id` alone, and every fetcher must cope with empty `resources` / `queues` / `logs` (return an empty
   result). See the
   `CloudWatchMetricScalingInfoFetcher` sketch in `docs/specs/786-benchmark-system/design.md`.
-- **Tiers:** loop over `deployment.resources` (scaling, resources), `deployment.queues` (transport) or
+- **Tiers:** loop over `deployment.resources` (scaling, resources), `deployment.queues` (queue depth) or
   `deployment.logs` (trace / log-based). Read the ids from there, never build names from tier names. If you need a
   new id, it is a new key in the host's `deployment.json` (see `ak-dev-bench-new-host`).
 - **Stateless and thread-safe.** The same object can be in several lists and in several hosts, and `fetch()` can run
@@ -164,39 +163,39 @@ Family-specific fields:
 - `ResourceUsageFetcher`: `metrics = frozenset({(metric, stat), ...})`, e.g. `("cpu_pct", "max")`. `stat` is
   `value` (one value per worker → p0..p100 columns), or `min` / `avg` / `max` (one column). Another stat is
   averaged; give `results/csv/resource_columns.py` a rule for it if that's wrong. `worker=None` for tier-level values.
-- `TraceCollector`: parse lines with AK's `TraceLine.parse(line)` (`agentkernel.core`; `None` for a non-trace line),
+- `TraceFetcher`: parse lines with AK's `TraceLine.parse(line)` (`agentkernel.core`; `None` for a non-trace line),
   never your own regex; return
-  `{request_id: {TraceStage: ts}}`. One collector per log backend, not per host.
-- `TransportCollector`: `QueueDepth(ts, queue, waiting, in_flight)`, `queue` = the `deployment.queues` key
-  (`input` / `output`). Approximate broker counts need a `settle_window_s` in the host (SQS uses 60).
+  `{request_id: {TraceStage: ts}}`. One trace fetcher per log backend, not per host.
+- `QueueDepthFetcher`: `QueueDepth(ts, queue, waiting, in_flight)`, `queue` = the `deployment.queues` key
+  (`input` / `output`). Return a sample for **every** queue on every read: a queue of the starting read missing from
+  a later one means "not settled". Approximate broker counts need a `settle_window_s` in the host (SQS uses 60).
 - `CostFetcher`: `CostItem(period_start, period_end, service, usd, metric)`. Filter by the tag
   `ak-bench-run-id = run.deployment_id`, which the deployment folder puts on every resource it creates.
 
 ## Step 4: Dependencies and config
 
-- A new SDK goes into `benchmarks/pyproject.toml` `dependencies` with a bounded range, then `uv lock`. Don't add a
+- A new SDK goes into `benchmark/pyproject.toml` `dependencies` with a bounded range, then `uv lock`. Don't add a
   dependency for a few lines of HTTP.
-- No new `ak-bench.yaml` keys for a fetcher. Its poll interval comes from `fetchers.<name>.poll_interval_s` (else
-  `fetchers.default`) automatically; other constructor parameters are set in the host file. Don't pass
-  `poll_interval_s` in the host unless you mean to pin it: a constructor value wins and `ak-bench.yaml` can no longer
-  change it. If a value really must be
+- No new `ak-bench.yaml` keys for a fetcher. Its poll interval is `fetchers.<name>.poll_interval_s` when set, else
+  the constructor `poll_interval_s` the host passes, else `fetchers.default`; other constructor parameters are set in
+  the host file. A constructor `poll_interval_s` is only the host's default: `ak-bench.yaml` can still override it. If a value really must be
   configurable per run, raise it as a design change.
 
 ## Step 5: Bind it to a host
 
-Add the object to one or more of the host's `StageFetchers` lists in `hosts/<platform>.py` (see
+Add the object to one or more of the host's `FetcherSchedule` lists in `hosts/<platform>.py` (see
 `ak-dev-bench-new-host`). Place it where its data exists:
 
 - current-value-only source → `during_step` (and `cooldown_checks` if it can say "settled");
 - history with ingestion delay (logs, metrics) → `after_step`;
 - cost / billing → `after_teardown` (billed, a day later) or `after_all_steps`;
-- scaling or transport fetcher that should end the cool-down → `cooldown_checks` (scaling needs `"running"`).
+- scaling or queue depth fetcher that should end the cool-down → `cooldown_checks` (scaling needs `"running"`).
 
 Results need no change: columns and graphs are laid out from the host's lists by family.
 
 ## Step 6: Tests (cloud-free)
 
-Put tests in `benchmarks/tests/fetchers/<platform>/<family>/test_<platform>_<family>_<source>.py`. The file name
+Put tests in `benchmark/tests/fetchers/<platform>/<family>/test_<platform>_<family>_<source>.py`. The file name
 must be unique across `tests/` (the test folders have no `__init__.py`; `aws/scaling/` and `aws/resources/` both have
 a `cloudwatch_metric.py`).
 
@@ -206,15 +205,15 @@ a `cloudwatch_metric.py`).
   period-end timestamps, late-data clipping, a missing period), pagination, and `fetch_and_store()` writing the
   family CSV into `tmp_path`.
 - For a fetcher meant for `cooldown_checks`, add an `is_settled()` case through the family base with your result.
-- Validation: a host with the fetcher passes `StageFetchers.validate()` (no `HostRefused`).
-- Run `cd benchmarks && uv run pytest -q` and ruff.
+- Validation: a host with the fetcher passes `FetcherSchedule.validate()` (no `HostRefused`).
+- Run `(cd benchmark && uv run pytest -q)` and `make lint-benchmark-check`.
 
 ## Step 7: Docs
 
 - Add the fetcher to the host's row in the #786 Hosts table (`docs/specs/786-benchmark-system/design.md`) and, if
   you researched the source (delays, resolution, quotas), to its `research/` notes, verified against the official
   docs.
-- If the fetcher needs a new id in `deployment.json`, document it in `benchmarks/app/deploy/README.md`.
+- If the fetcher needs a new id in `deployment.json`, document it in `benchmark/app/deploy/README.md`.
 
 ## Checklist
 
