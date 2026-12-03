@@ -233,6 +233,25 @@ Setting the Terraform flag *without* declaring `thread.type` in `config.yaml` si
 threads on the non-durable in-memory backend (any `AK_THREAD__*` var materialises `AKConfig.thread`,
 but `type` still defaults to `in_memory`) — always pair the flag with the matching `thread.type`.
 
+### Deploying the Cost Spend Ledger
+
+Cost management (`ak-add-capabilities`) keeps a spend ledger when OAK checks budgets itself against a
+gateway that cannot answer spend over a window (LiteLLM `end_user`, Langfuse). The gateway and its
+database are the user's own infrastructure; Terraform provisions only the ledger and injects only its
+connection detail. Terraform never sets `AK_COST__BUDGETS__LEDGER__TYPE` or any other `cost` field.
+
+- **AWS (serverless + containerized)**: `create_dynamodb_cost_ledger_table = true` provisions a DynamoDB
+  table (partition `user_id`, no sort key, TTL on `expiry_time`), grants `DescribeTable`, `GetItem` and
+  `PutItem` to every tier that runs agents, and injects `AK_COST__BUDGETS__LEDGER__DYNAMODB__TABLE_NAME`.
+  Outputs `cost_ledger_table_name` / `cost_ledger_table_arn`.
+- **Gateway keys**: no Terraform change. With `ssm_enabled = true` and `secret.provider.type: aws_ssm`,
+  create `/ak/<prefix>/cost_gateway_api_key` (plus `cost_gateway_admin_key`, or `agw_db_url` for
+  Agentgateway). The agent tiers must reach the gateway's `base_url` through the existing VPC/NAT.
+
+Set the flag only together with a `cost` block declaring `budgets.ledger.type: dynamodb`. Unlike the
+thread flag, the injected variable alone does not fall back silently: it materialises `AKConfig.cost`
+without a `gateway`, and startup fails.
+
 ### Deploying Scheduled Tasks
 
 Scheduled tasks (`ak-add-capabilities`) deploy on the same two-step split: the app declares

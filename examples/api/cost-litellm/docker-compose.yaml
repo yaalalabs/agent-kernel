@@ -1,0 +1,46 @@
+# The LiteLLM proxy this example's agent calls through, with the Postgres database that holds its
+# spend logs, customers and budgets. Not a production topology: a real deployment runs the proxy
+# behind TLS, on a managed database, with its master key in a secret store.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ak-cost-litellm-postgres
+    environment:
+      POSTGRES_DB: litellm
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: litellm
+    # No published port: only the proxy talks to it, so it never clashes with a local Postgres.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d litellm -U litellm"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+  litellm:
+    # The proxy version the cost gateway's routes (/spend/logs/v2, /budget/*, /customer/*) were checked against.
+    image: ghcr.io/berriai/litellm-database:v1.105.7
+    container_name: ak-cost-litellm-proxy
+    command: ["--config", "/app/litellm_config.yaml", "--port", "4000"]
+    volumes:
+      - ./litellm_config.yaml:/app/litellm_config.yaml:ro
+    environment:
+      DATABASE_URL: postgresql://litellm:litellm@postgres:5432/litellm
+      # Development value only. The agent sends it as COST_GATEWAY_API_KEY (see config.yaml).
+      LITELLM_MASTER_KEY: sk-ak-example
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    # Loopback only: the development master key is public, so the proxy must not be reachable from other machines.
+    ports:
+      - "127.0.0.1:4000:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # LiteLLM's own healthcheck; the long start period covers the database migrations on first boot.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:4000/health/liveliness')"
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 120s

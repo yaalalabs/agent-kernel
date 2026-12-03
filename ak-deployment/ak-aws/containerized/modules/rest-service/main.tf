@@ -13,6 +13,10 @@ locals {
     var.dynamodb_thread_table_arn != null ? {
       AK_THREAD__DYNAMODB__TABLE_NAME = var.dynamodb_thread_table_name
     } : {},
+    # Table name only: `cost.budgets.ledger.type` comes from the app's config.yaml, like `thread.type`.
+    var.dynamodb_cost_ledger_table_arn != null ? {
+      AK_COST__BUDGETS__LEDGER__DYNAMODB__TABLE_NAME = var.dynamodb_cost_ledger_table_name
+    } : {},
     # Scheduling: the group/role/queue coordinates only. `schedule.provider.type` and
     # `schedule.store.type` are deliberately never injected — the application declares them in its
     # committed config.yaml, exactly like `thread.type`.
@@ -126,6 +130,30 @@ resource "aws_iam_policy" "dynamodb_thread_policy" {
         ]
         # No /index/* unlike the session policy: list_threads Scans, this table has no GSI.
         Resource = var.dynamodb_thread_table_arn
+      }
+    ]
+  })
+
+  tags = var.tags
+}
+
+resource "aws_iam_policy" "dynamodb_cost_ledger_policy" {
+  count       = var.create_dynamodb_cost_ledger_table ? 1 : 0
+  name        = "${var.prefix}-dynamodb-cost-ledger-policy"
+  description = "Policy for DynamoDB cost spend-ledger table access"
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "dynamodb:DescribeTable",
+          "dynamodb:GetItem",
+          "dynamodb:PutItem"
+        ]
+        # One consistent GetItem and one conditional PutItem per user: no index, Query or Scan.
+        Resource = var.dynamodb_cost_ledger_table_arn
       }
     ]
   })
@@ -375,6 +403,9 @@ module "ecs_service" {
     } : {},
     var.create_dynamodb_thread_table ? {
       DynamoDBThread = aws_iam_policy.dynamodb_thread_policy[0].arn
+    } : {},
+    var.create_dynamodb_cost_ledger_table ? {
+      DynamoDBCostLedger = aws_iam_policy.dynamodb_cost_ledger_policy[0].arn
     } : {},
     var.create_dynamodb_schedule_table ? {
       DynamoDBSchedule = aws_iam_policy.dynamodb_schedule_policy[0].arn

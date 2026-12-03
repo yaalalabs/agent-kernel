@@ -9,7 +9,9 @@ description: >
   provider such as Auth0, Keycloak or Okta through oidc, Amazon Cognito, Microsoft Entra ID,
   Firebase, static credentials or your own, plus role mapping), the agent registry (describing agents
   for the catalog, A2A cards and MCP tools, choosing the surfaces each agent is served on, and sharing
-  the registry between processes), and secret resolution (environment first, then AWS SSM
+  the registry between processes), cost management (model calls billed per user through an LLM
+  gateway such as a LiteLLM proxy, Agentgateway or Langfuse, per-user budgets, and a usage route),
+  and secret resolution (environment first, then AWS SSM
   Parameter Store, Kubernetes Secrets mounted into the pod, or a custom provider). Session
   persistence supports Redis, DynamoDB (AWS), Cosmos DB (Azure), and Firestore (GCP).
   Conversation threads support in-memory, Redis, Valkey, DynamoDB (AWS), Firestore (GCP),
@@ -54,6 +56,7 @@ Which capability would you like to add?
 15. **A2UI** — Let an agent answer with an interface instead of prose: its JSON reply is labelled so the client receives a document, not a string
 16. **Identity** - Authenticate callers through a configured identity provider (static credentials, any OIDC issuer such as Auth0, Keycloak or Okta, Amazon Cognito, Microsoft Entra ID, Firebase, or your own) and read the caller as a `Principal` in tools and hooks; an optional `authorization` block then grants principals a level on agents, so each caller runs and is listed only the agents it may
 17. **Agent Registry** - Describe each agent for the catalog (`GET /api/v1/agents`), A2A cards and MCP tools, choose the surfaces it is served on, and share the registry between processes (Redis, Valkey or DynamoDB)
+18. **Cost Management** - Send model calls through an LLM gateway (LiteLLM proxy, Agentgateway or Langfuse) billed to the calling user, agent and session, cap each user's spend with daily, weekly or monthly budgets, and serve a caller's own usage at `GET /api/v1/usage`
 
 ### Step 3: Generate Changes
 
@@ -1845,6 +1848,87 @@ registry:
      registry knows no agent at all queues every request and leaves the answer to the runner.
    - Descriptors do not expire and a `ttl` is refused at startup. After a deployment that renames
      or removes an agent, delete its record from the store.
+
+---
+
+#### Cost Management
+
+**What it does:** with a `cost` block, every model call that goes through the configured LLM gateway
+carries headers naming the run's user (the principal's subject), agent, session and request, so the
+gateway records its cost against them. Each user's budget for the period is checked before a run starts;
+on a LiteLLM proxy a `block` budget is also enforced by the proxy itself. `UsageRESTRequestHandler` serves
+`GET /api/v1/usage`, the caller's own usage and cost. OAK never meters tokens itself: the gateway is the
+meter, and the gateway is the user's infrastructure.
+
+**Ask:** Which gateway do they run — `litellm` (a LiteLLM proxy with a database; native budgets),
+`agentgateway` (reads its request-log database; needs `cost-agentgateway` for Postgres), `langfuse` (the
+Langfuse gateway with a service-account key)? Which budgets — one `default` for everyone, per-user
+`users` entries, or none (usage tracking only)? Do callers need the usage route (needs an `identity` block)?
+
+**1. Install the extra:**
+
+```bash
+uv add "agentkernel[cost]"              # agentkernel[cost-agentgateway] for Agentgateway on Postgres
+```
+
+**2. Add a `cost` block to `config.yaml`:**
+
+```yaml
+cost:
+  gateway:
+    type: litellm                       # litellm | agentgateway | langfuse | my_pkg.gateways.MyGateway
+    base_url: http://localhost:4000
+    # api_key empty -> the secret COST_GATEWAY_API_KEY; admin_key (usage reads, budget writes) -> COST_GATEWAY_ADMIN_KEY, then api_key
+  budgets:
+    default:
+      amount: 5
+      period: monthly                   # daily | weekly | monthly, UTC
+    users:
+      alice:
+        amount: 50
+        period: monthly
+        action: block                   # block | warn (warn only logs)
+    ledger:
+      type: in_memory                   # redis | valkey | dynamodb | cosmosdb | firestore when several processes serve the same users
+```
+
+**3. Route the agent's model calls through the gateway** — this is the coverage rule: a call that does
+not reach the gateway with OAK's headers is not tracked and does not count against a budget. Use the
+framework's binding instead of a plain model string:
+
+```python
+from agentkernel.openai import GatewayLitellmModel   # OpenAI Agents SDK
+
+agent = Agent(name="assistant", instructions="...", model=GatewayLitellmModel("openai/gpt-4.1-mini"))
+```
+
+The other bindings: `agentkernel.adk.GatewayLiteLLMClient` (as `LiteLlm(model=..., llm_client=GatewayLiteLLMClient())`),
+`agentkernel.smolagents.GatewayLiteLLMModel`, `agentkernel.crewai.GatewayCrewLLM` (no structured output),
+`agentkernel.langgraph.GatewayChatLiteLLM` and `agentkernel.maf.GatewayChatClient`. The Claude Agent SDK
+runner points the SDK at the gateway on its own (API-key authentication only). For a direct LiteLLM call use
+`agentkernel.cost.GatewayLiteLLM().acompletion(...)`; for a client you already point at the gateway, wrap the
+module's run options with `agentkernel.cost.CostRunOptions.wrap()` (OpenAI, Pydantic AI, ADK).
+
+**4. Mount the usage route (optional):**
+
+```python
+from agentkernel.api import RESTAPI, AgentRESTRequestHandler
+from agentkernel.cost import UsageRESTRequestHandler
+
+RESTAPI.run(handlers=[AgentRESTRequestHandler(), UsageRESTRequestHandler()])
+```
+
+Notes:
+- A refused run returns the budget's `message` (default "Your usage budget for this period has been
+  reached.") as its reply; a refusal by the LiteLLM proxy mid-run replies "Error: The usage budget for this
+  request has been reached.". With `budgets.on_error: block` (default), spend that cannot be read refuses
+  the run too.
+- Every anonymous caller is one user, `anonymous`, so give the app an `identity` block when budgets matter.
+- The LiteLLM proxy needs a database, `litellm_settings.always_include_stream_usage: true`, and budgets in
+  UTC; its key must be allowed to call `/budget/*` and `/customer/*`.
+- On AWS, `create_dynamodb_cost_ledger_table = true` provisions a DynamoDB ledger; `config.yaml` still
+  declares `cost.budgets.ledger.type: dynamodb`.
+- See `examples/api/cost-litellm`, `examples/api/cost-agentgateway` and https://kernel.yaala.ai/docs/advanced/cost.
 
 ---
 

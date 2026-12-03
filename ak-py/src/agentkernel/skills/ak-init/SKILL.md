@@ -124,6 +124,7 @@ target-version = ["py312"]
 - Claude Agent SDK framework extra: `claude` (bundles the Claude Code CLI; no Node.js needed)
 - With messaging: add `slack`, `whatsapp`, etc.
 - With session store: add `redis`, `aws` (for DynamoDB), `azure` (for Cosmos DB)
+- With cost management: add `cost` (`cost-agentgateway` for Agentgateway on Postgres)
 - With tracing: add `langfuse`, `openllmetry`, `logfire`, or `cloudwatch`
 
 #### Agent definition file

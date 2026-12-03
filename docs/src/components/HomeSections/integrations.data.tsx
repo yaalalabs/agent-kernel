@@ -72,6 +72,8 @@ const TESTING = "/docs/testing/automated-testing";
 const SKILLS = "/docs/agent-skills";
 const K8S = "/docs/deployment/onprem-kubernetes";
 const IDENTITY = "/docs/advanced/identity-and-access";
+// Cost management is only in the unreleased docs until the next release: drop `next` once it ships.
+const COST = "/docs/next/advanced/cost";
 
 export const INTEGRATION_ROWS: IntegrationRow[] = [
   {
@@ -183,7 +185,9 @@ export const INTEGRATION_ROWS: IntegrationRow[] = [
       { name: "DeepEval", role: "Evaluator", href: TESTING, logo: "/img/integrations/deepeval.svg" },
       { name: "Opik", role: "Evaluator", href: TESTING, logo: "/img/integrations/opik.svg", mono: true, wide: true },
       { name: "TypeSafe JEV", role: "Evaluator", href: TESTING, logo: "/img/integrations/typesafe.png" },
-      { name: "LiteLLM", role: "LLM gateway", href: "/docs/advanced/multimodal", logo: "/img/integrations/litellm.png", mono: true },
+      { name: "LiteLLM", role: "LLM gateway", href: COST, logo: "/img/integrations/litellm.png", mono: true, title: "LiteLLM: the proxy as a cost gateway, and the client for multimodal descriptions" },
+      { name: "Agentgateway", role: "LLM gateway", href: COST, icon: <TbPlugConnected />, title: "Agentgateway: usage and cost read from its request log" },
+      { name: "Langfuse gateway", role: "LLM gateway", href: COST, logo: "/img/integrations/langfuse.png", title: "Langfuse gateway: usage and cost read from its observations" },
     ],
   },
 ];

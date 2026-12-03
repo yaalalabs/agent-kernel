@@ -1,0 +1,35 @@
+# Cost management: every model call goes through the LiteLLM proxy, billed to the caller.
+cost:
+  gateway:
+    type: litellm
+    base_url: http://localhost:4000
+    # The proxy key is not written here: it is the secret COST_GATEWAY_API_KEY, from the environment by
+    # default (or /ak/<prefix>/cost_gateway_api_key with `secret.provider.type: aws_ssm`). It also reads
+    # usage and writes budgets, so it must be allowed to call /budget/* and /customer/*.
+  budgets:
+    # Everyone gets 1 USD a month; alice gets a tiny budget, so one call takes her over it.
+    default:
+      amount: 1
+      period: monthly
+    users:
+      alice:
+        amount: 0.000001
+        period: monthly
+    # Where Agent Kernel keeps the spend it checks a budget against when the proxy has not yet taken
+    # the budget over. in_memory suits one process; use redis, valkey, dynamodb, cosmosdb or firestore
+    # when several processes serve the same users.
+    ledger:
+      type: in_memory
+
+# Who may call. Usage is read and budgets are kept per principal, so every route here needs a bearer
+# token. The static provider maps each credential to a principal; the values are the secrets
+# ALICE_TOKEN and BOB_TOKEN, from the environment by default.
+identity:
+  provider:
+    type: static
+    static:
+      principals:
+        ALICE_TOKEN:
+          subject: alice
+        BOB_TOKEN:
+          subject: bob

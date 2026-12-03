@@ -370,6 +370,18 @@ const STAGES: StageGroup[] = [
         guide: { label: 'Traceability', to: '/docs/advanced/traceability' },
       },
       {
+        title: 'Cost management',
+        summary:
+          'Model calls billed to the user, agent and session that made them, through the LLM gateway you run.',
+        points: [
+          'LiteLLM, Agentgateway or Langfuse as the gateway',
+          'Daily, weekly or monthly budgets per user',
+          "A caller's own usage and cost at GET /api/v1/usage",
+        ],
+        // Cost management is only in the unreleased docs until the next release: drop `next` once it ships.
+        guide: { label: 'Cost management', to: '/docs/next/advanced/cost' },
+      },
+      {
         title: 'CLI testing',
         summary: 'Interactive chat sessions against one agent or several, for quick iteration during development.',
         guide: { label: 'CLI testing', to: '/docs/testing/cli-testing' },

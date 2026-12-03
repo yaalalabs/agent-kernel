@@ -40,7 +40,7 @@ OAK is that layer. You keep writing agents in the framework you already use and 
 
 - **Framework-agnostic.** Agents built with OpenAI Agents SDK, LangGraph, CrewAI, Google ADK, Smolagents, Pydantic AI, Microsoft Agent Framework and Claude Agent SDK run on the same runtime, and agents from different frameworks can run side by side.
 - **Cloud-agnostic.** The same agent code runs as a local CLI, a REST container, on AWS Lambda or ECS, Azure Container Apps, GCP Cloud Run, or any Kubernetes cluster.
-- **Configured, not coded.** Session stores, guardrails, identity, secrets, tracing and sandboxing are switched on in `config.yaml` or through `AK_` environment variables.
+- **Configured, not coded.** Session stores, guardrails, identity, secrets, cost budgets, tracing and sandboxing are switched on in `config.yaml` or through `AK_` environment variables.
 - **Open.** Apache 2.0 licensed, with MCP, A2A, AG-UI and A2UI support built in.
 
 OAK is not a replacement for your agent framework, and it is not another heavy abstraction to learn. It is a thin adapter around the agents you already have.
@@ -112,7 +112,7 @@ Every agent request passes through six stages, and each one is switched on with 
 | **Remember** | Pluggable session stores, persistent conversation threads, and request-scoped and session-scoped caches. ChromaDB, Neo4j, Starburst Galaxy and Open Knowledge Format bundles behind one `KnowledgeBase` interface | [Sessions](https://kernel.yaala.ai/docs/core-concepts/session), [Memory backends](https://kernel.yaala.ai/docs/core-concepts/memory-backends), [Threads](https://kernel.yaala.ai/docs/advanced/threads), [Knowledge bases](https://kernel.yaala.ai/docs/advanced/knowledge-bases) |
 | **Guard** | Input and output guardrails, one identity provider for every surface, grants that decide which agents each caller may run and see and which of their tools, the caller's token kept for the run so a tool can call another service as them, secret resolution from a managed store, runs that pause for a person's approval or answer, and sandboxed code execution | [Guardrails](https://kernel.yaala.ai/docs/advanced/guardrails), [Identity](https://kernel.yaala.ai/docs/advanced/identity-and-access), [Secrets](https://kernel.yaala.ai/docs/advanced/secrets), [Human in the loop](https://kernel.yaala.ai/docs/advanced/human-in-the-loop), [Sandbox](https://kernel.yaala.ai/docs/advanced/sandbox) |
 | **Scale** | A queued pipeline for every chat request: in-process by default, and over SQS, Kafka, NATS JetStream, Google Cloud Pub/Sub or Azure Service Bus in distributed deployments. Serverless and containerized targets on AWS, Azure, GCP and Kubernetes, and deferred and recurring chats | [Queue mode](https://kernel.yaala.ai/docs/advanced/queue-mode-guide), [Deployment](https://kernel.yaala.ai/docs/deployment/overview), [Scheduling](https://kernel.yaala.ai/docs/advanced/scheduling) |
-| **Observe** | Tracing of agent runs, with LLM and tool calls where the framework supports it, in Langfuse, OpenLLMetry, Pydantic Logfire or AWS CloudWatch. A pytest-integrated test framework with score, LLM-judge and fallback comparison modes | [Traceability](https://kernel.yaala.ai/docs/advanced/traceability), [Testing](https://kernel.yaala.ai/docs/testing/overview) |
+| **Observe** | Tracing of agent runs, with LLM and tool calls where the framework supports it, in Langfuse, OpenLLMetry, Pydantic Logfire or AWS CloudWatch. Model calls billed per user, agent and session through an LLM gateway, with daily, weekly or monthly budgets per user. A pytest-integrated test framework with score, LLM-judge and fallback comparison modes | [Traceability](https://kernel.yaala.ai/docs/advanced/traceability), [Cost management](https://kernel.yaala.ai/docs/advanced/cost), [Testing](https://kernel.yaala.ai/docs/testing/overview) |
 
 <details>
 <summary><strong>Supported backends and providers</strong></summary>
@@ -127,6 +127,7 @@ Every agent request passes through six stages, and each one is switched on with 
 | Secret providers | Environment, AWS SSM Parameter Store, mounted Kubernetes Secrets, or your own provider |
 | Sandbox providers | `local_subprocess`, `docker`, `kubernetes`, `e2b`, `daytona`, `ec2_ssm`, or your own via a dotted path |
 | Scheduling | `local` in-process timers or AWS EventBridge Scheduler, with task records in memory, Redis, Valkey or DynamoDB |
+| Cost management | LiteLLM proxy, Agentgateway or Langfuse as the gateway, or your own; spend ledger in memory, Redis, Valkey, DynamoDB, Cosmos DB or Firestore |
 | Test evaluators | DeepEval (default), Opik, JEV, or your own evaluator |
 
 </details>
@@ -242,7 +243,7 @@ The site also has a guided tour for each kind of reader:
 The [`examples/`](examples/) directory holds runnable projects, grouped by how they run. The [examples overview](https://kernel.yaala.ai/docs/examples/overview) describes each one.
 
 - [`cli/`](examples/cli): one project per framework, plus guardrails, knowledge bases, tracing and test evaluators
-- [`api/`](examples/api): REST, MCP, A2A, AG-UI, human in the loop, scheduling and each messaging channel
+- [`api/`](examples/api): REST, MCP, A2A, AG-UI, human in the loop, scheduling, cost management and each messaging channel
 - [`aws-serverless/`](examples/aws-serverless), [`aws-containerized/`](examples/aws-containerized), [`azure-containerized/`](examples/azure-containerized), [`gcp-serverless/`](examples/gcp-serverless), [`gcp-containerized/`](examples/gcp-containerized) and [`k8s/`](examples/k8s): deployable projects for each target
 - [`memory/`](examples/memory), [`sandbox/`](examples/sandbox) and [`transport/`](examples/transport): session stores, sandbox providers and queue transports
 

@@ -120,6 +120,32 @@ resource "aws_iam_role_policy_attachment" "lambda_dynamodb_thread_attachment" {
   policy_arn = aws_iam_policy.lambda_dynamodb_thread_policy[0].arn
 }
 
+resource "aws_iam_policy" "lambda_dynamodb_cost_ledger_policy" {
+  count = var.create_dynamodb_cost_ledger_table == true ? 1 : 0
+  name  = "${var.prefix}-${var.function_name}-ddb-cost-ledger"
+  policy = jsonencode({
+    Version = "2012-10-17",
+    Statement = [
+      {
+        Effect = "Allow",
+        Action = [
+          "dynamodb:DescribeTable",
+          "dynamodb:GetItem",
+          "dynamodb:PutItem"
+        ],
+        # One consistent GetItem and one conditional PutItem per user: no index, Query or Scan.
+        Resource = var.dynamodb_cost_ledger_table_arn
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "lambda_dynamodb_cost_ledger_attachment" {
+  count      = var.create_dynamodb_cost_ledger_table == true ? 1 : 0
+  role       = aws_iam_role.lambda_role.name
+  policy_arn = aws_iam_policy.lambda_dynamodb_cost_ledger_policy[0].arn
+}
+
 # Response store DynamoDB permissions
 resource "aws_iam_policy" "lambda_response_store_dynamodb_policy" {
   count = var.response_store_dynamodb != null ? 1 : 0
@@ -388,6 +414,10 @@ module "lambda_deployment" {
     } : {},
       var.dynamodb_thread_table_arn != null ? {
       AK_THREAD__DYNAMODB__TABLE_NAME = var.dynamodb_thread_table_name
+    } : {},
+    # Table name only: `cost.budgets.ledger.type` comes from the app's config.yaml, like `thread.type`.
+    var.dynamodb_cost_ledger_table_arn != null ? {
+      AK_COST__BUDGETS__LEDGER__DYNAMODB__TABLE_NAME = var.dynamodb_cost_ledger_table_name
     } : {},
     # Scheduling: the group/role/queue coordinates only. `schedule.provider.type` and
     # `schedule.store.type` are deliberately never injected — the application declares them in

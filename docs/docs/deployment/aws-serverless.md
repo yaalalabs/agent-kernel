@@ -1312,6 +1312,49 @@ implements all four with ownership checks and error mapping.
 
 For the application side see the [Scheduling guide](../advanced/scheduling.md).
 
+### Cost Management (Spend Ledger)
+
+[Cost management](../advanced/cost.md) needs a spend ledger when OAK checks budgets itself against a gateway that
+cannot answer spend over a window (LiteLLM `end_user` with a budget the proxy does not enforce, or Langfuse). One
+Terraform variable provisions a DynamoDB table for it:
+
+| Variable | Description | Type | Default |
+|---|---|---|---|
+| `create_dynamodb_cost_ledger_table` | Create the DynamoDB cost spend-ledger table (partition `user_id`, no sort key, no GSI, TTL on `expiry_time`), grant the Lambdas that run agents (the request handler unless `queue_mode = true`, and the agent runner) `dynamodb:DescribeTable`, `GetItem` and `PutItem` on it, and inject its generated name as `AK_COST__BUDGETS__LEDGER__DYNAMODB__TABLE_NAME` | `bool` | `false` |
+
+```hcl
+create_dynamodb_cost_ledger_table = true
+```
+
+**Terraform is only half of it.** The module injects the table name but never `cost.budgets.ledger.type` or
+any other `cost` field. The application's `config.yaml` must declare the ledger, with its `cost` block:
+
+```yaml
+cost:
+  gateway:
+    type: litellm
+    base_url: https://litellm.internal.example.com
+  budgets:
+    default:
+      amount: 5
+      period: monthly
+    ledger:
+      type: dynamodb
+```
+
+Set the flag only together with that block: the injected table name alone creates a `cost` block with no
+gateway, and every Lambda fails at startup.
+
+The gateway keys need no Terraform change: with `ssm_enabled = true` and `secret.provider.type: aws_ssm` they
+resolve from `/ak/<prefix>/cost_gateway_api_key` (and `cost_gateway_admin_key`, or `agw_db_url` for
+Agentgateway). The tiers that run agents must reach the gateway's `base_url` through the existing VPC and NAT;
+open the gateway's security group to them.
+
+Relevant outputs: `cost_ledger_table_name`, `cost_ledger_table_arn` (`null` unless the flag is set).
+
+`UsageRESTRequestHandler` is a FastAPI router and cannot be mounted on the Lambda router; the usage route
+is served by the containerized and local REST surfaces.
+
 ### Secret Resolution (SSM Parameter Store)
 
 Application secrets such as `OPENAI_API_KEY` can be read from AWS SSM Parameter Store instead of being

@@ -102,6 +102,24 @@ variable "dynamodb_thread_table_name" {
   default     = null
 }
 
+variable "create_dynamodb_cost_ledger_table" {
+  type        = bool
+  description = "Whether the DynamoDB cost spend-ledger table is created"
+  default     = false
+}
+
+variable "dynamodb_cost_ledger_table_arn" {
+  type        = string
+  description = "ARN of the DynamoDB cost spend-ledger table"
+  default     = null
+}
+
+variable "dynamodb_cost_ledger_table_name" {
+  type        = string
+  description = "Name of the DynamoDB cost spend-ledger table"
+  default     = null
+}
+
 variable "enable_scheduling" {
   type        = bool
   description = "Whether the EventBridge Scheduler resources are provisioned"

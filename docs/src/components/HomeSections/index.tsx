@@ -182,6 +182,7 @@ if __name__ == "__main__":
     points: [
       'Tracing to Langfuse, OpenLLMetry, Pydantic Logfire or CloudWatch',
       'Spans read back through one provider-neutral call, for evaluation',
+      'Usage and cost per user through an LLM gateway, with budgets',
       'A test framework that plugs into pytest',
     ],
     file: 'config.yaml',

@@ -256,7 +256,8 @@ needs it:
 environment variable is used as-is. When the field is empty, it is resolved through `SecretManager` at the
 point of use (never while `AKConfig` loads, since `SecretManager` is built from it). The messaging
 integrations look it up under the key their `<field>_key` field names (`slack.bot_token_key`,
-`whatsapp.access_token_key`, `teams.app_password_key`, ...), which defaults to the key below; the LiveKit
+`whatsapp.access_token_key`, `teams.app_password_key`, ...), and so do the [cost](cost.md) gateway fields
+(`cost.gateway.api_key_key`, `admin_key_key`, `database.url_key`), which default to the key below; the LiveKit
 and WebSocket fields always use their `AK_*` name:
 
 | Field | Default key | `aws_ssm` parameter |
@@ -270,6 +271,8 @@ and WebSocket fields always use their `AK_*` name:
 | `gmail.client_id`, `client_secret` | `AK_GMAIL__CLIENT_ID`, `AK_GMAIL__CLIENT_SECRET` | `/ak/<prefix>/ak_gmail__client_id`, `/ak/<prefix>/ak_gmail__client_secret` |
 | `livekit.api_key`, `api_secret` | `AK_LIVEKIT__API_KEY`, `AK_LIVEKIT__API_SECRET` | `/ak/<prefix>/ak_livekit__api_key`, `/ak/<prefix>/ak_livekit__api_secret` |
 | `websocket_api.push_auth_token` | `AK_WEBSOCKET_API__PUSH_AUTH_TOKEN` | `/ak/<prefix>/ak_websocket_api__push_auth_token` |
+| `cost.gateway.api_key`, `admin_key` (falls back to the api key) | `COST_GATEWAY_API_KEY`, `COST_GATEWAY_ADMIN_KEY` | `/ak/<prefix>/cost_gateway_api_key`, `/ak/<prefix>/cost_gateway_admin_key` |
+| `cost.gateway.database.url` (Agentgateway) | `AGW_DB_URL` | `/ak/<prefix>/agw_db_url` |
 
 **Naming the keys yourself.** Every messaging integration reads its credentials in its adapter's
 constructor, under the keys its config block names, so the inbound and outbound adapters agree on them in
