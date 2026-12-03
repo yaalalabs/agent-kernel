@@ -250,3 +250,16 @@ def test_budgets_from_env(monkeypatch):
     budgets = AKConfig.get().cost.budgets
     assert budgets.on_error == "allow"
     assert budgets.default.amount == Decimal(5)
+
+
+def test_terraform_ledger_table_name_completes_yaml_ledger_block(tmp_path, monkeypatch):
+    # The AWS Terraform injects only this env var; config.yaml names the ledger type without a dynamodb block.
+    monkeypatch.setenv("AK_COST__BUDGETS__LEDGER__DYNAMODB__TABLE_NAME", "dev-cost_ledger")
+    cfg = _load_yaml(
+        tmp_path,
+        monkeypatch,
+        "cost:\n  gateway:\n    type: litellm\n    base_url: http://litellm:4000\n"
+        "  budgets:\n    default: {amount: 5, period: monthly}\n    ledger:\n      type: dynamodb\n",
+    )
+    assert cfg.cost.budgets.ledger.type == "dynamodb"
+    assert cfg.cost.budgets.ledger.dynamodb.table_name == "dev-cost_ledger"

@@ -19,6 +19,10 @@ locals {
     var.dynamodb_thread_table_arn != null ? {
       AK_THREAD__DYNAMODB__TABLE_NAME = var.dynamodb_thread_table_name
     } : {},
+    # Table name only: `cost.budgets.ledger.type` comes from the app's config.yaml, like `thread.type`.
+    var.dynamodb_cost_ledger_table_arn != null ? {
+      AK_COST__BUDGETS__LEDGER__DYNAMODB__TABLE_NAME = var.dynamodb_cost_ledger_table_name
+    } : {},
     # Scheduling: the group/role/queue coordinates only. `schedule.provider.type` and
     # `schedule.store.type` are deliberately never injected — the application declares them in its
     # committed config.yaml, exactly like `thread.type`.
@@ -210,6 +214,33 @@ resource "aws_iam_role_policy_attachment" "agent_runner_dynamodb_thread_attachme
   count      = var.create_dynamodb_thread_table ? 1 : 0
   role       = aws_iam_role.agent_runner_task_role.name
   policy_arn = aws_iam_policy.agent_runner_dynamodb_thread_policy[0].arn
+}
+
+resource "aws_iam_policy" "agent_runner_dynamodb_cost_ledger_policy" {
+  count = var.create_dynamodb_cost_ledger_table ? 1 : 0
+  name  = "${var.prefix}-agent-runner-dynamodb-cost-ledger"
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = [
+        "dynamodb:DescribeTable",
+        "dynamodb:GetItem",
+        "dynamodb:PutItem"
+      ]
+      # One consistent GetItem and one conditional PutItem per user: no index, Query or Scan.
+      Resource = var.dynamodb_cost_ledger_table_arn
+    }]
+  })
+
+  tags = var.tags
+}
+
+resource "aws_iam_role_policy_attachment" "agent_runner_dynamodb_cost_ledger_attachment" {
+  count      = var.create_dynamodb_cost_ledger_table ? 1 : 0
+  role       = aws_iam_role.agent_runner_task_role.name
+  policy_arn = aws_iam_policy.agent_runner_dynamodb_cost_ledger_policy[0].arn
 }
 
 # Scheduling IAM policies (the create_schedule/update_schedule/delete_schedule agent tools)

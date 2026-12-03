@@ -4,22 +4,24 @@ data "aws_vpc" "provided" {
 }
 
 locals {
-  vpc_id                       = var.vpc_id != null ? var.vpc_id : module.vpc[0].vpc_id
-  vpc_cidr                     = var.vpc_id != null ? data.aws_vpc.provided[0].cidr_block : var.vpc_cidr
-  subnet_ids                   = var.vpc_id != null ? var.private_subnet_ids : module.vpc[0].private_subnet_ids
-  redis_url                    = var.create_redis_cluster == true ? module.redis[0].url : null
-  valkey_url                   = var.create_valkey_cluster == true ? module.valkey[0].url : null
-  dynamodb_memory_table_arn    = var.create_dynamodb_memory_table == true ? module.dynamodb_memory[0].table_arn : null
-  dynamodb_memory_table_name   = var.create_dynamodb_memory_table == true ? module.dynamodb_memory[0].table_name : null
-  dynamodb_thread_table_arn    = var.create_dynamodb_thread_table == true ? module.dynamodb_thread[0].table_arn : null
-  dynamodb_thread_table_name   = var.create_dynamodb_thread_table == true ? module.dynamodb_thread[0].table_name : null
-  dynamodb_schedule_table_arn  = var.create_dynamodb_schedule_table == true ? aws_dynamodb_table.schedule_store[0].arn : null
-  dynamodb_schedule_table_name = var.create_dynamodb_schedule_table == true ? aws_dynamodb_table.schedule_store[0].name : null
-  schedule_group_name          = var.enable_scheduling ? aws_scheduler_schedule_group.schedules[0].name : null
-  schedule_group_arn           = var.enable_scheduling ? aws_scheduler_schedule_group.schedules[0].arn : null
-  scheduler_execution_role_arn = var.enable_scheduling ? aws_iam_role.scheduler_execution[0].arn : null
-  service_name                 = "${var.prefix}-service"
-  container_name               = "${var.prefix}-app"
+  vpc_id                          = var.vpc_id != null ? var.vpc_id : module.vpc[0].vpc_id
+  vpc_cidr                        = var.vpc_id != null ? data.aws_vpc.provided[0].cidr_block : var.vpc_cidr
+  subnet_ids                      = var.vpc_id != null ? var.private_subnet_ids : module.vpc[0].private_subnet_ids
+  redis_url                       = var.create_redis_cluster == true ? module.redis[0].url : null
+  valkey_url                      = var.create_valkey_cluster == true ? module.valkey[0].url : null
+  dynamodb_memory_table_arn       = var.create_dynamodb_memory_table == true ? module.dynamodb_memory[0].table_arn : null
+  dynamodb_memory_table_name      = var.create_dynamodb_memory_table == true ? module.dynamodb_memory[0].table_name : null
+  dynamodb_thread_table_arn       = var.create_dynamodb_thread_table == true ? module.dynamodb_thread[0].table_arn : null
+  dynamodb_thread_table_name      = var.create_dynamodb_thread_table == true ? module.dynamodb_thread[0].table_name : null
+  dynamodb_cost_ledger_table_arn  = var.create_dynamodb_cost_ledger_table == true ? module.dynamodb_cost_ledger[0].table_arn : null
+  dynamodb_cost_ledger_table_name = var.create_dynamodb_cost_ledger_table == true ? module.dynamodb_cost_ledger[0].table_name : null
+  dynamodb_schedule_table_arn     = var.create_dynamodb_schedule_table == true ? aws_dynamodb_table.schedule_store[0].arn : null
+  dynamodb_schedule_table_name    = var.create_dynamodb_schedule_table == true ? aws_dynamodb_table.schedule_store[0].name : null
+  schedule_group_name             = var.enable_scheduling ? aws_scheduler_schedule_group.schedules[0].name : null
+  schedule_group_arn              = var.enable_scheduling ? aws_scheduler_schedule_group.schedules[0].arn : null
+  scheduler_execution_role_arn    = var.enable_scheduling ? aws_iam_role.scheduler_execution[0].arn : null
+  service_name                    = "${var.prefix}-service"
+  container_name                  = "${var.prefix}-app"
 
   # WebSocket is "async" only; message_type picks full-response (complete) or chunk-per-message (delta).
   is_websocket_mode = var.execution_mode == "async"
@@ -176,4 +178,18 @@ module "dynamodb_thread" {
   prefix             = var.prefix
   table_name         = "thread_store"
   ttl_attribute_name = "expiry_time"
+}
+
+module "dynamodb_cost_ledger" {
+  source  = "yaalalabs/ak-common/aws//modules/dynamodb"
+  version = "0.10.2"
+  count   = var.create_dynamodb_cost_ledger_table == true ? 1 : 0
+  attributes = [
+    { name = "user_id", type = "S" },
+  ]
+  hash_key           = "user_id"
+  ttl_enabled        = true
+  ttl_attribute_name = "expiry_time"
+  prefix             = var.prefix
+  table_name         = "cost_ledger"
 }

@@ -148,6 +148,12 @@ variable "create_dynamodb_thread_table" {
   default     = false
 }
 
+variable "create_dynamodb_cost_ledger_table" {
+  type        = bool
+  description = "Create a dynamodb table for the cost-management spend ledger and inject its name as AK_COST__BUDGETS__LEDGER__DYNAMODB__TABLE_NAME. The application's config.yaml must still declare a cost block with cost.budgets.ledger.type: dynamodb"
+  default     = false
+}
+
 variable "create_dynamodb_schedule_table" {
   type        = bool
   description = "Create a dynamodb table to store the scheduled tasks"

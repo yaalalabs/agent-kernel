@@ -174,3 +174,13 @@ output "schedule_table_arn" {
   description = "DynamoDB schedule store table ARN"
   value       = local.dynamodb_schedule_table_arn
 }
+
+output "cost_ledger_table_name" {
+  description = "DynamoDB cost spend-ledger table name (null unless create_dynamodb_cost_ledger_table)"
+  value       = local.dynamodb_cost_ledger_table_name
+}
+
+output "cost_ledger_table_arn" {
+  description = "DynamoDB cost spend-ledger table ARN (null unless create_dynamodb_cost_ledger_table)"
+  value       = local.dynamodb_cost_ledger_table_arn
+}
