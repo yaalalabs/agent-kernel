@@ -5,6 +5,8 @@ from itertools import pairwise
 
 from botocore.client import BaseClient
 
+from ak_bench.time_grid import EPOCH, TimeGrid
+
 
 class LogsInsightsLimitError(RuntimeError):
     """A range that can't be split further still hits the row limit."""
@@ -56,14 +58,14 @@ class LogsInsights:
 
     @staticmethod
     def _split_points(start: datetime, end: datetime, n: int, step: int) -> list[datetime]:
-        """n - 1 equal-width points floored to multiples of `step` epoch seconds and clamped to the multiples strictly inside (start, end)."""
-        first = (math.floor(start.timestamp() / step) + 1) * step  # smallest multiple > start
-        last = (math.ceil(end.timestamp() / step) - 1) * step  # largest multiple < end
+        """Points that split the range into n equal parts, each moved back to a bin edge that lies inside the range."""
+        grid = TimeGrid(EPOCH, step)
+        first = grid.slot_start(start) + grid.size  # first slot start after start
+        last = grid.starts(end - grid.size, end)[0]  # last slot start before end
         if first > last:
             return []
         width = (end - start) / n
-        targets = ((start + i * width).timestamp() // step * step for i in range(1, n))
-        return sorted({datetime.fromtimestamp(min(max(t, first), last), UTC) for t in targets})
+        return sorted({min(max(grid.slot_start(start + i * width), first), last) for i in range(1, n)})
 
     @staticmethod
     def parse_time(value: str) -> datetime:

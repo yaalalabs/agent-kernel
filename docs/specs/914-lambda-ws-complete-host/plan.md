@@ -13,6 +13,7 @@ acceptance run, not in CI.
 - Then 8 (tests) → 9 (billed cost, needs 2 and 6) → 10 (acceptance run, needs 1-7 and 9) → 11 (docs, skills,
   changelog).
 - 9's real `post-run` (its steps 6-7) runs about a day after iteration 10's `finish`.
+- 12 (load label, `TimeGrid`) depends on nothing else.
 
 ## Iteration 1: Chat route in the WebSocket frame
 
@@ -221,6 +222,16 @@ Everything in design.md "Docs, skills, changelog and config". Every #914 change 
 - **Changelog** (with `ak-dev-sync-changelog-from-branch`): `changelog.d/914.added.md`, `ak-bench`'s first built-in
   host `lambda` (behavioural changes 3 and 4). No `fixed` fragment for the chat route (behavioural change 1): the
   harness is unreleased, so no user had the bug.
+
+## Iteration 12: Sends labelled as load, on a shared `TimeGrid`
+
+- **Goal:** the window that contains `t_load_up` is `load` in `per-time-window.csv`; one `TimeGrid` replaces the slot
+  maths in `WindowGrid`, `fill_periods`, `DelayedPeriods` and `LogsInsights._split_points` (spec: Shared slot maths).
+- **Files:** new `ak_bench/time_grid.py`, `tests/test_time_grid.py`; `ak_bench/results/csv/per_window.py`;
+  `ak_bench/fetchers/aws/common/{periods,cloudwatch_logs}.py`; `tests/results/test_results.py`; the #912 spec's
+  Per-time-window CSV; the bench skills naming `WindowGrid`.
+- **Verify:** the full suite and lint as in iteration 8; the old and new slot maths give the same results on random
+  inputs (only `step_part` of the load-start window changes).
 
 ## Final verification
 

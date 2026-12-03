@@ -391,6 +391,17 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - `load/driver/ws_complete.py` sends `{"route": "chat", "request_id": ..., "body": {...}}`. `chat` is AK's default
   chat route, which every deployment folder keeps (`ws_chat_route` unset).
 - The driver test and the mock WebSocket server (`tests/mocks/ws_server.py`) check that every frame carries it.
+
+### Harness fix: sends labelled as load, on one shared `TimeGrid`
+
+- `per-time-window.csv` labelled each window with the step part covering most of it, so a load starting late in a
+  window (a burst at 30.6 s with 1 s windows) labelled that window, and every send in it, `before`.
+- The window that contains the load start (`t_load_up`) is `load`; every other window keeps the majority rule, so the
+  load-end side is unchanged (decided 2026-12-03).
+- The "which slot is time t in" maths, written separately in `WindowGrid` (and `fill_periods`), `DelayedPeriods` and
+  `LogsInsights._split_points`, is one class `TimeGrid(start, size_s)` in `ak_bench/time_grid.py`: the slot a time is
+  in, where that slot starts, and every slot start between two times.
+- Nothing else in the CSVs changes: a 1 s window across a minute edge still shows the later minute.
 - No other harness change.
 
 ### Tests (cloud-free, `benchmark/tests/`)

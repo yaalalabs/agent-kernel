@@ -63,7 +63,10 @@ the rest.
 ## Step 2: Implement
 
 - Smallest complete change; reuse the existing helpers (`KeyedCsv`, `ResultsLayout`, `JsonFile`, `WindowGrid`,
-  `percentiles`, `Plots`, `FetcherInvoker`, `RunLog`) instead of new ones.
+  `TimeGrid`, `percentiles`, `Plots`, `FetcherInvoker`, `RunLog`) instead of new ones. Any "which slot / window /
+  period is time t in" maths goes through `TimeGrid` (`ak_bench/time_grid.py`): the slot that contains a time gets
+  it. In `per-time-window.csv` the window that contains `t_load_up` is `load`; every other window gets the step part
+  covering most of it.
 - Keep the role split: only `fetchers/` calls a platform SDK; `results/` only reads and writes files; `run/` runs
   commands and steps; `load/` only talks to the app. No `if host == ...` or `if platform == ...` anywhere.
 - Errors: raise a `BenchError` subclass from `errors.py` with a message naming the thing (key, path, deployment id)

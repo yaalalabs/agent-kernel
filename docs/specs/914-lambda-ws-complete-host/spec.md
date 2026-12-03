@@ -22,6 +22,8 @@ benchmark/
 ├── ak-bench.example.yaml                  # - fetchers.aws.ecs_api
 ├── README.md                              # lambda host, caller IAM (incl. ce:GetCostAndUsage), cost tag
 ├── ak_bench/
+│   ├── time_grid.py                       # NEW: TimeGrid, the slot maths shared by results/ and fetchers/aws/common/
+│   ├── results/csv/per_window.py          # WindowGrid on TimeGrid; the window the load starts in is `load`
 │   ├── hosts/
 │   │   ├── aws.py                         # NEW: HOSTS = {"lambda": ...}
 │   │   └── registry.py                    # _BUILTINS = {**aws.HOSTS}
@@ -393,6 +395,32 @@ Billed cost (added with `aws.cost_explorer`):
 `benchmark/README.md` (with the caller IAM list the design adds there): `ce:GetCostAndUsage` and the cost allocation
 tag prerequisite.
 
+### Shared slot maths (`ak_bench/time_grid.py`)
+
+"Which slot is time t in" was written separately in `WindowGrid` (and its `fill_periods`), `DelayedPeriods` and
+`LogsInsights._split_points`; all four use one class now (decided 2026-12-03):
+
+```python
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+class TimeGrid:
+    def __init__(self, start: datetime, size_s: float): ...  # slot k is [start + k·size, start + (k+1)·size)
+    def slot(self, t: datetime) -> int: ...                  # the slot t is in: the slot that contains a time gets it
+    def slot_start(self, t: datetime) -> datetime: ...       # where that slot starts
+    def starts(self, a: datetime, b: datetime) -> list[datetime]: ...  # every slot start in [a, b)
+```
+
+- Maths in `timedelta` (exact microseconds), so a time on a slot edge is never put in the slot before it.
+- `WindowGrid(started, ended, time_window_s)` is a `TimeGrid` from `started`, cut to the windows covering
+  `[started, ended)`. `fill_periods` writes each period's value over every window from the one holding the period
+  start to the last one starting before the period end, in `ts` order, so a window across a period edge still shows
+  the later period.
+- `step_part`: the window that contains `t_load_up` is `load`, so a load starting mid-window (a burst at 30.6 s with
+  1 s windows) no longer labels that window, and its sends, `before`. Every other window keeps the majority rule
+  (#912 spec, Per-time-window CSV), so the load-end side is unchanged.
+- Nothing else in the CSVs changes: the old and new `WindowGrid`, `fill_periods`, `DelayedPeriods` and
+  `_split_points` were compared on random inputs and gave the same results.
+
 ### Shared AWS code (`fetchers/aws/common/`)
 
 Four helpers, none a contract. All take explicit parameters; none reads `ak-bench.yaml`.
@@ -445,7 +473,7 @@ class LogsInsights:
   ceil(statistics.recordsMatched / ROW_LIMIT))` sub-ranges; each sub-range is `query`-ed the same way (so it splits
   again if still at the limit). Results are concatenated in time order.
 - **Split points:** `n − 1` equal-width points inside `(start, end)`, each floored to a multiple of `step` (epoch
-  seconds), where `step = align_s or 1`, then clamped to the first / last multiple strictly inside `(start, end)` (a
+  seconds, `TimeGrid(EPOCH, step)`), where `step = align_s or 1`, then clamped to the first / last multiple strictly inside `(start, end)` (a
   point that floors to `start` or before would otherwise be lost although a boundary lies inside); duplicates dropped.
   No multiple strictly inside (the range holds no `step` boundary) → `LogsInsightsLimitError` naming the log groups
   and range.
@@ -497,7 +525,8 @@ class DelayedPeriods:
         """Every period start in [read_start, known_until)."""
 ```
 
-`floor` is to a multiple of `period_s` since the epoch (CloudWatch's and `bin()`'s period grid). Because `read_start`
+`floor` is to a multiple of `period_s` since the epoch (CloudWatch's and `bin()`'s period grid): both methods use
+`TimeGrid(EPOCH, period_s)`. Because `read_start`
 is always at least one period before `known_until`, every read returns at least one period per tier.
 
 ### Fetchers
@@ -708,7 +737,8 @@ HOSTS: dict[str, Host] = {
   (`{"status": "FAILED", "message": "Route '<route>' not found"}`, `ws_lambda.py:337`, plus `"type": "SYSTEM_RESPONSE"`)
   and no `CHAT_QUEUED` or reply, and is counted in a new `misrouted` counter. So a driver that drops the route fails
   every driver and load test, not only the shape test.
-- **Unchanged:** `run/`, `results/`, `fetchers/core/`, `load/` (other than the frame), `ak-py/`, `ak-deployment/`.
+- **`results/csv/per_window.py`:** `WindowGrid` and `step_part` as in Shared slot maths.
+- **Unchanged:** `run/`, the rest of `results/`, `fetchers/core/`, `load/` (other than the frame), `ak-py/`, `ak-deployment/`.
 
 ### Config changes
 
@@ -736,6 +766,9 @@ HOSTS: dict[str, Host] = {
 5. **`finish` on a `lambda` deployment prints `post-run needed: aws.cost_explorer` and returns `True`** instead of
    "post-run not needed"; `post-run` on it writes `cost.csv` and the billed cost graph (intentional: the billed cost,
    #786 Cost). The `finish` / `post-run` code is unchanged (`run/commands.py:253-255,269-275`).
+6. **`per-time-window.csv` labels the window that contains the first send `load`** instead of the part covering most of
+   it (intentional: a burst starting late in a window was labelled `before`, sends included). Every other value is
+   unchanged.
 
 **Non-changes:** the `deployment.json` / `state.json` / CSV layouts; the script contract; `BaseFetcher` and family
 signatures; `app/` code and `config.yaml`; every `ak-py` and `ak-deployment` file.
@@ -785,6 +818,7 @@ returns them; `LogsInsights(poll_s=0)` in tests; the metric fetcher's clock thro
 | `tests/fetchers/aws/common/test_aws_common_logs_insights.py` | `@timestamp` half-open filter prepended with ms values; whole-second `startTime`/`endTime` rounded out; a 10,000-row result split into `ceil(recordsMatched / 10,000)` sub-queries whose filters chain without gaps or overlaps; split points on `align_s` multiples, clamped to the boundary inside the range when the equal-width point floors to `start` or before; a sub-range still at the limit split again (recursion); a one-bin (or one-second) range at the limit raises `LogsInsightsLimitError`; `Failed` raises; `Running` polled until `Complete`; pages read until no `nextToken` (2,500 rows in pages of 1,000); pages adding up to 10,000 rows still split; paging stops on an empty page with a token and at 10,000 rows |
 | `tests/fetchers/aws/common/test_aws_common_metric_data.py` | all queries in one `GetMetricData` call with `ScanBy=TimestampAscending`; `NextToken` followed; a query with no datapoints → `{}`; `Forbidden` / `InternalError` raise |
 | `tests/fetchers/aws/common/test_aws_common_periods.py` | `window()` floors, clips at `now − delay`, moves a short read back one period |
+| `tests/test_time_grid.py` | the slot that contains a time gets it (before the start too); a slot edge exact in microseconds (0.1 s slots); `starts()` is half-open and empty for an empty or reversed range; the epoch grid |
 | `tests/fetchers/aws/queue_depth/test_aws_queue_depth_sqs.py` | both queues read by URL; attributes → ints, `waiting` = visible + delayed, `in_flight` = not visible; one sample per queue at `end`; `is_settled()` true only when every count of both queues is 0 (visible, delayed, in flight); empty `queues` → no call |
 | `tests/fetchers/aws/trace/test_aws_trace_cloudwatch_logs.py` | parsing via `TraceLine`, non-trace lines skipped, all log groups in one query, earliest stage kept for a repeated stage, line timestamp used (not `@timestamp`) |
 | `tests/fetchers/aws/scaling/test_aws_scaling_cloudwatch_metric.py` | period-end `ts`; missing minute → 0 once older than `metric_delay_s`; newer minutes left out; short read moved back; idle lookback → zeros; one query per tier with `FunctionName`; a datapoint off the grid raises; empty `resources` → no samples and no call; `name == "aws.cloudwatch_metric.ConcurrentExecutions"`; `is_settled` through the base |
@@ -798,6 +832,9 @@ Changed tests:
 
 - `tests/load/test_ws_complete_driver.py:34`: the expected frame gains `"route": "chat"`; a new case drives the mock
   server with a route-less frame and asserts the `$default` reply and `misrouted == 1`.
+- `tests/results/test_results.py`: the step-part cases call `PerWindowWriter._parts(grid, record)`; new cases: a
+  burst starting 0.6 s into its window is `load` there, and a load starting and ending mid-window keeps the majority
+  rule at its end.
 - `tests/test_registries.py`:
   - `:13-16` `test_unknown_host_lists_builtins`: expected message `built-ins: lambda, mock`.
   - `:19-21` `test_unknown_host_with_no_builtins`: patches `_BUILTINS` to `{}` with `monkeypatch.setattr`, so the

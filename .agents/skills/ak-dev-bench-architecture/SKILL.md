@@ -133,6 +133,7 @@ ak_bench/
     driver/                 ClientDriver (base.py), DriverFactory (factory.py), one file per mode x message type
   run/                      commands, state.json + lock, deployment-folder scripts, StepRunner, StepEndCheck; no SDK
   results/                  reads stored files, writes CSVs / graphs / metadata; no SDK
+  time_grid.py              TimeGrid: the one "which slot is time t in" maths, used by results/ and fetchers/
 app/                        the benchmarked AK app (mock agent, token identity), its own uv project
   deploy/<platform>/<host>/<mode>-<message-type>/   deploy.sh, destroy.sh, Terraform, entry files
 tests/                      mirrors ak_bench/, plus mocks/ (mock fetchers, mock host, MockWsServer, mock deploy folder)

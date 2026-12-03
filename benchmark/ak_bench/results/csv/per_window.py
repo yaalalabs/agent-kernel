@@ -13,24 +13,22 @@ from ak_bench.results.common.percentiles import percentiles
 from ak_bench.results.csv.resource_columns import ResourceCollector
 from ak_bench.results.csv.scaling_columns import ScalingCollector
 from ak_bench.run.step_runner import StepRecord
+from ak_bench.time_grid import TimeGrid
 
 
-class WindowGrid:
-    """Windows of time_window_s from the step start: window k is [started + k·w, started + (k+1)·w); the last ends at or after `ended`."""
+class WindowGrid(TimeGrid):
+    """The step's time windows, counted from the step start, with at least one window."""
 
     def __init__(self, started: datetime, ended: datetime, time_window_s: float):
-        self.started = started
+        super().__init__(started, time_window_s)
         self.w = time_window_s
-        # timedelta arithmetic is exact in microseconds; float seconds would put a boundary sample in the window before it
-        self.step = timedelta(seconds=time_window_s)
-        n = max(1, -(-(ended - started) // self.step))
-        self.windows = [(started + k * self.step, started + (k + 1) * self.step) for k in range(n)]
+        self.windows = [(start, start + self.size) for start in self.starts(started, ended) or [started]]
 
     def index(self, ts: datetime | None) -> int | None:
         """The window ts falls in, None outside the grid."""
         if ts is None:
             return None
-        k = (ts - self.started) // self.step
+        k = self.slot(ts)
         return k if 0 <= k < len(self.windows) else None
 
     def bucket(self, items: Iterable[tuple[datetime | None, Any]]) -> list[list[Any]]:
@@ -63,12 +61,13 @@ class WindowGrid:
         return out
 
     def fill_periods(self, samples: list[tuple[datetime, Any]], period_s: float) -> list[Any]:
-        """Per window, the value of the minute (period) it falls in; a sample's ts is the end of its minute."""
+        """Per window, the value of the latest period that overlaps it; a sample's ts is the end of its period."""
         period = timedelta(seconds=period_s)
-        out = []
-        for start, end in self.windows:
-            overlapping = [value for ts, value in samples if ts - period < end and ts > start]
-            out.append(overlapping[-1] if overlapping else None)
+        out: list[Any] = [None] * len(self.windows)
+        for ts, value in samples:  # sorted by ts, so a window across a period edge ends up with the later period
+            for start in self.starts(self.slot_start(ts - period), ts):
+                if (k := self.index(start)) is not None:
+                    out[k] = value
         return out
 
     @staticmethod
@@ -107,7 +106,7 @@ class PerWindowWriter:
         latency = [percentiles(latencies) for latencies in ok]
         return {
             "window_start": [start for start, _ in grid.windows],
-            "step_part": [self._part(start, end, record) for start, end in grid.windows],
+            "step_part": self._parts(grid, record),
             "tx_per_s": [len(b) / w for b in sent],
             "rx_per_s": [len(b) / w for b in ok],
             "errors": [len(b) for b in errors],
@@ -131,12 +130,16 @@ class PerWindowWriter:
         return columns
 
     @staticmethod
-    def _part(start: datetime, end: datetime, record: StepRecord) -> str:
-        """The step part (before / load / cooldown) that covers most of the window."""
+    def _parts(grid: WindowGrid, record: StepRecord) -> list[str]:
+        """Per window, its step part (before / load / cooldown): the one that covers most of it, but the window the load starts in is load."""
         parts = {
             "before": (record.started, record.t_load_up),  # load starts at the first send, not where the before window ends
             "load": (record.t_load_up, record.t_load_down),
             "cooldown": (record.t_load_down, record.ended),
         }
-        overlap = {part: min(end, b) - max(start, a) for part, (a, b) in parts.items()}
-        return max(overlap, key=overlap.__getitem__)
+        load_start = grid.slot_start(record.t_load_up)
+        out = []
+        for start, end in grid.windows:
+            overlap = {part: min(end, b) - max(start, a) for part, (a, b) in parts.items()}
+            out.append("load" if start == load_start else max(overlap, key=overlap.__getitem__))
+        return out

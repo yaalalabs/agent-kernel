@@ -122,7 +122,9 @@ Contract (`fetchers/core/base.py`):
   fetcher sets `self.period_s` (an `BaseFetcher` attribute): `per-time-window.csv` then fills each sample across the
   period **before** its `ts` (`WindowGrid.fill_periods`), however many samples there are.
 - **Late data:** a source that publishes with a delay must not report a recent period as 0. Clip the read to
-  `now - <delay>` (a constructor parameter with a measured default) so a missing recent period is left out, not zero;
+  `now - <delay>` (a constructor parameter with a measured default) so a missing recent period is left out, not zero
+  (`DelayedPeriods` in `fetchers/aws/common/periods.py` does this on an epoch `TimeGrid`; use `TimeGrid`, never
+  hand-written floor maths, for any period grid);
   a missing older period may be a real 0 if the source sends nothing when idle. When the clipped window is empty
   (the cool-down reads only the last `cooldown_lookback_s`), move `start` back so the latest known period is still
   returned; otherwise the check never gets a value. In `cooldown_checks`, the family's `has_data_after(result, t_load_down)`
