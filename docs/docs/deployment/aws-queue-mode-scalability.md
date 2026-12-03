@@ -143,7 +143,8 @@ re-runs the agent, which appends the turn to session history a **second time**. 
 reply is suppressed, and only inside SQS's 5-minute dedup window. With `message_type = "delta"` not even that
 holds: chunk dedup IDs deliberately include the receive count (`{dedup}-{receive_count}-{i}`) so a
 retry's chunks are never suppressed as duplicates of the previous attempt's. `{dedup}` is the input
-message's dedup ID, or its SQS `MessageId` when it arrived without one.
+message's dedup ID; when it arrived without one, this Lambda runner sends no dedup ID, while the ECS
+runner falls back to the input's SQS `MessageId`.
 
 There is no session-level message-ID bookkeeping in either runner to close this gap. If duplicate
 history entries would be harmful for your workload, make the agent turn itself idempotent, or
