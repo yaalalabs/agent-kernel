@@ -75,7 +75,7 @@ session_id = await lifecycle.join("https://meet.google.com/abc-defg-hij", "Max",
 `join` takes Attendee's own bot fields as keyword options and passes them through unchanged (`google_meet_settings`, `teams_settings`, `automatic_leave_settings`, `join_at`, `recording_settings` and so on). It refuses the fields Open Agent Kernel sets itself (`meeting_url`, `bot_name`, `metadata`, `deduplication_key`, `webhooks`, `websocket_settings`). A recurring meeting keeps its link, so every occurrence continues one session unless you pass your own `session_id`. A second `join` for a meeting the bot is still in is refused by Attendee.
 
 :::danger Put your join route behind the identity dependency
-Never expose `join` on the `EdgeLifecycleRESTRequestHandler`: it is mounted outside the identity dependency, so anyone could send the bot into any meeting. Put it on a handler of your own, mounted like any other, as an application would; the [example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/attendee-voice) sends the bot from a script, `join.py`, instead of a route.
+Never expose `join` on the `EdgeLifecycleRESTRequestHandler`: it is mounted outside the identity dependency, so anyone could send the bot into any meeting. Put it on a handler of your own, mounted like any other, as an application would; the [example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/attendee-voice/google-meet) sends the bot from a script, `join.py`, instead of a route.
 :::
 
 Joining takes about 20 to 50 seconds (Chrome starts, opens the Meet page, waits in the lobby, and Google sometimes makes it retry). A guest bot asks to join and the host admits it. A signed-in bot account skips the lobby in a Trusted Workspace meeting, but needs a paid Google Workspace, a bot user and SAML SSO with Attendee as the identity provider: follow [Attendee's guide](https://github.com/attendee-labs/attendee/blob/v1.105.3/docs/signed_in_bots.md) and pass `google_meet_settings={"use_login": True}`. It is optional.
@@ -148,7 +148,7 @@ The meeting's audio is staged as one participant, `meeting`, which becomes a `re
 
 ## Example Projects
 
-- [`examples/api/attendee-voice`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/attendee-voice): one folder with a docker-compose that runs Attendee v1.105.3, a `join.py` script, and an OpenAI agent (`server.py`), with the log filter installed.
+- [`examples/api/attendee-voice/google-meet`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/attendee-voice/google-meet): one folder with a docker-compose that runs Attendee v1.105.3, a `join.py` script, and an OpenAI agent (`server.py`), with the log filter installed.
 
 ## Limitations
 

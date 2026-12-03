@@ -143,8 +143,12 @@ const STAGES: StageGroup[] = [
       {
         title: 'Realtime voice',
         summary:
-          "LiveKit rooms for OpenAI Agents SDK and Google ADK agents. The gateway sends the user's audio to the agent and plays the streamed reply back to the room.",
+          "LiveKit rooms for OpenAI Agents SDK and Google ADK agents, and Attendee for joining a Google Meet, Zoom or Teams call as a participant (experimental).",
         guide: { label: 'LiveKit voice', to: '/docs/integrations/livekit' },
+        more: [
+          { label: 'LiveKit', to: '/docs/integrations/livekit' },
+          { label: 'Attendee (experimental)', to: '/docs/next/integrations/attendee' },
+        ],
       },
       {
         title: 'REST API',

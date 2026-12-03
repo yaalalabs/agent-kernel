@@ -218,9 +218,8 @@ graph LR
 
 ### 6. Example, docs, skills
 
-- An example in one folder, `examples/api/attendee-voice/`, flat like the single-variant messaging examples
-  (`examples/api/slack/`, `whatsapp/`, `telegram/`, `teams/`; LiveKit nests `openai/in_memory/` only because it has many
-  variants):
+- An example in one folder, `examples/api/attendee-voice/google-meet/`, nested like the LiveKit example so a `teams/` or
+  `zoom/` variant can sit beside it later:
   - `README.md`, a `docker-compose.yaml` for a local Attendee, a `join.py` script (the counterpart of LiveKit's
     `get_token.py`) that sends the bot into a Google Meet link through `join(...)`, and the same files as LiveKit's
     `in_memory` example (`server.py`, `config.yaml`, `build.sh`, `pyproject.toml`);

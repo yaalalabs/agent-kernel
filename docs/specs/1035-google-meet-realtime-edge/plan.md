@@ -73,7 +73,7 @@ Builds `spec.md` in seven iterations. Each leaves the branch green: `cd ak-py &&
 ## Iteration 5: Example and live check
 
 - **Goal:** a runnable stack that joins a real Google Meet, laid out like the LiveKit example.
-- **Files:** `examples/api/attendee-voice/`, one flat folder like the single-variant messaging examples (`README.md`,
+- **Files:** `examples/api/attendee-voice/google-meet/`, nested like the LiveKit example so a Teams/Zoom variant can sit beside it (`README.md`,
   `docker-compose.yaml` for Attendee v1.105.3 + Postgres + Redis, `join.py`, `.gitignore`, `server.py`, `config.yaml`,
   `build.sh`, `pyproject.toml`), with `server.py` shaped like `examples/api/livekit-voice/openai/in_memory/server.py`; `ak-py/src/agentkernel/integration/attendee/log_filter.py` (`MediaTokenLogFilter`).
 - **Steps:**

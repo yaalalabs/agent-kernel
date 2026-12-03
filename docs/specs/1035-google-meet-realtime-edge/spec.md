@@ -745,7 +745,7 @@ Run: `cd ak-py && uv run pytest tests/test_attendee_lifecycle_adapter.py
 tests/test_attendee_edge_adapter.py tests/test_integration_edge_lifecycle.py tests/test_integration_adapter_base_imports.py
 tests/test_secret_consumers.py tests/test_packaging_extras.py tests/test_config.py`, then the full `uv run pytest`.
 
-**Live check (manual, before the docs say "supported"):** the `examples/api/attendee-voice/` stack (and the notes use case's stack) against a real
+**Live check (manual, before the docs say "supported"):** the `examples/api/attendee-voice/google-meet/` stack (and the notes use case's stack) against a real
 Google Meet with a signed-in bot account on the invite: lobby skipped, greeting heard, silent while not addressed,
 answers aloud when called by name, barge-in, chat in
 and out, a private chat not answered aloud, a dropped socket reconnecting, `leave()`, meeting end. Record the open
