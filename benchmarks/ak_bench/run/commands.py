@@ -254,7 +254,8 @@ class Finish(Command):
         try:
             if any(stored):
                 Plot(self.config, self.results_root, self.deploy_root).draw(state)
-        except Exception:  # not on Ctrl-C, which tears nothing down
+        except Exception as e:  # not on Ctrl-C, which tears nothing down
+            run_log.error(f"re-plot failed: {type(e).__name__}: {e}; tearing down anyway")
             self._destroy(state, run_log)
             self._torn_down(data, host, run_log)
             raise

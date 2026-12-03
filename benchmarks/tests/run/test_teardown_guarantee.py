@@ -95,7 +95,8 @@ def test_finish_tears_down_when_plotting_fails(bench, monkeypatch, capsys):
     with pytest.raises(OSError):
         bench(Finish).execute(DEPLOYMENT_ID)
     assert destroy_runs(bench.deployment_dir()) == 1 and bench.state()["teardown_at"]
-    assert "post-run" in capsys.readouterr().out
+    assert "post-run needed: cost" in capsys.readouterr().out
+    assert "re-plot failed: OSError: can't read per-request.csv" in run_log_of(bench.deployment_dir())
 
 
 def test_interrupt_during_finish_plot_tears_nothing_down(bench, monkeypatch):
@@ -108,7 +109,9 @@ def test_interrupt_during_finish_plot_tears_nothing_down(bench, monkeypatch):
     bench(Deploy).execute("mock", "async", "complete", RUN_ID)
     with pytest.raises(KeyboardInterrupt):
         bench(Finish).execute(DEPLOYMENT_ID)
-    assert destroy_runs(bench.deployment_dir()) == 0 and not bench.state()["teardown_at"]
+    state = bench.state()
+    assert destroy_runs(bench.deployment_dir()) == 0 and state["lock"] is None and not state["teardown_at"]
+    assert f"ak-bench finish --deployment {DEPLOYMENT_ID}" in run_log_of(bench.deployment_dir())
 
 
 def test_finish_tears_down_after_the_host_fetchers_became_invalid(bench):

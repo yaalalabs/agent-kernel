@@ -17,6 +17,8 @@ metadata:
 
 Open Agent Kernel (OAK) uses `black` for formatting, `isort` for import sorting, and `ruff` for the typing rules only
 (pyupgrade `UP006`/`UP007`/`UP035`/`UP045`; see Type annotations below).
+`benchmarks/` is the exception: it is a separate project formatted and linted by `ruff format` + `ruff check`
+with its own `benchmarks/pyproject.toml` (`make lint-benchmarks`).
 
 ### Auto-format
 
@@ -31,10 +33,10 @@ make lint-all
 ### Check only (CI mode, no changes)
 
 ```bash
-make lint-check       # ak-py only
+make lint-check             # ak-py only
 make lint-benchmarks-check  # benchmarks only (ruff check + ruff format)
-make lint-check-all   # ak-py + examples + benchmarks
-make lock-bounds-check  # every uv.lock against the bounds ak-py/pyproject.toml declares (a report, not a gate)
+make lint-check-all         # ak-py + examples + benchmarks
+make lock-bounds-check      # every uv.lock against the bounds ak-py/pyproject.toml declares (a report, not a gate)
 ```
 
 `lock-bounds-check` runs `.github/scripts/dependency_caps.py bounds`: an example resolves `agentkernel`

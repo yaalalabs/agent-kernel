@@ -40,12 +40,15 @@ class DeploymentState:
     def create(cls, path: Path, data: dict[str, Any]) -> "DeploymentState":
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".state.", suffix=".tmp")  # created 0600
         try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump(data, f, indent=2)
+            os.link(tmp, path)  # atomic and exclusive: no one ever reads a half-written state.json
         except FileExistsError as e:
             raise BenchConfigError(f"{path} already exists") from e
-        with os.fdopen(fd, "w") as f:
-            json.dump(data, f, indent=2)
+        finally:
+            os.unlink(tmp)
         return cls(path)
 
     @contextmanager

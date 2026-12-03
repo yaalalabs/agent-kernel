@@ -145,6 +145,7 @@ def test_state_file_is_private_and_create_refuses_existing(state):
     assert stat.S_IMODE(state.path.stat().st_mode) == 0o600
     with pytest.raises(BenchConfigError, match="already exists"):
         DeploymentState.create(state.path, {})
+    assert not list(state.path.parent.glob(".state.*.tmp"))  # the refused create left no temp file
     with state.update() as data:
         data["teardown_at"] = None
     assert stat.S_IMODE(state.path.stat().st_mode) == 0o600

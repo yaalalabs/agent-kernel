@@ -577,8 +577,9 @@ class DeploymentLock:                   # one command at a time per deployment; 
 - **Release:** `DeploymentLock.__exit__` clears the lock on every exit (done, error, `KeyboardInterrupt`). On
   `KeyboardInterrupt`, if `teardown_at` is unset, it then logs run-log
   ``WARNING "interrupted: <deployment id> was not torn down and its resources may still be running; `ak-bench finish --deployment <deployment id>` tears them down"``.
-  This is the only Ctrl-C handling in the commands: nothing is torn down, and every `state.json` write is an atomic
-  replace, so the file is never half-written.
+  This is the only Ctrl-C handling in the commands: nothing is torn down, and every `state.json` write is atomic (an update
+  replaces the file; `create` writes a temp file and hard-links it into place, which also refuses an existing
+  file), so no command ever reads a half-written file.
 - **`force_unlock`:** prints `deployment lock held by pid <pid> on <host> since <since> (<command>)`, asks
   `confirm()` (`input()` y/N; `--yes` passes `lambda _: True`), clears the lock, logs a run-log `WARNING`. On a lock
   from this machine with a live process it refuses (that process can be stopped instead); with no lock it says so and
