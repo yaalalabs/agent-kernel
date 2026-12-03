@@ -79,20 +79,23 @@ async def http_client():
     if not os.environ.get("OPENAI_API_KEY"):
         pytest.skip("OPENAI_API_KEY is not set; skipping integration test")
 
-    _compose("up", "-d", "--wait")
-    proc = subprocess.Popen(
-        [sys.executable, "app.py"],
-        cwd=HERE,
-        stdout=sys.stdout,
-        stderr=sys.stderr,
-        env={**os.environ, "ALICE_TOKEN": ALICE_TOKEN, "BOB_TOKEN": BOB_TOKEN, "COST_GATEWAY_API_KEY": GATEWAY_KEY},
-    )
+    proc = None
     try:
+        # Inside the try, so a stack that only partly started is still taken down.
+        _compose("up", "-d", "--wait")
+        proc = subprocess.Popen(
+            [sys.executable, "app.py"],
+            cwd=HERE,
+            stdout=sys.stdout,
+            stderr=sys.stderr,
+            env={**os.environ, "ALICE_TOKEN": ALICE_TOKEN, "BOB_TOKEN": BOB_TOKEN, "COST_GATEWAY_API_KEY": GATEWAY_KEY},
+        )
         _wait_for_api()
         yield APITestClient(API_URL)
     finally:
-        proc.terminate()
-        proc.wait()
+        if proc is not None:
+            proc.terminate()
+            proc.wait()
         _compose("down", "-v")
 
 
@@ -124,6 +127,13 @@ async def test_a_call_shows_up_in_the_callers_usage(http_client):
 
 
 async def test_a_tiny_budget_is_exceeded(http_client):
+    # Her spend starts at 0, under the limit: the first call must go through, or a check that refuses
+    # everyone would pass this test.
+    resp = await http_client.chat("Say hello.", token=ALICE_TOKEN)
+    assert resp.status_code == 200, resp.text
+    first = resp.json()["result"]
+    assert first not in (PROXY_REFUSAL, AK_REFUSAL, UNVERIFIED), f"alice's first call was refused: {first!r}"
+
     deadline = time.monotonic() + 90
     reply = None
     while time.monotonic() < deadline:

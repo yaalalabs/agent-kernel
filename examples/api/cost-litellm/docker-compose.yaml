@@ -29,8 +29,9 @@ services:
       # Development value only. The agent sends it as COST_GATEWAY_API_KEY (see config.yaml).
       LITELLM_MASTER_KEY: sk-ak-example
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    # Loopback only: the development master key is public, so the proxy must not be reachable from other machines.
     ports:
-      - "4000:4000"
+      - "127.0.0.1:4000:4000"
     depends_on:
       postgres:
         condition: service_healthy

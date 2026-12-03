@@ -9,7 +9,7 @@ Skipped unless the env var points at a proxy, so the normal unit run is unaffect
 examples/api/cost-litellm serves one, with a mock model that needs no provider key:
 
     docker compose -f examples/api/cost-litellm/docker-compose.yaml up -d --wait
-    AK_TEST_LITELLM_URL=http://localhost:4000 uv run pytest tests/test_cost_litellm_live.py
+    (cd ak-py && AK_TEST_LITELLM_URL=http://localhost:4000 uv run pytest tests/test_cost_litellm_live.py)
 
 `AK_TEST_LITELLM_KEY` is a key that may read spend logs and write budgets and customers (the stack's
 master key by default); `AK_TEST_LITELLM_MODEL` is the model called (its `ak-mock` by default).

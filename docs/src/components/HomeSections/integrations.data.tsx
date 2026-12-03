@@ -185,7 +185,7 @@ export const INTEGRATION_ROWS: IntegrationRow[] = [
       { name: "DeepEval", role: "Evaluator", href: TESTING, logo: "/img/integrations/deepeval.svg" },
       { name: "Opik", role: "Evaluator", href: TESTING, logo: "/img/integrations/opik.svg", mono: true, wide: true },
       { name: "TypeSafe JEV", role: "Evaluator", href: TESTING, logo: "/img/integrations/typesafe.png" },
-      { name: "LiteLLM", role: "LLM gateway", href: "/docs/advanced/multimodal", logo: "/img/integrations/litellm.png", mono: true },
+      { name: "LiteLLM", role: "LLM gateway", href: COST, logo: "/img/integrations/litellm.png", mono: true, title: "LiteLLM: the proxy as a cost gateway, and the client for multimodal descriptions" },
       { name: "Agentgateway", role: "LLM gateway", href: COST, icon: <TbPlugConnected />, title: "Agentgateway: usage and cost read from its request log" },
       { name: "Langfuse gateway", role: "LLM gateway", href: COST, logo: "/img/integrations/langfuse.png", title: "Langfuse gateway: usage and cost read from its observations" },
     ],

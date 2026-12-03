@@ -25,9 +25,10 @@ OAK reads that record back to report usage and to enforce per-user budgets.
 - **The gateway is the meter.** OAK never counts tokens itself. Costs come from the gateway's records, so they
   match what the provider charged, and a call made outside OAK through the same gateway counts too.
 - **The budget check runs once, before the run starts.** It runs after the caller is authenticated and
-  authorized and before the pre-hooks, so a refused run starts nothing and records nothing. A run already in
-  progress is never cut off by OAK; a gateway that enforces budgets natively can still refuse a later model
-  call in it.
+  authorized and before the pre-hooks, so a refused run starts no agent, runs no hook and stores no session.
+  The thread handler (`AgentThreadRequestHandler`) is the exception: it has already recorded the user's message
+  in the thread, and it records the refusal as the reply. A run already in progress is never cut off by OAK; a
+  gateway that enforces budgets natively can still refuse a later model call in it.
 - **One user id everywhere.** The same id is sent to the gateway, keys the budget and scopes the usage route,
   so a caller can only ever see and spend their own.
 - **Pluggable at every seam.** The gateway, the attributor, the pricing, the budget policy, the spend ledger
@@ -301,6 +302,3 @@ and [AWS Containerized](../deployment/aws-containerized.md#cost-management-spend
 - [`examples/api/cost-litellm`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/cost-litellm):
   an OpenAI Agents SDK agent behind a LiteLLM proxy in Docker Compose, with two signed-in users, the usage route
   and a tiny budget that is exceeded.
-- [`examples/api/cost-agentgateway`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/cost-agentgateway):
-  the same agent behind Agentgateway, with its request log in Postgres read through a read-only role, and the budget
-  checked by Agent Kernel from the spend the database totals.

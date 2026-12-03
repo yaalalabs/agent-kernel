@@ -15,7 +15,7 @@ export function Announcement(): JSX.Element {
         <p className={styles.text}>
           <strong>Cost management.</strong>{' '}
           <span className={styles.detail}>
-            Every model call billed to its user through LiteLLM, Agentgateway or Langfuse, with per-user budgets.
+            Model calls routed through LiteLLM, Agentgateway or Langfuse, billed to their user, with per-user budgets.
           </span>
         </p>
         {/* Cost management is only in the unreleased docs until the next release: drop `next` once it ships. */}
