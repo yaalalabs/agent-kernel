@@ -1,115 +1,167 @@
-# #1015: Output messages always carry a dedup id, even when the input message has none
+# #1015: Every reply on the output queue gets a dedup id
 
-When the agent runner sends a reply or a stream chunk to the output queue, it builds the
-deduplication id from the input message's id. If the input message has no id, the reply goes out
-with none, and the SQS FIFO output queue rejects it. This change makes the runner fall back to the
-input message's broker `message_id`, which every transport sets, so a reply always has an id.
+**In one line:** when the input message has no dedup id, the agent runner uses the input's
+`message_id` instead, so replies and stream chunks never reach SQS without one.
 
-## Motivation
+> All line numbers below are from `origin/develop` at `5b7f1f5f`.
 
-- **How the id is built today.** `AgentRunner._send_to_output` takes `source.dedup_id` and adds a
-  per-chunk suffix only when it is set (`ak-py/src/agentkernel/pipeline/agent_runner.py:376-378`).
-  With no input id, `dedup_id` stays `None`.
-- **SQS passes `None` straight through.** `_sqs_dedup_id` returns `None` unchanged
-  (`pipeline/transport/sqs.py:141`), so `send_message` goes out without `MessageDeduplicationId`.
-- **The output queue cannot accept that.** The ECS output queue is FIFO with content-based
-  dedup off (`ak-deployment/ak-aws/containerized/modules/queues/main.tf:45-46`). SQS rejects every
-  such send with `InvalidParameterValue`.
-- **Turning content-based dedup on is not a fix.** It drops repeated chunks: two `" the"` chunks
-  have the same body hash, so SQS discards the second (see the lossy reply in the issue). The
-  queue setting stays as is.
-- **More than SSE chunks are hit.** Every `_send_to_output` call builds its id the same way:
-  - plain replies, sent with no suffix (`agent_runner.py:122`)
-  - AG-UI chunks and errors (`agent_runner.py:160`, `:174`, `:180`, `:184`, `:202`, `:204`)
-  - stream chunks and the permanent-failure chunk (`agent_runner.py:430`, `:452`)
-- **The realtime runner has its own copy of this logic.** Its permanent-failure path uses the same
-  `if message.dedup_id else None` pattern (`agent_runner.py:506`).
-- **Every transport already sets `message_id` on what it receives.** SQS uses `MessageId`
-  (`sqs.py:252`); Kafka, NATS, Pub/Sub, Service Bus and in-memory set their own
-  (`kafka.py:281`, `nats.py:199`, `pubsub.py:124`, `servicebus.py:195`, `in_memory.py:54-55`).
-  The id is stable across redeliveries of the same message.
-- **The happy path is already tested.** `test_reply_sent_from_a_fetched_record_carries_its_dedup_id`
-  (`ak-py/tests/test_pipeline_sqs_transport.py:158`, from #870) covers an input that has an id.
-  No test covers an input without one.
-- **Why the input arrived without an id is unknown.** The producer always sets one
-  (`pipeline/producer.py:48`, which defaults it to `request_id`), and the consumer asks for all
-  system attributes (`sqs.py:233`). The same code and queue config passed in CI. See Open questions.
+## The picture
 
-## Requirements
+```
+Today
+  input message ──► agent runner ──► output queue (SQS FIFO)
+  dedup_id = None    reply id = None    ✗ rejected: "MessageDeduplicationId required"
 
-### Dedup id fallback in `_send_to_output`
+After this change
+  input message ──► agent runner ──────────────► output queue (SQS FIFO)
+  dedup_id = None    reply id = <message_id>         ✓ accepted
+  message_id = m1    chunk id = m1-<try>-<chunk>     ✓ each chunk distinct
+```
 
-- The base id is `source.dedup_id or source.message_id`.
-  - If `source.dedup_id` is set, the output id must be the same as today: `<dedup_id>` or
-    `<dedup_id>-<suffix>`. The existing assertions (`"r1"`, `"r1-2-0"`, `"d1-1-0"`, `"d1-4-error"`)
-    must still pass.
-  - If only `message_id` is set, the output id is `<message_id>` or `<message_id>-<suffix>`.
-  - If both are missing, the id stays `None`. No transport leaves `message_id` empty today, so
-    this keeps current behaviour and needs no uuid.
-- The fallback must be deterministic: the same input message always produces the same output
-  ids. That keeps today's guarantee that a redelivered run's plain reply dedups against the first
-  one. Chunks stay distinct across retries because of the existing `receive_count` suffix.
-- The fallback goes in `_send_to_output` only, so every caller listed in Motivation gets it from
-  one place. Callers do not change.
-- Length is not a concern: `_sqs_dedup_id` already hashes any id longer than 128 characters
-  (`sqs.py:130-143`).
+## Why this is needed
 
-### Realtime permanent-failure path
+### What goes wrong
 
-- `RealtimeAgentRunner.on_permanent_failure` uses the same base id rule
-  (`message.dedup_id or message.message_id`) for its `-<receive_count>-error` id
-  (`agent_runner.py:506`).
+- The runner builds a reply's dedup id only from the input's dedup id.
+  - `dedup_id = source.dedup_id`, plus a suffix when there is one
+    (`ak-py/src/agentkernel/pipeline/agent_runner.py:381-383`).
+  - No input id means no reply id.
+- SQS sends `None` as "no id at all".
+  - `_sqs_dedup_id` returns `None` unchanged (`pipeline/transport/sqs.py:141`).
+- The ECS output queue cannot take a message with no id.
+  - It is FIFO with content-based dedup off
+    (`ak-deployment/ak-aws/containerized/modules/queues/main.tf:45-46`).
+  - SQS rejects the send with `InvalidParameterValue`. In the issue, every SSE chunk failed this way.
 
-### Leave evidence for the root cause
+### Why not just turn on content-based dedup
 
-- `SQSTransportConsumer` logs one WARNING when a message from a FIFO queue (URL ends in `.fifo`)
-  arrives without `MessageDeduplicationId`.
-  - The log names the queue URL and `MessageId`, and says replies will fall back to the `MessageId`.
-  - The next time this happens, the logs record which queue and which message, so the open
-    question below can be answered.
+- It silently loses text.
+  - SQS then dedups on a hash of the body.
+  - Two chunks that both say `" the"` hash the same, so the second is dropped.
+  - The issue shows a reply with `and`, `the`, `were`, `water` missing.
+- So the queue setting stays as it is.
 
-### Configuration
+### Who is affected
 
-- No new configuration. No queue or Terraform change: `content_based_deduplication = false`
-  stays on the output queue.
+- Every message the runner sends through `_send_to_output`, not only SSE chunks:
+  - plain replies (`agent_runner.py:127`)
+  - AG-UI chunks, state and errors (`agent_runner.py:165`, `:179`, `:185`, `:189`, `:207`, `:209`)
+  - stream chunks and the final error chunk (`agent_runner.py:439`, `:464`)
+- The realtime runner has its own copy of the same rule.
+  - Its error id is `None` when the input has no id (`agent_runner.py:518`).
 
-### Tests
+### What we can fall back to
 
-- In `ak-py/tests/test_pipeline_sqs_transport.py`, add a regression test next to the #870 test. A
-  fetched record with no `MessageDeduplicationId` must produce `send_message` calls that carry
-  `<MessageId>` for a plain reply and `<MessageId>-<suffix>` for a chunk.
-- In `ak-py/tests/test_pipeline_agent_runner.py`, add a `StreamAgentRunner` test: an input with
-  `dedup_id=None` and `message_id="m1"` produces chunk ids `m1-1-0`, `m1-1-1`, and so on.
-- Add a test that the WARNING fires for a `.fifo` queue URL and does not fire for a standard queue.
+- Every transport fills in `message_id` on the messages it receives:
 
-## Non-goals
+  | Transport | Where `message_id` comes from | Code |
+  |---|---|---|
+  | SQS | `MessageId` | `transport/sqs.py:252` |
+  | Kafka | `topic:partition:offset` | `transport/kafka.py:262`, `:281` |
+  | NATS | `stream:sequence` | `transport/nats.py:199` |
+  | Pub/Sub | the Pub/Sub message id | `transport/pubsub.py:124` |
+  | Service Bus | the sequence number | `transport/servicebus.py:195` |
+  | In-memory | a uuid set at send time | `transport/in_memory.py:54-55` |
 
-- **Finding the root cause of the missing input id.** This change makes the runner tolerate it and
-  logs when it happens. The cause is tracked as an open question.
-- **The serverless Lambda runner's copy of this logic** (`deployment/aws/serverless/akagentrunner.py:332-333`).
-  Serverless queues can be standard (`fifo_queue` is a variable there), and a standard queue
-  returns no dedup id but does return a `MessageId`. Applying the same fallback would send a dedup
-  id to a standard queue, which SQS rejects. See Open questions.
-- **Other output senders.** Realtime connection chunks use a fresh uuid
-  (`realtime/connection.py:760`), and the sandbox broker uses `task_id`
-  (`sandbox/broker/queue_worker.py:277`). Neither depends on the input id.
-- **The `BLPOP` read-deadline issue** that hid the real error behind a socket traceback. It is filed
-  separately.
-- **Switching output dedup to content-based or to uuids.** Content-based dedup drops repeated
-  chunks. A random uuid would lose the redelivery dedup on plain replies.
+- Each of these stays the same when the broker redelivers the same message.
+  - So a retried run produces the same reply id, which keeps today's "send the reply once" behaviour.
+
+### What is still a mystery
+
+- Every input sender we ship sets a dedup id:
+  - `RequestProducer` defaults it to the request id (`pipeline/producer.py:48`).
+  - The ECS WebSocket path sets it to the request id
+    (`deployment/aws/containerized/core/api/websocket_api.py:382`).
+- The SQS consumer asks for all attributes (`sqs.py:233`) and reads the id back (`sqs.py:250`).
+- The same code passed in CI minutes earlier.
+- So why the id was missing is not known. This change makes the runner cope with it and leaves a
+  log line to catch it next time (see Decisions).
+
+## What changes
+
+### 1. The fallback
+
+- In `AgentRunner._send_to_output`, the base id becomes `source.dedup_id or source.message_id`.
+  - Input has a dedup id → same ids as today (`<dedup_id>`, `<dedup_id>-<suffix>`).
+  - Input has only a `message_id` → `<message_id>` and `<message_id>-<suffix>`.
+  - Input has neither → `None`, as today. No transport does this, so no uuid is needed.
+- The change lives in `_send_to_output` only.
+  - All the callers listed above get it for free. None of them change.
+- `RealtimeAgentRunner.on_permanent_failure` uses the same rule for its
+  `-<receive_count>-error` id (`agent_runner.py:518`).
+- The ids stay predictable.
+  - Same input → same reply id, so a redelivered plain reply is still dropped as a duplicate.
+  - Chunks still differ across retries, because the suffix already holds `receive_count`.
+- Long ids are already handled.
+  - `_sqs_dedup_id` hashes anything SQS would reject (`sqs.py:130-143`).
+
+### 2. A log line to find the root cause
+
+- When the SQS consumer reads a message from a FIFO queue (URL ends in `.fifo`) that has no
+  `MessageDeduplicationId`, it logs one WARNING.
+  - The WARNING names the queue URL and the `MessageId`.
+  - It says replies will fall back to the `MessageId`.
+- Standard (non-FIFO) queues never return a dedup id, so they do not log.
+
+### 3. Configuration
+
+- None. No new fields, no Terraform change.
+- `content_based_deduplication = false` stays on the output queue.
+
+### 4. Tests
+
+- `ak-py/tests/test_pipeline_sqs_transport.py`: a new regression test next to the #870 one
+  (`:158`).
+  - A fetched SQS record with no `MessageDeduplicationId` and `MessageId` `mid-1`.
+  - `send_message` must get `mid-1` for a plain reply and `mid-1-2-0` for a chunk.
+- `ak-py/tests/test_pipeline_agent_runner.py`: a new `StreamAgentRunner` test next to
+  `test_fans_out_chunks_with_dedup_suffix` (`:244`).
+  - Input with `dedup_id=None`, `message_id="m1"` → chunk ids `m1-1-0`, `m1-1-1`, …
+- The WARNING: fires for a `.fifo` queue URL, stays quiet for a standard one.
+- Existing tests must pass unchanged, including the ids `r1`, `r1-2-0`, `d1-1-0` and `d1-4-error`.
+
+## Behaviour changes
+
+- Output messages from an input with no dedup id now carry an id. Before, they carried none.
+  - SQS FIFO: sends that failed now succeed. This is the fix.
+  - Kafka, NATS, Pub/Sub, Service Bus, in-memory: these replies now take part in each broker's
+    dedup, the same way replies to inputs with an id already do. A redelivered plain reply is
+    dropped instead of sent twice.
+
+## Not in this change
+
+- **Finding why the input id went missing.** This change tolerates it and logs it.
+- **The serverless Lambda runner's copy** (`deployment/aws/serverless/akagentrunner.py:338-339`).
+  - Serverless queues can be standard (`fifo_queue` is a Terraform variable there).
+  - A standard queue rejects any dedup id, so the same fallback would break it.
+- **SQS standard queues behind `SQSTransport`.** Not a new risk: `RequestProducer` already sends a
+  dedup id with every input, which a standard queue rejects today.
+- **Output senders that do not use the input's id.** Realtime connection chunks use a fresh uuid
+  (`realtime/connection.py:760`). The sandbox broker uses its task id
+  (`sandbox/broker/queue_worker.py:277`).
+- **The `BLPOP` read-deadline bug** that hid this error behind a socket traceback. Filed separately.
+
+## Decisions
+
+- **Root cause of the missing input id: fix now, track the cause in a follow-up issue.**
+  - This change ships the fallback and the WARNING. #1015 closes with it.
+  - The follow-up issue lists the leads, none checked yet:
+    - Scheduled triggers. EventBridge Scheduler sends them with no dedup id
+      (`schedule/provider/eventbridge.py:174`) and relies on content-based dedup on the input
+      queue (`ak-deployment/ak-aws/containerized/queue_mode.tf:12-15`). The SQS docs do not say
+      whether such a message comes back with an id on receive.
+    - A different boto3/botocore in the hand-built image.
+    - A second producer writing to the same input queue.
+- **Serverless runner: not in this change.**
+  - It has the same rule (`deployment/aws/serverless/akagentrunner.py:338-339`), but its queues
+    can be standard, and a standard queue rejects any dedup id.
+  - The follow-up issue notes it. If fixed there, the fallback applies only when the output queue
+    URL ends in `.fifo`.
+- **Fallback id: `message_id`.**
+  - Every transport sets it, and it stays the same on redelivery.
+  - Not `request_id`: it is not resolved on every path (`on_permanent_failure` never resolves it).
+  - Not a random uuid: a redelivered plain reply would be sent twice.
 
 ## Open questions
 
-- **Why did the input message reach `_to_envelope` without `MessageDeduplicationId`?** The input
-  queue matched CI (FIFO, content dedup off), and the enqueue succeeded, so an id was set. Things
-  worth checking when it happens again, none verified:
-  - a different boto3/botocore version in the manually built image (`AttributeNames` is the older
-    name for `MessageSystemAttributeNames` on `receive_message`);
-  - a second producer writing to the same input queue.
-  - Proposal: ship the fallback and the WARNING now, and keep #1015 open, or open a follow-up,
-    until the WARNING has been seen and explained.
-- **Should the serverless runner get the same fix?** Recommended: not in this change. If it is
-  wanted, only apply the fallback when the output queue URL ends in `.fifo`.
-- **Is `message_id` the right fallback, or should it be `request_id`?** Recommended: `message_id`.
-  Every transport sets it on every received message. `request_id` is not resolved on every path,
-  e.g. `on_permanent_failure` never calls `_resolve_request_metadata`.
+- None. All three are settled above.
