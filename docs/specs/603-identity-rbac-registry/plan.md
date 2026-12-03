@@ -1979,6 +1979,56 @@ to 28. Built on `feature/603-tests-docs-skills`, after phase G's iterations, at 
   `core/tool.py`, `core/config.py`.
 - **Steps:** spec 10.7, 10.8.
 - **Verify:** `test_identity_credentials.py`; the full suite.
+- **As built (2026-12-02):**
+  - `identity/credential/rfc8693.py` (`RFC8693TokenExchanger`), `_RFC8693ExchangerConfig` and
+    `_ExchangerConfig.rfc8693`, the factory branch behind `require_extra("auth", ...)`, the lazy
+    export. No new dependency: `httpx` is in the `auth` extra, so `uv.lock` is untouched. `entra_obo`
+    and `id_jag` stay reserved.
+  - The agent's identity reaches every exchange: `TokenExchanger.exchange` takes
+    `agent: AgentIdentitySpec`, handed down from `ToolContext.credentials` through
+    `CredentialBroker.for_run` and `CredentialManager.broker` (both take `identity`), its subject
+    filled from the agent's id where the descriptor names none. `passthrough` and
+    `TokenExchangerContract` (a new `agent` fixture) take it. The unverified read of a token's `exp`
+    moved from `passthrough` to the base class (`TokenExchanger._expiry`).
+  - Checked against RFC 8693 (sections 2.1 and 2.2) and RFC 6749 (2.3.1, 3.2, 5.2) as published, and
+    against Keycloak's token exchange docs and source (`BasicAuthHelper`,
+    `StandardTokenExchangeProvider` at `e49d6d32e5`), since Keycloak is the authorization server of
+    the example. No authorization server was started in the session; iteration 38's example is the
+    first run against one.
+  - Departures from spec 10.7, written back into it (refinement 32, design 13.2):
+    - **An `rfc8693` block under any other type is refused** when the configuration loads. `type`
+      defaults to `passthrough`, so an entry that forgot its type would have forwarded the user's own
+      token to the audience.
+    - **An agent that declares half a client is refused**, not given the entry's default client: that
+      is another identity than the one meant.
+    - **HTTP Basic form-encodes the id and the secret first** (RFC 6749 section 2.3.1). Keycloak
+      decodes them again, so a secret holding a `+` or a `%` would otherwise be refused as wrong.
+    - **One HTTP client is kept**, where the spec had one per exchange (refinement 31's measurement).
+    - A client's secret is read for each exchange, and the default client's once more at startup; a
+      secret key that is not a name is never repeated in a message.
+    - A lifetime is read only from a finite JSON number; an `error` is repeated only when it looks
+      like a code; the endpoint's description of a refusal is logged at debug level with the token and
+      the secret struck out; a redirect is not followed.
+    - The exchanger's tests are a file of their own (`test_identity_rfc8693.py`), where the plan named
+      `test_identity_credentials.py` for all of it.
+  - For iteration 38 (the Keycloak example): the subject token must name the requesting client in its
+    `aud`, so the realm gives the user's token the agent's client (or the default client) as an
+    audience; that client is confidential with "Standard token exchange" on; `audience` is the
+    downstream API's client id; `subject_token_type` stays the access token type. Keycloak refuses
+    with a 400, `invalid_request` and a description, which the debug log shows.
+  - Tests: `test_identity_rfc8693.py` (new, 125: `TokenExchangerContract` twice, as the default client
+    and as the agent's own; the request; the client an exchange is made as; how it authenticates; the
+    answer and its expiry; each refusal; each refused setting; the factory; the exchanger behind the
+    real broker), `test_identity_credentials.py` (+6: the agent's identity from a tool, `for_run` and
+    the manager to the exchanger, `passthrough` ignoring it, the reserved names, the missing extra),
+    `test_config.py` (+26). 118 of 118 mutations caught (`iter34/mutate.py`, run in three slices since
+    a command is capped at ten minutes). Full suite in the venv: 9209 passed, 137 skipped (9052
+    before, plus these 157).
+  - User docs: only the sentences that had become false (the identity page's *Exchange* point, the
+    README's exchanger sentence, the configuration page's comment). Owed to iteration 35 beside what
+    its entry lists: the `rfc8693` settings and an example block, the agent's client on its descriptor
+    (`identity.client_id`, `identity.client_secret_key`, through the registry overlay), what a tool
+    sees when an exchange is refused, and the bring-your-own exchanger's `agent` argument.
 
 ### Iteration 35: Phase H docs, skills and changelog
 

@@ -915,6 +915,128 @@ class TestCredentialsConfig:
 
         assert exchanger.model_extra == {"realm": "corp"}
 
+    RFC8693 = {"token_endpoint": "https://idp.example/realms/corp/protocol/openid-connect/token"}
+
+    def test_an_rfc8693_exchanger_names_its_token_endpoint_and_defaults_the_rest(self):
+        exchanger = _ExchangerConfig.model_validate({"audience": "orders-api", "type": "rfc8693", "rfc8693": self.RFC8693})
+
+        block = exchanger.rfc8693
+        assert block.token_endpoint == "https://idp.example/realms/corp/protocol/openid-connect/token"
+        # No default client: every agent that exchanges declares its own.
+        assert (block.client_id, block.client_secret_key, block.client_auth) == (None, None, "basic")
+        assert (block.subject_token_type, block.requested_token_type) == ("urn:ietf:params:oauth:token-type:access_token", None)
+        assert block.timeout == 10.0
+
+    def test_an_rfc8693_exchanger_takes_a_default_client_and_how_it_authenticates(self):
+        block = _ExchangerConfig.model_validate(
+            {
+                "audience": "orders-api",
+                "type": "RFC8693",
+                "rfc8693": {
+                    **self.RFC8693,
+                    "client_id": "oak-agents",
+                    "client_secret_key": "OAK_AGENTS_SECRET",
+                    "client_auth": "post",
+                    "subject_token_type": "urn:ietf:params:oauth:token-type:id_token",
+                    "requested_token_type": "urn:ietf:params:oauth:token-type:access_token",
+                    "timeout": 3,
+                },
+            }
+        ).rfc8693
+
+        assert (block.client_id, block.client_secret_key, block.client_auth, block.timeout) == ("oak-agents", "OAK_AGENTS_SECRET", "post", 3.0)
+        assert block.subject_token_type == "urn:ietf:params:oauth:token-type:id_token"
+        assert block.requested_token_type == "urn:ietf:params:oauth:token-type:access_token"
+
+    @pytest.mark.parametrize("entry", [{"type": "rfc8693"}, {"type": "RFC8693"}, {"type": "rfc8693", "rfc8693": None}])
+    def test_the_rfc8693_type_requires_its_block(self, entry):
+        with pytest.raises(
+            AKConfigError,
+            match=r"identity\.credentials\.exchangers\[\]: the exchanger for audience 'orders-api' is of type rfc8693 and has no rfc8693 block",
+        ):
+            _ExchangerConfig.model_validate({"audience": "orders-api", **entry})
+
+    @pytest.mark.parametrize("entry", [{}, {"type": "passthrough"}, {"type": "my_app.Exchanger"}], ids=["no-type", "passthrough", "a-dotted-path"])
+    def test_an_rfc8693_block_under_another_type_is_refused(self, entry):
+        # With no type the entry is a passthrough: the user's own token would go to the audience, with no word of it.
+        named = entry.get("type", "passthrough")
+        with pytest.raises(AKConfigError) as refused:
+            _ExchangerConfig.model_validate({"audience": "orders-api", "rfc8693": self.RFC8693, **entry})
+
+        assert str(refused.value) == (
+            f"identity.credentials.exchangers[]: the exchanger for audience 'orders-api' has an rfc8693 block and is of type {named}; "
+            "set its type to rfc8693"
+        )
+
+    def test_an_rfc8693_block_requires_the_token_endpoint(self):
+        with pytest.raises(ValueError, match=r"rfc8693\.token_endpoint"):
+            _ExchangerConfig.model_validate({"audience": "orders-api", "type": "rfc8693", "rfc8693": {}})
+
+    @pytest.mark.parametrize("key", ["client_secret", "token_url", "audience", "scopes"])
+    def test_a_key_the_rfc8693_block_does_not_take_is_rejected(self, key):
+        # `client_secret` among them: the secret is named by a key, never written into the configuration.
+        with pytest.raises(ValueError, match=rf"rfc8693\.{key}"):
+            _ExchangerConfig.model_validate({"audience": "orders-api", "type": "rfc8693", "rfc8693": {**self.RFC8693, key: "x"}})
+
+    @pytest.mark.parametrize(
+        ("client", "said"),
+        [
+            ({"client_id": "oak-agents"}, "client_id is set and client_secret_key is not"),
+            ({"client_secret_key": "OAK_AGENTS_SECRET"}, "client_secret_key is set and client_id is not"),
+        ],
+        ids=["no-secret", "no-id"],
+    )
+    def test_half_a_default_client_is_refused(self, client, said):
+        with pytest.raises(ValueError, match=f"{said}: the default client is named by both, or by neither"):
+            _ExchangerConfig.model_validate({"audience": "orders-api", "type": "rfc8693", "rfc8693": {**self.RFC8693, **client}})
+
+    @pytest.mark.parametrize("client_auth", ["jwt", "BASIC", ""])
+    def test_the_client_authenticates_by_basic_or_by_post(self, client_auth):
+        with pytest.raises(ValueError, match=r"rfc8693\.client_auth"):
+            _ExchangerConfig.model_validate({"audience": "orders-api", "type": "rfc8693", "rfc8693": {**self.RFC8693, "client_auth": client_auth}})
+
+    @pytest.mark.parametrize("timeout", [0, -3])
+    def test_an_rfc8693_timeout_is_more_than_no_time(self, timeout):
+        with pytest.raises(ValueError, match=r"rfc8693\.timeout"):
+            _ExchangerConfig.model_validate({"audience": "orders-api", "type": "rfc8693", "rfc8693": {**self.RFC8693, "timeout": timeout}})
+
+    @pytest.mark.parametrize("field", ["subject_token_type", "requested_token_type", "client_id", "client_secret_key"])
+    def test_an_rfc8693_setting_is_never_an_empty_string(self, field):
+        with pytest.raises(ValueError, match=rf"rfc8693\.{field}"):
+            _ExchangerConfig.model_validate({"audience": "orders-api", "type": "rfc8693", "rfc8693": {**self.RFC8693, field: ""}})
+
+    def test_the_exchanger_type_is_described_by_the_two_that_ship(self):
+        description = _ExchangerConfig.model_fields["type"].description
+
+        assert "passthrough" in description and "rfc8693" in description and "dotted path" in description
+
+    def test_an_rfc8693_exchanger_is_read_from_yaml_beside_a_passthrough(self, tmp_path, monkeypatch):
+        config = tmp_path / "config.yaml"
+        config.write_text(
+            "identity:\n"
+            "  provider:\n"
+            "    type: static\n"
+            "    static:\n"
+            "      principals:\n"
+            "        ALICE_TOKEN: {subject: alice}\n"
+            "  credentials:\n"
+            "    exchangers:\n"
+            "      - audience: https://api.dev.example\n"
+            "      - audience: orders-api\n"
+            "        type: rfc8693\n"
+            "        scopes: [orders.read]\n"
+            "        rfc8693:\n"
+            "          token_endpoint: https://idp.example/token\n"
+            "          client_id: oak-agents\n"
+            "          client_secret_key: OAK_AGENTS_SECRET\n"
+        )
+        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", str(config))
+
+        passthrough, exchange = AKConfig.get().identity.credentials.exchangers
+
+        assert (passthrough.type, passthrough.rfc8693) == ("passthrough", None)
+        assert (exchange.type, exchange.scopes, exchange.rfc8693.client_id) == ("rfc8693", ["orders.read"], "oak-agents")
+
     @pytest.mark.parametrize("ttl", [0, -5])
     def test_the_inbound_ttl_is_a_positive_number_of_seconds(self, ttl):
         with pytest.raises(ValueError, match="inbound_ttl"):

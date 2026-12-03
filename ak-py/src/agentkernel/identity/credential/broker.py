@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable, Mapping
 from typing import Any, ClassVar, TypeVar
 
-from ...core.model import Principal
+from ...core.model import AgentIdentitySpec, Principal
 from ..errors import CredentialError
 from .exchange import IssuedToken, TokenExchanger
 from .store import CredentialStore
@@ -38,6 +38,8 @@ class CredentialBroker:
         exchangers: Mapping[str, TokenExchanger],
         agent_id: str,
         unavailable: str | None = None,
+        *,
+        identity: AgentIdentitySpec | None = None,
     ):
         """
         :param principal: The run's principal, with the agent as its actor.
@@ -45,31 +47,38 @@ class CredentialBroker:
         :param exchangers: The exchangers by the audience each serves.
         :param agent_id: The agent the run is of; tokens are cached per agent.
         :param unavailable: Why credentials cannot be had at all, reported instead of "not configured".
+        :param identity: How the agent identifies itself, from its descriptor: what an exchanger that asks as the
+            agent reads its client from. Omitted, an agent that declares nothing.
         """
         self._principal = principal
         self._store = store
         self._exchangers = exchangers
         self._agent_id = agent_id
         self._unavailable = unavailable
+        # A copy with the subject always set, so an exchanger can name the agent: a descriptor's identity has
+        # none until a registry overlay gives it one, and the agent's id stands in, as it does for the run's actor.
+        declared = identity if identity is not None else AgentIdentitySpec()
+        self._identity = declared.model_copy(update={"subject": declared.subject or agent_id})
 
     @classmethod
-    def for_run(cls, principal: Principal | None, agent_id: str) -> "CredentialBroker":
+    def for_run(cls, principal: Principal | None, agent_id: str, identity: AgentIdentitySpec | None = None) -> "CredentialBroker":
         """
         The broker of a run, over the process's credentials. Never raises: credentials that are not configured, or
         cannot be built, are reported by ``token_for``, so code that never asks for a token pays nothing.
 
         :param principal: The run's principal.
         :param agent_id: The agent the run is of.
+        :param identity: How that agent identifies itself, from its descriptor.
         """
         try:
             from .manager import CredentialManager
 
             manager = CredentialManager.get()
         except Exception as error:
-            return cls(principal, None, {}, agent_id, unavailable=f"credentials are unavailable: {type(error).__name__}")
+            return cls(principal, None, {}, agent_id, unavailable=f"credentials are unavailable: {type(error).__name__}", identity=identity)
         if manager is None:
-            return cls(principal, None, {}, agent_id)
-        return manager.broker(principal, agent_id)
+            return cls(principal, None, {}, agent_id, identity=identity)
+        return manager.broker(principal, agent_id, identity)
 
     async def token_for(self, audience: str, scopes: list[str] | None = None) -> str:
         """
@@ -99,7 +108,7 @@ class CredentialBroker:
             if issued.expires_at - self.REFRESH_MARGIN > time.time():
                 return issued.access_token
         try:
-            issued = await exchanger.exchange(inbound.decode(), audience, wanted, principal.actor)
+            issued = await exchanger.exchange(inbound.decode(), audience, wanted, principal.actor, self._identity)
         except CredentialError:
             raise
         except Exception as error:

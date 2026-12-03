@@ -1132,6 +1132,18 @@ registry:
   `error` code, never a token.
 - `TokenExchangerContract` passing on a fake token endpoint. Extra `auth` (`httpx`). `entra_obo` and
   `id_jag` stay reserved names.
+- Refined while building (2026-12-02, spec refinement 32):
+  - an agent that declares half a client is refused, never given the default client in its place, and
+    an entry that carries the `rfc8693` settings under another type is refused when the configuration
+    loads, since the default type forwards the user's own token;
+  - the client authenticates by HTTP Basic with its id and secret form-encoded first, as RFC 6749 has
+    it and Keycloak expects, or in the request body when the entry says so;
+  - a client's secret is read for each exchange, so a rotated one is picked up, and the default
+    client's once more at startup, so a missing one stops the process;
+  - what the endpoint writes about a refusal reaches the debug log only, with the token and the
+    secret struck out, and its error code alone reaches the tool;
+  - the issued token is kept only as long as a finite `expires_in`, or its own `exp`, says; with
+    neither it is handed over and not kept.
 
 ### 13.3 Examples
 

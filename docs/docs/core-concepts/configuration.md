@@ -251,7 +251,7 @@ identity:
       dynamodb: {table_name: ak-credentials}  # partition key credential_key (S), TTL on expiry_time
     exchangers:  # one per downstream audience
       - audience: https://api.example.com
-        type: passthrough  # forwards the inbound token unchanged (development only), or a dotted path to a TokenExchanger
+        type: passthrough  # forwards the inbound token unchanged (development only) | rfc8693 | a dotted path to a TokenExchanger
         scopes: []
 
 # Authorization (optional - presence enables it. Without this block nothing is restricted. With it a caller

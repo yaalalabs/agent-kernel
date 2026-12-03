@@ -2721,35 +2721,96 @@ is noted where it changed.
 
 #### 10.7 `rfc8693` (refinement 27)
 
+As built in iteration 34 (2026-12-02, refinement 32). What this section first said and no longer holds
+is noted where it changed.
+
 - `RFC8693TokenExchanger(TokenExchanger)` (`identity/credential/rfc8693.py`), `cacheable = True`,
-  built from an `exchangers[]` entry of `type: rfc8693` and its `rfc8693` sub-block
-  (`_RFC8693ExchangerConfig`): `token_endpoint` (required), `client_id` and `client_secret_key` (the
-  default client, for an agent that declares none), `client_auth` (`basic` or `post`, default
-  `basic`), `subject_token_type` (default `urn:ietf:params:oauth:token-type:access_token`),
-  `requested_token_type` (optional), `timeout` (seconds, default 10). The sub-block is required when
-  `type` is `rfc8693` (a model validator on `_ExchangerConfig`).
+  built by `RFC8693TokenExchanger(config, *, secrets=None, transport=None)` from an `exchangers[]`
+  entry of `type: rfc8693` and its `rfc8693` sub-block (`_RFC8693ExchangerConfig`, unknown keys
+  refused): `token_endpoint` (required), `client_id` and `client_secret_key` (the default client, for
+  an agent that declares none; both or neither), `client_auth` (`basic` or `post`, default `basic`),
+  `subject_token_type` (default `urn:ietf:params:oauth:token-type:access_token`),
+  `requested_token_type` (optional), `timeout` (seconds, default 10, more than 0).
+  - The sub-block is required when `type` is `rfc8693`, and refused under any other type (a model
+    validator on `_ExchangerConfig`). The second rule is new: `type` defaults to `passthrough`, so an
+    entry that carried the block and forgot its type would have forwarded the user's own token to the
+    audience without a word.
 - `TokenExchanger.exchange(inbound, audience, scopes, actor, agent)` gains `agent: AgentIdentitySpec`:
-  `ToolContext.credentials` builds the broker from the run's own agent (`core/tool.py:142`) and now
-  passes `agent.descriptor.identity` through `CredentialBroker.for_run` and `CredentialManager.broker`
-  to every exchange. `passthrough` and `TokenExchangerContract` take it; nothing released implements
-  the ABC.
-- An exchange: `POST token_endpoint` (form-encoded) with `grant_type`
+  `ToolContext.credentials` builds the broker from the run's own agent and passes
+  `agent.descriptor.identity` through `CredentialBroker.for_run(principal, agent_id, identity=None)`
+  and `CredentialManager.broker(principal, agent_id, identity=None)` to every exchange. `passthrough`
+  and `TokenExchangerContract` (a new `agent` fixture) take it; nothing released implements the ABC.
+  - The broker hands over a copy whose `subject` is always set, the agent's id standing in where the
+    descriptor names none (as it does for the run's actor, `core/runtime.py`), so an exchanger can
+    name the agent in an error. The descriptor's own identity is not written to.
+- An exchange: `POST token_endpoint` (form-encoded, `Accept: application/json`) with `grant_type`
   `urn:ietf:params:oauth:grant-type:token-exchange`, `subject_token` (the inbound credential),
   `subject_token_type`, `audience`, `scope` (space-joined, when any) and `requested_token_type` (when
-  set). The client is the agent's (`agent.client_id`, the secret named by `agent.client_secret_key`
-  read through `SecretManager.current().get`), else the entry's default; with neither, a
-  `CredentialError` naming the agent. `basic` sends HTTP Basic, `post` sends `client_id` and
-  `client_secret` in the form.
-- The answer: `access_token` and `token_type`; the expiry is `expires_in` from now, else the token's
-  `exp` claim when it is a JWT (the unverified read `passthrough` uses, moved to a shared helper),
-  else now, which the broker does not cache.
-- A refusal (4xx with an OAuth error body) is `CredentialError("the token exchange for audience
-  '<audience>' was refused: <error>")`, the `error` code alone and never `error_description`, which
-  may quote what was sent. A transport failure reaches the broker's existing wrapper, which reports
-  its type only (`broker.py:105-107`).
-- A short-lived `httpx.Client` per exchange, through `asyncio.to_thread`. Extra `auth`;
-  `require_extra("auth", "identity.credentials.exchangers[].type: rfc8693")`. `RESERVED` keeps
-  `entra_obo` and `id_jag`.
+  set). The audience and the scopes are the ones asked for, which the broker takes from the entry when
+  a tool names none. No `actor_token` and no `resource` (design 13.2; Keycloak takes neither in its
+  standard exchange).
+- The client the exchange is made as:
+  - the agent's (`agent.client_id`, and the secret named by `agent.client_secret_key`), else the
+    entry's default; with neither, a `CredentialError` naming the agent, and nothing is sent;
+  - an agent that declares half a client (an id with no secret key, or the reverse) is refused the
+    same way. It is not given the default: that is another identity than the one the operator meant
+    the agent to act as;
+  - a secret is read through `SecretManager` (the one handed to the constructor, else the
+    process-wide one) for each exchange, so a rotated one is picked up. A secret that is missing,
+    empty or cannot be read is a `CredentialError` naming the secret's key and whose it is, never its
+    value; a key that is not a secret's name is not repeated, since it may be the secret itself
+    written where its name belongs;
+  - the default client's secret is also read once when the exchanger is built, so one that is missing
+    stops the process at startup (`AKConfigError`), as the cipher key does.
+- How the client authenticates:
+  - `basic`: HTTP Basic, the id and the secret each form-encoded before the two are joined and
+    Base64-encoded, as RFC 6749 section 2.3.1 has it. Not what an HTTP library's own Basic helper
+    sends. An authorization server that follows the RFC decodes them again (Keycloak does,
+    `BasicAuthHelper.RFC6749.parseHeader`, read at `e49d6d32e5`), so a secret sent as it is would
+    arrive as another one wherever it holds a `+` or a `%`;
+  - `post`: `client_id` and `client_secret` in the form, and no `Authorization` header.
+- The answer (RFC 8693 section 2.2.1): only a 200 whose body is a JSON object with a non-empty string
+  `access_token`. `token_type` is kept as it came (`Bearer`, or `N_A` for a token that is not an
+  access token), `Bearer` when the answer gives none. The expiry is `expires_in` from now when it is a
+  finite JSON number; else the token's own `exp` claim when it is a JWT (the unverified read
+  `passthrough` uses, now `TokenExchanger._expiry` on the base class); else now, so the broker hands
+  the token over and keeps no copy. A string, a boolean and a number that is not finite (Python reads
+  `Infinity` from JSON) are not a lifetime: a token that never expired would never leave the store.
+- A refusal is `CredentialError("the token exchange for audience '<audience>' was refused: <error>")`,
+  the `error` code alone and never `error_description`, which may quote what was sent.
+  - `error` is repeated only when it looks like a code (64 characters at most, of letters, digits,
+    `_`, `.` and `-`). Anything else, a sentence or a body that is not an OAuth error at all, is
+    `"... failed: HTTP <status>"`. So is every status but 200, a redirect included, which is not
+    followed: the subject token and the client's secret go to the endpoint that was named.
+  - The description is logged at debug level (`ak.identity.credential.rfc8693`), its first 500
+    characters, with the subject token and the client's secret struck out first should it quote them.
+    Keycloak's descriptions are what tells an operator why a setup is refused ("Requested audience
+    not available: orders-api"). The body of a failure with no error code is not logged.
+  - An answer with no token is `"... failed: an answer with no token"`, and one that is not a JSON
+    object `"... failed: an answer that is not a JSON object"`.
+  - A transport failure reaches the broker's existing wrapper, which reports its type only.
+- One synchronous `httpx.Client`, built at construction (nothing is sent) and kept for the life of the
+  exchanger, asked through `asyncio.to_thread`, which also keeps a secret store's round trip off the
+  event loop. This section first said a short-lived client per exchange; the measurement of
+  refinement 31 holds here too.
+- Checked at construction, each an `AKConfigError` naming the setting and the audience: a
+  `token_endpoint` that is not an http or https address with a host, or has a fragment (RFC 6749
+  section 3.2; a query is allowed); one that carries credentials (refused without repeating it); a
+  default client whose secret is missing, empty or not a secret's name.
+- Extra `auth`; `require_extra("auth", "identity.credentials.exchangers[].type: rfc8693")`.
+  `RESERVED` keeps `entra_obo` and `id_jag`. `RFC8693TokenExchanger` is a lazy export of
+  `agentkernel.identity`.
+- What Keycloak needs, for the Phase I example (its docs and `StandardTokenExchangeProvider`, read at
+  `e49d6d32e5`): standard token exchange is on by default from 26.2; the requesting client is
+  confidential and has "Standard token exchange" enabled; `audience` is a client id of the same realm;
+  `subject_token_type` must be the access token type; and the subject token must name the requesting
+  client in its `aud`, or the exchange is refused. So each agent's client, or the default client, has
+  to be an audience of the user's token.
+- How it was checked: `TokenEndpoint` (`tests/test_identity_rfc8693.py`) is a token endpoint behind an
+  `httpx.MockTransport` that reads a request as RFC 8693 section 2.1 and RFC 6749 sections 2.3.1 and
+  5.2 say, decoding Basic credentials the way Keycloak does and refusing the way it does (a 400 with
+  `invalid_request` and a description). No authorization server was run in the building session; the
+  first run against one is the Phase I example (iteration 38).
 
 #### 10.8 Phase H config changes
 
@@ -2774,6 +2835,9 @@ is noted where it changed.
     description names the four built-ins and `cedar` as the one reserved name.
 - `_ExchangerConfig` gains `rfc8693: _RFC8693ExchangerConfig | None`; its `type` description names
   `rfc8693`.
+  - As built (iteration 34): as planned, with `_RFC8693ExchangerConfig` refusing unknown keys, an
+    empty string for any of its names, and half a default client; and `_ExchangerConfig` refusing the
+    block under any type but `rfc8693` as well as the type without the block (10.7).
 - Every new field has a description; existing YAML and `AK_*` variables load unchanged.
 
 #### 10.9 Phase H behavioural changes
@@ -2839,6 +2903,15 @@ is noted where it changed.
   `httpx.MockTransport` token endpoint (the form fields, both client auth modes, the agent's client
   over the default, a refusal carrying only `error`, the expiry fallbacks), the broker passing the
   agent's identity, `passthrough` ignoring it.
+  - As built (iteration 34): the exchanger has a file of its own, `test_identity_rfc8693.py`, as the
+    OIDC provider and each engine have, so `test_identity_credentials.py` imports no `httpx`. It runs
+    `TokenExchangerContract` twice (as the default client, and as the agent's own with no default)
+    over `TokenEndpoint`, then the request, the client an exchange is made as, how it authenticates,
+    the answer and its expiry, each refusal, each refused setting, the factory, and the exchanger
+    behind the real broker (a token kept per agent, one with no lifetime not kept).
+    `test_identity_credentials.py` keeps what holds for any exchanger: the agent's identity reaching
+    one from `ToolContext.credentials`, `for_run` and `CredentialManager.broker`, the subject filled
+    from the agent's id, `passthrough` ignoring it, the two reserved names and the missing extra.
 - `test_config.py` (`TestAuthorizationConfig`): each engine section required by its type and its
   unknown keys refused; the mapping's defaults; `tools` beside `mapping.tool` refused; `mapping` under
   `authorization.static` refused; the `rfc8693` sub-block required by its type.
@@ -4353,3 +4426,19 @@ Mechanism changes found while detailing, each inside a settled decision and mirr
      no event loop, which is what the per-call client was for.
    - Also settled there: 405 and 501 are read like 404 for a batch endpoint that is not served; the
      decision point's metadata is not read; an answer with no boolean decision is an error, not a no.
+32. **An exchange is refused here before it is made as the wrong client, and a client's secret is
+   encoded as the RFC has it** (found building iteration 34, 2026-12-02). In section 10.7:
+   - An `rfc8693` block under an entry with no `type` would have been a `passthrough`, the default,
+     forwarding the user's own token to the audience. The block is refused under any other type.
+   - An agent that declares half a client (an id and no secret key, or the reverse) is refused, where
+     "the agent's client, else the default" would have exchanged as the default: another identity
+     than the one meant.
+   - HTTP Basic sends the client's id and secret form-encoded first (RFC 6749 section 2.3.1). Keycloak
+     decodes them again, so a secret with a `+` or a `%` sent as an HTTP library sends it would be
+     refused as wrong.
+   - A lifetime is read only from a finite JSON number, and an `error` is repeated only when it looks
+     like a code: both come from the endpoint, and neither may keep a token for ever or carry one
+     into a message.
+   - One HTTP client is kept, as refinement 31 decided for `authzen`; the default client's secret is
+     looked for once at startup and read again for each exchange; the endpoint's description of a
+     refusal is logged at debug level with the token and the secret struck out.

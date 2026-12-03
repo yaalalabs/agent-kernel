@@ -1444,9 +1444,27 @@ deleted).
   (from `AgentRunner.run` and `IOHandler._validate_topology`) refuses an `in_memory` store on a broker,
   through `require_shared_store`.
   `TokenExchanger(config)` (`exchange.py`) keeps `audience` and `scopes`, and `cacheable` (class
-  attribute, True) says whether the broker may cache what it issues; `PassthroughTokenExchanger` (warns
-  at construction, `cacheable = False`) forwards the inbound token, expiring at `min(exp, now + inbound_ttl)`;
-  `TokenExchangerFactory.create(config, inbound_ttl)` refuses the reserved `rfc8693`, `entra_obo`,
+  attribute, True) says whether the broker may cache what it issues. Its one method is
+  `exchange(inbound, audience, scopes, actor, agent)`: `agent` is the `AgentIdentitySpec` of the run's
+  agent (its subject always set, and the client it exchanges as when its descriptor declares one), so
+  an exchange can be made as the agent. `PassthroughTokenExchanger` (warns
+  at construction, `cacheable = False`) forwards the inbound token, expiring at `min(exp, now + inbound_ttl)`.
+  `RFC8693TokenExchanger` (`rfc8693.py`, spec 10.7, the `auth` extra for `httpx`) is OAuth 2.0 Token
+  Exchange at the entry's `rfc8693.token_endpoint`: a form with the inbound credential as
+  `subject_token`, the audience and the scopes asked for, and no `actor_token`. It asks as the agent's
+  own client (`identity.client_id`, the secret named by `identity.client_secret_key`), else the
+  entry's default client; an agent that declares half a client, or none where the entry names no
+  default, is refused with `CredentialError` and nothing is sent. Secrets are read through
+  `SecretManager` per exchange (the default client's once more at startup). `basic` client auth
+  form-encodes the id and the secret before Base64 (RFC 6749 section 2.3.1, which Keycloak decodes),
+  `post` puts them in the form. The token expires by a finite `expires_in`, else its own `exp`, else
+  now (never cached). A refusal carries the endpoint's `error` code only when it looks like a code,
+  else the HTTP status; the description goes to the debug log with the token and the secret struck
+  out. One synchronous `httpx.Client` is kept and asked on a worker thread; no redirect is followed.
+  `_ExchangerConfig` requires the `rfc8693` block for that type and refuses it under any other (the
+  default type forwards the user's token).
+  `TokenExchangerFactory.create(config, inbound_ttl)` builds `passthrough` and `rfc8693` (the second
+  behind `require_extra("auth", ...)`), refuses the reserved `entra_obo` and
   `id_jag`, builds a dotted path with its entry, and `create_all` keys by audience (duplicates refused);
   `IssuedToken` hides its token from `repr`. `CredentialBroker` (`broker.py`, no cipher):
   `token_for(audience, scopes=None)` raises `CredentialError` for no store ("not configured", or
@@ -1455,8 +1473,9 @@ deleted).
   served nothing), a failed exchange (type only, never the token) or an unreachable store; when the
   exchanger is `cacheable` it caches issued tokens under `cred:issued:<sha256 of [subject, provider,
   namespace, agent_id, audience, sorted scopes, sha256 of the inbound credential]>` until 30 s before
-  expiry. `ToolContext.credentials`
-  is `CredentialBroker.for_run(principal, agent.descriptor.id)` and never raises.
+  expiry. It hands every exchange the agent's identity, a copy whose `subject` falls back to the agent
+  id (`for_run` and `CredentialManager.broker` take `identity`). `ToolContext.credentials`
+  is `CredentialBroker.for_run(principal, descriptor.id, descriptor.identity)` and never raises.
 - **Contract suites** (imported from test code only): `identity/provider/testing.py` has
   `IdentityProviderContract` (fixtures `provider`, `valid_credential` as `(credential, expected
   fields)`, `invalid_credentials`) and `RoleMapperContract` (`mapper`, `cases`);
@@ -1464,7 +1483,8 @@ deleted).
   over `DESCRIPTORS`) and a set of principals and asserts what each may do, so a new backend
   overrides the `authorizer` fixture with one holding that policy; `identity/credential/testing.py`
   has `CredentialStoreContract` (override `make_store`, a function from a cipher to a store over one
-  shared backend). The `static_identity` fixture
+  shared backend) and `TokenExchangerContract` (override `exchanger` and `inbound`, and `agent` for an
+  exchanger that reads the agent's client). The `static_identity` fixture
   in `tests/conftest.py` installs a recording static provider on `IdentityProviderFactory.get`.
 - **Exports**: `agentkernel.identity` resolves lazily (PEP 562): `IdentityProvider`,
   `RequestContext`, `AuthenticationError`, `IdentityProviderFactory`, `RequestAuthenticator`,

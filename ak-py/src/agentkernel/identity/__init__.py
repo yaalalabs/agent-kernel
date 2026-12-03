@@ -26,6 +26,7 @@ _LAZY_EXPORTS = {
     "TokenExchanger": ".credential.exchange",
     "IssuedToken": ".credential.exchange",
     "PassthroughTokenExchanger": ".credential.exchange",
+    "RFC8693TokenExchanger": ".credential.rfc8693",
     "TokenExchangerFactory": ".credential.exchange",
     "IdentityProvider": ".provider.base",
     "RequestContext": ".provider.base",
@@ -71,6 +72,7 @@ if TYPE_CHECKING:
     from .credential.exchange import IssuedToken, PassthroughTokenExchanger, TokenExchanger, TokenExchangerFactory
     from .credential.in_memory import InMemoryCredentialStore
     from .credential.manager import CredentialManager
+    from .credential.rfc8693 import RFC8693TokenExchanger
     from .credential.store import CredentialCipher, CredentialStore, CredentialStoreFactory
     from .errors import AuthenticationError, AuthorizerError, CredentialError
     from .provider.base import IdentityProvider, RequestContext

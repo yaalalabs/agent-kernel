@@ -1606,6 +1606,64 @@ class _CredentialStoreConfig(BaseModel):
     dynamodb: _CredentialDynamoDBConfig | None = None
 
 
+class _RFC8693ExchangerConfig(BaseModel):
+    """Settings of an `rfc8693` token exchanger: the token endpoint it asks, and the client it asks as (#603, spec 10.7).
+
+    An exchange is made as the agent of the run: the client its descriptor's ``identity`` declares. The client named
+    here is the default, for an agent that declares none. Unknown keys are refused: a client secret written here
+    under a name of its own would otherwise sit in the configuration unread.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    token_endpoint: str = Field(
+        description="Address of the authorization server's token endpoint, such as https://idp.example/realms/corp/protocol/openid-connect/token"
+    )
+    client_id: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Client id an exchange is made as for an agent whose descriptor declares no client of its own (identity.client_id). "
+            "Omitted, such an agent gets no token"
+        ),
+    )
+    client_secret_key: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Name of the secret holding that client's secret, resolved through SecretManager (the environment, then the configured "
+            "secret provider). Set with client_id, or not at all"
+        ),
+    )
+    client_auth: Literal["basic", "post"] = Field(
+        default="basic",
+        description=(
+            "How the client authenticates at the token endpoint: basic (HTTP Basic, which every authorization server supports) or "
+            "post (client_id and client_secret in the request body)"
+        ),
+    )
+    subject_token_type: str = Field(
+        default="urn:ietf:params:oauth:token-type:access_token",
+        min_length=1,
+        description="What the run's inbound credential is, as an RFC 8693 token type identifier. An access token unless the surface is handed something else",
+    )
+    requested_token_type: str | None = Field(
+        default=None,
+        min_length=1,
+        description="The RFC 8693 token type identifier of the token asked for. Omitted, the authorization server's default, an access token",
+    )
+    timeout: float = Field(default=10.0, gt=0, description="Seconds to wait for the token endpoint to answer one exchange")
+
+    @model_validator(mode="after")
+    def _a_whole_default_client(self) -> "_RFC8693ExchangerConfig":
+        """Refuse half a default client: an id with no secret cannot authenticate, and a secret with no id names nobody."""
+        if self.client_id is not None and self.client_secret_key is None:
+            raise ValueError("client_id is set and client_secret_key is not: the default client is named by both, or by neither")
+        if self.client_secret_key is not None and self.client_id is None:
+            raise ValueError("client_secret_key is set and client_id is not: the default client is named by both, or by neither")
+        return self
+
+
 class _ExchangerConfig(BaseModel):
     """One token exchanger: how the inbound credential becomes a token for one downstream audience."""
 
@@ -1615,9 +1673,31 @@ class _ExchangerConfig(BaseModel):
     audience: str = Field(description="The downstream audience this exchanger issues tokens for, matched exactly")
     type: str = Field(
         default="passthrough",
-        description="Exchanger: passthrough (forwards the inbound token unchanged; development only), or a dotted path to a TokenExchanger subclass",
+        description=(
+            "Exchanger: passthrough (forwards the inbound token unchanged; development only), rfc8693 (OAuth 2.0 Token Exchange at a "
+            "token endpoint, made as the run's agent), or a dotted path to a TokenExchanger subclass"
+        ),
     )
     scopes: list[str] = Field(default_factory=list, description="Scopes requested for the audience when a tool names none")
+    rfc8693: _RFC8693ExchangerConfig | None = Field(
+        default=None,
+        description="Settings of an rfc8693 exchanger: its token endpoint and its default client. Required by that type, refused by any other",
+    )
+
+    @model_validator(mode="after")
+    def _check_exchanger_settings(self) -> "_ExchangerConfig":
+        """Fail at load time for an ``rfc8693`` exchanger with no block, and for the block under another type.
+
+        The second is the one that matters: ``type`` defaults to ``passthrough``, so an entry that carries the
+        block and forgot its type would forward the user's own token to the audience without a word.
+        """
+        where = f"identity.credentials.exchangers[]: the exchanger for audience '{self.audience}'"
+        exchanges = self.type.lower() == "rfc8693"
+        if exchanges and self.rfc8693 is None:
+            raise AKConfigError(f"{where} is of type rfc8693 and has no rfc8693 block")
+        if self.rfc8693 is not None and not exchanges:
+            raise AKConfigError(f"{where} has an rfc8693 block and is of type {self.type}; set its type to rfc8693")
+        return self
 
 
 class _CredentialsConfig(BaseModel):

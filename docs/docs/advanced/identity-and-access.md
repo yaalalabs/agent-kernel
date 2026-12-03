@@ -472,11 +472,12 @@ How it works:
 - **Exchange.** A tool asks for an audience, and the exchanger configured for exactly that audience issues
   the token. A token a real exchanger issues is a token of its own, for that audience: it is cached per user,
   agent, audience, scopes and inbound credential until 30 seconds before it expires, so only a run that still
-  holds the same inbound credential is served it. Only `passthrough` ships, and it logs a warning at startup:
+  holds the same inbound credential is served it. `passthrough` logs a warning at startup:
   it forwards the inbound token as it came, which an MCP server or an API that checks its audience will
-  refuse. For a real exchange (RFC 8693, Entra on-behalf-of),
+  refuse. `rfc8693` exchanges it at an authorization server's token endpoint (OAuth 2.0 Token Exchange),
+  as the client the run's agent declares. For another exchange (Entra on-behalf-of),
   write a `TokenExchanger` subclass and name it by its dotted path; it receives its entry, with any settings of
-  its own in `model_extra`. The names `rfc8693`, `entra_obo` and `id_jag` are reserved for later releases.
+  its own in `model_extra`. The names `entra_obo` and `id_jag` are reserved for later releases.
 - **Errors.** `token_for` raises `CredentialError` when the block is not configured, the run has no credential
   of its own (an anonymous caller, a scheduled task), no exchanger serves the audience, the exchange fails or
   the store cannot be reached. Return it to the model as the tool's result.
