@@ -152,6 +152,7 @@ const sidebars = {
         'advanced/sandbox',
         'advanced/secrets',
         'advanced/identity-and-access',
+        'advanced/cost',
         'advanced/a2ui',
         'advanced/knowledge-bases',
         'advanced/queue-mode-guide',

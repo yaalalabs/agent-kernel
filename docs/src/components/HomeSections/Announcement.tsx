@@ -13,12 +13,13 @@ export function Announcement(): JSX.Element {
       <div className={clsx('ak-container', styles.inner)}>
         <span className={clsx('ak-tag', styles.tag)}>New</span>
         <p className={styles.text}>
-          <strong>Identity provider support.</strong>{' '}
+          <strong>Cost management.</strong>{' '}
           <span className={styles.detail}>
-            Auth0, Keycloak, Okta, Cognito, Entra ID or Firebase now authenticates every surface.
+            Every model call billed to its user through LiteLLM, Agentgateway or Langfuse, with per-user budgets.
           </span>
         </p>
-        <Link to="/docs/advanced/identity-and-access" className={clsx('ak-link', styles.link)}>
+        {/* Cost management is only in the unreleased docs until the next release: drop `next` once it ships. */}
+        <Link to="/docs/next/advanced/cost" className={clsx('ak-link', styles.link)}>
           <span className={styles.linkText}>Read more</span>
         </Link>
       </div>

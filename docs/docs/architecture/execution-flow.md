@@ -120,10 +120,11 @@ reply = await runtime.run(agent, session, requests, principal=principal)
 
 1. **Session lock**: `async with session` serializes concurrent requests per session and makes `Session.current()` available.
 2. **Principal**: the `Principal` the surface established (the anonymous principal when it authenticated nobody) is published for the run with the agent as its `actor`; tools read it through `ToolContext.principal`, hooks through `session.get_principal()`, and the session's owner is recorded on its first authenticated run. With an [`authorization`](../advanced/identity-and-access.md#authorization) block the run is admitted first: the principal must hold a level on the agent and, for a session that has an owner, be that owner. A refusal raises before anything is published or any hook runs, so every route into the runtime is decided the same way, and the tool policy decided for the run is published beside the principal.
-3. **Pre-hooks**: agent hooks first, then system hooks (input guardrails, multimodal preprocessing). A pre-hook may rewrite the request list or halt by returning an `AgentReply`.
-4. **`Runner.run()`**: converts requests to the framework's native format, restores framework session state, executes, and converts the result back to an `AgentReply` (`AgentReplyText`, `AgentReplyImage`, or `AgentReplyAny` for structured output).
-5. **Post-hooks**: system hooks (output guardrails, then A2UI labelling) first, then agent hooks. Order matters within the system hooks: the guardrail sees the reply while it is still text, because A2UI labelling may replace an `AgentReplyText` with an `AgentReplyAny`.
-6. **Persistence**: the session store saves the session; the volatile cache is cleared in a `finally` block.
+3. **Budget check**: with a [`cost`](../advanced/cost.md) block, the caller's spend for the period is checked against their budget. A refused run returns the budget's message as its reply (a stream ends with one error chunk) and runs no hook, so nothing is recorded.
+4. **Pre-hooks**: agent hooks first, then system hooks (input guardrails, multimodal preprocessing). A pre-hook may rewrite the request list or halt by returning an `AgentReply`.
+5. **`Runner.run()`**: converts requests to the framework's native format, restores framework session state, executes, and converts the result back to an `AgentReply` (`AgentReplyText`, `AgentReplyImage`, or `AgentReplyAny` for structured output).
+6. **Post-hooks**: system hooks (output guardrails, then A2UI labelling) first, then agent hooks. Order matters within the system hooks: the guardrail sees the reply while it is still text, because A2UI labelling may replace an `AgentReplyText` with an `AgentReplyAny`.
+7. **Persistence**: the session store saves the session; the volatile cache is cleared in a `finally` block.
 
 ### 4. Response Return
 

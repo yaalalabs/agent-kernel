@@ -202,6 +202,30 @@ secret:
       mount_path: /var/run/secrets/agentkernel  # Directory the Kubernetes Secrets are mounted under; read only by the kubernetes provider
   cache_ttl: 300  # Seconds a provider hit is served from the process cache; 0 disables caching
 
+# Cost management (optional - feature is enabled by the presence of this block; needs the cost extra.
+# Model calls go through the gateway, billed to the run's user; budgets are checked before each run.
+# See /docs/advanced/cost)
+cost:
+  gateway:
+    type: litellm  # litellm | agentgateway | langfuse, or a dotted path to an LLMGateway subclass
+    base_url: http://litellm:4000  # Required: where model calls go
+    api_key: ""  # Empty -> the secret named by api_key_key (default COST_GATEWAY_API_KEY)
+    admin_key: ""  # For usage reads and budget writes; empty -> COST_GATEWAY_ADMIN_KEY, then api_key
+    litellm:
+      api: end_user  # end_user | customer_management (LiteLLM 1.111+, attribution only)
+  pricing:
+    type: passthrough  # passthrough | static, or a dotted path to a PricingSource
+  budgets:  # Omit for usage tracking with no limits
+    on_error: block  # block | allow: what a run gets when spend cannot be read
+    default:
+      amount: 5
+      currency: USD
+      period: monthly  # daily | weekly | monthly (UTC)
+      action: block  # block | warn
+    users: {}  # Per-user limits keyed by principal subject, e.g. {alice: {amount: 50}}
+    ledger:
+      type: in_memory  # in_memory | redis | valkey | dynamodb | cosmosdb | firestore, or a dotted path
+
 # Identity (optional - without this block every request is the anonymous principal and an
 # Authorization header is ignored; with it, a credential that is present must validate. The thread,
 # schedule and AG-UI handlers refuse to construct without it. See /docs/advanced/identity-and-access)

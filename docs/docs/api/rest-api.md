@@ -221,6 +221,29 @@ A message's `content` is text, exactly as before, unless the reply was labelled 
 
 Every thread route, the chat routes included, serves authenticated callers only: `AgentThreadRequestHandler` refuses to construct without an `identity` block (`AKConfigError`), the identity provider that block names turns the request's Bearer token into the caller's principal, and a request nothing authenticated is a `401 Authentication required`. A thread belongs to the principal that first used it, so another principal's request for it is a 403. A body carrying `user_id` is a 400: the acting user comes from the credential, not from the client. See [Identity and access](../advanced/identity-and-access.md).
 
+### Usage Endpoint
+
+When [cost management](../advanced/cost.md) is configured and the app mounts `UsageRESTRequestHandler`,
+**`GET /api/v1/usage`** returns the caller's own usage and cost over a window (by default the current UTC month,
+at most 93 days), totalled and grouped by agent. `start` and `end` take ISO 8601 timestamps; `agent_id`,
+`session_id`, `model` and `provider` filter it:
+
+```json
+{
+  "user_id": "alice",
+  "currency": "USD",
+  "window": {"start": "2026-12-01T00:00:00Z", "end": "2026-12-03T10:00:00Z"},
+  "total_cost": "0.0042",
+  "total_input_tokens": 1830,
+  "total_output_tokens": 512,
+  "agents": [{"agent_id": "assistant", "requests": 3, "cost": "0.0042", "...": "..."}],
+  "...": "..."
+}
+```
+
+Like the thread routes, it serves authenticated callers only, and a `user_id` other than the caller's own is a
+403. The other status codes are listed in [Reading Usage](../advanced/cost.md#reading-usage).
+
 ## Error Handling
 
 **400 Bad Request:**
@@ -601,7 +624,7 @@ identity:
 
 - **No `identity` block**: every request is the anonymous principal and an `Authorization` header is ignored, a malformed or non-bearer one included.
 - **With a block**: a request without a credential is anonymous; a credential that is present must validate, or the response is a 401 (`Unauthorized`, or `Invalid authorization header` for a malformed header). The provider's reason goes to the logs only.
-- The chat and streaming routes accept an anonymous caller, and the agent runs as the anonymous principal. The thread, schedule and AG-UI routes serve authenticated callers only: their handlers refuse to construct without an `identity` block, and an anonymous request to them is a `401 Authentication required`.
+- The chat and streaming routes accept an anonymous caller, and the agent runs as the anonymous principal. The thread, schedule, usage and AG-UI routes serve authenticated callers only: their handlers refuse to construct without an `identity` block, and an anonymous request to them is a `401 Authentication required`.
 - A body or envelope carrying `user_id` is a 400: the acting user comes from the credential, never from the client.
 
 Groups, roles (through a `role_mapper`), the principal on every other surface and the deployment adapters are covered in [Identity and access](../advanced/identity-and-access.md). What a principal may do once it is established (which agents it may run and see) is decided by an optional `authorization` block: see [Authorization](../advanced/identity-and-access.md#authorization).

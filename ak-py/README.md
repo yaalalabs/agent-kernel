@@ -15,6 +15,7 @@ Open Agent Kernel (OAK) is a lightweight **AI agent runtime** and adapter layer 
 - **Identity and Access**: One configured identity provider (any OIDC issuer such as Auth0, Keycloak or Okta, Amazon Cognito, Microsoft Entra ID, Firebase, a static credential map, or your own by dotted path) authenticates every surface; tools, hooks, threads and scheduled tasks see the same `Principal`, and a role mapper derives roles from groups and claims. An optional `authorization` block grants principals a level on agents, so a caller runs and is listed only the agents it is granted or may see
 - **Secret Resolution**: `SecretManager` resolves API keys and passwords environment-first, falling back to a pluggable provider (`env`, `aws_ssm` for AWS SSM Parameter Store, `kubernetes` for Kubernetes Secrets mounted into the pod, or your own) with a TTL'd process cache
 - **Scheduled Tasks**: Deferred and recurring chat execution (`schedule.at`/`schedule.cron`) with a management REST API, five agent-facing tools, and pluggable provider (`local`, `eventbridge`) and store (`in_memory`, `redis`, `valkey`, `dynamodb`) backends
+- **Cost Management**: Model calls sent through an LLM gateway (`litellm`, `agentgateway`, `langfuse`, or your own) and billed to the run's user, agent and session, with framework bindings such as `GatewayLitellmModel`; per-user daily, weekly or monthly budgets enforced by the gateway or checked before each run against a pluggable spend ledger; and `GET /api/v1/usage` for a caller's own usage and cost
 - **Human in the Loop**: Pause a run for a person's approval or answer and resume from their decision — `status: "PAUSED"` with HTTP 202, a `resume` block carrying `approved`/`denied`/`cancelled` decisions, supported on OpenAI Agents SDK, LangGraph, Pydantic AI, Google ADK and Microsoft Agent Framework over REST, streaming and AG-UI
 - **Flexible Deployment**: Interactive CLI, REST API, serverless, or containerized deployment — see the "Multi-Cloud Deployment" section below
 - **Pluggable Architecture**: Easy to extend with custom framework adapters
@@ -72,6 +73,13 @@ For the `aws_ssm` secret provider (AWS SSM Parameter Store):
 
 ```bash
 uv add "agentkernel[aws]"
+```
+
+For the Cost Management capability (`cost-agentgateway` adds the Postgres driver for Agentgateway's request log):
+
+```bash
+uv add "agentkernel[cost]"
+uv add "agentkernel[cost-agentgateway]"
 ```
 
 For cron parsing with the Scheduling capability (the `eventbridge` provider rides the `aws` extra):
@@ -803,6 +811,69 @@ sort key; the AWS Terraform modules create it when `create_dynamodb_schedule_tab
   - **Default**: `0` (disabled)
   - **Description**: DynamoDB item TTL in seconds
   - **Environment Variable**: `AK_SCHEDULE__STORE__DYNAMODB__TTL`
+
+#### Cost Management
+
+The presence of a `cost` block sends model calls through an LLM gateway, billed to the run's user (the
+principal's subject), agent and session, and checks each user's budget before a run starts. Calls are tracked
+only when they reach the gateway: use a framework binding (`GatewayLitellmModel` for the OpenAI Agents SDK,
+`GatewayLiteLLMClient`, `GatewayLiteLLMModel`, `GatewayCrewLLM`, `GatewayChatLiteLLM`, `GatewayChatClient`),
+`agentkernel.cost.GatewayLiteLLM`, or `CostManager.require().attribution_headers()`. On LiteLLM the proxy enforces
+a `block` budget itself; otherwise OAK compares the user's spend for the period with the limit, through a spend
+ledger when the gateway cannot answer it directly. The usage route is mounted by the application —
+`RESTAPI.run(handlers=[AgentRESTRequestHandler(), UsageRESTRequestHandler()])` — and needs an `identity` block.
+See `examples/api/cost-litellm` and the [cost management guide](https://kernel.yaala.ai/docs/advanced/cost).
+
+- **Gateway Type**
+  - **Field**: `cost.gateway.type`
+  - **Type**: string (required)
+  - **Options**: `litellm`, `agentgateway`, `langfuse`, or a dotted path to an `LLMGateway` subclass
+  - **Environment Variable**: `AK_COST__GATEWAY__TYPE`
+
+- **Gateway URL**
+  - **Field**: `cost.gateway.base_url`
+  - **Type**: string (required)
+  - **Description**: Where model calls are sent
+  - **Environment Variable**: `AK_COST__GATEWAY__BASE_URL`
+
+- **Gateway Keys**
+  - **Fields**: `cost.gateway.api_key`, `cost.gateway.admin_key` (usage reads and budget writes; falls back to `api_key`)
+  - **Description**: Empty means the secrets `COST_GATEWAY_API_KEY` / `COST_GATEWAY_ADMIN_KEY`, resolved through `SecretManager` (key names set by `api_key_key` / `admin_key_key`)
+  - **Environment Variables**: `AK_COST__GATEWAY__API_KEY`, `AK_COST__GATEWAY__ADMIN_KEY`
+
+- **LiteLLM Mode**
+  - **Field**: `cost.gateway.litellm.api`
+  - **Default**: `end_user`
+  - **Options**: `end_user`, `customer_management` (LiteLLM 1.111+, with `customer_org_alias`; attribution only, no budgets)
+  - **Environment Variable**: `AK_COST__GATEWAY__LITELLM__API`
+
+- **Agentgateway Database**
+  - **Field**: `cost.gateway.database.url`
+  - **Description**: The gateway's request-log database (`postgres://` or a SQLite path), read-only; empty means the secret `AGW_DB_URL`
+  - **Environment Variable**: `AK_COST__GATEWAY__DATABASE__URL`
+
+- **Budgets**
+  - **Fields**: `cost.budgets.default`, `cost.budgets.users.<subject>`, each `{amount, currency (USD), period (daily | weekly | monthly, UTC), action (block | warn), message}`
+  - **Default**: no budgets
+  - **Environment Variable**: `AK_COST__BUDGETS__DEFAULT__AMOUNT`, ...
+
+- **Read Failures**
+  - **Field**: `cost.budgets.on_error`
+  - **Default**: `block`
+  - **Options**: `block` (refuse the run when spend cannot be read), `allow`
+  - **Environment Variable**: `AK_COST__BUDGETS__ON_ERROR`
+
+- **Spend Ledger**
+  - **Field**: `cost.budgets.ledger.type`
+  - **Default**: `in_memory`
+  - **Options**: `in_memory`, `redis`, `valkey`, `dynamodb`, `cosmosdb`, `firestore` (each with its own block, e.g. `cost.budgets.ledger.dynamodb.table_name`, default `ak-cost-ledger`), or a dotted path to a `SpendLedger` subclass
+  - **Environment Variable**: `AK_COST__BUDGETS__LEDGER__TYPE`
+
+- **Pricing**
+  - **Field**: `cost.pricing.type`
+  - **Default**: `passthrough`
+  - **Options**: `passthrough` (the gateway's cost), `static` (your own per-model rates and `markup`), or a dotted path to a `PricingSource` subclass
+  - **Environment Variable**: `AK_COST__PRICING__TYPE`
 
 #### Secret Resolution
 

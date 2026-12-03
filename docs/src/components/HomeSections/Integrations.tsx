@@ -100,6 +100,7 @@ const GROUPS: Group[] = [
     sets: [
       { title: 'Tracing', roles: ['Tracing'] },
       { title: 'Evaluation', roles: ['Evaluator'] },
+      { title: 'Cost', roles: ['LLM gateway'] },
     ],
   },
 ];
