@@ -106,7 +106,7 @@ class StepRunner:
             self.run_log.info(f"load: {time.monotonic() - began:.0f} s{total} elapsed, {gen.sent_count()} requests sent")
 
     async def _track(self, f: BaseFetcher, started: datetime, stop: asyncio.Event, step_dir: Path) -> None:
-        """Polls (last poll, now) every poll interval; once stopped, one last poll, so nothing is fetched twice or missed."""
+        """Reads and stores the fetcher every poll interval, plus one last read when stopped."""
         last, interval = started, self.config.fetchers.poll_interval_for(f.name, f.poll_interval_s)
         while True:
             stopped = stop.is_set()  # read before the fetch, so a stop during a fetch still gets its final poll

@@ -549,7 +549,7 @@ graph LR
   | `run [--host] [--mode] [--message-type] [--steps] [--build-ak-local]` | For each selected host × mode × message type: `deploy` (with `--build-ak-local` passed on) → `step` for every configured step in the default order → `plot` → `finish`. |
 
 - Every command also takes the global options `--config <file>` (default: `$AK_BENCH_CONFIG_PATH_OVERRIDE`, else
-  `./ak-bench.yaml`), `--results-dir <dir>` (default: `./results`) and `--deploy-root <dir>` (the folder holding the
+  `./ak-bench.yaml`), `--results-dir <dir>` (default: `benchmark/results/`, git-ignored) and `--deploy-root <dir>` (the folder holding the
   deployment folders, default: `benchmark/app/deploy/`), given before the command name.
 
 - **Failures never leave a deployment running unnoticed** (decided 2026-11-23, #912):

@@ -64,7 +64,7 @@ platform's official docs):
 | How many workers per tier are running / desired, and when did each start and stop? | scaling | `during_step` if only current values, `after_step` if history |
 | CPU and memory per worker or tier? | resources | `after_step` |
 | Where do the app's `TRACE` lines go? | trace | `after_step` |
-| What is the transport, and how is queue depth read? | transport | `during_step` + `cooldown_checks` |
+| What is the transport, and how is queue depth read? | queue_depth | `during_step` + `cooldown_checks` |
 | How is cost read, and when is it final? | cost | `after_teardown` (billed later) or `after_all_steps` |
 | Which fetcher tells the cool-down the workers are back to their starting count? Skip it when workers are idle as soon as the queues are empty (Lambda: an SQS-fed invocation keeps its message in flight until it returns) | scaling with `"running"` | `cooldown_checks` (and `after_step` to record the counts) |
 

@@ -103,7 +103,7 @@ class StepPlots(Plots):
                 ax.legend(loc="upper right", ncol=2)
 
     def _queue_panels(self, axes, windows, x, host: Host, deployment: Deployment) -> None:
-        """One panel per queue: waiting and in flight of each transport fetcher."""
+        """One panel per queue: waiting and in flight of each queue depth fetcher."""
         transports = [f.name for f in host.fetchers.in_step_lists(QueueDepthFetcher)]
         for ax, queue in zip(axes, deployment.queues, strict=True):
             drawn = []
