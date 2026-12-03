@@ -96,6 +96,8 @@ below assume `load_steps: [1, 10]`. Stage by stage:
 
 ```bash
 uv run ak-bench deploy --host lambda --mode async --message-type complete   # last line printed: the deployment id
+# or, to deploy ak-py's working tree instead of the pinned PyPI release:
+# uv run ak-bench deploy --host lambda --mode async --message-type complete --build-ak-local
 export DEP=<deployment id>                    # <run-id>-lambda-async-complete, e.g. 20261130T101500Z-lambda-async-complete
 cat results/${DEP%%-*}/aws/lambda/async/complete/deployment.json            # ${DEP%%-*} = the run id
 
@@ -121,9 +123,9 @@ aws resourcegroupstaggingapi get-resources --region us-east-2 \
   --tag-filters Key=ak-bench-run-id,Values=$DEP --query 'ResourceTagMappingList[].ResourceARN'
 ```
 
-All at once: `uv run ak-bench run --host lambda` (`--steps 1` for a single step) does deploy, every step (steady
-then burst), plot and finish; `post-run` stays a separate command. After a Ctrl-C, or a stage that stopped part way,
-`ak-bench finish --deployment $DEP` tears down.
+All at once: `uv run ak-bench run --host lambda` (`--steps 1` for a single step, `--build-ak-local` for ak-py's
+working tree) does deploy, every step (steady then burst), plot and finish; `post-run` stays a separate command.
+After a Ctrl-C, or a stage that stopped part way, `ak-bench finish --deployment $DEP` tears down.
 
 ## Working files
 

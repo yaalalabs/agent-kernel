@@ -327,7 +327,8 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   recorded in the run log and `finish` exits with an error, so the person knows resources may be left running.
 - `post-run --deployment` or `--run-id`: runs `after_teardown` for (deploy start, teardown end), fills its CSVs,
   re-plots; can be run again (rows replace by key).
-- `run [--host] [--mode] [--message-type] [--steps]`: each repeatable, default all; every `--steps` value checked
+- `run [--host] [--mode] [--message-type] [--steps] [--build-ak-local]`: each list flag repeatable, default the config's
+  list, else all; every `--steps` value checked
   against `load_steps` before anything is deployed; then per host × mode × message type: deploy → steps in the default
   order (steady N, then burst N, then the next N, for the configured test types) → plot → finish.
 - **Failures never leave a deployment running unnoticed** (decided 2026-11-23):

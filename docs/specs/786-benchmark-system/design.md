@@ -540,10 +540,15 @@ graph LR
   |---|---|
   | `deploy --host <h> --mode <m> --message-type <t> [--run-id <id>] [--build-ak-local]` | Deploys one host × mode × message type (runs its deployment folder's `deploy.sh`), tags every resource, writes `run-metadata.json` and the deployment's `state.json` (the saved `Deployment`, the load steps from `ak-bench.yaml`, step windows, teardown time). Prints the **deployment id**: the tag value `<run-id>-<host>-<mode>-<message-type>`. Starts a new run id unless `--run-id` is given (to put several deployments in one run folder); refuses a host × mode × message type that already has a deployment in that run, since the tag value and folder would clash. `--build-ak-local` deploys agentkernel built from the ak-py working tree instead of PyPI (see [Deployment folders](#deployment-folders)). |
   | `step --deployment <id> --test-type steady\|burst --step <N> [--replace]` | Runs **one** step run (the four parts of the [step timeline](#step-timeline)) with the host's `during_step`, `cooldown_checks` and `after_step` lists. `--step` is one number, not a list, and must be one of the load steps in `ak-bench.yaml`. Writes `step-<N>/`. |
+  | `step --deployment <id> --force-unlock [--yes]` | Clears a deployment lock held from another machine and runs no step (see the lock rules below). `--yes` skips the confirmation. |
   | `plot --deployment <id>` or `--run-id <id>` | Draws every graph from the CSVs of the steps run so far, written into the same `graphs/` folders. Any time, as often as needed. |
   | `finish --deployment <id>` | Runs the `after_all_steps` list (and re-plots if it stored anything, so its data is in the graphs), tears down (`destroy.sh`), records the teardown time. Says whether `post-run` is needed (an `after_teardown` list that isn't empty). |
   | `post-run --deployment <id>` or `--run-id <id>` (optional) | Runs the `after_teardown` list (AWS: the billed cost); fills its CSVs, re-plots. The person decides when to run it (AWS: about a day after teardown, once Cost Explorer has the bill). Can be run again. |
   | `run [--host] [--mode] [--message-type] [--steps] [--build-ak-local]` | For each selected host × mode × message type: `deploy` (with `--build-ak-local` passed on) → `step` for every configured step in the default order → `plot` → `finish`. |
+
+- Every command also takes the global options `--config <file>` (default: `$AK_BENCH_CONFIG_PATH_OVERRIDE`, else
+  `./ak-bench.yaml`), `--results-dir <dir>` (default: `./results`) and `--deploy-root <dir>` (the folder holding the
+  deployment folders, default: `benchmarks/app/deploy/`), given before the command name.
 
 - **Failures never leave a deployment running unnoticed** (decided 2026-11-23, #912):
   - `run` still runs `finish` (teardown) when a step fails;
@@ -558,10 +563,10 @@ graph LR
     `finish` for no deployment. Ctrl-C during `deploy.sh` still leaves the deployment in `state.json` (id, auth secret,
     deploy inputs), so a later `finish` runs `destroy.sh` for it.
 
-- `run`'s `--host <name>`, `--mode <name>` and `--message-type <name>` are each repeatable (default: all). Covers all ×
-  all, one host, one mode on one host, one mode on all hosts, one message type of a mode. `--steps` picks a subset of the
-  load steps in `ak-bench.yaml`; every value is checked before anything is deployed and a value not in that list is
-  refused (PR #893 review). Test types from config (default both).
+- `run`'s `--host <name>`, `--mode <name>` and `--message-type <name>` are each repeatable (default: the `hosts`,
+  `modes` and `message_types` lists in `ak-bench.yaml`, else all). Covers all × all, one host, one mode on one host,
+  one mode on all hosts, one message type of a mode. `--steps` picks a subset of the load steps in `ak-bench.yaml`;
+  every value is checked before anything is deployed and a value not in that list is refused (PR #893 review). Test types from config (default both).
 - `--mode` and `--message-type` take AK's config values (e.g. `--mode async --message-type complete`), the same names
   used in the results folders. `--test-type` takes `steady` or `burst`.
 - **One command at a time per deployment** (decided 2026-11-25, #912): `deploy`, `step`, `plot`, `finish` and
