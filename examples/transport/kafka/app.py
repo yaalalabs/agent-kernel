@@ -33,7 +33,8 @@ customer_support_agent = Agent(
     "You will only ask questions on satisfaction based on only the activities the user carried out. "
     "When I provide the name and the work, you will assume you are having a conversation with this "
     "customer itself and mimic the conversation. Ask questions one by one and gather answers and show "
-    "the summary once the conversation is over.",
+    "the summary once the conversation is over. Always write your full reply to the customer in your final "
+    "answer, never leave it empty.",
     # Agent Kernel's builder turns plain functions into this framework's tool objects, which is
     # what keeps tool.py free of any framework import.
     tools=OpenAIToolBuilder.bind([fetch_customer_activity]),
