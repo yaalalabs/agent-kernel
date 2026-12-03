@@ -9,7 +9,9 @@ description: >
   Runner, Module, Runtime, AgentService, ChatService (execution core + presentation wrappers,
   and which layer each surface calls), AKConfig, tools, hooks, multimodal, conversation
   threads (the integration/thread package), secret resolution (agentkernel.secret: SecretManager,
-  SecretProvider, env/aws_ssm/kubernetes), messaging integrations (the integration/adapter
+  SecretProvider, env/aws_ssm/kubernetes), cost management (agentkernel.cost: LLMGateway, GatewayLiteLLM,
+  the framework bindings, CostManager as the RunMeter, budgets and the spend ledger, UsageRESTRequestHandler),
+  messaging integrations (the integration/adapter
   seam: InboundAdapter/OutboundAdapter, WebhookRESTRequestHandler, PollerRunner), the adapter pattern, the queue execution pipeline
   (agentkernel.pipeline: QueueMessage/QueueTransport/ConsumerLoop, the in_memory transport,
   AgentRunner/ResponseHandler/RequestHandler/IOHandler, the RESTAPI.run delegation rule, and the
@@ -134,17 +136,19 @@ Global orchestrator and agent registry:
 - **`run(agent, session, requests, principal=None) -> AgentReply`**: The central execution method:
   1. Acquires session lock (`async with session`)
   2. Admits the run (`_admit`): with an `authorization` block it asks the access gate (`Runtime.access_gate()`, the enabled-check that keeps `identity/` unimported without the block), in this order and before anything is published or any pre-hook runs: the level on the agent (`authorize_agent_async`, handed `agent.descriptor`, so the run does not depend on the agent being registered in the current runtime), the session's ownership (`authorize_session`) and the run's tool filter (`tool_filter_async`). Then it publishes the run's principal (`_publish`: the one the surface authenticated, else `Principal.anonymous()`, with the agent attached as `actor`) and the filter through `Session._publish_run`, and records the session's owner on the first authenticated run. `run` lets the gate's `PermissionError` (no level on a visible agent, a session that is another principal's) and `AgentNotFoundError` (an agent the principal may not see) propagate; `stream` yields one `StreamChunk(error, done=True)` for either and stores nothing. A resume is still checked against the principal that paused (`PermissionError`) inside the run (see Session's Identity publication, and Identity and Access for the gate)
-  3. Runs pre-hooks (agent hooks + system hooks like input guardrails)
-  4. Calls `agent.runner.run(agent, session, requests)`
-  5. Runs post-hooks (system hooks + agent hooks)
-  6. Stores session via `SessionStore.store()`
-  7. Unpublishes the principal and clears the volatile cache in the `finally` block
+  3. Checks the budget (`RunMeterFactory.get().check(session, agent)`, `core/meter.py`): a `NoOpRunMeter` without a `cost` block, else `CostManager`. After `_admit`, so an unauthorized caller is never metered, and before the pre-hooks, so a refused run starts nothing: a `deny` returns `AgentReplyText(response=decision.message)` without storing the session (and warns if the request carried a `resume`), a `warn` logs and continues (see Cost Management)
+  4. Runs pre-hooks (agent hooks + system hooks like input guardrails)
+  5. Calls `agent.runner.run(agent, session, requests)`
+  6. Runs post-hooks (system hooks + agent hooks)
+  7. Stores session via `SessionStore.store()`
+  8. Unpublishes the principal and clears the volatile cache in the `finally` block
 - **`stream(agent, session, requests, principal=None) -> AsyncGenerator[StreamChunk, None]`**: Streaming counterpart of `run()`, sharing the same pre-hook pipeline via `_prepare_requests()`:
-  1. Runs pre-hooks; if halted, yields a `StreamChunk(error=..., done=True)` and returns
-  2. Iterates `agent.runner.stream(agent, session, requests)`; a legacy `str` (TRANSITIONAL) is wrapped into a synthesised `TextDelta` before anything else runs, and its first occurrence allocates a `uuid4().hex` `message_id` shared by a synthesised `MessageStart`/`MessageEnd` pair bracketing the run
-  3. **Every** event passes through `PostHook.on_stream_event()` (return the event to pass it, a modified event of the same `type` to rewrite it, `None` to drop the whole chunk, or a `list[StreamEvent]` to emit several in its place — a list is emitted as-is and ends the chain for that event). A post-hook raising `StreamHalt` ends the run: `StreamBoundaryTracker` (`core/runtime.py`, not a module of its own, unexported) supplies the closes for any boundary still open, then one `StreamChunk(error=..., done=True)` is yielded and the session is **not** stored; any other exception propagates unchanged
-  4. Yields a `StreamChunk(delta=..., event=...)` per event — `delta` is populated only for `TextDelta` (every other event type carries `event` alone) — then a final `StreamChunk(done=True)`
-  5. Stores session and clears volatile cache in `finally`, same as `run()`
+  1. Admits the run and checks the budget as `run()` does; a refusal or a `deny` yields one `StreamChunk(error=..., done=True)` and stores nothing
+  2. Runs pre-hooks; if halted, yields a `StreamChunk(error=..., done=True)` and returns
+  3. Iterates `agent.runner.stream(agent, session, requests)`; a legacy `str` (TRANSITIONAL) is wrapped into a synthesised `TextDelta` before anything else runs, and its first occurrence allocates a `uuid4().hex` `message_id` shared by a synthesised `MessageStart`/`MessageEnd` pair bracketing the run
+  4. **Every** event passes through `PostHook.on_stream_event()` (return the event to pass it, a modified event of the same `type` to rewrite it, `None` to drop the whole chunk, or a `list[StreamEvent]` to emit several in its place — a list is emitted as-is and ends the chain for that event). A post-hook raising `StreamHalt` ends the run: `StreamBoundaryTracker` (`core/runtime.py`, not a module of its own, unexported) supplies the closes for any boundary still open, then one `StreamChunk(error=..., done=True)` is yielded and the session is **not** stored; any other exception propagates unchanged
+  5. Yields a `StreamChunk(delta=..., event=...)` per event — `delta` is populated only for `TextDelta` (every other event type carries `event` alone) — then a final `StreamChunk(done=True)`
+  6. Stores session and clears volatile cache in `finally`, same as `run()`
 - **System hooks**: Automatically includes `InputGuardrailFactory`, `MultimodalPreHookFactory` and `SandboxPreHookFactory` as system pre-hooks, and `OutputGuardrailFactory` then `A2UIPostHookFactory` as system post-hooks. Both lists are built once per process and cached on the class (`_get_system_pre_hooks` / `_get_system_post_hooks`), so a hook factory reads the config at first use, not at import. Order is load-bearing on the post-hook side: the output guardrail inspects the reply before the A2UI hook can relabel it as a structured payload
 - **Context manager**: `with Runtime(sessions):` sets an isolated runtime as current
 
@@ -307,9 +311,9 @@ Pydantic-based configuration:
 - **Auto-initialized** at import time via `AKConfig._set()`
 - **Config sources** (priority order): environment variables (`AK_` prefix) → config file (YAML/JSON, default `config.yaml`) → defaults
 - **Override path**: Set `AK_CONFIG_PATH_OVERRIDE` env var
-- **Key sections**: `session`, `api`, `websocket_api`, `a2a`, `mcp`, `a2ui`, `slack`, `whatsapp`, `messenger`, `instagram`, `telegram`, `teams`, `gmail`, `multimodal`, `thread`, `schedule`, `okf`, `trace`, `guardrail`, `sandbox`, `secret`, `identity`, `authorization`, `registry`, `execution`, `logging`. Every messaging block carries an `outbound_adapter` dotted-path override (#524)
+- **Key sections**: `session`, `api`, `websocket_api`, `a2a`, `mcp`, `a2ui`, `slack`, `whatsapp`, `messenger`, `instagram`, `telegram`, `teams`, `gmail`, `multimodal`, `thread`, `schedule`, `okf`, `trace`, `guardrail`, `sandbox`, `secret`, `identity`, `authorization`, `registry`, `cost`, `execution`, `logging`. Every messaging block carries an `outbound_adapter` dotted-path override (#524)
 - **`execution` mode and message type** (#641): `execution.mode` is the invocation (`rest_sync` | `rest_async` | `async` | `realtime`; unset runs as `rest_sync`) and `execution.message_type` how much of the reply each message carries (`complete` | `delta`; unset resolves to `delta` for realtime, `complete` otherwise). `_ExecutionConfig._check_message_type` rejects `rest_async` + `delta` and `realtime` + `complete` with `AKConfigError`, and the `before` validator `_reject_legacy_stream` fails the removed `mode: stream` with `STREAM_MIGRATION_MESSAGE` (Pydantic re-raises a non-`ValueError` unchanged, so `AKConfig.get()` raises `AKConfigError` itself). Call sites read only the four properties, never `message_type` or `mode == ASYNC` to mean WebSocket: `resolved_message_type`; `is_websocket` (`mode == ASYNC`); `is_delta` (delta and **not** realtime — realtime resolves to `DELTA` but has its own runner and delivery, so a voice turn never reaches `StreamAgentRunner`); `is_sse` (`is_delta and not is_websocket`, i.e. `rest_sync` + `delta`). Comparisons that mean one specific mode (`REST_SYNC`/`REST_ASYNC` routes, `REALTIME` runner selection) stay as they are. Rules that depend on the transport, store or host are startup checks in the entry point that owns them, not config validation
-- **Optional (capability-gating) sections**: `thread`, `schedule`, `okf`, `identity`, `authorization` and `registry` are `Optional`: the presence of the block is the enabled-check, so they have no default value (`IdentityProviderFactory.get()` is `None` without an `identity` block, which every surface reads as "everyone is anonymous", and `AuthorizerFactory.get()` is `None` without an `authorization` block; see Identity and Access)
+- **Optional (capability-gating) sections**: `thread`, `schedule`, `okf`, `identity`, `authorization`, `registry` and `cost` are `Optional`: the presence of the block is the enabled-check, so they have no default value (`IdentityProviderFactory.get()` is `None` without an `identity` block, which every surface reads as "everyone is anonymous", and `AuthorizerFactory.get()` is `None` without an `authorization` block; see Identity and Access)
 
 ## Request/Reply Model (`ak-py/src/agentkernel/core/model.py`)
 
@@ -479,6 +483,11 @@ injects the `AK_THREAD__FIRESTORE__*` vars. Terraform never sets `AK_THREAD__TYP
 mode this leaves: because `AKConfig.thread` is `Optional` and any `AK_THREAD__*` var materialises it
 while `type` defaults to `in_memory`, a mounted handler plus a flag but *without* a declared
 `thread.type` runs against the non-durable in-memory backend, with no error.
+
+The cost spend ledger follows the same split: `create_dynamodb_cost_ledger_table` (AWS serverless +
+containerized) provisions the table and injects only `AK_COST__BUDGETS__LEDGER__DYNAMODB__TABLE_NAME`, never
+`cost.budgets.ledger.type`. Unlike the thread flag it fails loudly when misused: the variable alone
+materialises `AKConfig.cost` without a `gateway`, which its validator rejects at startup.
 
 Attachments in thread mode additionally require `multimodal.enabled: true` with a shared attachment store (`in_memory`, `redis`, or `dynamodb`: `session_cache` is rejected, since threads need durable, cross-request-scoped attachment storage that a session-local cache can't provide).
 
@@ -811,7 +820,9 @@ have (env wins without asking the provider, provider used when the env is unset,
   Covered: whatsapp/messenger/instagram `verify_token`/`access_token`/`app_secret`, telegram
   `bot_token`/`webhook_secret`, teams `app_password`, livekit `api_key`/`api_secret`, and
   `websocket_api.push_auth_token` through `pipeline/ws/push.py::push_auth_token(config)` (one resolver for
-  its four readers). A new secret field gets the same fallback and a row in the consumer table.
+  its four readers), and the cost gateway's `api_key` / `admin_key` / `database.url` (`COST_GATEWAY_API_KEY`,
+  `COST_GATEWAY_ADMIN_KEY` falling back to the api key, `AGW_DB_URL`), resolved per call in
+  `cost/gateway/base.py`, `cost/client.py` and `cost/gateway/agentgateway.py`. A new secret field gets the same fallback and a row in the consumer table.
 
 `tests/conftest.py` installs an env-only `SecretManager` per test (autouse), so consumers never build one
 from a mocked `AKConfig`; tests of the manager itself reset it in their own fixture.
@@ -1449,6 +1460,49 @@ The example tests seed the static credentials through the environment (`ALICE_TO
 `DEMO_TOKEN`, `DEMO_AUTH_TOKEN`); see `examples/aws-serverless/openai-auth` for the static and
 Auth0 configurations side by side.
 
+## Cost Management (`ak-py/src/agentkernel/cost/`)
+
+Model calls go through an LLM gateway that records their cost; OAK attributes each call and reads the records
+back (#954; spec `docs/specs/954-pluggable-cost-management/`). OAK never counts tokens: the gateway is the meter.
+The capability is gated on the `cost` block (`_CostConfig`); every export of `agentkernel.cost` is lazy (PEP 562),
+so a process without the `cost` extra never imports LiteLLM, httpx or FastAPI.
+
+- **Seam in the runtime**: `RunMeter` (`core/meter.py`) with `check(session, agent) -> BudgetDecision`
+  (`allow` / `warn` / `deny`). `RunMeterFactory.get()` returns `NoOpRunMeter` without a `cost` block and
+  `CostManager` with one; `peek()` never builds one (`ErrorUtil` uses it to classify a gateway budget refusal as
+  `ErrorCategory.BUDGET`). `tests/conftest.py` installs a `NoOpRunMeter` for every test.
+- **`CostManager`** (`cost/manager.py`, the process singleton: `get()`, `require()`, `validate_configuration()`)
+  builds and wires the pluggable parts, each with a factory and a dotted-path escape hatch:
+  - `LLMGateway` (`cost/gateway/`: `litellm`, `agentgateway`, `langfuse`): `attribution_headers(Attribution)`,
+    `capabilities` (`GatewayCapabilities`), usage reads (`fetch_usage`, `fetch_usage_since`, `total_spend`),
+    native budgets (`sync_budget_definitions`, `sync_budgets`), `is_budget_refusal`, `probe`, and
+    `gateway_user_id` / `raw_user_id` (the `ak~` encoding).
+  - `Attributor` (`DefaultAttributor`: `principal.subject`, `ak-system` for OAK's own principal-less calls).
+  - `PricingSource` (`passthrough`, `static`; `bills_at_cost` gates native budgets).
+  - `BudgetPolicy` (`StaticBudgetPolicy`, `NoBudgetPolicy`) reading spend through `SpendReader`: windowed spend
+    from the gateway, else `LedgerSpendFlow` over a `SpendLedger` (`cost/ledger/`: in_memory, redis, valkey,
+    dynamodb, cosmosdb, firestore; one document per user, compare-and-set; `SETTLE_LAG` 10 min,
+    `CATCH_UP_BUDGET` 5 s).
+  - `NativeBudgetSync`: budget definitions synced at startup, `users` on the `ak-cost-budget-sync` daemon
+    thread, the default lazily per user; a synced user skips the fallback check.
+  - `UsageView` (`DefaultUsageView`) behind `UsageRESTRequestHandler` (`cost/handler.py`, `GET /api/v1/usage`, an
+    `AuthorisedRESTRequestHandler`, the only module that imports FastAPI).
+- **Coverage rule**: a call is tracked only when it reaches the gateway with the run's headers. Paths:
+  `GatewayLiteLLM` (`cost/client.py`; headers from `CostManager.current_attribution()`, the gateway key resolved
+  per call, `include_usage` on streams), the per-framework bindings in `framework/<fw>/cost.py` (loaded through
+  the package `__getattr__`, re-exported from `agentkernel/<fw>.py`), `CostRunOptions` (`cost/run_options.py`,
+  for a native client already pointed at the gateway), and `CostManager.attribution_headers()`. OAK's own calls
+  (multimodal, `analyze_attachments`, thread naming) use `core/util/llm.py::litellm_client()`, which is
+  `GatewayLiteLLM` with a `cost` block and `litellm` without one; OpenAI guardrails get the gateway base, key and
+  headers.
+- **Configuration and failure**: `CostManager` checks at build time that every budget is enforceable or readable
+  on the gateway (`AKConfigError` otherwise). `budgets.on_error` decides a failed spend read (`block` refuses with
+  the unverified message). A refused run returns the budget's message as its reply; a gateway refusal mid-run is
+  classified by `CostManager.is_budget_refusal` (walks `__cause__` / `__context__`).
+- **Tests**: six contract suites in `cost/testing.py` (`LLMGatewayContract`, `AttributorContract`,
+  `PricingSourceContract`, `SpendLedgerContract`, `BudgetPolicyContract`, `UsageViewContract`), the
+  `test_cost_*.py` files, and the env-gated `test_cost_litellm_live.py` against `examples/api/cost-litellm`.
+
 ## Knowledge Bases (`ak-py/src/agentkernel/knowledgebase/`)
 
 Pluggable storage backends agents retrieve from and persist to as tools. Each backend declares what
@@ -1739,7 +1793,7 @@ ak-py/src/agentkernel/
 │       ├── dynamodb.py
 │       ├── cosmosdb.py
 │       └── firestore.py
-├── framework/               # Framework adapters
+├── framework/               # Framework adapters (each with an optional cost.py gateway binding)
 │   ├── openai/              # OpenAI Agents SDK adapter
 │   ├── crewai/              # CrewAI adapter
 │   ├── langgraph/           # LangGraph adapter
@@ -1880,6 +1934,18 @@ ak-py/src/agentkernel/
 │   ├── tools.py             # The five agent-facing system tools
 │   ├── provider/            # ScheduleProvider ABC + factory; local, eventbridge
 │   └── store/               # ScheduleStore ABC + builder; in_memory, redis, valkey, dynamodb
+├── cost/                    # Cost management (#954): gateway-backed usage, attribution and per-user budgets
+│   ├── manager.py           # CostManager (the RunMeter), NativeBudgetSync
+│   ├── client.py            # GatewayLiteLLM
+│   ├── gateway/             # LLMGateway ABC + factory; litellm, agentgateway, langfuse; http.py
+│   ├── attribution.py       # Attributor, DefaultAttributor
+│   ├── budget.py            # BudgetPolicy, StaticBudgetPolicy, SpendReader
+│   ├── pricing.py           # PricingSource: passthrough, static
+│   ├── ledger/              # SpendLedger ABC + factory; LedgerSpendFlow; in_memory, redis, valkey, dynamodb, cosmosdb, firestore
+│   ├── view.py              # UsageView, DefaultUsageView
+│   ├── handler.py           # UsageRESTRequestHandler (GET /api/v1/usage)
+│   ├── run_options.py       # CostRunOptions
+│   └── testing.py           # The six cost contract suites (BYO test suites)
 ├── secret/                  # Secret resolution (env -> cache -> provider)
 │   ├── base.py              # SecretProvider ABC
 │   ├── manager.py           # SecretManager (current(), get/invalidate/clear)
@@ -2129,6 +2195,8 @@ User Input
         → AgentRequestText(prompt=prompt)
         → Runtime.run(agent, session, requests)
             → async with session:                    # acquire lock, set context
+            → _admit                                 # authorization gate, publish the principal
+            → RunMeter.check                         # budget check (no-op without a cost block)
             → PreHooks (agent hooks, then system)    # guardrails, multimodal, RAG, etc.
             → agent.runner.run(agent, session, requests)  # framework execution
             → PostHooks (system, then agent hooks)   # output guardrails
@@ -2145,6 +2213,7 @@ User Input
     → AgentService.stream_multi(requests)
         → Runtime.stream(agent, session, requests)
             → async with session:                    # acquire lock, set context
+            → _admit, RunMeter.check                 # refusal or budget deny → yield StreamChunk(error, done=True)
             → PreHooks (agent hooks, then system)    # halt → yield StreamChunk(error, done=True)
             → agent.runner.stream(agent, session, requests)  # async generator of StreamEvents
                 → for every event: PostHook.on_stream_event()  # pass, rewrite, drop, or emit a list

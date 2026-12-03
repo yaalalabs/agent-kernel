@@ -637,6 +637,23 @@
       ]
     },
     {
+      "id": "cap-cost-litellm-budget",
+      "name": "Bill model calls per user through a LiteLLM proxy with a monthly budget",
+      "input": "Track what each user spends on my OpenAI Agents SDK agent through our LiteLLM proxy and cap everyone at 5 dollars a month",
+      "expected_outputs": [
+        "cost:",
+        "type: litellm",
+        "base_url",
+        "budgets:",
+        "period: monthly",
+        "GatewayLitellmModel",
+        "agentkernel[cost]"
+      ],
+      "must_not_contain": [
+        "litellm.completion("
+      ]
+    },
+    {
       "id": "cap-registry-describe",
       "name": "Describe an agent and keep it off A2A",
       "input": "Give my math agent a description and version for the agent catalog, and stop it being served over A2A",

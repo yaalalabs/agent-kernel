@@ -472,6 +472,51 @@ class LangFuse<Name>Runner(<Name>Runner):
 
 Also add a framework method in `ak-py/src/agentkernel/trace/base.py` and the corresponding `Trace.<name>()` method in `ak-py/src/agentkernel/trace/trace.py`. Make the `BaseTrace` method **non-abstract**, raising `NotImplementedError` naming the tracer (as `claude()` does): a new `@abstractmethod` would stop every bring-your-own dotted-path tracer written before your adapter from instantiating. Then implement it in all four built-in tracers, including CloudWatch.
 
+### 11b. Add a Cost Gateway Binding
+
+With a `cost` block, a model call is billed and counts against budgets only if it reaches the LLM gateway with the run's attribution headers (#954, `docs/docs/advanced/cost.md`, *The Coverage Rule*). Give the framework a way to make that happen.
+
+**If the framework has a LiteLLM model or client**, subclass it in `ak-py/src/agentkernel/framework/<name>/cost.py`, as `framework/openai/cost.py` does with `GatewayLitellmModel`:
+
+```python
+from <framework>.models import LiteLLMModel
+
+from ...cost.client import GatewayLiteLLM
+
+
+class Gateway<Name>Model(LiteLLMModel):
+    """``LiteLLMModel`` sent to the cost gateway, with the running call's attribution headers on every request."""
+
+    def __init__(self, model: str, **kwargs) -> None:
+        call = GatewayLiteLLM().call_kwargs(model, {})  # raises AKConfigError without a cost block
+        super().__init__(model, api_base=call["api_base"], api_key=call["api_key"], **kwargs)
+
+    # Override the one seam every request passes through and merge the headers there:
+    # GatewayLiteLLM().headers(extra_headers=<the caller's headers>), so AK's keys win.
+```
+
+- Read the headers **and the key on every call**: the headers come from the running call's context, and a rotated secret has to be picked up. Build a `GatewayLiteLLM` per call rather than holding one on the instance, so a copied or pickled model never carries the gateway's client. The exception is a framework whose own `client` attribute is the seam: smolagents and LangChain set it to a `GatewayLiteLLM`.
+- If the framework's client can be replaced by the caller, refuse a caller-supplied one (`ValueError`) rather than letting it route around the gateway.
+- `cost.py` imports LiteLLM at module scope, so never import it from the package. Resolve the name lazily in `framework/<name>/__init__.py`, as `framework/openai/__init__.py` does:
+
+  ```python
+  def __getattr__(name: str):
+      # The cost binding loads LiteLLM, so it is imported on first use, not with the package.
+      if name == "Gateway<Name>Model":
+          from .cost import Gateway<Name>Model
+
+          return Gateway<Name>Model
+      raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+  ```
+
+  Then re-export that `__getattr__` from the public alias, `agentkernel/<name>.py`: `from .framework.<name> import __getattr__`.
+
+**If the framework has no LiteLLM seam**, use one of the other two routes:
+- **A native client already pointed at the gateway.** Add the runner to `CostRunOptions` (`cost/run_options.py`, `_SUPPORTED`): it merges the attribution headers into the framework's native run-options field. Pydantic AI uses this route.
+- **A CLI or subprocess.** Wire the gateway in through the runner's environment, as `ClaudeRunner` does (`framework/claude/claude.py`: the Anthropic base URL and `ANTHROPIC_CUSTOM_HEADERS`; it refuses providers that would bypass the gateway).
+
+Tests: a class for the framework in `tests/test_cost_bindings.py`. It checks that the binding is built only with a `cost` block, that it imports from `agentkernel.<name>`, and that the headers reach the native call from context, including inside `asyncio.to_thread` if the framework runs there. Docs: a row in the coverage table of `docs/docs/advanced/cost.md`, and the class name in the *Cost management coverage* gotcha of the bundled `ak-build` skill.
+
 ### 12. Add Tests
 
 Create tests in `ak-py/tests/`:
@@ -527,6 +572,7 @@ Create at minimum:
 - [ ] Optional dependency group in `ak-py/pyproject.toml`
 - [ ] Trace runners in `ak-py/src/agentkernel/trace/{langfuse,openllmetry,logfire,cloudwatch}/<name>.py` (optional)
 - [ ] Updates to `trace/base.py` and `trace/trace.py` (if adding tracing)
+- [ ] A cost gateway binding (Step 11b): `framework/<name>/cost.py`, loaded lazily by the package `__getattr__` and re-exported from `agentkernel/<name>.py`. Without a LiteLLM seam, a `CostRunOptions` branch or env wiring instead. Plus a `tests/test_cost_bindings.py` class, a coverage-table row in `advanced/cost.md` and the `ak-build` gotcha
 - [ ] `<Name>Agent.RESERVED_RUN_OPTIONS` declared; `run()` and `stream()` each resolve once with `await agent.resolve_run_options(session, requests)` after the early returns and pass the mapping to `_native_kwargs` and your helpers (#754, #758)
 - [ ] `_native_agent_name` overridden if the registered name is not `agent.name`
 - [ ] `<Name>Agent.get_tool_names()` and `_tool_descriptions()` report the tools declared on the native agent (#603), their docstring says what is left out, no `get_a2a_card()` is defined, and `tests/test_tool_<name>.py` covers the names, the descriptions and the resulting descriptor skills
