@@ -17,8 +17,8 @@ metadata:
 
 Open Agent Kernel (OAK) uses `black` for formatting, `isort` for import sorting, and `ruff` for the typing rules only
 (pyupgrade `UP006`/`UP007`/`UP035`/`UP045`; see Type annotations below).
-`benchmarks/` is the exception: it is a separate project formatted and linted by `ruff format` + `ruff check`
-with its own `benchmarks/pyproject.toml` (`make lint-benchmarks`).
+`benchmark/` is the exception: it is a separate project formatted and linted by `ruff format` + `ruff check`
+with its own `benchmark/pyproject.toml` (`make lint-benchmark`).
 
 ### Auto-format
 
@@ -26,7 +26,7 @@ with its own `benchmarks/pyproject.toml` (`make lint-benchmarks`).
 # Format ak-py source and tests
 make lint
 
-# Format examples and benchmarks too
+# Format examples and benchmark/ too
 make lint-all
 ```
 
@@ -34,8 +34,8 @@ make lint-all
 
 ```bash
 make lint-check             # ak-py only
-make lint-benchmarks-check  # benchmarks only (ruff check + ruff format)
-make lint-check-all         # ak-py + examples + benchmarks
+make lint-benchmark-check   # benchmark/ only (ruff check + ruff format)
+make lint-check-all         # ak-py + examples + benchmark/
 make lock-bounds-check      # every uv.lock against the bounds ak-py/pyproject.toml declares (a report, not a gate)
 ```
 

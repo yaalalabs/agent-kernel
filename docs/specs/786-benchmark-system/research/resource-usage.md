@@ -43,7 +43,7 @@ class ResourceUsage:
     samples: list[ResourceSample] = field(default_factory=list)
 
 
-class ResourceUsageFetcher(InfoFetcher[ResourceUsage]):
+class ResourceUsageFetcher(BaseFetcher[ResourceUsage]):
     """One way of reading worker CPU / memory from one platform."""
 
     name: str    # registry name, e.g. "aws.ecs_service_metrics"; used in the CSV column names
@@ -54,10 +54,10 @@ class ResourceUsageFetcher(InfoFetcher[ResourceUsage]):
         Written once here, not per subclass.
         """
 
-    # fetch(run, deployment, start, end) -> ResourceUsage: abstract, from InfoFetcher; each subclass writes it
+    # fetch(run, deployment, start, end) -> ResourceUsage: abstract, from BaseFetcher; each subclass writes it
 ```
 
-- Extends `InfoFetcher[T]`, the base class every fetcher shares (see
+- Extends `BaseFetcher[T]`, the base class every fetcher shares (see
   [pluggable per-platform collectors](platform-scaling-and-cost.md#pluggable-per-platform-collectors)):
   constructor parameters `poll_interval_s` and `settle_window_s`, `fetch()` (the only method a subclass writes) and
   `fetch_and_store()`. `ResourceUsageFetcher` only adds `store()`. It has no `is_settled()`, so it can't be in the

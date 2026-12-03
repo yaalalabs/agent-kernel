@@ -1,10 +1,10 @@
 ---
 name: ak-dev-bench-change-harness
 description: >
-  Step-by-step guide for adding a feature to the shared code of the ak-bench benchmark harness (benchmarks/), i.e.
+  Step-by-step guide for adding a feature to the shared code of the ak-bench benchmark harness (benchmark/), i.e.
   anything that is not a new fetcher, host or client driver: a new kind of measured data (a sixth fetcher family),
   a new CSV column or file, a new graph, an ak-bench.yaml key, a CLI command or flag, a change to the step flow or
-  load generation, a state.json / deployment.json field, or a change to the benchmarked app (benchmarks/app/). Use
+  load generation, a state.json / deployment.json field, or a change to the benchmarked app (benchmark/app/). Use
   this skill when asked to "add <feature> to the benchmark". Covers research, the design update, the touch points
   per kind of change, keeping existing results and configs working, tests and docs.
 license: Apache-2.0
@@ -42,7 +42,7 @@ a new place to deploy is `ak-dev-bench-new-host`, a new mode is `ak-dev-bench-ne
 
 ## Step 1: Find every touch point
 
-Use the table, then `grep` every name you change across `benchmarks/` (code, tests, README, example yaml) to find
+Use the table, then `grep` every name you change across `benchmark/` (code, tests, README, example yaml) to find
 the rest.
 
 | Change | Code | Tests | Docs |
@@ -52,12 +52,12 @@ the rest.
 | Column in `per-time-window.csv` | `results/csv/per_window.py` (or `scaling_columns.py` / `resource_columns.py`); lay the column out even when there is no data (empty cells), as the existing collectors do | `tests/results/test_results.py`, fixtures in `tests/fixtures/step/` | #786 Results |
 | New CSV or JSON file | its writer under `results/`; paths only through `ResultsLayout` (`results/common/layout.py`); CSV writes through `KeyedCsv` (keyed upsert, thread-safe, temp-file write); JSON through `JsonFile` | `tests/results/` | #786 Results (folder layout) |
 | New graph | `results/graphs/step_graphs.py` (`StepPlots.draw`) or `cost_graph.py`, using the `Plots` helpers; draw from CSVs only (never from live objects), so `plot` can re-draw old runs; each graph through `Plots.save` (a failing graph is logged, the others still draw); empty data must still draw (`no_data`) | `tests/results/test_plots.py`, including empty CSVs | #786 Graphs |
-| New kind of data (sixth family) | `fetchers/core/<family>.py`: result dataclass(es), a family base with `result_type`, `store()` via `KeyedCsv` keyed so a re-stored row replaces the old one, `is_settled()` / `has_value()` only if meaningful; `StageFetchers.validate()` rules if the family has list constraints; a columns collector in `results/csv/` and `PerWindowWriter`; graphs | a scripted mock in `tests/mocks/fetchers.py`, `mock_host()`, `tests/fetchers/core/` (store, settle, has_value) | #786 Hosts + the new section; the fetcher skill's family table and the architecture skill's family table |
+| New kind of data (sixth family) | `fetchers/core/<family>.py`: result dataclass(es), a family base with `result_type`, `store()` via `KeyedCsv` keyed so a re-stored row replaces the old one, `is_settled()` / `has_value()` only if meaningful; `FetcherSchedule.validate()` rules if the family has list constraints; a columns collector in `results/csv/` and `PerWindowWriter`; graphs | a scripted mock in `tests/mocks/fetchers.py`, `mock_host()`, `tests/fetchers/core/` (store, settle, has_value) | #786 Hosts + the new section; the fetcher skill's family table and the architecture skill's family table |
 | CLI command or flag | a `Command` subclass in `run/commands.py` (holds `DeploymentLock` for any deployment it touches, logs to the run log, raises `BenchError` subclasses); parser and `match` in `cli.py` | `tests/run/test_commands.py`, `tests/run/test_teardown_guarantee.py` if it deploys or tears down | README Commands table, #786 Selecting what to run |
 | Step flow / timing | `run/step_runner.py`, `run/step_end_check.py`, `load/generator.py`, `load/schedule.py`; record any new time in `StepRecord`, `state.json` `steps`, `step-metadata.json` | `tests/run/test_step_runner.py`, `test_step_end_check.py`, `tests/load/` | #786 Step timeline / Load generation |
 | `state.json` field | `run/state.py`, the writing command; read with `.get()` and a default so older deployments still load | `tests/run/test_state_and_lock.py` | #912 spec State |
-| `deployment.json` field | `hosts/host.py` `Deployment` (keep `from_json` accepting files without it), every deployment folder's `deploy.sh` | `tests/run/`, the mock deploy folder `tests/mocks/deploy/` | `benchmarks/app/deploy/README.md`, #786 Deployment folders |
-| Benchmarked app | `benchmarks/app/` (`mock_agent.py`, `identity.py`, `agent.py`, `config.yaml`); token format changes on both sides (`load/token.py` and `app/identity.py`) | `benchmarks/app/tests/`, `tests/load/test_token_cross_check.py` | `benchmarks/app/README.md`, #786 Mock agent |
+| `deployment.json` field | `hosts/host.py` `Deployment` (keep `from_json` accepting files without it), every deployment folder's `deploy.sh` | `tests/run/`, the mock deploy folder `tests/mocks/deploy/` | `benchmark/app/deploy/README.md`, #786 Deployment folders |
+| Benchmarked app | `benchmark/app/` (`mock_agent.py`, `identity.py`, `agent.py`, `config.yaml`); token format changes on both sides (`load/token.py` and `app/identity.py`) | `benchmark/app/tests/`, `tests/load/test_token_cross_check.py` | `benchmark/app/README.md`, #786 Mock agent |
 | New `TraceStage` / trace point | an AK change in `ak-py` (`core/logger.py`, the handler that logs it): follow `ak-dev-architecture` and `ak-dev-testing-conventions`, separate from the harness change | `ak-py` tests | #786 AK change section, `docs/` for the TRACE level |
 
 ## Step 2: Implement

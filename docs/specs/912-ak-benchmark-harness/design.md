@@ -1,7 +1,7 @@
 # #912: Benchmark harness (`ak-bench` core)
 
 Builds the shared, cloud-independent part of the #786 benchmark system: the `ak-bench` CLI in a new top-level
-`benchmarks/` project, the mock agent app, the load generator with the WebSocket complete driver, the `InfoFetcher`
+`benchmark/` project, the mock agent app, the load generator with the WebSocket complete driver, the `BaseFetcher`
 base and its five families, the step runner and step-end check, the commands and their state, the per-step CSVs
 and graphs. Nothing here calls a cloud API; every part is tested with a mock host (mock deployment folder, mock
 fetchers) and a local mock WebSocket server. The AWS deployment folders and fetchers come in their own issues and plug in
@@ -13,11 +13,11 @@ of restating them, and only adds what the harness build needs to pin down. Part 
 
 ## Motivation
 
-- #786 defines what the benchmark measures and how a run flows; nothing of it exists yet (no `benchmarks/` directory).
+- #786 defines what the benchmark measures and how a run flows; nothing of it exists yet (no `benchmark/` directory).
   The AWS host issues under #917 need the shared harness first, so they only add deployment folders and fetchers.
 - Precedent for a standalone project outside the `agentkernel` package: `e2e/app/pyproject.toml` (uv,
   `package = false`, depends on published `agentkernel[...]`, `:8`).
-- The trace parser the `TraceCollector` family needs is in place from #911 (on `develop` since #1002):
+- The trace parser the `TraceFetcher` family needs is in place from #911 (on `develop` since #1002):
   `TRACE` (`ak-py/src/agentkernel/core/logger.py:12`), `TraceStage` (`:16`), `TraceLine.parse()` (`:49`), which
   returns `None` for non-trace lines and unknown stages.
 - The harness and the app import only AK's public API (`agentkernel.core`, `agentkernel.identity`,
@@ -45,7 +45,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
 
 ### Project
 
-- New top-level `benchmarks/` directory, its own `pyproject.toml` (uv), not part of the `agentkernel` package.
+- New top-level `benchmark/` directory, its own `pyproject.toml` (uv), not part of the `agentkernel` package.
   - Console script `ak-bench`.
   - Depends on `agentkernel` from the repo's `ak-py/` (uv path source), for `TraceStage` and `TraceLine`, so the
     harness and its CI tests always use the parser that matches the branch's log format. Data and plotting libraries
@@ -53,8 +53,8 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   - Layout (one file per implementation, per #786 Hosts):
     - Split by role: `fetchers/` is the only code that calls a cloud SDK, `results/` only reads and writes files. A `core/` folder only where there
       are contracts, a `common/` folder for shared helpers that aren't contracts; neither is created empty.
-    - `fetchers/core/`: `info_fetcher.py` (`InfoFetcher`), one file per family with its dataclasses (`scaling.py`,
-      `resources.py`, `trace.py`, `transport.py`, `cost.py`), `stage_fetchers.py` (`StageFetchers`). No platform folder
+    - `fetchers/core/`: `base.py` (`BaseFetcher`), one file per family with its dataclasses (`scaling.py`,
+      `resources.py`, `trace.py`, `queue_depth.py`, `cost.py`), `fetcher_schedule.py` (`FetcherSchedule`). No platform folder
       (`fetchers/aws/`, ...) in this issue; they come with the AWS issues.
     - `hosts/`: `host.py` (`Host`, `Deployment`, `RunInfo`), `registry.py` (the host registry).
     - `load/`: load generator, `ClientDriver`, the WebSocket complete driver, the driver factory.
@@ -114,7 +114,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
 
 ### Mock agent app
 
-- `MockRunner(Runner)` and `MockAgent(Agent)` in `benchmarks/app/`, registered with the runtime like any agent. No AK
+- `MockRunner(Runner)` and `MockAgent(Agent)` in `benchmark/app/`, registered with the runtime like any agent. No AK
   code change.
 - The delays are owned by `ak-bench.yaml` `mock_agent` (checked by `ak-bench`); `deploy` passes them to the app as
   `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` and `AK_BENCH_MOCK_AGENT_MAX_DELAY_S`. `MockRunner` reads the two variables once, at
@@ -129,7 +129,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
 
 ### Client authentication (signed tokens)
 
-- `BenchIdentityProvider(IdentityProvider)` in `benchmarks/app/`, named in the app's config as
+- `BenchIdentityProvider(IdentityProvider)` in `benchmark/app/`, named in the app's config as
   `identity.provider.type: <its dotted path>`. No AK code change.
 - **One auth token per user, one user per token.** A client (one simulated user with its own WebSocket
   connection) is numbered 1..N; its user (the `user id` column in the CSVs) is `bench-<N>`; its token is
@@ -197,9 +197,9 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   - No send is scheduled after `load_time_s`.
 - Fetcher work never runs on the load generator's event loop (see Step runner), so polls don't delay sends.
 
-### `InfoFetcher` and families
+### `BaseFetcher` and families
 
-- `InfoFetcher[T]` (ABC, generic):
+- `BaseFetcher[T]` (ABC, generic):
   - constructor: `poll_interval_s` (the host's default for it; `fetchers.<name>` in `ak-bench.yaml` overrides it, None
     = `fetchers.default`), `settle_window_s` (default 0);
   - `name`: the registered name, used in CSV column names and `fetchers.<name>` config;
@@ -216,8 +216,8 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   |---|---|---|---|
   | `ScalingInfoFetcher` | `ScalingInfo` (`CountSample`s, `WorkerSpan`s) | `scaling-samples.csv`, `worker-spans.csv` | every tier's latest `running` count == its starting count |
   | `ResourceUsageFetcher` | `ResourceUsage` (`ResourceSample`s) | `resource-usage.csv` | – |
-  | `TraceCollector` | `TraceInfo` (`{request_id: {stage: ts}}`) | `stage-timestamps.csv` | – |
-  | `TransportCollector` | `QueueInfo` (`QueueDepth` samples) | `queue-depth.csv` | every queue's latest reading has 0 waiting and 0 in flight (start unused) |
+  | `TraceFetcher` | `TraceInfo` (`{request_id: {stage: ts}}`) | `stage-timestamps.csv` | – |
+  | `QueueDepthFetcher` | `QueueInfo` (`QueueDepth` samples) | `queue-depth.csv` | every queue's latest reading has 0 waiting and 0 in flight (start unused) |
   | `CostFetcher` | `CostInfo` (`CostItem`s) | `cost.csv` | – |
 
   - `ScalingInfoFetcher` also has `count_types` (e.g. `{"desired", "running"}`).
@@ -227,12 +227,12 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   - resource usage: `ts, tier, worker, metric, stat, fetcher`; queue depth: `ts, queue, fetcher`;
   - stage timestamps: `request_id, stage`; cost: `period_start, period_end, service, metric, fetcher`.
 - `store()` is safe when two fetchers write the same file at once (`during_step` tasks run in parallel threads).
-- `StageFetchers`: the five lists `during_step`, `cooldown_checks`, `after_step`, `after_all_steps`, `after_teardown`; one
+- `FetcherSchedule`: the five lists `during_step`, `cooldown_checks`, `after_step`, `after_all_steps`, `after_teardown`; one
   fetcher object can be in several. Each list passes its own window to `fetch()`:
   - `during_step`: (last poll, now); `cooldown_checks`: (now − `cooldown_lookback_s`, now);
   - `after_step`: (step start, step end); `after_all_steps`: (deploy start, now);
     `after_teardown`: (deploy start, teardown end).
-- `StageFetchers.validate(host)`, run before anything is deployed and before each step (not on teardown, so a changed
+- `FetcherSchedule.validate(host)`, run before anything is deployed and before each step (not on teardown, so a changed
   host never blocks `finish`); refuses the host, naming the host and the fetcher, when:
   - a fetcher in `cooldown_checks` doesn't override `is_settled()`;
   - a `ScalingInfoFetcher` in `cooldown_checks` doesn't have `"running"` in `count_types`;
@@ -259,7 +259,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
     folder never share state.
 - `Deployment` dataclass, read from `deployment.json`: `endpoint` (URL only; tokens come from Client
   authentication), `resources`, `queues`, `logs`, `settings`; saved in `state.json` and read back unchanged.
-- `Host` dataclass: `platform`, `fetchers` (`StageFetchers`). The harness never branches on host kind.
+- `Host` dataclass: `platform`, `fetchers` (`FetcherSchedule`). The harness never branches on host kind.
 - The harness imports no cloud SDK; it only runs the scripts and reads `deployment.json`.
 
 ### Step runner (`StepRunner`)
@@ -309,7 +309,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   each command it calls takes and releases it.
 - `deploy --host --mode --message-type [--run-id]`:
   - new run id unless `--run-id`; refuses a host × mode × message type that already has a deployment in that run;
-  - checks the `mock_agent` rules, `StageFetchers.validate()` and the deployment folder before deploying;
+  - checks the `mock_agent` rules, `FetcherSchedule.validate()` and the deployment folder before deploying;
   - makes the signing secret, runs `deploy.sh`, reads `deployment.json`;
   - writes `run-metadata.json` and `state.json`; prints the deployment id `<run-id>-<host>-<mode>-<message-type>`;
   - if `deploy.sh` fails, runs `destroy.sh` for what it may have created, records the failure in the run log, and
@@ -319,7 +319,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   - `step --deployment <id> --force-unlock` (decided 2026-11-23) clears a lock held from **another machine**, which
     this machine can't check: it prints who held the lock and since when, asks for confirmation (`--yes` skips the
     prompt), clears it, writes a run-log entry, and runs no step. Documented in the command's `--help` and in
-    `benchmarks/README.md` (when to use it: only once the command on the other machine is known to be dead);
+    `benchmark/README.md` (when to use it: only once the command on the other machine is known to be dead);
   - refuses an existing step folder unless `--replace` (which replaces the folder);
   - no warm-up option, and `run` runs no warm-up step (decided 2026-11-23); if a run needs one, it's added by hand
     to the run script (#786 Selecting what to run).
@@ -387,7 +387,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   - a full deploy → step → plot → finish → post-run cycle against the mock host;
   - burst sends one request per client, all N at once; steady follows the scheduled-send rule;
   - step-end order, settle window, failed read restarting the window, max cool-down, stale-lock takeover, `--force-unlock`;
-  - `StageFetchers.validate()` refuses an invalid host before deploy;
+  - `FetcherSchedule.validate()` refuses an invalid host before deploy;
   - a failing fetcher → empty columns, run-log entry, run carries on;
   - the missing-responses `WARNING`;
   - `step` refusals (existing folder without `--replace`, step not in saved load steps, concurrent step);
@@ -405,7 +405,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
     and every command is refused while another holds it;
   - an unknown `fetchers.<name>` key and a missing deployment folder are refused before anything runs.
 - The harness and app tests run in CI: two steps in `.github/workflows/test-reusable.yaml` (called by `test.yaml` on
-  every PR and push to `develop`) run `uv run pytest` in `benchmarks/` and in `benchmarks/app/`. Only the cloud-free
+  every PR and push to `develop`) run `uv run pytest` in `benchmark/` and in `benchmark/app/`. Only the cloud-free
   tests; no benchmark run.
 
 ## Non-goals
@@ -421,7 +421,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
 ## Open questions
 
 Resolved 2026-11-23: O1 (connect before `before`), O4 (raw file names), O5 (two new `step_run` keys with defaults),
-O6 (`benchmarks/app/` as its own project), O7 (harness tests in the test workflow), O3 (no bring-your-own driver:
+O6 (`benchmark/app/` as its own project), O7 (harness tests in the test workflow), O3 (no bring-your-own driver:
 built-ins only), O2 (signed tokens, one per user; see Client authentication); written into the requirements above.
 
 Resolved 2026-11-25: O8 (the app's tests run in CI too: a running benchmark would not catch a mock agent with wrong

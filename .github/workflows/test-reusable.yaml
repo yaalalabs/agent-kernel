@@ -156,11 +156,11 @@ jobs:
         run: ./build.sh && uv run pytest -s
 
       - name: Test benchmark harness
-        working-directory: benchmarks
+        working-directory: benchmark
         run: uv run pytest
 
       - name: Test benchmark app
-        working-directory: benchmarks/app
+        working-directory: benchmark/app
         run: uv run pytest
 
   transport-integration-tests:

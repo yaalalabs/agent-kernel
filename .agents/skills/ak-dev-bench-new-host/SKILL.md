@@ -1,10 +1,10 @@
 ---
 name: ak-dev-bench-new-host
 description: >
-  Step-by-step guide for adding a new host to the ak-bench benchmark harness (benchmarks/): a new place the
+  Step-by-step guide for adding a new host to the ak-bench benchmark harness (benchmark/): a new place the
   benchmarked AK app is deployed and measured, e.g. ecs, lambda, EKS, GKE, Cloud Run or Azure Container Apps.
   Use this skill when ak-bench must deploy to and measure a platform it doesn't support yet, or when an existing host
-  needs a deployment folder for another execution mode. Covers the host bundle and its five StageFetchers lists, the
+  needs a deployment folder for another execution mode. Covers the host bundle and its five FetcherSchedule lists, the
   HostRegistry entry, the deployment folder (deploy.sh, destroy.sh, deployment.json, Terraform state, the auth
   secret), host_settings, and tests.
 license: Apache-2.0
@@ -15,15 +15,15 @@ metadata:
 
 # Adding a New Host to ak-bench
 
-A host is **not a class**. It is a registry entry: a platform name plus a `StageFetchers` bundle that picks existing
+A host is **not a class**. It is a registry entry: a platform name plus a `FetcherSchedule` bundle that picks existing
 fetchers and says where in the run each one runs. Deploying is done by a deployment folder's shell scripts, not by
 Python. Read `ak-dev-bench-architecture` first if you haven't.
 
 A host is three things:
 
 1. the fetchers it needs (existing ones, or new ones via `ak-dev-bench-new-fetcher`);
-2. its bundle in `benchmarks/ak_bench/hosts/<platform>.py`, registered in `HostRegistry`;
-3. one deployment folder per mode × message type in `benchmarks/app/deploy/<host>-<mode>-<message-type>/`.
+2. its bundle in `benchmark/ak_bench/hosts/<platform>.py`, registered in `HostRegistry`;
+3. one deployment folder per mode × message type in `benchmark/app/deploy/<host>-<mode>-<message-type>/`.
 
 ## Step 0: Research the platform (before any code)
 
@@ -69,7 +69,7 @@ platform's official docs):
 | Which fetcher tells the cool-down the workers are back to their starting count? | scaling with `"running"` | `cooldown_checks` |
 
 Reuse before writing: fetchers are grouped by the system they call, so an EKS host reuses Kubernetes scaling
-fetchers, AWS cost and the SQS collector; a GKE host reuses the same Kubernetes fetchers with GCP cost. Write a new
+fetchers, AWS cost and the SQS queue depth fetcher; a GKE host reuses the same Kubernetes fetchers with GCP cost. Write a new
 fetcher only for a source nothing reads yet.
 
 ## Step 1: The host bundle (`hosts/<platform>.py`)
@@ -77,19 +77,19 @@ fetcher only for a source nothing reads yet.
 One file per platform holds every host of that platform, so shared fetcher objects are built once:
 
 ```python
-from ak_bench.fetchers.core.stage_fetchers import StageFetchers
+from ak_bench.fetchers.core.fetcher_schedule import FetcherSchedule
 from ak_bench.hosts.host import Host
 
 # One object per fetcher, shared by lists and hosts (fetchers are stateless)
-sqs = SqsTransportCollector(session, settle_window_s=60)       # approximate counts -> must hold 60 s
-traces = CloudWatchLogsTraceCollector(cloudwatch_logs)
+sqs = SqsQueueDepthFetcher(session, settle_window_s=60)       # approximate counts -> must hold 60 s
+traces = CloudWatchLogsTraceFetcher(cloudwatch_logs)
 cost = CostExplorerCostFetcher(session)
 ecs_api = EcsApiScalingInfoFetcher(session)
 
 HOSTS: dict[str, Host] = {
     "ecs": Host(
         platform="aws",
-        fetchers=StageFetchers(
+        fetchers=FetcherSchedule(
             during_step=[ecs_api, sqs],
             cooldown_checks=[sqs, ecs_api],     # run in this order, after the built-in "all requests settled"
             after_step=[traces, EcsScalingActivitiesScalingInfoFetcher(session), ...],
@@ -120,13 +120,13 @@ Rules:
   the difference belongs in a fetcher, the bundle's lists, or the deployment folder instead.
 - **Import must be offline.** Every command and test imports the registry, so building the bundle must not call a
   cloud or need credentials or a region.
-- **Validation is automatic.** `deploy` (and each `step`) runs `StageFetchers.validate()` before anything runs:
+- **Validation is automatic.** `deploy` (and each `step`) runs `FetcherSchedule.validate()` before anything runs:
   every fetcher has a unique `name`, every `cooldown_checks` fetcher has `is_settled()`, and a scaling one there gives
   `"running"`. `finish` doesn't validate, so a deployment can still be torn down after the bundle changes.
 - **`fetchers.<name>` keys are checked against every host.** `deploy` refuses a `fetchers.<name>` key that no
   fetcher of any registered host has, so one `ak-bench.yaml` can hold the poll intervals of every host's fetchers.
   Your new host's fetcher names join that set as soon as the host is in `HostRegistry`.
-- **Choosing the cool-down checks:** list the transport collector (queues drained) and one scaling fetcher that
+- **Choosing the cool-down checks:** list the queue depth fetcher (queues drained) and one scaling fetcher that
   sees `running` per tier. An empty list ends the step once every request settled. A source with ingestion delay can
   still be a check (it is asked for the latest minutes); give it a delay-clipped read (see the fetcher skill).
 - A fetcher that's written but not yet trusted can stay out of every list; leave a one-line comment in the bundle.
@@ -134,11 +134,11 @@ Rules:
 ## Step 2: The deployment folder (`app/deploy/<host>-<mode>-<message-type>/`)
 
 One folder per host × mode × message type, e.g. `ecs-async-complete/`. Without it, `deploy` is refused before
-anything runs. The full contract is `benchmarks/app/deploy/README.md`; follow it exactly.
+anything runs. The full contract is `benchmark/app/deploy/README.md`; follow it exactly.
 
 | File | Purpose |
 |---|---|
-| `deploy.sh` | Packages and deploys `benchmarks/app/`, then writes `$AK_BENCH_OUTPUT/deployment.json` |
+| `deploy.sh` | Packages and deploys `benchmark/app/`, then writes `$AK_BENCH_OUTPUT/deployment.json` |
 | `destroy.sh` | Tears down everything `deploy.sh` created; must cope with a partial deployment and must not need `deployment.json` |
 | Terraform / manifests | Reuse `ak-deployment/` modules where they fit |
 | entry files | One per tier: `import agent`, then the host's entry point (Lambda `handler`, ECS `AgentRunner.run`, ...) |
@@ -186,7 +186,7 @@ Inputs (environment variables; any `AK_BENCH_*` from the caller's shell is remov
 
 `host_settings.<host>` in `ak-bench.yaml` accepts any keys: `max_cooldown_s` overrides the step cool-down maximum
 for this host, everything else goes to `deploy.sh` as JSON. Document the keys your folder reads in the #786 design
-and in `benchmarks/ak-bench.example.yaml`. No harness change is needed.
+and in `benchmark/ak-bench.example.yaml`. No harness change is needed.
 
 ## Step 4: Tests
 
@@ -201,23 +201,23 @@ and in `benchmarks/ak-bench.example.yaml`. No harness change is needed.
   `fetchers.<name>` keys this host has, see below), then `uv run ak-bench deploy --host <h> --mode async
   --message-type complete`, one `step`, `plot`, `finish`; then check that nothing tagged with the deployment id
   is left in the account.
-- `(cd benchmarks && uv run pytest -q)` and `make lint-benchmarks-check` must pass.
+- `(cd benchmark && uv run pytest -q)` and `make lint-benchmark-check` must pass.
 
 ## Step 5: Docs
 
 - #786 `design.md`: the host's row in the built-in bundles table, its benchmark deployment settings, and the
   research behind each fetcher choice (in `research/`, verified against official docs).
-- `benchmarks/README.md`: remove "no built-in host yet" once the first host lands; add host-specific setup
+- `benchmark/README.md`: remove "no built-in host yet" once the first host lands; add host-specific setup
   (credentials, region) if any.
-- `benchmarks/app/deploy/README.md`: only if the contract itself changed (new input or output key).
-- `benchmarks/ak-bench.example.yaml`: the host's `host_settings` keys and any `fetchers.<name>` poll intervals.
+- `benchmark/app/deploy/README.md`: only if the contract itself changed (new input or output key).
+- `benchmark/ak-bench.example.yaml`: the host's `host_settings` keys and any `fetchers.<name>` poll intervals.
 
 ## Checklist
 
 - [ ] Each family's source decided and written in the #786 design
 - [ ] Missing fetchers written (fetcher skill); shared ones reused, one object each
 - [ ] Bundle in `hosts/<platform>.py`, name has no `-`, merged into `HostRegistry._BUILTINS`; import is offline
-- [ ] `cooldown_checks` has the transport collector and a `"running"` scaling fetcher
+- [ ] `cooldown_checks` has the queue depth fetcher and a `"running"` scaling fetcher
 - [ ] Deployment folder per mode × message type: `deploy.sh` writes all five `deployment.json` keys; `destroy.sh`
       handles partial deploys; resources and Terraform state named / tagged by `AK_BENCH_DEPLOYMENT_ID`; auth secret
       only in the secret store

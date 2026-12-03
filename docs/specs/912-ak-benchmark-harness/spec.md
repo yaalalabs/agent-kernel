@@ -1,8 +1,8 @@
 # #912: Benchmark harness (`ak-bench` core) — Implementation Spec
 
-Builds the cloud-independent part of the #786 benchmark system: a new top-level `benchmarks/` uv project with the
-`ak_bench` package and its `ak-bench` console script, plus the benchmarked app in `benchmarks/app/` (its own uv
-project). The design idea: every platform-specific read is an `InfoFetcher` placed in one of a host's five lists, every
+Builds the cloud-independent part of the #786 benchmark system: a new top-level `benchmark/` uv project with the
+`ak_bench` package and its `ak-bench` console script, plus the benchmarked app in `benchmark/app/` (its own uv
+project). The design idea: every platform-specific read is an `BaseFetcher` placed in one of a host's five lists, every
 deployment is a folder of scripts, and everything else (load, timing, step flow, CSVs, graphs) is
 shared code that only sees the ABCs, so the AWS issues under #917 add fetchers, a registry entry and deployment folders
 with no harness change.
@@ -17,7 +17,7 @@ in [Decisions made while detailing](#decisions-made-while-detailing) for the rev
 ### Project layout
 
 ```
-benchmarks/
+benchmark/
 ├── pyproject.toml              # project "ak-bench", console script ak-bench, path source on ../ak-py
 ├── uv.lock
 ├── README.md                   # how to install, run the tests, and the ak-bench.yaml reference
@@ -29,13 +29,13 @@ benchmarks/
 │   ├── errors.py               # BenchError and its subclasses
 │   ├── fetchers/               # the only code that calls a cloud / platform SDK (none in this issue)
 │   │   └── core/               # the contracts and their result types
-│   │       ├── info_fetcher.py # InfoFetcher
+│   │       ├── base.py         # BaseFetcher
 │   │       ├── scaling.py      # ScalingInfoFetcher, ScalingInfo, CountSample, WorkerSpan
 │   │       ├── resources.py    # ResourceUsageFetcher, ResourceUsage, ResourceSample
-│   │       ├── trace.py        # TraceCollector, TraceInfo
-│   │       ├── transport.py    # TransportCollector, QueueInfo, QueueDepth
+│   │       ├── trace.py        # TraceFetcher, TraceInfo
+│   │       ├── queue_depth.py  # QueueDepthFetcher, QueueInfo, QueueDepth
 │   │       ├── cost.py         # CostFetcher, CostInfo, CostItem
-│   │       └── stage_fetchers.py # StageFetchers: the five lists + validate()
+│   │       └── fetcher_schedule.py # FetcherSchedule: the five lists + validate()
 │   ├── hosts/
 │   │   ├── host.py             # Host, Deployment, RunInfo
 │   │   └── registry.py         # HostRegistry (built-in names only; empty in this issue)
@@ -84,8 +84,8 @@ benchmarks/
 └── tests/
     ├── conftest.py             # fixtures below
     ├── mocks/
-    │   ├── fetchers.py         # MockScalingFetcher, MockResourceFetcher, MockTraceCollector,
-    │   │                       # MockTransportCollector, MockCostFetcher, RaisingFetcher, WrongTypeFetcher
+    │   ├── fetchers.py         # MockScalingFetcher, MockResourceFetcher, MockTraceFetcher,
+    │   │                       # MockQueueDepthFetcher, MockCostFetcher, RaisingFetcher, WrongTypeFetcher
     │   ├── host.py             # mock_host(): a Host built from the mock fetchers
     │   ├── ws_server.py        # MockWsServer: local echo server
     │   └── deploy/mock-async-complete/   # deploy.sh / destroy.sh writing a deployment.json for MockWsServer
@@ -101,12 +101,12 @@ benchmarks/
 - One file per implementation. Module-level functions: only `percentiles()` (results/common/percentiles.py) and the console
   script entry `main()` (cli.py); see [Module-level functions](#module-level-functions).
 - The mock deployment folder lives under `tests/`, not `app/deploy/`, so a real `ak-bench run` can never pick it.
-  `DeploymentFolder` takes its root as a parameter (CLI `--deploy-root`, default `benchmarks/app/deploy/`), and the
+  `DeploymentFolder` takes its root as a parameter (CLI `--deploy-root`, default `benchmark/app/deploy/`), and the
   tests point it at `tests/mocks/deploy/`.
 
 ### Dependencies and tooling
 
-`benchmarks/pyproject.toml`:
+`benchmark/pyproject.toml`:
 
 ```toml
 [project]
@@ -145,9 +145,9 @@ line-length = 150
 - matplotlib is used with the `Agg` backend (set in `results/graphs/` before `pyplot` is imported), so plotting works headless
   in CI.
 
-`benchmarks/app/pyproject.toml`: like `e2e/app/pyproject.toml` (`package = false`, `requires-python = ">=3.12"`), with
+`benchmark/app/pyproject.toml`: like `e2e/app/pyproject.toml` (`package = false`, `requires-python = ">=3.12"`), with
 `agentkernel[api,openai]` from the path source `../../ak-py` (the real agent is an OpenAI agent, see
-[Mock agent app](#mock-agent-app-benchmarksapp)); dev group `pytest`, `pytest-asyncio`. The AWS issues add the extras their
+[Mock agent app](#mock-agent-app-benchmarkapp)); dev group `pytest`, `pytest-asyncio`. The AWS issues add the extras their
 packaging needs (`aws`, ...).
 
 ### Errors (`errors.py`)
@@ -155,7 +155,7 @@ packaging needs (`aws`, ...).
 ```python
 class BenchError(Exception): ...                 # every refusal / failure the CLI turns into exit code 1
 class BenchConfigError(BenchError): ...          # ak-bench.yaml and CLI argument problems
-class HostRefused(BenchError): ...               # StageFetchers.validate() failures
+class HostRefused(BenchError): ...               # FetcherSchedule.validate() failures
 class StepRefused(BenchError): ...               # folder exists, unknown step, torn-down deployment, post-run before finish
 class DeploymentLocked(BenchError): ...          # another command holds the deployment lock
 class ScriptFailed(BenchError): ...              # deploy.sh / destroy.sh exit code != 0, or missing deployment.json
@@ -341,10 +341,10 @@ class CostItem:       period_start: datetime; period_end: datetime; service: str
 class CostInfo:       items: list[CostItem] = ...
 ```
 
-**`InfoFetcher[T]`:**
+**`BaseFetcher[T]`:**
 
 ```python
-class InfoFetcher(ABC, Generic[T]):
+class BaseFetcher(ABC, Generic[T]):
     name: str                                   # registered name; class attribute or set in __init__
     result_type: ClassVar[type]                 # set once per family base
 
@@ -356,7 +356,7 @@ class InfoFetcher(ABC, Generic[T]):
     def store(self, result: T, results: Path) -> None: ...
 
     def is_settled(self, now: T, start: T | None) -> bool:
-        raise NotImplementedError               # only ScalingInfoFetcher / TransportCollector override it
+        raise NotImplementedError               # only ScalingInfoFetcher / QueueDepthFetcher override it
 
     def has_value(self, result: T) -> bool:
         return True                             # overridden by the two cooldown families
@@ -378,7 +378,7 @@ class InfoFetcher(ABC, Generic[T]):
 - A failed or empty starting read leaves `start=None`, and `StepEndCheck` then treats the check as not met without
   reading it (`design.md`: not met until the maximum cool-down), so `is_settled` is never called with `start=None` by
   the harness.
-- A `TransportCollector` returns a sample for every queue in `deployment.queues` on every read, as a
+- A `QueueDepthFetcher` returns a sample for every queue in `deployment.queues` on every read, as a
   `ScalingInfoFetcher` does for its tiers.
 - `has_value(result)` exists so `StepEndCheck` can tell "read returned no value" (not met + run-log entry) apart from
   "read returned a value that is not settled" without reading the result type itself.
@@ -389,8 +389,8 @@ class InfoFetcher(ABC, Generic[T]):
 |---|---|---|---|---|
 | `ScalingInfoFetcher` | `scaling-samples.csv` `ts, tier, count_type, value, fetcher`; `worker-spans.csv` `tier, worker, started, stopped, extra, fetcher` | `ts, tier, count_type, fetcher`; `tier, worker, fetcher` | `start` not None, and for every tier with a `running` sample in `start`: the latest `running` value in `now` equals the latest in `start` (a tier missing from `now` → False) | any `running` sample |
 | `ResourceUsageFetcher` | `resource-usage.csv` `ts, tier, worker, metric, stat, value, fetcher` | `ts, tier, worker, metric, stat, fetcher` | – | – |
-| `TraceCollector` | `stage-timestamps.csv` `request_id, stage, ts` | `request_id, stage` | – | – |
-| `TransportCollector` | `queue-depth.csv` `ts, queue, waiting, in_flight, fetcher` | `ts, queue, fetcher` | every queue's latest sample (by `ts`) in `now` has `waiting == 0 and in_flight == 0`, and every queue in `start` has a sample in `now` (a missing queue → False) | any sample |
+| `TraceFetcher` | `stage-timestamps.csv` `request_id, stage, ts` | `request_id, stage` | – | – |
+| `QueueDepthFetcher` | `queue-depth.csv` `ts, queue, waiting, in_flight, fetcher` | `ts, queue, fetcher` | every queue's latest sample (by `ts`) in `now` has `waiting == 0 and in_flight == 0`, and every queue in `start` has a sample in `now` (a missing queue → False) | any sample |
 | `CostFetcher` | `cost.csv` `period_start, period_end, service, usd, metric, fetcher` | `period_start, period_end, service, metric, fetcher` | – | – |
 
 - `ScalingInfoFetcher` also declares `count_types: frozenset[str]`.
@@ -423,29 +423,29 @@ class KeyedCsv:
 - **Per-operation cost:** each upsert rewrites the file. A `during_step` poll adds a handful of rows to a file that
   grows to (step seconds ÷ poll interval) × tiers rows, i.e. thousands, not millions; accepted.
 
-**`StageFetchers` and `Host`:**
+**`FetcherSchedule` and `Host`:**
 
 ```python
 @dataclass
-class StageFetchers:
-    during_step: list[InfoFetcher] = field(default_factory=list)
-    cooldown_checks: list[InfoFetcher] = field(default_factory=list)
-    after_step: list[InfoFetcher] = field(default_factory=list)
-    after_all_steps: list[InfoFetcher] = field(default_factory=list)
-    after_teardown: list[InfoFetcher] = field(default_factory=list)
+class FetcherSchedule:
+    during_step: list[BaseFetcher] = field(default_factory=list)
+    cooldown_checks: list[BaseFetcher] = field(default_factory=list)
+    after_step: list[BaseFetcher] = field(default_factory=list)
+    after_all_steps: list[BaseFetcher] = field(default_factory=list)
+    after_teardown: list[BaseFetcher] = field(default_factory=list)
 
-    def all(self) -> list[InfoFetcher]: ...     # every distinct fetcher object, first-seen order
+    def all(self) -> list[BaseFetcher]: ...     # every distinct fetcher object, first-seen order
     def validate(self, host: str) -> None: ...
 
 @dataclass(frozen=True)
 class Host:
     platform: str
-    fetchers: StageFetchers
+    fetchers: FetcherSchedule
 ```
 
-`StageFetchers.validate(host)` raises `HostRefused` naming the host and fetcher when:
+`FetcherSchedule.validate(host)` raises `HostRefused` naming the host and fetcher when:
 
-1. a fetcher in `cooldown_checks` doesn't override `is_settled()` (`type(f).is_settled is InfoFetcher.is_settled`);
+1. a fetcher in `cooldown_checks` doesn't override `is_settled()` (`type(f).is_settled is BaseFetcher.is_settled`);
 2. a `ScalingInfoFetcher` in `cooldown_checks` doesn't have `"running"` in `count_types`;
 3. a fetcher in any list has no non-empty `name` (added: the name is the CSV column and config key, so a nameless
    fetcher is refused at load rather than failing mid-step);
@@ -481,7 +481,7 @@ class ResultsLayout:
 - `step-<N>` is zero-padded to `len(str(max(load_steps)))` digits, using the load steps saved in `state.json`
   (e.g. `[1, 10, 100, 1000]` → `step-0001`).
 - Folders are created only when written to (only what ran gets a folder).
-- `--results-dir` (default `benchmarks/results`, anchored to the package like `--deploy-root`, so it is always covered by `benchmarks/.gitignore` whatever the working directory; `state.json` holds the auth secret) sets `root`.
+- `--results-dir` (default `benchmark/results`, anchored to the package like `--deploy-root`, so it is always covered by `benchmark/.gitignore` whatever the working directory; `state.json` holds the auth secret) sets `root`.
 
 ### Deployment folders (`run/deployment_folder.py`)
 
@@ -519,7 +519,7 @@ class ScriptEnv:
   `host_settings` in `ak-bench.yaml`; unset it before running `ak-bench`.
 - Exit code ≠ 0, or no / unreadable `deployment.json` after `deploy.sh` → `ScriptFailed` naming the script and code.
 - The script contract (inputs, `deployment.json` fields, Terraform state per deployment id, the auth secret in the
-  cloud's secret store and never on a component's environment) is written into `benchmarks/app/deploy/README.md` for
+  cloud's secret store and never on a component's environment) is written into `benchmark/app/deploy/README.md` for
   the AWS issues; the harness does not check what a script does inside.
 
 ### State (`run/state.py`)
@@ -672,7 +672,7 @@ group: (`--test-type`, `--step`, `--replace`) or `--force-unlock [--yes]`; its `
 `--force-unlock` (only once the command on the other machine is known to be dead). `BenchError` → message on stderr,
 exit 1; `KeyboardInterrupt` → exit 130.
 
-### Mock agent app (`benchmarks/app/`)
+### Mock agent app (`benchmark/app/`)
 
 ```python
 class MockRunner(Runner):
@@ -967,8 +967,8 @@ class StepRunner:
 ```python
 class FetcherInvoker:
     def __init__(self, run: RunInfo, deployment: Deployment, run_log: RunLog): ...
-    def fetch_and_store(self, f: InfoFetcher, list_name: str, start, end, results: Path) -> bool: ...
-    def fetch(self, f: InfoFetcher, list_name: str, start, end) -> tuple[bool, Any]: ...
+    def fetch_and_store(self, f: BaseFetcher, list_name: str, start, end, results: Path) -> bool: ...
+    def fetch(self, f: BaseFetcher, list_name: str, start, end) -> tuple[bool, Any]: ...
 ```
 
 - `fetch()` raises the same `FetcherTypeError` when the result is not the family's type, so a cool-down read of the
@@ -986,7 +986,7 @@ class StepEnd:
     max_reached: bool
 
 class StepEndCheck:
-    def __init__(self, checks: list[InfoFetcher], invoker: FetcherInvoker, all_settled: Callable[[], bool],
+    def __init__(self, checks: list[BaseFetcher], invoker: FetcherInvoker, all_settled: Callable[[], bool],
                  lookback_s: float, max_cooldown_s: float): ...
     def start(self, now: datetime) -> None: ...                       # starting values
     def poll(self, now: datetime, t_load_down: datetime) -> StepEnd | None: ...
@@ -1109,11 +1109,11 @@ class CostReport:     def draw(self, deployment_dir: Path) -> None: ...      # g
 
   ```yaml
   - name: Test benchmark harness
-    working-directory: benchmarks
+    working-directory: benchmark
     run: uv run pytest
 
   - name: Test benchmark app
-    working-directory: benchmarks/app
+    working-directory: benchmark/app
     run: uv run pytest
   ```
 
@@ -1147,11 +1147,11 @@ Departures from house patterns, as `design.md` already records them:
 
 For the reviewer: none changes a `design.md` requirement, but each fills a gap it leaves.
 
-1. **`InfoFetcher.has_value()`** on the two cool-down families, so "returned no value" can be logged without the
+1. **`BaseFetcher.has_value()`** on the two cool-down families, so "returned no value" can be logged without the
    harness reading a result type.
 2. **`ResourceUsageFetcher.metrics`** (`(metric, stat)` pairs), parallel to `count_types`, so a resource fetcher that
    failed every time still gets empty columns.
-3. **`StageFetchers.validate()` also refuses a fetcher without a `name`, and two fetchers with the same `name`.**
+3. **`FetcherSchedule.validate()` also refuses a fetcher without a `name`, and two fetchers with the same `name`.**
 4. **Carry-forward limit for non-polled series** = the series' smallest sample gap (no new fetcher parameter).
 5. **`REQUEST_HANDLER_START_s`** = client sent → `REQUEST_HANDLER_START` (the chain starts at the client), and the stage chain
    comes from `ClientDriver.trace_stages`.
@@ -1180,7 +1180,7 @@ For the reviewer: none changes a `design.md` requirement, but each fills a gap i
 |---|---|---|
 | `ak-bench.yaml` missing / invalid YAML / unknown key / missing required key | `BenchConfig.get()` | `BenchConfigError` naming the key path; exit 1; nothing runs |
 | unknown host / no driver for mode × message type | `HostRegistry.get`, `DriverFactory` | `BenchConfigError` naming the built-ins |
-| invalid host fetcher lists (incl. a duplicate name) | `StageFetchers.validate` | `HostRefused` naming host and fetcher, before deploy and before a step |
+| invalid host fetcher lists (incl. a duplicate name) | `FetcherSchedule.validate` | `HostRefused` naming host and fetcher, before deploy and before a step |
 | `finish` on a torn-down deployment | `Finish` | `StepRefused "<id> was torn down at <ts>"`; `teardown_at` kept |
 | `step_run.time_window_s` <= 0 | `StepRunConfig` | `BenchConfigError` at load |
 | unknown `fetchers.<name>` | `FetchersConfig.check_names` | `BenchConfigError` naming key and known names, before deploy |
@@ -1209,8 +1209,8 @@ Missing optional dependencies don't apply: every harness dependency is required,
 ## Testing
 
 All tests run without a cloud account or network beyond `127.0.0.1`. Async tests use `@pytest.mark.asyncio`
-(`ak-dev-testing-conventions`, Async Test Patterns). Run with `cd benchmarks && uv run pytest` (and
-`cd benchmarks/app && uv run pytest` for the app).
+(`ak-dev-testing-conventions`, Async Test Patterns). Run with `cd benchmark && uv run pytest` (and
+`cd benchmark/app && uv run pytest` for the app).
 
 **Fixtures (`tests/conftest.py`, `tests/mocks/`):**
 
@@ -1236,7 +1236,7 @@ All tests run without a cloud account or network beyond `127.0.0.1`. Async tests
 |---|---|
 | `test_config.py` | defaults equal the #786 example; env vars override the file; other `AK_BENCH_` variables ignored; `get()` singleton; `--config` sets the path; unknown top-level key named; missing `step_run.time_window_s` / `fetchers.default` named; unknown key named; `host_settings.x.anything` accepted; `max_cooldown_for` override; `poll_interval_for` order (`fetchers.<name>`, then the fetcher's own, then `default`); `time_window_s` <= 0 refused; `check_names` refuses `aws.ecs-api` listing known names; `mock_agent` table (both / neither / one / negative / min > max) |
 | `test_registries.py` | unknown host / driver error lists built-ins; `HostRegistry.get` does not run `validate` |
-| `fetchers/core/test_stage_fetchers.py` | `validate` refuses: cooldown fetcher without `is_settled`, scaling without `running`, nameless fetcher, two fetchers with one name (message names host + fetcher); `fetch_and_store` wrong type → `FetcherTypeError` naming fetcher, expected, returned |
+| `fetchers/core/test_fetcher_schedule.py` | `validate` refuses: cooldown fetcher without `is_settled`, scaling without `running`, nameless fetcher, two fetchers with one name (message names host + fetcher); `fetch_and_store` wrong type → `FetcherTypeError` naming fetcher, expected, returned |
 | `fetchers/core/test_family_store.py` | each family writes its file and columns; a second store with the same key replaces the row (all five families, incl. spans latest-wins); two threads storing 500 rows each into one file lose none |
 | `fetchers/core/test_is_settled.py` | scaling: equal / higher / missing tier / `start=None`; transport: zero / waiting / in-flight / multiple queues, latest sample wins, a queue of `start` missing from `now` → not settled |
 | `run/test_step_end_check.py` | order (requests → checks in list order, later not fetched while earlier fails); settle window (holds only after `settle_window_s` of consecutive ok polls); a raising read and an empty read reset the run and log; empty `cooldown_checks` ends once requests settle; max cool-down with host override → `max_reached` |
@@ -1266,7 +1266,7 @@ All tests run without a cloud account or network beyond `127.0.0.1`. Async tests
 | Mock agent app | Mock agent app |
 | Client authentication | Client authentication; State (secret lifetime) |
 | Load generator and client driver | Load generator and client driver |
-| `InfoFetcher` and families | Fetcher contracts and host types; Step runner (`FetcherInvoker`) |
+| `BaseFetcher` and families | Fetcher contracts and host types; Step runner (`FetcherInvoker`) |
 | Deployment folders, deployment and hosts | Deployment folders; Fetcher contracts and host types (`Deployment`, `Host`) |
 | Step runner | Step runner |
 | Step-end check | Step-end check |
