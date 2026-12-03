@@ -105,8 +105,10 @@ async def test_a_customer_over_a_synced_budget_is_refused_as_a_budget_error(gate
 
     user = _user()
     limit = BudgetLimit(amount="0.000001", period=BudgetPeriod.MONTHLY)
-    await gateway.sync_budget_definitions([limit])
-    await gateway.sync_budgets({user: limit})
+    # Twice, as every process start does: the second round takes the proxy's "already exists" path to the update.
+    for _ in range(2):
+        await gateway.sync_budget_definitions([limit])
+        await gateway.sync_budgets({user: limit})
 
     await _call(gateway, user)  # spend 0 is under the limit; this call takes the user over it
     deadline = time.monotonic() + ROW_WAIT_SECONDS

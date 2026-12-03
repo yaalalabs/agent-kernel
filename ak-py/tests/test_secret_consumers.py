@@ -240,6 +240,30 @@ def _push_auth_token(monkeypatch) -> str | None:
     return push_auth_token(AKConfig.get())
 
 
+def _cost_gateway():
+    from agentkernel.cost.gateway.factory import LLMGatewayFactory
+
+    return LLMGatewayFactory.create(AKConfig.get().cost.gateway)
+
+
+def _cost_api_key(monkeypatch) -> str:
+    pytest.importorskip("litellm")
+    from agentkernel.cost.client import GatewayLiteLLM
+
+    return GatewayLiteLLM(_cost_gateway()).call_kwargs("openai/gpt-4.1-mini", {})["api_key"]
+
+
+def _cost_admin_key(monkeypatch) -> str | None:
+    return _cost_gateway()._admin_key()
+
+
+def _agentgateway_database_url(monkeypatch) -> str:
+    from agentkernel.cost.gateway import agentgateway
+
+    monkeypatch.setattr(agentgateway, "RequestLogDatabase", lambda url: url)
+    return _cost_gateway()._database()
+
+
 @dataclass
 class Consumer:
     key: str
@@ -258,6 +282,13 @@ _WHATSAPP = {"AK_WHATSAPP__ACCESS_TOKEN": SIBLING_VALUE, "AK_WHATSAPP__VERIFY_TO
 _MESSENGER = {"AK_MESSENGER__ACCESS_TOKEN": SIBLING_VALUE, "AK_MESSENGER__VERIFY_TOKEN": SIBLING_VALUE, "AK_MESSENGER__APP_SECRET": SIBLING_VALUE}
 _INSTAGRAM = {"AK_INSTAGRAM__ACCESS_TOKEN": SIBLING_VALUE, "AK_INSTAGRAM__VERIFY_TOKEN": SIBLING_VALUE, "AK_INSTAGRAM__APP_SECRET": SIBLING_VALUE}
 _LIVEKIT = {"AK_LIVEKIT__API_KEY": SIBLING_VALUE, "AK_LIVEKIT__API_SECRET": SIBLING_VALUE}
+_LITELLM_GATEWAY = {"AK_COST__GATEWAY__TYPE": "litellm", "AK_COST__GATEWAY__BASE_URL": "http://gateway.test"}
+# url_key at its default: setting it is what gives the agentgateway type the database block it requires.
+_AGENTGATEWAY = {
+    "AK_COST__GATEWAY__TYPE": "agentgateway",
+    "AK_COST__GATEWAY__BASE_URL": "http://gateway.test",
+    "AK_COST__GATEWAY__DATABASE__URL_KEY": "AGW_DB_URL",
+}
 
 
 def _without(siblings: dict[str, str], key: str) -> dict[str, str]:
@@ -304,6 +335,9 @@ CONSUMERS = [
     Consumer("AK_LIVEKIT__API_SECRET", _livekit_lifecycle("_api_secret"), _without(_LIVEKIT, "AK_LIVEKIT__API_SECRET")),
     Consumer("AK_WEBSOCKET_API__PUSH_AUTH_TOKEN", _push_auth_token),
     Consumer("OPENAI_API_KEY", _openai_realtime),
+    Consumer("COST_GATEWAY_API_KEY", _cost_api_key, _LITELLM_GATEWAY, "AK_COST__GATEWAY__API_KEY_KEY"),
+    Consumer("COST_GATEWAY_ADMIN_KEY", _cost_admin_key, _LITELLM_GATEWAY, "AK_COST__GATEWAY__ADMIN_KEY_KEY"),
+    Consumer("AGW_DB_URL", _agentgateway_database_url, _AGENTGATEWAY, "AK_COST__GATEWAY__DATABASE__URL_KEY"),
 ]
 
 
@@ -329,6 +363,8 @@ REQUIRED = [
         "AK_TEAMS__APP_PASSWORD",
         "AK_LIVEKIT__API_KEY",
         "AK_LIVEKIT__API_SECRET",
+        "COST_GATEWAY_API_KEY",
+        "AGW_DB_URL",
     }
     or consumer.resolve is _slack_inbound_token
 ]
@@ -568,6 +604,11 @@ class TestConfigFieldsResolveLazily:
             pytest.param("slack:\n  bot_token: from-yaml\n", _slack_outbound_token, id="slack-outbound"),
             pytest.param("gmail:\n  client_id: from-yaml\n  client_secret: from-yaml\n", _gmail("_client_id"), id="gmail-client-id"),
             pytest.param("gmail:\n  client_id: from-yaml\n  client_secret: from-yaml\n", _gmail("_client_secret"), id="gmail-client-secret"),
+            pytest.param(
+                "cost:\n  gateway:\n    type: litellm\n    base_url: http://gateway.test\n    api_key: from-yaml\n",
+                _cost_api_key,
+                id="cost-gateway-api-key",
+            ),
         ],
     )
     def test_configured_value_wins_without_asking_the_provider(self, config_yaml, resolve, monkeypatch, tmp_path):
@@ -583,6 +624,7 @@ class TestConfigFieldsResolveLazily:
             "SLACK_SIGNING_SECRET",
             "AK_GMAIL__CLIENT_ID",
             "AK_GMAIL__CLIENT_SECRET",
+            "COST_GATEWAY_API_KEY",
         ):
             monkeypatch.delenv(name, raising=False)
         provider = _DictSecretProvider({})
