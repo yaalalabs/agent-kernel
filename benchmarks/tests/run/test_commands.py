@@ -4,10 +4,14 @@ import os
 import socket
 
 import pytest
+from mocks.fetchers import MockResourceFetcher
 from mocks.ws_server import MockWsServer
 
 from ak_bench.config import FetchersConfig, HostSettings, MockAgentConfig
 from ak_bench.errors import BenchConfigError, DeploymentLocked, StepRefused
+from ak_bench.fetchers.core.stage_fetchers import StageFetchers
+from ak_bench.hosts.host import Host
+from ak_bench.hosts.registry import HostRegistry
 from ak_bench.run.commands import Deploy, Finish, Plot, PostRun, Run, Step
 
 RUN_ID = "20261124T100000Z"
@@ -182,6 +186,13 @@ def test_unknown_fetcher_name_and_missing_folder_refused_before_any_script(bench
     with pytest.raises(BenchConfigError, match="mock-async-complete"):
         bench(Deploy, deploy_root=tmp_path / "empty").execute("mock", "async", "complete", None)
     assert not bench.results.exists()
+
+
+def test_fetcher_names_of_other_hosts_are_accepted(bench, monkeypatch):
+    # one ak-bench.yaml holds the keys of every host
+    monkeypatch.setitem(HostRegistry._BUILTINS, "other", Host("mock", StageFetchers(during_step=[MockResourceFetcher("other-only")])))
+    bench.config.fetchers = FetchersConfig.model_validate({"default": {"poll_interval_s": 1}, "other-only": {"poll_interval_s": 1}})
+    assert deploy(bench) == DEPLOYMENT_ID
 
 
 def test_same_combination_twice_in_a_run_is_refused(bench):

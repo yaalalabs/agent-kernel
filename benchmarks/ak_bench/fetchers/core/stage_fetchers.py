@@ -24,9 +24,13 @@ class StageFetchers:
         return list({id(f): f for fetchers in lists for f in fetchers if isinstance(f, family)}.values())
 
     def validate(self, host: str) -> None:
+        seen: dict[str, InfoFetcher] = {}
         for f in self.all():
             if not getattr(f, "name", ""):
                 raise HostRefused(f"host '{host}': fetcher {type(f).__name__} has no name")
+            if f.name in seen:  # result rows are keyed by name, so one would overwrite the other
+                raise HostRefused(f"host '{host}': fetchers {type(seen[f.name]).__name__} and {type(f).__name__} both have the name '{f.name}'")
+            seen[f.name] = f
         for f in self.cooldown_checks:
             if type(f).is_settled is InfoFetcher.is_settled:
                 raise HostRefused(f"host '{host}': cooldown_checks fetcher '{f.name}' does not implement is_settled()")

@@ -21,18 +21,20 @@ def test_unknown_host_with_no_builtins():
         HostRegistry.get("ecs")
 
 
-def test_get_returns_validated_host(monkeypatch):
+def test_get_returns_the_host(monkeypatch):
     host = mock_host()
     monkeypatch.setitem(HostRegistry._BUILTINS, "mock", host)
     assert HostRegistry.get("mock") is host
     assert HostRegistry.names() == ["mock"]
 
 
-def test_get_runs_validate(monkeypatch):
+def test_get_does_not_validate(monkeypatch):
+    # deploy and step validate; get() must not, or a deployment whose host changed could not be torn down
     bad = Host("mock", StageFetchers(cooldown_checks=[MockResourceFetcher("resource")]))
     monkeypatch.setitem(HostRegistry._BUILTINS, "bad", bad)
+    assert HostRegistry.get("bad") is bad
     with pytest.raises(HostRefused, match="host 'bad'.*'resource'"):
-        HostRegistry.get("bad")
+        bad.fetchers.validate("bad")
 
 
 def test_driver_factory_returns_ws_complete_driver():

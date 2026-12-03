@@ -117,6 +117,15 @@ def test_poll_interval_for():
     config = BenchConfig.model_validate({**REQUIRED, "fetchers": {"default": {"poll_interval_s": 5}, "sqs": {"poll_interval_s": 2}}})
     assert config.fetchers.poll_interval_for("sqs") == 2
     assert config.fetchers.poll_interval_for("aws.ecs_api") == 5
+    # yaml entry, then the fetcher's own interval, then default
+    assert config.fetchers.poll_interval_for("sqs", 60) == 2
+    assert config.fetchers.poll_interval_for("aws.ecs_api", 60) == 60
+
+
+@pytest.mark.parametrize("width", [0, -1, 1e-7])
+def test_time_window_must_be_positive(width):
+    with pytest.raises(ValueError, match="time_window_s"):
+        BenchConfig.model_validate({**REQUIRED, "step_run": {"time_window_s": width}})
 
 
 def test_check_names_refuses_unknown_name_listing_known():

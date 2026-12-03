@@ -158,7 +158,8 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
      `is_settled(now, start) -> bool`. `is_settled()` is written once in each family base (like `store()`), so the
      harness never reads a fetcher's result type:
      - `TransportCollector.is_settled`: both queues hold nothing, counting in-flight messages (0 waiting and 0 in
-       flight); the starting value isn't used.
+       flight); a queue of the starting read missing from this read counts as not settled (a transport fetcher
+       returns a sample for every queue on every read).
      - `ScalingInfoFetcher.is_settled`: every tier's running count is back at its starting count.
      - Both AWS hosts list the queue fetcher first, then the worker fetcher, so the order stays requests → queues →
        workers.
@@ -454,8 +455,9 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
 - The host registry and the driver factory have built-in short names only, no dotted-path bring-your-own: only the AK
   team runs the benchmark, so a new host or driver is a new built-in (decided 2026-11-23, #912). An unknown name →
   error naming the built-ins.
-- A `fetchers.<name>` key that no fetcher of the selected hosts has (e.g. a typo) is refused before anything is
-  deployed, naming the key and the known fetcher names (decided 2026-11-23, #912).
+- A `fetchers.<name>` key that no fetcher of any registered host has (e.g. a typo) is refused before anything is
+  deployed, naming the key and the known fetcher names (decided 2026-11-23, #912; checked against every host so one
+  `ak-bench.yaml` serves them all).
 
 ```mermaid
 graph LR
@@ -482,9 +484,9 @@ graph LR
   | Command | What it does |
   |---|---|
   | `deploy --host <h> --mode <m> --message-type <t> [--run-id <id>]` | Deploys one host × mode × message type (runs its deployment folder's `deploy.sh`), tags every resource, writes `run-metadata.json` and the deployment's `state.json` (the saved `Deployment`, the load steps from `ak-bench.yaml`, step windows, teardown time). Prints the **deployment id**: the tag value `<run-id>-<host>-<mode>-<message-type>`. Starts a new run id unless `--run-id` is given (to put several deployments in one run folder); refuses a host × mode × message type that already has a deployment in that run, since the tag value and folder would clash. |
-  | `step --deployment <id> --test-type steady\|burst --step <N> [--replace]` | Runs **one** step run (the four parts of the [step timeline](#step-timeline)) with the host's `during_step`, `cooldown_checks` and `after_step` lists. `--step` is one number, not a list, and must be one of the load steps in `ak-bench.yaml`. Writes `step-<N>/`. |
+  | `step --deployment <id> --test-type steady\|burst --step <N> [--replace]` | Runs **one** step run (the four parts of the [step timeline](#step-timeline)) with the host's `during_step`, `cooldown_checks` and `after_step` lists. `--step` is one number, not a list, and must be one of the load steps in the deployment's `state.json`. Writes `step-<N>/`. |
   | `plot --deployment <id>` or `--run-id <id>` | Draws every graph from the CSVs of the steps run so far, written into the same `graphs/` folders. Any time, as often as needed. |
-  | `finish --deployment <id>` | Runs the `after_all_steps` list (and re-plots if it stored anything, so its data is in the graphs), tears down (`destroy.sh`), records the teardown time. Says whether `post-run` is needed (an `after_teardown` list that isn't empty). |
+  | `finish --deployment <id>` | Runs the `after_all_steps` list (and re-plots if it stored anything, so its data is in the graphs), tears down (`destroy.sh`), records the teardown time; refuses a deployment already torn down. Says whether `post-run` is needed (an `after_teardown` list that isn't empty). |
   | `post-run --deployment <id>` or `--run-id <id>` (optional) | Runs the `after_teardown` list (AWS: the billed cost); fills its CSVs, re-plots. The person decides when to run it (AWS: about a day after teardown, once Cost Explorer has the bill). Can be run again. |
   | `run [--host] [--mode] [--message-type] [--steps]` | For each selected host × mode × message type: `deploy` → `step` for every configured step in the default order → `plot` → `finish`. |
 
@@ -736,8 +738,8 @@ flowchart TD
   - Saved in the deployment's `state.json`, so `step`, `finish` and `post-run` rebuild it without deploying.
 - **`InfoFetcher[T]`: one generic base for everything read from the platform.** `ScalingInfoFetcher`,
   `ResourceUsageFetcher`, `TraceCollector`, `TransportCollector` and `CostFetcher` all extend it:
-  - constructor parameters `poll_interval_s` (used in `during_step`; from `fetchers.<name>.poll_interval_s`, else
-    `fetchers.default.poll_interval_s` in `ak-bench.yaml`) and
+  - constructor parameters `poll_interval_s` (used in `during_step`; `fetchers.<name>.poll_interval_s` in `ak-bench.yaml`
+    wins when set, then the constructor value, then `fetchers.default.poll_interval_s`) and
     `settle_window_s` (used in `cooldown_checks`; default 0);
   - `fetch(run, deployment, start, end) -> T`: abstract, the only method a platform subclass writes. `run` and
     `deployment` are parameters, not instance variables: the fetchers are created in the host registry before anything
@@ -800,7 +802,7 @@ flowchart TD
 - Script contract, the same for every folder:
   - inputs as environment variables of the script process: `AK_BENCH_DEPLOYMENT_ID` (the tag value
     `<run-id>-<host>-<mode>-<message-type>`), `AK_BENCH_AUTH_SECRET`, `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` /
-    `AK_BENCH_MOCK_AGENT_MAX_DELAY_S` (mock agent only), `AK_BENCH_HOST_SETTINGS` (JSON of `host_settings.<host>`),
+    `AK_BENCH_MOCK_AGENT_MAX_DELAY_S` (mock agent only), `AK_BENCH_HOST_SETTINGS` (JSON of `host_settings.<host>`'s extra keys, without `max_cooldown_s`),
     `AK_BENCH_OUTPUT` (where `deploy.sh` writes its result);
   - `deploy.sh` writes `deployment.json`: `endpoint` (URL only), `resources`, `queues`, `logs`, `settings` (the host
     values for `run-metadata.json`);

@@ -11,11 +11,10 @@ class HostRegistry:
 
     @classmethod
     def get(cls, name: str) -> Host:
-        """The host, with its fetcher lists validated."""
+        """The host. Not validated here: deploy and step validate its fetchers, so a saved deployment can always be torn down."""
         host = cls._BUILTINS.get(name)
         if host is None:
             raise BenchConfigError(f"unknown host '{name}'; built-ins: {', '.join(cls.names()) or '(none)'}")
-        host.fetchers.validate(name)
         return host
 
     @classmethod

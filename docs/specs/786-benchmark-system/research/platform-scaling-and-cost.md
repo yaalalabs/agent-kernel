@@ -221,7 +221,7 @@ class, `ScalingInfoFetcher`, so a new way can be added for any host without touc
   - Constructor parameters: `poll_interval_s` (how often the fetcher is polled when it's in `during_step`; default
     from `ak-bench.yaml` (`fetchers.default.poll_interval_s`), settable per fetcher (`fetchers.<name>.poll_interval_s`), since sources differ: e.g. the ECS API has request rate limits) and
     `settle_window_s` (see the cool-down rule above).
-    - A `fetchers.<name>` key that no fetcher of the selected hosts has is refused before deploying, naming the key
+    - A `fetchers.<name>` key that no fetcher of any registered host has is refused before deploying, naming the key
       and the known fetcher names (decided 2026-11-23, #912).
   - `is_settled(now, start)`: written once in `ScalingInfoFetcher`: every tier's running count equals its starting
     count.

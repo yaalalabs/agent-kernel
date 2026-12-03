@@ -120,13 +120,12 @@ Rules:
   the difference belongs in a fetcher, the bundle's lists, or the deployment folder instead.
 - **Import must be offline.** Every command and test imports the registry, so building the bundle must not call a
   cloud or need credentials or a region.
-- **Validation is automatic.** `HostRegistry.get()` runs `StageFetchers.validate()` before anything is deployed:
-  every fetcher has a `name`, every `cooldown_checks` fetcher has `is_settled()`, and a scaling one there gives
-  `"running"`. Name uniqueness is not checked yet (see the architecture skill).
-- **`fetchers.<name>` keys are checked per host.** `deploy` refuses a `fetchers.<name>` key that the host being
-  deployed doesn't have, even if another host has it. So today one `ak-bench.yaml` with poll intervals for both
-  `ecs` and `lambda` fetchers refuses both deploys (the design says "no fetcher of the selected hosts"); fix
-  `Deploy.check` / `Run` to pass the names of all selected hosts before relying on a shared config.
+- **Validation is automatic.** `deploy` (and each `step`) runs `StageFetchers.validate()` before anything runs:
+  every fetcher has a unique `name`, every `cooldown_checks` fetcher has `is_settled()`, and a scaling one there gives
+  `"running"`. `finish` doesn't validate, so a deployment can still be torn down after the bundle changes.
+- **`fetchers.<name>` keys are checked against every host.** `deploy` refuses a `fetchers.<name>` key that no
+  fetcher of any registered host has, so one `ak-bench.yaml` can hold the poll intervals of every host's fetchers.
+  Your new host's fetcher names join that set as soon as the host is in `HostRegistry`.
 - **Choosing the cool-down checks:** list the transport collector (queues drained) and one scaling fetcher that
   sees `running` per tier. An empty list ends the step once every request settled. A source with ingestion delay can
   still be a check (it is asked for the latest minutes); give it a delay-clipped read (see the fetcher skill).
@@ -191,10 +190,9 @@ and in `benchmarks/ak-bench.example.yaml`. No harness change is needed.
 
 ## Step 4: Tests
 
-- Registry: the new name is returned by `HostRegistry.get()` and passes `validate()`. Once `_BUILTINS` holds real
+- Registry: the new name is returned by `HostRegistry.get()` and its bundle passes `fetchers.validate(name)`. Once `_BUILTINS` holds real
   hosts, update `tests/test_registries.py`: `test_unknown_host_with_no_builtins` asserts `(none)` and
   `test_unknown_host_lists_builtins` asserts the exact list `built-ins: mock`.
-- No duplicate fetcher names in the bundle (not checked by `validate()` yet): assert it in the bundle test.
 - The bundle: a test that the lists hold what the #786 Hosts table says (names per list), so a moved fetcher is a
   visible change.
 - Fetchers: their own cloud-free tests (fetcher skill).
@@ -203,7 +201,7 @@ and in `benchmarks/ak-bench.example.yaml`. No harness change is needed.
   `fetchers.<name>` keys this host has, see below), then `uv run ak-bench deploy --host <h> --mode async
   --message-type complete`, one `step`, `plot`, `finish`; then check that nothing tagged with the deployment id
   is left in the account.
-- `cd benchmarks && uv run pytest -q` and ruff must pass.
+- `(cd benchmarks && uv run pytest -q)` and `make lint-benchmarks-check` must pass.
 
 ## Step 5: Docs
 

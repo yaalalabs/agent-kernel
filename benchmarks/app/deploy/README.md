@@ -25,7 +25,7 @@ Both scripts get the same variables, on top of the caller's environment:
 |---|---|
 | `AK_BENCH_DEPLOYMENT_ID` | `<run-id>-<host>-<mode>-<message-type>`; name every cloud resource and the Terraform state after it, so two deployments never collide |
 | `AK_BENCH_AUTH_SECRET` | The token signing secret for this deployment. Empty for a `destroy.sh` run after a finished teardown |
-| `AK_BENCH_HOST_SETTINGS` | JSON of `host_settings.<host>` from `ak-bench.yaml`, `{}` when absent |
+| `AK_BENCH_HOST_SETTINGS` | JSON of the keys of `host_settings.<host>` in `ak-bench.yaml` other than `max_cooldown_s`, `{}` when absent. Every other `AK_BENCH_*` variable of the caller's shell is dropped before the script runs |
 | `AK_BENCH_OUTPUT` | The deployment's results directory; `deploy.sh` writes `deployment.json` here |
 | `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` / `AK_BENCH_MOCK_AGENT_MAX_DELAY_S` | Only with the mock agent; pass both to the app unchanged |
 

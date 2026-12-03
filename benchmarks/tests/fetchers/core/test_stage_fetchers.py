@@ -77,3 +77,13 @@ def test_invoker_fetch_returns_result_or_logs(tmp_path, run_info, deployment):
     assert invoker.fetch(WrongTypeFetcher("wrong"), "cooldown_checks", T0, T1) == (False, None)
     assert "fetcher wrong in cooldown_checks failed: FetcherTypeError: " in (tmp_path / "run.log").read_text()
     assert "fetcher broken in cooldown_checks failed: RuntimeError: broken is broken" in (tmp_path / "run.log").read_text()
+
+
+def test_validate_refuses_two_fetchers_with_one_name():
+    with pytest.raises(HostRefused, match="host 'h': fetchers MockTraceCollector and MockResourceFetcher both have the name 'x'"):
+        StageFetchers(after_step=[MockTraceCollector("x"), MockResourceFetcher("x")]).validate("h")
+
+
+def test_validate_accepts_one_fetcher_in_several_lists():
+    scaling = MockScalingFetcher("scaling")
+    StageFetchers(during_step=[scaling], cooldown_checks=[scaling]).validate("h")

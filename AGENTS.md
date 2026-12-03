@@ -126,7 +126,8 @@ worth knowing that aren't spelled out there:
 - Ruff runs only the pyupgrade typing rules (`list[str]`, `X | None`, `collections.abc` imports),
   not as a general linter; the rule is in `ak-dev-code-quality`.
 - `make lint-check-all` is the exact command `code-quality.yml` runs in CI — run it before
-  considering a change to `ak-py/` or `examples/` done.
+  considering a change to `ak-py/`, `examples/` or `benchmarks/` done (`benchmarks/` is checked
+  with ruff check + ruff format via `make lint-benchmarks-check`, using its own `pyproject.toml`).
 
 For anything test-related beyond the basic `pytest` invocation (async fixtures, mocking
 frameworks/session stores, the built-in fuzzy/semantic Test framework), load

@@ -8,6 +8,8 @@ from ak_bench.errors import BenchError
 from ak_bench.run.commands import Deploy, Finish, Plot, PostRun, Run, Step
 
 DEFAULT_DEPLOY_ROOT = Path(__file__).resolve().parent.parent / "app" / "deploy"
+# Not the working directory: benchmarks/.gitignore ignores this one, and state.json holds the auth secret
+DEFAULT_RESULTS_ROOT = Path(__file__).resolve().parent.parent / "results"
 
 FORCE_UNLOCK_HELP = (
     "clear a deployment lock held from another machine and run no step. Use it only once the command on that machine is known to be "
@@ -69,7 +71,7 @@ class BenchCli:
     def _build_parser() -> argparse.ArgumentParser:
         parser = argparse.ArgumentParser(prog="ak-bench", description="Agent Kernel benchmark harness")
         parser.add_argument("--config", type=Path, help="benchmark config file (default: $AK_BENCH_CONFIG_PATH_OVERRIDE, else ./ak-bench.yaml)")
-        parser.add_argument("--results-dir", type=Path, default=Path("results"), help="results root (default: ./results)")
+        parser.add_argument("--results-dir", type=Path, default=DEFAULT_RESULTS_ROOT, help="results root (default: benchmarks/results)")
         parser.add_argument("--deploy-root", type=Path, default=DEFAULT_DEPLOY_ROOT, help="folder holding the deployment folders")
         sub = parser.add_subparsers(dest="command", required=True)
 

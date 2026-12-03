@@ -74,7 +74,7 @@ class PerWindowWriter:
         self.host = host
         self.deployment = deployment
         # Carry limit of a polled series: the fetcher's resolved poll interval
-        self.polled = {f.name: f.poll_interval_s or config.fetchers.poll_interval_for(f.name) for f in host.fetchers.during_step}
+        self.polled = {f.name: config.fetchers.poll_interval_for(f.name, f.poll_interval_s) for f in host.fetchers.during_step}
 
     def write(self, step_dir: Path, record: StepRecord) -> list[dict[str, Any]]:
         """Writes the file and returns its rows (values, not CSV cells)."""

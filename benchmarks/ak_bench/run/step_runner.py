@@ -87,12 +87,12 @@ class StepRunner:
 
     async def _track(self, f: InfoFetcher, started: datetime, stop: asyncio.Event, step_dir: Path) -> None:
         """Polls (last poll, now) every poll interval; once stopped, one last poll, so nothing is fetched twice or missed."""
-        last, interval = started, f.poll_interval_s or self.config.fetchers.poll_interval_for(f.name)
+        last, interval = started, self.config.fetchers.poll_interval_for(f.name, f.poll_interval_s)
         while True:
             stopped = stop.is_set()  # read before the fetch, so a stop during a fetch still gets its final poll
             now = self._now()
-            await asyncio.to_thread(self.invoker.fetch_and_store, f, "during_step", last, now, step_dir)
-            last = now
+            if await asyncio.to_thread(self.invoker.fetch_and_store, f, "during_step", last, now, step_dir):
+                last = now  # a failed poll's interval is read again next time; the keyed CSVs replace partial rows
             if stopped:
                 return
             with contextlib.suppress(TimeoutError):

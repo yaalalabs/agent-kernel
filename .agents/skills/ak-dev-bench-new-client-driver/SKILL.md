@@ -181,7 +181,7 @@ Put tests in `benchmarks/tests/load/test_<transport>_<message_type>_driver.py`.
   `timeout`.
 - Update `tests/test_registries.py`: the factory returns the new class, and the "built-ins" list in
   `test_unknown_driver_lists_builtins` includes it.
-- `cd benchmarks && uv run pytest -q` and ruff must pass.
+- `(cd benchmarks && uv run pytest -q)` and `make lint-benchmarks-check` must pass.
 
 ## Step 6: Docs
 

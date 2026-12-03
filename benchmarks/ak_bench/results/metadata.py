@@ -75,7 +75,7 @@ class StepMetadataWriter:
                 "after_step_wait_s": cfg.after_step_wait_s,
                 "cooldown_poll_interval_s": cfg.cooldown_poll_interval_s,
                 "cooldown_lookback_s": cfg.cooldown_lookback_s,
-                "poll_intervals_s": {f.name: f.poll_interval_s or config.fetchers.poll_interval_for(f.name) for f in host.fetchers.all()},
+                "poll_intervals_s": {f.name: config.fetchers.poll_interval_for(f.name, f.poll_interval_s) for f in host.fetchers.all()},
                 "client_timeout_s": cfg.client_timeout_s,
                 "time_window_s": cfg.time_window_s,
                 "percentile_method": METHOD,

@@ -24,7 +24,7 @@ Open Agent Kernel (OAK) uses `black` for formatting, `isort` for import sorting,
 # Format ak-py source and tests
 make lint
 
-# Format examples too
+# Format examples and benchmarks too
 make lint-all
 ```
 
@@ -32,7 +32,8 @@ make lint-all
 
 ```bash
 make lint-check       # ak-py only
-make lint-check-all   # ak-py + examples
+make lint-benchmarks-check  # benchmarks only (ruff check + ruff format)
+make lint-check-all   # ak-py + examples + benchmarks
 make lock-bounds-check  # every uv.lock against the bounds ak-py/pyproject.toml declares (a report, not a gate)
 ```
 

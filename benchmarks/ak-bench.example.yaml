@@ -21,7 +21,7 @@ steady_traffic:
 
 fetchers:                        # settings per fetcher, by its registered name
   default:
-    poll_interval_s: 5           # no default; for a during_step fetcher not listed here
+    poll_interval_s: 5           # no default; for a during_step fetcher not listed here that the host gives no interval
   aws.ecs_api:
     poll_interval_s: 5           # no default
   sqs:

@@ -111,8 +111,7 @@ Contract (`fetchers/core/info_fetcher.py`):
 - **Write `fetch()` only.** It reads and returns; it never writes files. `store()`, `is_settled()`, `has_value()` and
   `fetch_and_store()` come from the family base. Returning another type is refused with `FetcherTypeError`.
 - **`name`** is required and must be unique across the host: rows are keyed by it, so two fetchers with one name
-  overwrite each other. `StageFetchers.validate` refuses a missing name but does not yet check duplicates; check
-  them yourself. Convention: `<platform>.<source>`, plus a suffix for a parameterised generic one
+  overwrite each other. `StageFetchers.validate` refuses a missing name and a duplicate one. Convention: `<platform>.<source>`, plus a suffix for a parameterised generic one
   (`aws.cloudwatch_metric.ConcurrentExecutions`). Set it as a class attribute, or in `__init__` when it depends on the
   parameters.
 - **Window:** `fetch()` gets `(start, end)` from the list it is in (see the architecture skill). Read exactly that
@@ -164,7 +163,8 @@ Family-specific fields:
   never your own regex; return
   `{request_id: {TraceStage: ts}}`. One collector per log backend, not per host.
 - `TransportCollector`: `QueueDepth(ts, queue, waiting, in_flight)`, `queue` = the `deployment.queues` key
-  (`input` / `output`). Approximate broker counts need a `settle_window_s` in the host (SQS uses 60).
+  (`input` / `output`). Return a sample for **every** queue on every read: a queue of the starting read missing from
+  a later one means "not settled". Approximate broker counts need a `settle_window_s` in the host (SQS uses 60).
 - `CostFetcher`: `CostItem(period_start, period_end, service, usd, metric)`. Filter by the tag
   `ak-bench-run-id = run.deployment_id`, which the deployment folder puts on every resource it creates.
 
@@ -172,10 +172,9 @@ Family-specific fields:
 
 - A new SDK goes into `benchmarks/pyproject.toml` `dependencies` with a bounded range, then `uv lock`. Don't add a
   dependency for a few lines of HTTP.
-- No new `ak-bench.yaml` keys for a fetcher. Its poll interval comes from `fetchers.<name>.poll_interval_s` (else
-  `fetchers.default`) automatically; other constructor parameters are set in the host file. Don't pass
-  `poll_interval_s` in the host unless you mean to pin it: a constructor value wins and `ak-bench.yaml` can no longer
-  change it. If a value really must be
+- No new `ak-bench.yaml` keys for a fetcher. Its poll interval is `fetchers.<name>.poll_interval_s` when set, else
+  the constructor `poll_interval_s` the host passes, else `fetchers.default`; other constructor parameters are set in
+  the host file. A constructor `poll_interval_s` is only the host's default: `ak-bench.yaml` can still override it. If a value really must be
   configurable per run, raise it as a design change.
 
 ## Step 5: Bind it to a host
@@ -203,7 +202,7 @@ a `cloudwatch_metric.py`).
   family CSV into `tmp_path`.
 - For a fetcher meant for `cooldown_checks`, add an `is_settled()` case through the family base with your result.
 - Validation: a host with the fetcher passes `StageFetchers.validate()` (no `HostRefused`).
-- Run `cd benchmarks && uv run pytest -q` and ruff.
+- Run `(cd benchmarks && uv run pytest -q)` and `make lint-benchmarks-check`.
 
 ## Step 7: Docs
 

@@ -3,11 +3,12 @@ from pathlib import Path
 
 import pytest
 import yaml
+from mocks.fetchers import MockResourceFetcher
 
 from ak_bench.cli import BenchCli
 from ak_bench.config import BenchConfig
-from ak_bench.errors import ScriptFailed
-from ak_bench.run.commands import Deploy, Finish, Run, Step
+from ak_bench.errors import HostRefused, ScriptFailed, StepRefused
+from ak_bench.run.commands import Deploy, Finish, Plot, Run, Step
 from ak_bench.run.deployment_folder import DeploymentFolder
 from ak_bench.run.step_runner import StepRunner
 
@@ -72,6 +73,51 @@ def test_destroy_failure_is_logged_and_finish_can_run_again(bench, monkeypatch):
     monkeypatch.delenv("MOCK_DESTROY_EXIT")
     bench(Finish).execute(DEPLOYMENT_ID)
     assert destroy_runs(bench.deployment_dir()) == 2 and bench.state()["teardown_at"]
+
+
+def test_finish_on_a_torn_down_deployment_is_refused(bench):
+    bench(Deploy).execute("mock", "async", "complete", RUN_ID)
+    bench(Finish).execute(DEPLOYMENT_ID)
+    teardown_at = bench.state()["teardown_at"]
+    with pytest.raises(StepRefused, match=f"{DEPLOYMENT_ID} was torn down at"):
+        bench(Finish).execute(DEPLOYMENT_ID)
+    assert destroy_runs(bench.deployment_dir()) == 1 and bench.state()["teardown_at"] == teardown_at  # post-run's cost window unchanged
+
+
+def test_finish_tears_down_when_plotting_fails(bench, monkeypatch, capsys):
+    bench.host.fetchers.after_all_steps.append(MockResourceFetcher("extra"))  # stores, so finish plots
+
+    def broken_draw(self, state):
+        raise OSError("can't read per-request.csv")
+
+    monkeypatch.setattr(Plot, "draw", broken_draw)
+    bench(Deploy).execute("mock", "async", "complete", RUN_ID)
+    with pytest.raises(OSError):
+        bench(Finish).execute(DEPLOYMENT_ID)
+    assert destroy_runs(bench.deployment_dir()) == 1 and bench.state()["teardown_at"]
+    assert "post-run" in capsys.readouterr().out
+
+
+def test_interrupt_during_finish_plot_tears_nothing_down(bench, monkeypatch):
+    bench.host.fetchers.after_all_steps.append(MockResourceFetcher("extra"))
+
+    def interrupted_draw(self, state):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Plot, "draw", interrupted_draw)
+    bench(Deploy).execute("mock", "async", "complete", RUN_ID)
+    with pytest.raises(KeyboardInterrupt):
+        bench(Finish).execute(DEPLOYMENT_ID)
+    assert destroy_runs(bench.deployment_dir()) == 0 and not bench.state()["teardown_at"]
+
+
+def test_finish_tears_down_after_the_host_fetchers_became_invalid(bench):
+    bench(Deploy).execute("mock", "async", "complete", RUN_ID)
+    bench.host.fetchers.cooldown_checks.append(MockResourceFetcher("no-is-settled"))
+    with pytest.raises(HostRefused):
+        bench(Step).execute(DEPLOYMENT_ID, "burst", 1, False)
+    bench(Finish).execute(DEPLOYMENT_ID)
+    assert destroy_runs(bench.deployment_dir()) == 1
 
 
 @pytest.fixture

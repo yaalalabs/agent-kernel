@@ -53,7 +53,7 @@ it must be correct and must not break what exists. Every `ak-dev-bench-*` skill 
 
 1. **Understand and scope.** Restate what will be measured or changed and which skill(s) apply. Read the #786
    design sections the change touches and the code you will change (and its callers and tests).
-2. **Baseline.** Before editing, run `cd benchmarks && uv run pytest -q` and `cd benchmarks/app && uv run pytest -q`
+2. **Baseline.** Before editing, run `(cd benchmarks && uv run pytest -q)` and `(cd benchmarks/app && uv run pytest -q)` from the repo root
    and note any failure that already exists, so you neither hide nor get blamed for it.
 3. **Research** (each skill lists what to find out for its kind of change). Rules:
    - Verify every external fact (API names and fields, metric names, resolutions, publish delays, quotas, limits,
@@ -102,7 +102,7 @@ and analysis read the files by name:
 ## Run flow
 
 ```
-deploy   -> HostRegistry.get(host) validates the host's fetcher lists, DriverFactory checks mode x message type,
+deploy   -> StageFetchers.validate checks the host's fetcher lists (also before each step; never on teardown), DriverFactory checks mode x message type,
             fetchers.<name> keys are checked, the deployment folder must exist  (all before any script runs)
          -> app/deploy/<host>-<mode>-<message-type>/deploy.sh writes deployment.json -> Deployment, saved in state.json
 step     -> StepRunner: every client's ClientDriver connects -> before window (during_step fetchers start polling)
@@ -182,8 +182,8 @@ The list picks the window; the fetcher never knows which list it is in. One obje
 - **Fetchers are stateless and thread-safe.** `run` and `deployment` are `fetch()` parameters; nothing per-call is
   kept on `self`.
 - **Fetcher names are unique per host.** The name keys the CSV rows and columns, so two fetchers with one name
-  overwrite each other's rows. `StageFetchers.validate()` refuses a missing name but does **not** yet refuse a
-  duplicate (the design asks for it), so check it yourself.
+  overwrite each other's rows. `StageFetchers.validate()` refuses a missing name and two distinct fetchers with one
+  name (the same object in several lists is fine).
 - **A tier is a key of `deployment.resources`.** Adding a tier is a `deployment.json` change only; fetchers loop over
   tiers and CSVs / graphs lay out columns per tier.
 - **Failures never stop the run.** `FetcherInvoker` logs a failing fetcher to the run log and carries on; its columns
@@ -194,12 +194,12 @@ The list picks the window; the fetcher never knows which list it is in. One obje
 ## Tests and checks
 
 ```bash
-cd benchmarks && uv run pytest -q          # harness, cloud-free; runs in CI (test-reusable.yaml)
-cd benchmarks/app && uv run pytest -q      # the benchmarked app; runs in CI
-cd benchmarks && uv run ruff check . && uv run ruff format --check .
+(cd benchmarks && uv run pytest -q)        # harness, cloud-free; runs in CI (test-reusable.yaml)
+(cd benchmarks/app && uv run pytest -q)    # the benchmarked app; runs in CI
+make lint-benchmarks-check                 # ruff check + format over benchmarks/; runs in CI (lint-check-all)
 ```
 
-CI runs only `pytest` for both projects; ruff is not run on `benchmarks/` in CI, so run it yourself. No test may
+CI runs `pytest` for both projects, and `make lint-check-all` includes `lint-benchmarks-check`. No test may
 need a cloud account, a cloud region or network beyond `127.0.0.1`. Test folders have no `__init__.py`, so every
 test file name must be unique across `tests/` (pytest refuses two `test_cloudwatch_metric.py` in different folders). Tests register the mock host with
 `monkeypatch.setitem(HostRegistry._BUILTINS, "mock", mock_host())` (`tests/mocks/host.py`) and use the scripted mock

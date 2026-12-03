@@ -1,4 +1,4 @@
-.PHONY: dev-setup lint lint-check lint-examples lint-examples-check lint-all lint-check-all lock-bounds-check deploy-inject deploy-revert help
+.PHONY: dev-setup lint lint-check lint-examples lint-examples-check lint-benchmarks lint-benchmarks-check lint-all lint-check-all lock-bounds-check deploy-inject deploy-revert help
 
 EXAMPLE_DIRS := examples
 
@@ -30,17 +30,19 @@ endef
 
 help:
 	@echo "Available targets:"
-	@echo "  dev-setup           - Installs prerequisites (pyenv, Python, uv) and syncs ak-py"
-	@echo "  lint                - Formats python code and modernizes type annotations in ak-py"
-	@echo "  lint-check          - Dry run to check code formatting and type annotations in ak-py"
-	@echo "  lint-examples       - Formats python code and modernizes type annotations in examples"
-	@echo "  lint-examples-check - Dry run to check code formatting and type annotations in examples"
-	@echo "  lint-all            - Formats python code in both ak-py and examples"
-	@echo "  lint-check-all      - Dry run to check code formatting in both ak-py and examples"
-	@echo "  lock-bounds-check   - Lists uv.lock versions outside the bounds ak-py declares (not part of lint-check-all)"
-	@echo "  deploy-inject       - Injects local module sources/backend.tf into deployment examples"
-	@echo "  deploy-revert       - Reverts deployment examples back to registry module sources"
-	@echo "  help                - Show this help message"
+	@echo "  dev-setup             - Installs prerequisites (pyenv, Python, uv) and syncs ak-py"
+	@echo "  lint                  - Formats python code and modernizes type annotations in ak-py"
+	@echo "  lint-check            - Dry run to check code formatting and type annotations in ak-py"
+	@echo "  lint-examples         - Formats python code and modernizes type annotations in examples"
+	@echo "  lint-examples-check   - Dry run to check code formatting and type annotations in examples"
+	@echo "  lint-benchmarks       - Formats and lint-fixes python code in benchmarks (ruff)"
+	@echo "  lint-benchmarks-check - Dry run to check code formatting and lint in benchmarks (ruff)"
+	@echo "  lint-all              - Formats python code in ak-py, examples and benchmarks"
+	@echo "  lint-check-all        - Dry run to check code formatting in ak-py, examples and benchmarks"
+	@echo "  lock-bounds-check     - Lists uv.lock versions outside the bounds ak-py declares (not part of lint-check-all)"
+	@echo "  deploy-inject         - Injects local module sources/backend.tf into deployment examples"
+	@echo "  deploy-revert         - Reverts deployment examples back to registry module sources"
+	@echo "  help                  - Show this help message"
 
 dev-setup:
 	@./scripts/dev-setup.sh
@@ -103,7 +105,21 @@ lint-examples-check:
 	fi; \
 	exit $$EXIT_CODE
 
-lint-all: lint lint-examples
+# benchmarks/ has its own [tool.ruff] (line length) in benchmarks/pyproject.toml; uvx so no project env is synced.
+lint-benchmarks:
+	uvx ruff@$(RUFF_VERSION) check --fix benchmarks
+	uvx ruff@$(RUFF_VERSION) format benchmarks
+
+lint-benchmarks-check:
+	@EXIT_CODE=0; \
+	uvx ruff@$(RUFF_VERSION) check benchmarks || EXIT_CODE=1; \
+	uvx ruff@$(RUFF_VERSION) format --check benchmarks || EXIT_CODE=1; \
+	if [ $$EXIT_CODE -ne 0 ]; then \
+		echo "❌ Linting errors found in benchmarks! Run make lint-benchmarks"; \
+	fi; \
+	exit $$EXIT_CODE
+
+lint-all: lint lint-examples lint-benchmarks
 	@echo "All linting completed!"
 
 # Lists every lock whose versions sit outside the bounds a repo package (ak-py) declares, exit 1 if any.
@@ -113,7 +129,7 @@ lock-bounds-check:
 	@echo "Checking every uv.lock against the bounds ak-py declares..."
 	@uv run --no-project --with "packaging==$(PACKAGING_VERSION)" python .github/scripts/dependency_caps.py --root . --state /tmp/dep-state-check bounds
 
-lint-check-all: lint-check lint-examples-check
+lint-check-all: lint-check lint-examples-check lint-benchmarks-check
 	@echo "All lint checks completed!"
 
 deploy-inject:

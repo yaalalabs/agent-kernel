@@ -60,3 +60,9 @@ def test_transport_is_settled(samples, settled):
 def test_transport_has_value():
     assert not TRANSPORT.has_value(QueueInfo())
     assert TRANSPORT.has_value(QueueInfo([QueueDepth(T0, "input", 0, 0)]))
+
+
+def test_transport_queue_missing_from_the_read_is_not_settled():
+    start = QueueInfo([QueueDepth(T0, "input", 0, 0), QueueDepth(T0, "output", 0, 0)])
+    assert not TRANSPORT.is_settled(QueueInfo([QueueDepth(T1, "input", 0, 0)]), start)
+    assert TRANSPORT.is_settled(QueueInfo([QueueDepth(T1, "input", 0, 0), QueueDepth(T1, "output", 0, 0)]), start)

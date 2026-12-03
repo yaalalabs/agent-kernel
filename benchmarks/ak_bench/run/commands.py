@@ -91,8 +91,10 @@ class Deploy(Command):
     def check(self, host: str, mode: str, message_type: str) -> tuple[Host, tuple[float, float] | None, DeploymentFolder]:
         """Checks 1-4, before any script runs (`run` calls this for every combination first)."""
         host_obj = HostRegistry.get(host)
+        host_obj.fetchers.validate(host)
         DriverFactory.driver_class(mode, message_type)
-        self.config.fetchers.check_names({f.name for f in host_obj.fetchers.all()})
+        # Every host's names, so one ak-bench.yaml can hold the keys of all hosts
+        self.config.fetchers.check_names({f.name for name in HostRegistry.names() for f in HostRegistry.get(name).fetchers.all()})
         delays = self.config.mock_agent.delays() if self.config.mock_agent else None
         folder = DeploymentFolder(self.deploy_root, host, mode, message_type)
         folder.check()
@@ -178,6 +180,7 @@ class Step(Command):
 
     def _run(self, state: DeploymentState, data: dict[str, Any], run_log: RunLog, test_type: str, step: int, replace: bool) -> None:
         run, deployment, host = state.run_info(), self._deployment(data), HostRegistry.get(data["host"])
+        host.fetchers.validate(data["host"])
         layout = ResultsLayout(self.results_root, run.run_id)
         step_dir = layout.step_dir(run.platform, run.host, run.mode, run.message_type, test_type, step, data["load_steps"])
         if step_dir.exists():
@@ -242,13 +245,24 @@ class Finish(Command):
 
     def _finish(self, state: DeploymentState, run_log: RunLog) -> bool:
         data = state.read()
+        if data["teardown_at"]:  # set only by a successful destroy, so a failed teardown can still be retried
+            raise StepRefused(f"{data['deployment_id']} was torn down at {data['teardown_at']}")
         host = HostRegistry.get(data["host"])
         invoker = FetcherInvoker(state.run_info(), self._deployment(data), run_log)
         start, end = self._time(data["deploy_started"]), self._now()
         stored = [invoker.fetch_and_store(f, "after_all_steps", start, end, state.path.parent) for f in host.fetchers.after_all_steps]
-        if any(stored):
-            Plot(self.config, self.results_root, self.deploy_root).draw(state)
+        try:
+            if any(stored):
+                Plot(self.config, self.results_root, self.deploy_root).draw(state)
+        except Exception:  # not on Ctrl-C, which tears nothing down
+            self._destroy(state, run_log)
+            self._torn_down(data, host, run_log)
+            raise
         self._destroy(state, run_log)
+        return self._torn_down(data, host, run_log)
+
+    @staticmethod
+    def _torn_down(data: dict[str, Any], host: Host, run_log: RunLog) -> bool:
         run_log.info(f"tore down {data['deployment_id']}")
         names = [f.name for f in host.fetchers.after_teardown]
         print(f"post-run needed: {', '.join(names)}" if names else "post-run not needed")

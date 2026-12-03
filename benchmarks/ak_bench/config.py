@@ -25,7 +25,7 @@ class StepRunConfig(BaseModel):
     max_cooldown_s: float = 2700
     after_step_wait_s: float = 60
     client_timeout_s: float = 300
-    time_window_s: float
+    time_window_s: float = Field(ge=1e-6)  # timedelta rounds anything smaller to 0
     cooldown_poll_interval_s: float = 10
     cooldown_lookback_s: float = 180
 
@@ -58,13 +58,16 @@ class FetchersConfig(RootModel[dict[str, FetcherSettings]]):
             raise ValueError("fetchers.default.poll_interval_s is required")
         return value
 
-    def poll_interval_for(self, name: str) -> float:
-        return self.root.get(name, self.root["default"]).poll_interval_s
+    def poll_interval_for(self, name: str, own: float | None = None) -> float:
+        """fetchers.<name>, else the fetcher's own poll_interval_s, else fetchers.default."""
+        if name in self.root:
+            return self.root[name].poll_interval_s
+        return own or self.root["default"].poll_interval_s
 
     def check_names(self, known: set[str]) -> None:
         for name in self.root:
             if name != "default" and name not in known:
-                raise BenchConfigError(f"fetchers.{name}: no fetcher of the selected hosts has this name; known: {', '.join(sorted(known))}")
+                raise BenchConfigError(f"fetchers.{name}: no fetcher of any host has this name; known: {', '.join(sorted(known))}")
 
 
 class HostSettings(BaseModel):

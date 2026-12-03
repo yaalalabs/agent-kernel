@@ -49,6 +49,7 @@ async def test_custom_secret_key(monkeypatch):
         "bench-7",  # no "."
         "." + sign("bench-7").split(".")[1],  # empty user
         "bench-7.",  # empty signature
+        "bench-7.é",  # non-ASCII signature (str compare_digest would raise TypeError)
         "",
     ],
 )

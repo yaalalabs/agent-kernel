@@ -25,6 +25,6 @@ class BenchIdentityProvider(IdentityProvider):
         if not dot or not user or not signature:
             raise AuthenticationError("malformed bench token")
         expected = hmac.new(self._secret, user.encode("utf-8"), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(expected, signature):
+        if not hmac.compare_digest(expected.encode(), signature.encode("utf-8")):  # as bytes: str needs ASCII
             raise AuthenticationError("bad bench token signature")
         return Principal(subject=user, kind="user", provider=self.name, namespace=self.NAMESPACE)

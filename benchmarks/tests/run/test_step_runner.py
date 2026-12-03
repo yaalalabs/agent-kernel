@@ -66,7 +66,9 @@ async def test_steady_step_timeline(fast_config, run_info, run_log, tmp_path, mo
 
     monkeypatch.setattr(LoadGenerator, "connect", record_connect)
     tracker, idle, trace = MockScalingFetcher("tracker"), IdleTransport("transport"), TimedTrace("trace")
-    record = await run_step(fast_config, run_info, run_log, tmp_path, StageFetchers(during_step=[tracker], cooldown_checks=[idle], after_step=[trace]))
+    record = await run_step(
+        fast_config, run_info, run_log, tmp_path, StageFetchers(during_step=[tracker], cooldown_checks=[idle], after_step=[trace])
+    )
 
     assert connected[0] <= record.started  # connect happens before `before` starts
     assert record.started <= record.before_end <= record.t_load_up <= record.t_load_down <= record.ended
@@ -105,7 +107,9 @@ async def test_hanging_tracker_is_cancelled(fast_config, run_info, run_log, tmp_
 @pytest.mark.asyncio
 async def test_raising_after_step_fetcher_is_logged_and_step_completes(fast_config, run_info, run_log, tmp_path):
     resource = MockResourceFetcher("resource")
-    record = await run_step(fast_config, run_info, run_log, tmp_path, StageFetchers(after_step=[RaisingFetcher("broken"), resource]), test_type="burst")
+    record = await run_step(
+        fast_config, run_info, run_log, tmp_path, StageFetchers(after_step=[RaisingFetcher("broken"), resource]), test_type="burst"
+    )
     assert record.ended and len(resource.calls) == 1  # the next fetcher still ran
     assert "fetcher broken in after_step failed: RuntimeError: broken is broken" in run_log.path.read_text()
 
@@ -126,3 +130,12 @@ async def test_max_cooldown_ends_the_step(fast_config, run_info, run_log, tmp_pa
     record = await run_step(fast_config, run_info, run_log, tmp_path, StageFetchers(cooldown_checks=[busy]), test_type="burst")
     assert record.cooldown_max_reached
     assert (record.ended - record.t_load_down).total_seconds() >= 0.3
+
+
+@pytest.mark.asyncio
+async def test_failed_poll_is_read_again(fast_config, run_info, run_log, tmp_path):
+    tracker = MockResourceFetcher("resource", [RuntimeError("blip")])
+    await run_step(fast_config, run_info, run_log, tmp_path, StageFetchers(during_step=[tracker]), test_type="burst")
+    assert len(tracker.calls) >= 2
+    assert tracker.calls[1][0] == tracker.calls[0][0]  # the next poll starts where the failed one did: no gap
+    assert all(tracker.calls[k + 1][0] == tracker.calls[k][1] for k in range(1, len(tracker.calls) - 1))

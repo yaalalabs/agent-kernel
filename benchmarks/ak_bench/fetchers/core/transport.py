@@ -29,6 +29,8 @@ class TransportCollector(InfoFetcher[QueueInfo]):
 
     def is_settled(self, now: QueueInfo, start: QueueInfo | None) -> bool:
         latest = {s.queue: s for s in sorted(now.samples, key=lambda s: s.ts)}
+        if start is not None and {s.queue for s in start.samples} - latest.keys():
+            return False  # a queue missing from this read may still hold work
         return all(s.waiting == 0 and s.in_flight == 0 for s in latest.values())
 
     def has_value(self, result: QueueInfo) -> bool:
