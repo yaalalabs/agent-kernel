@@ -15,7 +15,7 @@ FORCE_UNLOCK_HELP = (
     "dead (its process was killed or the machine is gone); prints who held the lock and since when, and asks for confirmation"
 )
 
-BUILD_AK_LOCAL_HELP = "deploy agentkernel built from the ak-py working tree (default: the PyPI release)"
+BUILD_AK_LOCAL_HELP = "deploy agentkernel built from the ak-py working tree (default: the PyPI release pinned in app/pyproject.toml)"
 
 
 class BenchCli:

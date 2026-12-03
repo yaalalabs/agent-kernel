@@ -17,8 +17,9 @@ except Exception: print(True)' "${AK_BENCH_HOST_SETTINGS:-}")"
 
 # $1 = the entry file, which is also the app's pyproject extra holding that function's dependencies; $2 = "image" for
 # the folder the Dockerfile builds, else a zip. Only the agent runner imports agent.py, so only it gets the agent's
-# files. agentkernel is the PyPI release the app's pyproject pins, or with AK_BENCH_BUILD_AK_LOCAL=true the ak-py/dist wheel, installed the way
-# the examples' `local` mode does; the export leaves out the app's path source for ak-py and names agentkernel instead.
+# files. agentkernel is the PyPI release the app's pyproject pins, or with AK_BENCH_BUILD_AK_LOCAL=true the ak-py/dist
+# wheel, installed the way the examples' `local` mode does; the export leaves out the app's path source for ak-py and
+# names agentkernel instead.
 create_deployment_package() {
 	local entrypoint="$1" dist="$W/dist_$1"
 	echo "Creating $entrypoint deployment package..."
@@ -52,9 +53,8 @@ create_deployment_package() {
 
 BUILD_AK_LOCAL="${AK_BENCH_BUILD_AK_LOCAL:-false}"
 # The app's pinned release (benchmarks/app/pyproject.toml); the harness records the same pin as ak_version
-AK_REQUIREMENT="$(python3 -c 'import sys, tomllib
-deps = tomllib.load(open(sys.argv[1], "rb"))["project"]["dependencies"]
-print(next(d for d in deps if d.replace(" ", "").startswith("agentkernel==")))' ../../../../pyproject.toml)"
+AK_REQUIREMENT="$(grep -o '"agentkernel==[^"]*"' ../../../../pyproject.toml | tr -d '"' || true)"
+[ -n "$AK_REQUIREMENT" ] || { echo "benchmarks/app/pyproject.toml pins no agentkernel==<version>" >&2; exit 1; }
 if [ "$BUILD_AK_LOCAL" = true ]; then # a fresh wheel from the working tree, as ak-py/build.sh builds it; never an older one
 	(cd ../../../../../../ak-py && rm -rf dist && uv build)
 	# Pinned to the wheel's version, so a higher PyPI release can't win over it
