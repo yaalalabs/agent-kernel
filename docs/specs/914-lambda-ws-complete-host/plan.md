@@ -57,7 +57,7 @@ acceptance run, not in CI.
   2. `CloudWatchLogsTraceFetcher`: one query over all log groups, `TraceLine.parse`, line timestamp, earliest stage
      kept (spec: `CloudWatchLogsTraceFetcher`).
   3. Tests per the Testing table.
-- **Verify:** `uv run pytest -q tests/fetchers/aws/transport tests/fetchers/aws/trace`.
+- **Verify:** `uv run pytest -q tests/fetchers/aws/queue_depth tests/fetchers/aws/trace`.
 
 ## Iteration 4: Scaling fetchers
 
@@ -89,7 +89,7 @@ acceptance run, not in CI.
 
 ## Iteration 6: `lambda` host and registry
 
-- **Goal:** `HostRegistry.get("lambda")` returns the validated host; `ak-bench deploy --host lambda` finds it.
+- **Goal:** `HostRegistry.get("lambda")` returns the host, whose lists pass `validate()`; `ak-bench deploy --host lambda` finds it.
 - **Files:** new `ak_bench/hosts/aws.py`; `ak_bench/hosts/registry.py`; `ak-bench.example.yaml`;
   new `tests/hosts/test_aws_hosts.py`; `tests/test_registries.py`.
 - **Steps:**

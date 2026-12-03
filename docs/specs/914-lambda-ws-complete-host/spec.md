@@ -32,7 +32,7 @@ benchmark/
 │       │   ├── cloudwatch_logs.py         # LogsInsights, LogsInsightsLimitError
 │       │   ├── cloudwatch_metrics.py      # MetricData
 │       │   └── periods.py                 # DelayedPeriods
-│       ├── transport/sqs.py               # SqsQueueDepthFetcher
+│       ├── queue_depth/sqs.py             # SqsQueueDepthFetcher
 │       ├── trace/cloudwatch_logs.py       # CloudWatchLogsTraceFetcher
 │       ├── scaling/
 │       │   ├── cloudwatch_metric.py       # CloudWatchMetricScalingInfoFetcher
@@ -507,7 +507,7 @@ constructor argument. Every fetcher returns an empty result for an empty `deploy
 **before** reading `settings["region"]` (`finish` after a failed deploy passes `Deployment("", {}, {}, {}, {})`,
 `run/commands.py:52`).
 
-#### `SqsQueueDepthFetcher` (`transport/sqs.py`, `name = "sqs"`)
+#### `SqsQueueDepthFetcher` (`queue_depth/sqs.py`, `name = "sqs"`)
 
 ```python
 class SqsQueueDepthFetcher(QueueDepthFetcher):
@@ -802,7 +802,7 @@ Changed tests:
   - `:13-16` `test_unknown_host_lists_builtins`: expected message `built-ins: lambda, mock`.
   - `:19-21` `test_unknown_host_with_no_builtins`: patches `_BUILTINS` to `{}` with `monkeypatch.setattr`, so the
     `(none)` branch is still covered.
-  - `:28` `test_get_returns_validated_host`: `names() == ["lambda", "mock"]` (also changed by the new built-in, though
+  - `:28` `test_get_returns_the_host`: `names() == ["lambda", "mock"]` (also changed by the new built-in, though
     the design names only `:13` and `:19`).
 
 Not tested in CI: `deploy.sh` / `destroy.sh` / Terraform (cloud). The by-hand acceptance run in the design covers

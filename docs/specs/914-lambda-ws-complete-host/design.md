@@ -264,7 +264,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
     - Used by all four log-based fetchers, so "splits the time range" is written once.
   - `MetricData.get(queries, start, end, period_s) -> {id: {period_start: value}}`: `GetMetricData` with paging, all
     tiers in one call.
-- **`SqsQueueDepthFetcher`** (`sqs`, `transport/sqs.py`):
+- **`SqsQueueDepthFetcher`** (`sqs`, `queue_depth/sqs.py`):
   - per key of `deployment.queues`: `GetQueueAttributes` `ApproximateNumberOfMessages` +
     `ApproximateNumberOfMessagesDelayed` → `waiting`, `ApproximateNumberOfMessagesNotVisible` → `in_flight`; one
     `QueueDepth` at `end` per queue. A delayed message (delay queue) isn't picked up yet, so it counts as waiting and

@@ -21,6 +21,7 @@ LAMBDA_LISTS = {
 
 def test_lambda_host_passes_validate():
     host = HostRegistry.get("lambda")
+    host.fetchers.validate("lambda")
     assert host.platform == "aws"
 
 
