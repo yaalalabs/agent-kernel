@@ -355,6 +355,13 @@ class TestMicrosoftAgentFramework:
         assert ([tool["function"]["name"] for tool in call.get("tools", [])] or None) == sent
         assert ("tool_choice" in call) == bool(sent)
 
+    def test_a_required_choice_with_no_allowed_tool_is_refused(self, cost_gateway):
+        from agentkernel.maf import GatewayChatClient
+
+        options = {"tools": [{"type": "function", "function": {"name": "lookup"}}], "tool_choice": {"mode": "required", "allowed_tools": []}}
+        with pytest.raises(ValueError, match="allowed_tools"):
+            asyncio.run(GatewayChatClient("openai/gpt-5")._request([], options))
+
 
 class TestLangChain:
     @pytest.fixture(autouse=True)
@@ -475,10 +482,10 @@ class TestCostRunOptions:
         # Pydantic AI merges run settings over the agent's shallowly, so run-level extra_headers would drop them.
         from agentkernel.cost import CostRunOptions
 
-        native = SimpleNamespace(model_settings={"extra_headers": {"x-tenant": "a", "x-user": "mallory"}})
-        settings = _resolve(CostRunOptions.wrap(), _stub_agent("pydanticai", native=native))["model_settings"]
+        resolve = _resolve(CostRunOptions.wrap(), _stub_agent("pydanticai"))["model_settings"]
+        ctx = SimpleNamespace(model_settings={"extra_headers": {"x-tenant": "a", "x-user": "mallory"}})
 
-        assert settings["extra_headers"] == {"x-tenant": "a", **_RUN_HEADERS}
+        assert resolve(ctx)["extra_headers"] == {"x-tenant": "a", **_RUN_HEADERS}
 
     def test_an_async_user_factory_is_awaited(self, cost_gateway):
         from agentkernel.cost import CostRunOptions
@@ -488,7 +495,7 @@ class TestCostRunOptions:
 
         options = _resolve(CostRunOptions.wrap(mine), _stub_agent("pydanticai"))
 
-        assert options["model_settings"] == {"temperature": 0.2, "extra_headers": _RUN_HEADERS}
+        assert options["model_settings"](SimpleNamespace(model_settings=None)) == {"temperature": 0.2, "extra_headers": _RUN_HEADERS}
 
     def test_adk_headers_go_on_the_run_config_s_http_options(self, cost_gateway):
         pytest.importorskip("google.adk")
@@ -540,7 +547,8 @@ class TestCostRunOptions:
 
         assert seen[0].extra_headers == _RUN_HEADERS
 
-    def test_pydantic_ai_runner_sends_them_to_the_model(self, cost_gateway):
+    @pytest.mark.parametrize("callable_settings", [False, True])
+    def test_pydantic_ai_runner_sends_them_to_the_model(self, cost_gateway, callable_settings):
         pytest.importorskip("pydantic_ai")
         from pydantic_ai import Agent as PydanticAgent
         from pydantic_ai.messages import ModelResponse, TextPart
@@ -557,7 +565,8 @@ class TestCostRunOptions:
             seen.append(info.model_settings)
             return ModelResponse(parts=[TextPart("ok")])
 
-        native = PydanticAgent(model=FunctionModel(reply), name="s", model_settings={"extra_headers": {"x-tenant": "a"}})
+        own = {"extra_headers": {"x-tenant": "a"}}
+        native = PydanticAgent(model=FunctionModel(reply), name="s", model_settings=(lambda ctx: own) if callable_settings else own)
         agent = PydanticAIAgent("s", PydanticAIRunner(), native)
         agent.run_options_factory = CostRunOptions.wrap()
 

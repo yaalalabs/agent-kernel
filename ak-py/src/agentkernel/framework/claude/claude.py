@@ -551,7 +551,7 @@ class ClaudeRunner(BaseRunner):
             hooks.setdefault("PreToolUse", []).append(HookMatcher(matcher=None, hooks=[self._decision_hook(gated, resume_decision, refused)]))
             ak_owned["hooks"] = hooks
         if gateway_env := self._gateway_env(declared.env):
-            # The user's env survives; only the gateway's three keys override it.
+            # The user's env survives; only the keys _gateway_env returns override it.
             ak_owned["env"] = {**(declared.env or {}), **gateway_env}
         native: ClaudeAgentOptions = dataclasses.replace(spec.options, **self._native_kwargs(options, **ak_owned))
         return native
@@ -560,7 +560,8 @@ class ClaudeRunner(BaseRunner):
     def _gateway_env(declared_env: Mapping[str, str] | None = None) -> dict[str, str]:
         """
         The CLI environment that sends this run's model calls to the cost gateway (spec §7.7): its Anthropic base
-        URL, its key, and the run's attribution headers. Empty without a ``cost`` block.
+        URL, its key as the only credential (the CLI's bearer-token sources are blanked), and the run's attribution
+        headers merged over the user's own ``ANTHROPIC_CUSTOM_HEADERS``. Empty without a ``cost`` block.
         :param declared_env: The agent's declared ``env``, which the CLI reads over the process environment.
         :return: The env entries Agent Kernel owns for this run.
         :raises ValueError: If a header holds a CR or LF, which would add a header line of its own to the CLI's
@@ -576,12 +577,16 @@ class ClaudeRunner(BaseRunner):
 
         client = GatewayLiteLLM()
         call = client.call_kwargs("anthropic/", {})
-        headers = client.headers()
+        own = (line.partition(":") for line in env.get("ANTHROPIC_CUSTOM_HEADERS", "").splitlines())
+        headers = client.headers(extra_headers={name.strip(): value.strip() for name, sep, value in own if sep and name.strip()})
         if any(char in text for item in headers.items() for text in item for char in "\r\n"):
             raise ValueError("an attribution header holds a line break, which ANTHROPIC_CUSTOM_HEADERS cannot carry")
         return {
             "ANTHROPIC_BASE_URL": call["api_base"],
             "ANTHROPIC_API_KEY": call["api_key"],
+            # Bearer sources the CLI would send instead of, or alongside, the gateway key.
+            "ANTHROPIC_AUTH_TOKEN": "",
+            "CLAUDE_CODE_OAUTH_TOKEN": "",
             "ANTHROPIC_CUSTOM_HEADERS": "\n".join(f"{name}: {value}" for name, value in headers.items()),
         }
 

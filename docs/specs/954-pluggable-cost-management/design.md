@@ -385,8 +385,9 @@ cost:
     - Other gateways: enforced by the fallback check.
 - **Fallback enforcement** (every other budget):
   - `Runtime` calls `RunMeter.check(session, agent)` **before any pre-hook**, at `core/runtime.py:433` (run) and `:494` (stream).
-    An over-budget user spends nothing, not even on guardrail or multimodal calls. The one exception is the naming call
-    for a new, unnamed thread, which `ThreadRecorder.pre_run` makes before `Runtime` (see Attribution).
+    A denied run makes no model calls after the check, not even guardrail or multimodal calls. The one earlier call is
+    the naming call for a new, unnamed thread, which `ThreadRecorder.pre_run` makes before `Runtime` (see Attribution).
+    Whether an over-budget user is denied at all is best-effort (see Consistency below).
   - `check` reads the current period's `SpendTotal`, from `gateway.total_spend(user, current period)` or from the
     spend ledger (see LLM gateway), and compares it with the budget.
   - `deny`: no model call is made. Non-streamed runs return an `AgentReplyText` with the message, the pre-hook halt

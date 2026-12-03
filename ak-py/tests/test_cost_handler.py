@@ -114,6 +114,12 @@ def test_an_end_alone_starts_the_window_at_the_start_of_its_month(client, manage
     assert _query(manager).start == datetime(2026, 11, 1, tzinfo=UTC)
 
 
+def test_an_end_that_overflows_utc_is_a_400(client):
+    params = {"start": "9999-01-01T00:00:00Z", "end": "9999-12-31T23:30:00-01:00"}
+
+    assert client.get(USAGE, params=params, headers=ALICE).status_code == 400
+
+
 def test_a_naive_timestamp_is_utc(client, manager):
     client.get(USAGE, params={"start": "2026-11-01T00:00:00", "end": "2026-11-02T00:00:00"}, headers=ALICE)
 

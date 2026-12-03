@@ -60,6 +60,8 @@ class GatewayChatClient(FunctionInvocationLayer, ChatMiddlewareLayer, ChatTeleme
             if isinstance(choice, Mapping):  # {"mode": ..., "required_function_name": ..., "allowed_tools": [...]}
                 if (allowed := choice.get("allowed_tools")) is not None:
                     specs = [spec for spec in specs if spec.get("function", {}).get("name") in allowed]
+                    if not specs and choice.get("mode") == "required":
+                        raise ValueError("tool_choice requires a tool call, but allowed_tools leaves none")
                 name = choice.get("required_function_name")
                 choice = {"type": "function", "function": {"name": name}} if name else choice.get("mode")
             if specs:  # an empty tools list is an error to OpenAI, so no tools means no tool fields

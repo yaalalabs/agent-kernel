@@ -29,6 +29,8 @@ def test_a_run_s_cli_env_points_at_the_gateway_with_its_headers(runtime, cost_ga
     assert env == {
         "ANTHROPIC_BASE_URL": "http://gateway.test/anthropic",
         "ANTHROPIC_API_KEY": "sk-config",
+        "ANTHROPIC_AUTH_TOKEN": "",
+        "CLAUDE_CODE_OAUTH_TOKEN": "",
         "ANTHROPIC_CUSTOM_HEADERS": "x-user: alice\nx-agent: support\nx-request: r-1",
     }
 
@@ -56,6 +58,21 @@ def test_a_cloud_provider_that_would_bypass_the_gateway_is_refused(runtime, cost
         monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
     with pytest.raises(ValueError, match="CLAUDE_CODE_USE_BEDROCK"):
         _options(env=None if inherited else {"CLAUDE_CODE_USE_BEDROCK": "true"})
+
+
+@pytest.mark.parametrize("inherited", [False, True])
+def test_a_bearer_token_is_blanked_so_the_gateway_key_is_the_only_credential(runtime, cost_gateway, monkeypatch, inherited):
+    if inherited:
+        monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "tok")
+    env = _options(env=None if inherited else {"ANTHROPIC_AUTH_TOKEN": "tok"}).env
+
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "" and env["ANTHROPIC_API_KEY"] == "sk-config"
+
+
+def test_the_user_s_custom_headers_are_kept_and_attribution_wins(runtime, cost_gateway):
+    env = _options(env={"ANTHROPIC_CUSTOM_HEADERS": "x-tenant: a\nX-User: mallory\n"}).env
+
+    assert env["ANTHROPIC_CUSTOM_HEADERS"] == "x-tenant: a\nx-user: alice\nx-agent: support\nx-request: r-1"
 
 
 def test_a_line_break_in_an_attribution_header_is_refused(runtime, cost_gateway):

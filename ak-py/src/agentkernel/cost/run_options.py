@@ -7,7 +7,7 @@ that using it never loads LiteLLM (deviation 34).
 
 import dataclasses
 import inspect
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from ..core.base import Agent, RunOptionsFactory, Session
@@ -62,12 +62,16 @@ class CostRunOptions:
         return dataclasses.replace(run_config, model_settings=settings)
 
     @staticmethod
-    def _pydanticai(model_settings: Any, headers: dict[str, str], agent: Agent) -> dict[str, Any]:
-        settings = dict(model_settings or {})
-        # Pydantic AI merges run settings over the agent's shallowly, so the agent's own headers come along.
-        native = (getattr(getattr(agent, "agent", None), "model_settings", None) or {}).get("extra_headers") or {}
-        settings["extra_headers"] = {**native, **(settings.get("extra_headers") or {}), **headers}
-        return settings
+    def _pydanticai(model_settings: Any, headers: dict[str, str], agent: Agent) -> Callable[[Any], dict[str, Any]]:
+        # Pydantic AI merges run settings over the agent's shallowly, so run-level extra_headers would drop the agent's.
+        # A run-level callable sees the model's, agent's and capabilities' settings, dict or callable, already merged
+        # in ctx.model_settings, so it carries their headers along.
+        def resolve(ctx: Any) -> dict[str, Any]:
+            run = dict((model_settings(ctx) if callable(model_settings) else model_settings) or {})
+            native = (ctx.model_settings or {}).get("extra_headers") or {}
+            return {**run, "extra_headers": {**native, **(run.get("extra_headers") or {}), **headers}}
+
+        return resolve
 
     @staticmethod
     def _adk(run_config: Any, headers: dict[str, str], agent: Agent) -> Any:
