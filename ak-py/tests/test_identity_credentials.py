@@ -935,8 +935,39 @@ class TestCredentialBroker:
         assert len(exchanger.calls) == 4
 
     @pytest.mark.asyncio
+    async def test_a_cached_token_is_kept_for_the_client_it_was_issued_to(self, manager, exchanger, principal):
+        # The same caller, agent, audience, scopes and inbound credential: only the client the agent exchanges as
+        # differs, as it does when an agent is given another client while tokens issued to the old one are cached.
+        first_client = AgentIdentitySpec(client_id="billing-agent", client_secret_key="BILLING_SECRET")
+        second_client = AgentIdentitySpec(client_id="billing-agent-v2", client_secret_key="BILLING_SECRET")
+
+        first = await manager.broker(principal, "billing", first_client).token_for(AUDIENCE)
+        again = await manager.broker(principal, "billing", first_client).token_for(AUDIENCE)
+        second = await manager.broker(principal, "billing", second_client).token_for(AUDIENCE)
+
+        assert first == again == "issued-1"
+        assert second == "issued-2"
+        assert [agent.client_id for agent in exchanger.agents] == ["billing-agent", "billing-agent-v2"]
+
+    @pytest.mark.asyncio
+    async def test_an_exchanger_says_who_else_a_token_is_issued_to(self, manager, exchanger, principal):
+        # An exchanger that asks as a client of its own when the agent declares none (the rfc8693 default client)
+        # names it through `issued_to`: a token issued to one such client is never served under another.
+        exchanger.issued_to = lambda agent: agent.client_id or "default-a"
+        await manager.broker(principal, "billing").token_for(AUDIENCE)
+        await manager.broker(principal, "billing").token_for(AUDIENCE)
+        exchanger.issued_to = lambda agent: agent.client_id or "default-b"
+        await manager.broker(principal, "billing").token_for(AUDIENCE)
+
+        assert len(exchanger.calls) == 2
+
+    def test_an_exchanger_issues_to_the_agents_client_unless_it_says_otherwise(self, exchanger):
+        assert exchanger.issued_to(AgentIdentitySpec(subject="billing", client_id="billing-agent")) == "billing-agent"
+        assert exchanger.issued_to(AgentIdentitySpec(subject="billing")) == ""
+
+    @pytest.mark.asyncio
     async def test_the_cache_key_names_no_one(self, manager, principal):
-        key = manager.broker(principal, "billing")._cache_key(AUDIENCE, ["a"], b"inbound-token")
+        key = manager.broker(principal, "billing")._cache_key(AUDIENCE, ["a"], b"inbound-token", "billing-agent")
 
         assert key.startswith("cred:issued:") and "alice" not in key and AUDIENCE not in key and "inbound-token" not in key
 
@@ -1340,6 +1371,53 @@ class TestTheStoreAcrossProcesses:
 
         with pytest.raises(AKConfigError, match="identity.credentials.store.type in_memory"):
             AgentRunner.run()
+
+    @staticmethod
+    def _a_worker_with(monkeypatch, exchanger: dict) -> None:
+        """The configuration of a queue worker: a shared credential store, its key set, and one exchanger."""
+        from agentkernel.core.config import AKConfig, _IdentityConfig
+        from agentkernel.pipeline.transport.base import QueueTransportFactory
+
+        monkeypatch.setenv(KEY_NAME, _encoded(os.urandom(32)))
+        provider = {"type": "static", "static": {"principals": {"ALICE_TOKEN": {"subject": "alice"}}}}
+        block = {"store": {"type": "redis", "redis": {}}, "encryption_key": KEY_NAME, "exchangers": [exchanger]}
+        monkeypatch.setattr(AKConfig.get(), "identity", _IdentityConfig.model_validate({"provider": provider, "credentials": block}))
+        monkeypatch.setattr(QueueTransportFactory, "resolve_type", staticmethod(lambda *args, **kwargs: "sqs"))
+        CredentialManager.reset()
+
+    def test_the_agent_runner_builds_the_capability_before_it_takes_a_message(self, monkeypatch):
+        # A queue worker authenticates nobody, so nothing built the manager until the first run asked for a token:
+        # a block that cannot be built (here the secret of an rfc8693 default client) left the worker up and
+        # every such run failing with "credentials are unavailable".
+        from agentkernel.pipeline.agent_runner import AgentRunner
+
+        endpoint = {"token_endpoint": "https://idp.test/token", "client_id": "oak-agents", "client_secret_key": "OAK_AGENTS_SECRET"}
+        self._a_worker_with(monkeypatch, {"audience": "orders-api", "type": "rfc8693", "rfc8693": endpoint})
+        monkeypatch.delenv("OAK_AGENTS_SECRET", raising=False)
+        monkeypatch.setattr(AgentRunner, "start", lambda self, exit_on_shutdown=True: pytest.fail("the runner started"))
+
+        try:
+            with pytest.raises(AKConfigError, match="client_secret_key for audience 'orders-api': secret 'OAK_AGENTS_SECRET' not found"):
+                AgentRunner.run()
+        finally:
+            CredentialManager.reset()
+
+    def test_a_worker_whose_capability_can_be_built_starts_with_it_built(self, monkeypatch):
+        from agentkernel.pipeline.agent_runner import AgentRunner
+        from agentkernel.pipeline.thread_runner import ThreadRunner
+
+        self._a_worker_with(monkeypatch, {"audience": "orders-api", "type": "passthrough"})
+        built: list[bool] = []
+        monkeypatch.setattr(AgentRunner, "__init__", lambda self: None)
+        monkeypatch.setattr(AgentRunner, "start", lambda self, exit_on_shutdown=True: built.append(CredentialManager._instance is not None))
+        monkeypatch.setattr(ThreadRunner, "install_shutdown_signal_handlers", staticmethod(lambda log: None))
+
+        try:
+            AgentRunner.run()
+        finally:
+            CredentialManager.reset()
+
+        assert built == [True]
 
     def test_the_io_handler_checks_it_too(self, monkeypatch):
         from agentkernel.pipeline.io_handler import IOHandler

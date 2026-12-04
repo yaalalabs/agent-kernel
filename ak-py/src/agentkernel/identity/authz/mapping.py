@@ -222,12 +222,33 @@ class AuthorizerMapping(PolicyTable):
             template = self._templates.get(setting)
             if template is None:
                 continue
-            kind, separator, _ = template.partition(":")
+            kind, separator, identifier = template.partition(":")
             if not separator or not kind or "{" in kind:
                 raise AKConfigError(
                     f"{self._where}.{setting} ('{template}') must begin with a type and a colon, as in 'user:{{subject}}': "
                     "the engine takes a type and an id, and the type is not a value's to choose"
                 )
+            if not identifier:
+                # Typed, and still no name: every agent (or tool, or caller) would render as the same empty id.
+                raise AKConfigError(
+                    f"{self._where}.{setting} ('{template}') names a type and no id: write what follows the colon, as in 'agent:{{id}}'"
+                )
+
+    def literal(self, setting: str) -> str | None:
+        """Return the name a setting gives when it is the same for every question: a template with no placeholder.
+
+        What an engine with rules of its own for a name (a relation OpenFGA can hold) checks when it is built,
+        since no request is needed to know it.
+
+        :param setting: A setting under ``mapping`` (``"levels.read"``, ``"tool.action"``).
+        :return: The name; None for a null setting, a ``tool`` one when the engine does not decide tools, and a
+            template that takes a value, whose name is not known until it is rendered.
+        :raises KeyError: For a setting the mapping does not have.
+        """
+        if setting not in self.PLACEHOLDERS:
+            raise KeyError(setting)
+        template = self._templates.get(setting)
+        return template if template is not None and not self._TOKEN.search(template) else None
 
     @staticmethod
     def typed(value: str) -> tuple[str, str]:

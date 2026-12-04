@@ -283,8 +283,37 @@ class TestTypedNames:
         with pytest.raises(AKConfigError, match=rf"authorization\.openfga\.mapping\.{setting} .* must begin with a type and a colon"):
             _mapping(names).require_typed(setting)
 
+    @pytest.mark.parametrize(
+        ("names", "setting"),
+        [
+            ({"resource": {"agent": "agent:"}}, "resource.agent"),
+            ({"subject": {"authenticated": "access:"}}, "subject.authenticated"),
+            ({"tool": {"resource": "tool:"}}, "tool.resource"),
+        ],
+    )
+    def test_a_template_that_names_a_type_and_no_id_is_named(self, names, setting):
+        # It has its type and its colon, and would render every agent as the one name `agent:`, which no engine holds.
+        with pytest.raises(AKConfigError) as refused:
+            _mapping(names).require_typed(setting)
+
+        assert str(refused.value) == (
+            f"authorization.openfga.mapping.{setting} ('{[*names[setting.split('.')[0]].values()][0]}') names a type and no id: "
+            "write what follows the colon, as in 'agent:{id}'"
+        )
+
     def test_a_null_setting_and_an_absent_tool_block_are_skipped(self):
         _mapping({"subject": {"everyone": None}, "resource": {"tag": None}}).require_typed("subject.everyone", "resource.tag", "tool.resource")
+
+    def test_a_template_with_no_placeholder_is_a_name_an_engine_can_check_when_it_is_built(self):
+        names = _mapping({"levels": {"read": "viewer", "write": None}, "tool": {"action": "invoke", "resource": "tool:{agent}/{tool}"}})
+
+        assert names.literal("levels.read") == "viewer"
+        assert names.literal("tool.action") == "invoke"
+        assert names.literal("levels.write") is None  # null: never asked about
+        assert names.literal("tool.resource") is None  # takes a value: its name is not known until it is rendered
+        assert _mapping().literal("tool.action") is None  # no tool block: the engine does not decide tools
+        with pytest.raises(KeyError):
+            names.literal("subject.team")
 
     def test_a_setting_the_mapping_does_not_have_is_a_programming_error(self):
         with pytest.raises(KeyError):

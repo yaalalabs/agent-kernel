@@ -280,6 +280,39 @@ class TestFilesThatCannotBeUsed:
 
         assert str(refused.value).endswith("policy.csv'): the rule 'p, group:support, agent:faq' has 2 values where the model's 'p' takes 3")
 
+    def test_a_grouping_rule_with_a_value_too_many_is_shown(self, tmp_path):
+        # Casbin keeps the extra value and still links the first two, so the row would grant the role to everyone
+        # it names whatever the third value was meant to restrict it to.
+        with pytest.raises(AKConfigError) as refused:
+            _authorizer(tmp_path, "p, role:admin, agent:faq, admin", "g, user:alice, role:admin, tenant-a")
+
+        assert str(refused.value).endswith("policy.csv'): the rule 'g, user:alice, role:admin, tenant-a' has 3 values where the model's 'g' takes 2")
+
+    @pytest.mark.asyncio
+    async def test_a_grouping_rule_is_measured_against_its_own_definition(self, tmp_path):
+        # A model of the operator's own may define a wider one (`g2 = _, _, _`): its rows take three values, not two.
+        packaged = CasbinAuthorizer.PACKAGED_MODEL.read_text()
+        model = _file(tmp_path, "model.conf", packaged.replace("g = _, _\n", "g = _, _\ng2 = _, _, _\n"))
+        assert "g2 = _, _, _" in Path(model).read_text()
+
+        accepted = _authorizer(tmp_path, "p, role:admin, agent:faq, admin", "g, user:alice, role:admin", "g2, a, b, c", model=model)
+        assert await accepted.agent_level(Principal(subject="alice", provider="oidc", namespace="n"), "faq") == AccessLevel.ADMIN
+
+        with pytest.raises(AKConfigError) as refused:
+            _authorizer(tmp_path, "p, role:admin, agent:faq, admin", "g2, a, b, c, d", model=model)
+        assert str(refused.value).endswith("the rule 'g2, a, b, c, d' has 4 values where the model's 'g2' takes 3")
+
+    def test_a_conditional_grouping_rule_takes_its_parameters_and_no_more(self, tmp_path):
+        # `g = _, _, (_, _)`: a link with two parameters, so a row is four values long.
+        packaged = CasbinAuthorizer.PACKAGED_MODEL.read_text()
+        model = _file(tmp_path, "model.conf", packaged.replace("g = _, _\n", "g = _, _, (_, _)\n"))
+
+        _authorizer(tmp_path, "p, role:admin, agent:faq, admin", "g, user:alice, role:admin, 2026-01-01, 2027-01-01", model=model)
+
+        with pytest.raises(AKConfigError) as refused:
+            _authorizer(tmp_path, "p, role:admin, agent:faq, admin", "g, user:alice, role:admin, 2026-01-01, 2027-01-01, more", model=model)
+        assert str(refused.value).endswith("has 5 values where the model's 'g' takes 4")
+
     def test_a_policy_casbin_cannot_load(self, tmp_path):
         with pytest.raises(
             AKConfigError, match=r"^authorization\.casbin\.policy \('.*policy\.csv'\) is not a policy Casbin can load with the model: "

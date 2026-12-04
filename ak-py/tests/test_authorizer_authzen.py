@@ -1025,6 +1025,40 @@ class TestTheClient:
         assert AuthZENAuthorizer(PDP_URL, timeout=2.5)._client.timeout == httpx.Timeout(2.5)
 
     @pytest.mark.asyncio
+    async def test_a_cookie_the_decision_point_sets_is_neither_kept_nor_sent_with_the_next_question(self):
+        # The client is shared by every caller: a cookie one answer set would travel with the next caller's question.
+        cookies: list[str | None] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            cookies.append(request.headers.get("Cookie"))
+            return httpx.Response(200, json={"decision": False}, headers={"Set-Cookie": "PDP_SESSION=alice; Path=/"})
+
+        authorizer = AuthZENAuthorizer(PDP_URL, transport=httpx.MockTransport(handler), tags=AgentTags(lambda: []), system_tiers=lambda agent_id: {})
+        question = EngineQuestion(principal=ALICE, subjects=authorizer._mapping.subjects(ALICE), action="read", resource="agent:billing")
+        await authorizer._allowed(question)
+        await authorizer._allowed(question)
+
+        assert cookies == [None, None]
+        assert len(authorizer._client.cookies) == 0
+
+    @pytest.mark.parametrize("pdp_url", ["http://pdp.internal", "http://10.0.0.7:3592", "http://cerbos:3592/"])
+    def test_a_plain_http_decision_point_on_another_host_is_warned_about_when_it_is_built(self, pdp_url, caplog):
+        with caplog.at_level(logging.WARNING, logger=LOGGER):
+            AuthZENAuthorizer(pdp_url)
+
+        assert [record.getMessage() for record in caplog.records] == [
+            "authorization.authzen.pdp_url is plain http to another host: who is asking, the token and the decisions travel unencrypted "
+            "unless the network between them encrypts. Use https outside development"
+        ]
+
+    @pytest.mark.parametrize("pdp_url", [PDP_URL, "http://localhost:3592", "http://127.0.0.1:3592", "http://[::1]:3592"])
+    def test_https_and_this_machine_are_not_warned_about(self, pdp_url, caplog):
+        with caplog.at_level(logging.WARNING, logger=LOGGER):
+            AuthZENAuthorizer(pdp_url)
+
+        assert caplog.records == []
+
+    @pytest.mark.asyncio
     async def test_the_token_is_read_through_the_secret_manager_handed_over(self, monkeypatch):
         from agentkernel.secret import SecretManager, SecretProvider
 

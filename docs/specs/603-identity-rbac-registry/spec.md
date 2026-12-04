@@ -237,7 +237,7 @@ class KeyValueCache(BaseModel):
 ```python
 class Keys(Enum):
     VOLATILE_CACHE = "v_cache"; NON_VOLATILE_CACHE = "nv_cache"; FRAMEWORK_CONTEXT = "framework_context"
-    OWNER = "owner"                      # NEW durable key, SessionOwner
+    OWNER = "owner"                      # NEW durable key, SessionOwner. Superseded by 10.1 (Phase H): "ak.owner"
 
 def get_principal(self) -> Optional[Principal]: ...     # fronts PRINCIPAL_CACHE_KEY in v_cache
 def get_tool_filter(self) -> Optional[ToolFilter]: ...  # fronts TOOL_FILTER_CACHE_KEY in v_cache
@@ -610,6 +610,7 @@ dev only". `TokenExchangerFactory.create(exchanger_config) -> TokenExchanger`: `
 dotted path, else `AKConfigError`; the names `rfc8693`, `entra_obo` and `id_jag` raise
 `AKConfigError(f"identity.credentials.exchangers[].type: {name} is not shipped yet; use a dotted
 path")` so a config written for a later release fails loudly (Q19).
+Superseded by 10.7 (Phase H): `exchange` also takes `agent: AgentIdentitySpec`, and `rfc8693` ships.
 
 **`CredentialBroker`** (`credential/broker.py`):
 
@@ -1261,6 +1262,7 @@ both read the same configuration. Branches, the type matched whatever its case: 
 adapter), `openfga`, `cedar`, `authzen`: each a reserved name that raises
 `AKConfigError(f"authorization.type: {name} is not shipped yet; use a dotted path")` until its
 adapter lands; a dotted path; else `AKConfigError`.
+Superseded by 10.3 to 10.5 (Phase H): `casbin`, `openfga` and `authzen` ship, and `cedar` alone stays reserved.
 `agentkernel.identity` exports `Authorizer`, `AuthorizerCapabilities`, `Decision`,
 `AuthorizerFactory` and `StaticAuthorizer`, lazily.
 
@@ -1323,7 +1325,9 @@ As built (iteration 18), where the gate differs from the outline above:
 - `visible` has an `async` twin as well, since it asks the authorizer. `visible_agents` is the
   authorizer's listing plus the agents a visibility admits, so it agrees with `visible`.
 - `tool_filter(principal, agent, level=None)` takes the level already resolved; a principal with
-  no level has no filter and gets the `PermissionError` of `authorize_agent`.
+  no level has no filter and gets the `PermissionError` of `authorize_agent`. Superseded in part by
+  10.2a (Phase H): the filter is built from one `Authorizer.check_tools` call handed that level,
+  where it was `filter_tools` and then `check_tool` for each refused tool's reason.
 - The synchronous forms work from any context. With no event loop running in the thread they go
   through `run_async_sync`; called from inside a coroutine (`AgentHandler.initialize` under
   `ChatService.execute`) they run the question to completion on a thread of their own with the
@@ -2270,6 +2274,11 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
     (`RealtimeConnection._rebuild`, `realtime/connection.py`), also wrote through `session.set`; its
     suite caught it, and it restores through `_restore` too. No other code constructs a `Session`
     outside the stores.
+  - As built (review of PR #1042, 2026-12-04, refinement 33): the path is public and takes the stored
+    entries whole, `Session.restore(entries) -> Self`, and `_restore` is gone. A bring-your-own
+    `SessionStore` (a dotted path, released in v0.10.2) rebuilt with `Session.set` like the built-ins
+    did, and would have failed on every `load`; a private method was no path for it. The five stores
+    and the realtime copy collect what they read and call it once.
 - The session's own writes go to `_data` directly: the constructor's two caches
   (`core/base.py:96-97`, through `self.set` today), `_record_owner` (`core/base.py:300`, likewise)
   and `clear()` (`core/base.py:327-332`, which keeps the owner, as today).
@@ -2281,9 +2290,20 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
 - Nothing outside `core/base.py` writes the cache keys through `Session.set` (checked: no match for
   `set("v_cache"`, `set("nv_cache"` or `set("owner"` in `ak-py/src`). Framework adapters write under
   their runner's name, never `ak.`.
-- Data: no release wrote `owner` (absent from v0.10.0 to v0.10.2). A session a `develop` build
+- Data: ~~no release wrote `owner` (absent from v0.10.0 to v0.10.2). A session a `develop` build
   stored under `owner` loads that key as ordinary data and reads as unowned; its next authenticated
-  run records `ak.owner`.
+  run records `ak.owner`.~~ Wrong, corrected in the review of PR #1042 (refinement 33): phase A
+  shipped in v0.10.0, and v0.10.0 to v0.10.2 record the owner under `owner` (`Session.Keys.OWNER`
+  there, written by `Runtime` after an authenticated run).
+  - Nothing migrates all the same (decided 2026-12-04, the rule of design section 10: no
+    compatibility shims and no migration window). A session stored by 0.10.x loads its `owner` entry
+    as ordinary data and has no owner, so the gate admits whoever continues it, and its next
+    authenticated run records `ak.owner`. `603.breaking.4.md` says so, and tells an operator whose
+    stored sessions must stay with their owners to clear the session store when upgrading.
+  - After the upgrade `owner` is an ordinary key: `restore` puts it back as it was stored.
+- Reads (review of PR #1042): `Session.get` and `get_all` return the owner record as a copy. It is
+  a plain dict, and the stored one handed out would let a caller change the owner by changing what
+  it read, around the setters' refusal. The caches are still handed out live.
 
 #### 10.2 The shared tool policy (refinement 26)
 
@@ -2332,9 +2352,12 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
     (`dict[str, str]`, empty by default).
   - `_AuthorizerMappingConfig`: `subject`, `resource`, `levels` (each defaulted) and
     `tool: _ToolMappingConfig | None = None`, whose presence hands tool decisions to the engine.
-  - `_EngineAuthorizerConfig(_TieredAuthorizerConfig)`: adds `mapping` (defaulted). A model validator
-    refuses a non-empty `tools` beside `mapping.tool` (`AKConfigError`: "tools and mapping.tool both
-    decide tools; keep one").
+  - `_EngineAuthorizerConfig(_TieredAuthorizerConfig)`: adds `mapping` (defaulted). A non-empty
+    `tools` beside `mapping.tool` is refused (`AKConfigError`: "authorization.<name>.tools and
+    authorization.<name>.mapping.tool both decide tools; keep one").
+    - As built after review (refinement 33): the section answers `decides_tools_twice()` and
+      `_AuthorizationConfig._check_authorizer_settings` raises, since a validator inside the section
+      could not name the section in its error.
   - Placeholders, by template: `user` takes `{subject}`, `{namespace}`, `{provider}`; `group`, `role`
     and `provider` take `{name}`; `everyone` and `authenticated` take none; `agent` takes `{id}`; `tag`
     takes `{name}`; `tool.resource` and `tool.action` take `{agent}` and `{tool}`.
@@ -2368,6 +2391,9 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
     `require_typed(*settings)` at construction, which raises `AKConfigError` naming a template that
     does not begin with a literal type and a colon: the type is literal text, since a placeholder
     there would let a value choose the type it is checked as. A null setting is skipped.
+    - Added in review (refinement 33): a template with nothing after the colon (`agent:`) is refused
+      too, since every agent would render as the same empty id; and `literal(setting)` returns the
+      name a setting gives when it takes no placeholder, for an engine that checks names when built.
 - `EngineQuestion` (frozen model): `principal: Principal`, `subjects: tuple[Subject, ...]`,
   `action: str`, `resource: str`. Who the principal is to the engine is `subjects`; the principal
   itself travels for an engine that decides on attributes (10.5 sends its groups, roles, namespace
@@ -2427,6 +2453,11 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
     `EngineAuthorizer` with `mapping.tool` from that level and one batch. So a run asks an engine for
     the level once, where it asked once to be admitted, once in `filter_tools` and once more for each
     refused tool's reason: a round trip each for a remote engine.
+  - Added in review (refinement 33): a subclass of either that overrides `check_tool` or
+    `filter_tools` and not `check_tools` is asked through the base composition, so its override
+    decides the run's tools. `_decides_lists()` reads the class's order of resolution: the one-call
+    path is taken only when `check_tools` is defined at or below the class that defines the other
+    two. A subclass that changes a tool decision and wants the one call overrides `check_tools`.
   - Both contracts assert that it gives each tool the decision `check_tool` gives it, and decides the
     same from a level it is handed.
 - A proprietary system: a dotted-path subclass whose constructor takes the whole `authorization` block
@@ -2489,6 +2520,10 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
     'x' is not a rule type of the model; it has p and g"). Casbin drops such a line, and with it the
     grant, or in a model with deny rules the refusal;
   - a `p` rule with another number of values than the model's policy definition takes, shown;
+  - a grouping rule likewise (review of PR #1042): pycasbin keeps a `g` row with a value too many
+    whole and still links its first two, so `g, user:alice, role:admin, tenant-a` would grant the
+    role outright. Each row is measured against its own definition, a conditional one's parameters
+    included (`g = _, _, (_, _)` takes four);
   - one question asked of the loaded files (a subject, a resource and an action no rule names),
     which finds a request of another shape, a matcher that is no expression and a model with no
     matcher: all three raise only on `enforce`.
@@ -2574,12 +2609,19 @@ is noted where it changed.
   refused request, the type alone for one that never got an answer, `a check was refused (<code>)`
   for an error among the answers, and `<n> answers to <m> checks` for a missing one. Never OpenFGA's
   message, which names what was asked; that is logged at debug level (`ak.identity.authz.openfga`).
-  The SDK's own retry of a 429 or a 5xx (three times, with backoff) is left as it is.
+  ~~The SDK's own retry of a 429 or a 5xx (three times, with backoff) is left as it is.~~ A request
+  is made once (`RetryParams(max_retry=0)`, refinement 33): the SDK's three retries each wait out a
+  `Retry-After` on the worker thread, so a decision outlasted its `timeout` many times over.
 - Checked at construction, each an `AKConfigError` naming the setting, with nothing sent: an `api_url`
   that is not an http or https address (the SDK accepts any string), a `store_id` or
   `authorization_model_id` that is not a ULID, a `timeout` of 0.1 seconds or less (the SDK takes
   milliseconds and reads 100 or less as seconds), a `membership_relation` OpenFGA could not hold, a
   token secret that is missing, and whatever else the client's own `is_valid()` refuses.
+  - Added in review (refinement 33): an `api_url` that carries credentials (not repeated in the
+    error; the SDK would drop them and ask with no token) or has no host; a mapped level, or a
+    `mapping.tool.action` with no placeholder, that OpenFGA could not hold as a relation; and a
+    token secret that is empty. A token sent over plain `http` to another host is a warning, as in
+    10.5.
   - Not checked: that the model has the types and relations the mapping names. That needs a request
     at startup, and OpenFGA says so itself on the first question, with a code the error carries.
 - Extra `openfga` (`openfga-sdk>=0.10.6,<0.11.0`); `require_extra("openfga", "authorization.type: openfga")`.
@@ -2656,7 +2698,9 @@ is noted where it changed.
   - `batch_size` is new. The specification sets no limit and each decision point has its own, which
     nothing here can read: Cerbos refuses, with a 400, a request naming more than 50 resources or more
     than 50 actions on one (its defaults, `server.requestLimits`). Fifty evaluations cannot name more
-    than fifty resources, so the default is safe there, and a listing over 21 agents is two requests.
+    than fifty resources, so the default is safe there. A listing is three evaluations per untagged
+    agent with the default levels, so one of more than 16 untagged agents is two requests, and each
+    tag an agent carries adds three more.
   - The answers are read in the order asked (section 7.2). A top-level `decision` beside them is
     ignored, as that section allows.
   - **No batch endpoint.** A decision point that answers the batch with 404, 405 or 501 is asked one
@@ -2685,6 +2729,11 @@ is noted where it changed.
     for use from several threads.
   - A redirect is not followed (the token would travel with it). Each request carries an
     `X-Request-ID` of its own (section 10.1.3), which the debug log repeats beside a refusal.
+  - Added in review (refinement 33): the kept client accepts no cookie (`ServiceHttp.no_cookies()`,
+    `identity/http.py`), so nothing one answer set travels with the next caller's question; and a
+    `pdp_url` that is plain `http` to a host other than this machine is a warning when the
+    authorizer is built (`ServiceHttp.is_plain_to_another_host`), not a refusal: a mesh or a tunnel
+    may encrypt the hop, which nothing here can see.
 - A failure (10.6): `authzen could not answer: HTTP <status>` for any status but 200, the exception's
   type for a request that got no answer, `an answer that is not a JSON object`, `an answer with no
   decision` (missing, or anything but a boolean: such an answer is not a no), `an answer with no
@@ -2754,7 +2803,8 @@ is noted where it changed.
     entry's default; with neither, a `CredentialError` naming the agent, and nothing is sent;
   - an agent that declares half a client (an id with no secret key, or the reverse) is refused the
     same way. It is not given the default: that is another identity than the one the operator meant
-    the agent to act as;
+    the agent to act as. Read by presence (refinement 33): an empty `client_id` or
+    `client_secret_key` is a client the agent declares and is refused, never a reason for the default;
   - a secret is read through `SecretManager` (the one handed to the constructor, else the
     process-wide one) for each exchange, so a rotated one is picked up. A secret that is missing,
     empty or cannot be read is a `CredentialError` naming the secret's key and whose it is, never its
@@ -2771,7 +2821,12 @@ is noted where it changed.
   - `post`: `client_id` and `client_secret` in the form, and no `Authorization` header.
 - The answer (RFC 8693 section 2.2.1): only a 200 whose body is a JSON object with a non-empty string
   `access_token`. `token_type` is kept as it came (`Bearer`, or `N_A` for a token that is not an
-  access token), `Bearer` when the answer gives none. The expiry is `expires_in` from now when it is a
+  access token), `Bearer` when the answer gives none. As built after review (refinement 33), the
+  answer is held to what was asked for, since a tool sends the token as a bearer token: an
+  `issued_token_type` other than `requested_token_type` (the access token type when unset) is
+  `"... failed: an answer whose token is not of the type asked for"`, and an access token whose
+  `token_type` is not `Bearer`, whatever its case, is `"... failed: an answer whose token is not a
+  bearer token"`. A field the endpoint leaves out refuses nothing. The expiry is `expires_in` from now when it is a
   finite JSON number; else the token's own `exp` claim when it is a JWT (the unverified read
   `passthrough` uses, now `TokenExchanger._expiry` on the base class); else now, so the broker hands
   the token over and keeps no copy. A string, a boolean and a number that is not finite (Python reads
@@ -2782,8 +2837,12 @@ is noted where it changed.
     `_`, `.` and `-`). Anything else, a sentence or a body that is not an OAuth error at all, is
     `"... failed: HTTP <status>"`. So is every status but 200, a redirect included, which is not
     followed: the subject token and the client's secret go to the endpoint that was named.
+    - Added in review (refinement 33): an `error` that holds, or is held in, any credential the
+      request carried is not repeated either, since an opaque token is as code-shaped as a code.
   - The description is logged at debug level (`ak.identity.credential.rfc8693`), its first 500
     characters, with the subject token and the client's secret struck out first should it quote them.
+    As built after review (refinement 33), each is struck out in every form it travelled in: as it
+    is, form-encoded both ways (`+` and `%20` for a space), and the Basic credential itself.
     Keycloak's descriptions are what tells an operator why a setup is refused ("Requested audience
     not available: orders-api"). The body of a failure with no error code is not logged.
   - An answer with no token is `"... failed: an answer with no token"`, and one that is not a JSON
@@ -2793,6 +2852,19 @@ is noted where it changed.
   exchanger, asked through `asyncio.to_thread`, which also keeps a secret store's round trip off the
   event loop. This section first said a short-lived client per exchange; the measurement of
   refinement 31 holds here too.
+  - Added in review (refinement 33): the client accepts no cookie, and a `token_endpoint` that is
+    plain `http` to another host is a warning at construction, both as in 10.5.
+- `TokenExchanger.issued_to(agent) -> str` (added in review, refinement 33): the client a token is
+  issued to, the agent's `client_id` by default and, for `rfc8693`, the client `_asking_as` would
+  pick (the entry's default for an agent that declares none, empty for half a client). The broker's
+  cache key includes it, so a token issued to one client is never served to a run that exchanges as
+  another: after an agent is given another client, or between deployments that share a store.
+- A queue worker builds the capability before it takes a message (added in review, refinement 33):
+  `AgentRunner._build_credentials()` calls `CredentialManager.get()` from `AgentRunner.run()` and from
+  the GCP runner (`CloudRunAgentRunner.run()`), which now also calls `_validate_credential_store`
+  (`test_gcp_cloudrun.py` pins both there). Until then a worker authenticated nobody, so nothing
+  built the block before a run first asked for a token, and a missing encryption key or default
+  client secret was "credentials are unavailable" on that run.
 - Checked at construction, each an `AKConfigError` naming the setting and the audience: a
   `token_endpoint` that is not an http or https address with a host, or has a fragment (RFC 6749
   section 3.2; a query is allowed); one that carries credentials (refused without repeating it); a
@@ -2844,11 +2916,14 @@ is noted where it changed.
 
 1. `Session.set` and `Session.delete` refuse `ak.` keys and the two cache keys (released API, so a
    `breaking` fragment; nothing in the package or its examples writes them).
-2. The owner record is `ak.owner`, and an unreadable one refuses every principal (unreleased; no
-   fragment).
+2. The owner record is `ak.owner`, and an unreadable one refuses every principal. The key was
+   released as `owner` (10.1), so `603.breaking.4.md` says the record moves, that a session stored
+   by 0.10.x is not carried over (it has no owner until its next authenticated run) and to clear the
+   session store when upgrading if that matters; it also tells the author of a session store to
+   rebuild with `Session.restore`.
 3. Three authorizers, each with a `mapping` to an existing model's names and opt-in engine-decided
-   tools, and `rfc8693` (`added` fragments; the pending `603.added.1.md`, which says only
-   `passthrough` ships, is corrected in place).
+   tools (`603.added.2.md`), and `rfc8693`, which is part of the pending credentials entry
+   (`603.added.1.md`, corrected in place: an unreleased capability has one entry).
 4. `TokenExchanger.exchange` takes `agent` (unreleased; no fragment).
 - Non-changes: `StaticAuthorizer`'s decisions, its constructor, its config and its YAML; the broker's
   cache key and its rules; `passthrough`'s behaviour.
@@ -2856,8 +2931,11 @@ is noted where it changed.
 #### 10.10 Phase H tests
 
 - `test_session_identity.py`: the refusals (`set`, `delete` on `ak.owner`, `v_cache`, `nv_cache`),
-  `get` still reading them, `_restore` accepting them; `test_sessions_valkey.py` and
-  `test_sessions_dynamodb.py`: a stored owner round-trips through the restore path.
+  `get` still reading them, `restore` accepting them, the owner record read as a copy, and an
+  `owner` entry (the shape v0.10.x stored included) read as the application's and no owner;
+  `test_sessions_valkey.py` and `test_sessions_dynamodb.py`: a stored owner round-trips through the
+  restore path; `test_session_restore.py`: the Redis, Cosmos DB and Firestore `load` over a fake
+  driver, and a store of an application's own.
 - `test_access_gate.py` (`TestAuthorizeSession`): an unreadable owner refuses the owner's own subject.
 - `test_authorizer_tiered.py` (new): `TieredAuthorizer` over a stub `agent_level`; `SubjectMatcher.forms`
   against `matches`; `AgentTags`.
@@ -3010,6 +3088,7 @@ class _StaticAuthorizerConfig(BaseModel):               # extra="forbid"
     grants: list[_GrantConfig] = []; tools: list[_ToolPolicyConfig] = []
 class _AuthorizationConfig(BaseModel):                  # extra="allow"; after validator below
     type: str = Field(default="static", description="static | dotted path to an Authorizer; casbin, openfga, cedar, authzen reserved")
+    # Superseded by 10.8 (Phase H): casbin, openfga and authzen are built-ins with a section each; cedar is reserved.
     static: Optional[_StaticAuthorizerConfig] = None    # one section per built-in backend
 
 class _RegistryStoreConfig(BaseModel):        # mixin: STORE names the block; a field validator on `ttl`
@@ -3479,8 +3558,9 @@ New files under `ak-py/tests/`:
   owner kept and the principal never stored, by the in-memory store (`test_runtime_principal`),
   the redis-like stores through Valkey's fake client (`test_sessions_valkey`, and
   `test_realtime_session_store` after a realtime call) and the DynamoDB store's fake driver
-  (`test_sessions_dynamodb`); Cosmos DB and Firestore store it as any other session key and have
-  no fake-driver suite. The ownership check (a subject or namespace mismatch, and a shared-channel
+  (`test_sessions_dynamodb`); Cosmos DB and Firestore store it as any other session key, and since
+  iteration 29 `test_session_restore.py` drives their `load`, and Redis's, over a fake driver
+  (section 10.10). The ownership check (a subject or namespace mismatch, and a shared-channel
   owner bound to its platform's provider and namespace rather than exempt) is
   `test_access_gate`'s `TestAuthorizeSession`; the chat service answers it 403
   (`test_chat_service_core`).
@@ -3873,7 +3953,7 @@ exchange, across the same surfaces.
     `Identity`: the Guard stage's set is renamed *Identity and access* and takes both roles, so the
     engines sit beside the identity providers without being called one.
   - Every configuration block and class the pages show was loaded through the configuration models
-    and built by its factory (`iter35/check_docs.py`): the Casbin policy asked as the page reads it,
+    and built by its factory (a local script, not committed): the Casbin policy asked as the page reads it,
     the AuthZEN request compared with the JSON shown, the `rfc8693` form and its client, both
     bring-your-own classes.
   - Found while writing, not changed: every process that carries `identity.credentials` builds the
@@ -4465,3 +4545,37 @@ Mechanism changes found while detailing, each inside a settled decision and mirr
    - One HTTP client is kept, as refinement 31 decided for `authzen`; the default client's secret is
      looked for once at startup and read again for each exchange; the endpoint's description of a
      refusal is logged at debug level with the token and the secret struck out.
+33. **What the review of PR #1042 changed** (2026-12-04). Each is written where it applies; this is
+   the list, with the reason for the ones that went another way than the comment asked.
+   - **The restore path is public, and the spec's premise about `owner` is corrected** (10.1). The
+     spec held that no release wrote `owner`; v0.10.0 to v0.10.2 did. A migration was written and
+     then taken out on the same day: backward compatibility of stored sessions is not kept (design
+     section 10), so the breaking fragment says what an upgrade does to them instead.
+     `Session.restore` is public, since a session store of an application's own has no other way to
+     put back the owner record, and the owner record is handed out as a copy.
+   - **A Casbin grouping rule is checked like a policy rule** (10.3): pycasbin keeps a `g` row with
+     a value too many and links its first two.
+   - **A kept HTTP client keeps no cookie, and plain `http` to another host is a warning** (10.4,
+     10.5, 10.7). The comments asked for `https` to be required. It is not: a service mesh, a
+     sidecar or a compose network encrypts or confines the hop where nothing here can see, an
+     example on one machine names a container by its host name, and a setting to allow it again
+     would be a new knob whose only use is to turn a check off. Loopback is not warned about.
+   - **OpenFGA is asked once** (10.4): no retry by the SDK, and no setting for one. A retry belongs
+     to whoever can see the whole deadline, and a decision that cannot be had fails closed already.
+     Its address may carry no credentials, and every relation the mapping names is checked as one.
+   - **A typed name needs an id** (10.2a), and an empty token secret is refused (10.4).
+   - **A subclass that changes one tool decision is asked for it** (10.2a). `check_tools` took the
+     one-call path past an override of `check_tool` or `filter_tools`, so the override decided
+     nothing for a run. The base composition is used wherever `check_tools` is not the most derived
+     of the three. The gate's `narrow_async` still asks `filter_tools`.
+   - **The exchanger holds the answer to what it asked for** (10.7): the issued token's type, a
+     bearer token for an access token, a client read by presence, a token cached per client
+     (`TokenExchanger.issued_to`), and an `error` never repeated when it holds what was sent. That
+     last check reads the request, where the comment asked for a list of the codes RFC 6749 and
+     RFC 8693 name: an authorization server's own codes are what tells an operator why it refused,
+     and a list would have turned each into "HTTP 400".
+   - **A queue worker builds the credentials capability when it starts** (10.7), so a missing
+     encryption key stops it where the accepting process already stopped.
+   - **The two-deciders error names its section** (10.2a), and `603.added.3.md` is folded into
+     `603.added.1.md`: neither the credentials of phase F nor `rfc8693` is released, and an
+     unreleased capability gets one entry, corrected in place.

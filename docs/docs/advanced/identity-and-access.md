@@ -526,7 +526,7 @@ identity:
 
 | Setting | Meaning |
 | --- | --- |
-| `token_endpoint` | Required. The token endpoint's address: `http` or `https`, with no fragment and no credentials in it. |
+| `token_endpoint` | Required. The token endpoint's address: `http` or `https`, with no fragment and no credentials in it. Use `https`: plain `http` to another host is accepted, for a network that encrypts the hop itself, and logged as a warning at startup. |
 | `client_id`, `client_secret_key` | The default client: the one an exchange is made as for an agent that declares none. Set both or neither. `client_secret_key` names a secret resolved through the [secret capability](./secrets.md). |
 | `client_auth` | How the client authenticates: `basic` (HTTP Basic, the default) or `post` (`client_id` and `client_secret` in the request body). |
 | `subject_token_type` | What the caller's credential is, as an RFC 8693 token type. Default `urn:ietf:params:oauth:token-type:access_token`. |
@@ -548,9 +548,10 @@ registry:
 
 `Module.describe(agent, identity={"client_id": ..., "client_secret_key": ...})` declares the same in
 code. An agent that declares no client is given the exchanger's default one. With neither, `token_for`
-raises `CredentialError` and nothing is sent. An agent that declares only one of the two is refused as
-well, and is not given the default client: that would be another identity than the one you meant it to
-act as.
+raises `CredentialError` and nothing is sent. An agent that declares only one of the two, or an empty
+one, is refused as well, and is not given the default client: that would be another identity than the
+one you meant it to act as. A token is cached for the client it was issued to, so an agent given another
+client is not served a token its old one obtained.
 
 What to know:
 
@@ -558,20 +559,26 @@ What to know:
   caller's token as `subject_token`, `subject_token_type`, `audience`, the scopes as `scope`, and
   `requested_token_type` when set. No `actor_token` and no `resource` are sent, and a redirect is not
   followed.
-- **Secrets.** A client's secret is read for each exchange, so a rotated secret is picked up without a
-  restart. The default client's secret is also read once when the exchanger is built, so one that is
-  missing stops the application. Every process that carries the `identity.credentials` block builds the
-  exchangers, the one that only accepts requests included, so each needs the default client's secret;
-  an agent's own client secret is needed only where agents run.
+- **Secrets.** A client's secret is read through the [secret capability](./secrets.md) for each
+  exchange, so one rotated in the secret provider is picked up within `secret.cache_ttl` (300 seconds by
+  default) without a restart; one set in the environment needs a restart. The default client's secret is
+  also read once when the exchanger is built, so one that is missing stops the application. Every process
+  that carries the `identity.credentials` block builds the exchangers, the one that only accepts requests
+  included, so each needs the default client's secret ([Deployments](#deployments) says how it reaches
+  them); an agent's own client secret is needed only where agents run.
 - **Basic authentication.** The client id and the secret are form-encoded before they are joined and
   Base64-encoded, as RFC 6749 requires, so a secret holding a `+` or a `%` arrives as it was written.
 - **The token's lifetime** is the answer's `expires_in`, or else the token's own `exp` claim. A token
   with neither is handed to the tool and not cached.
+- **The answer is held to what was asked for.** A tool sends the token as a bearer token, so an answer
+  whose `issued_token_type` is not the type requested (an access token, unless `requested_token_type`
+  names another), or whose access token is not a `Bearer` one (`N_A`, `DPoP`), is a failure and no token.
 - **A refusal** reaches the tool as a `CredentialError` carrying the endpoint's error code and nothing
   else: `the token exchange for audience 'orders-api' was refused: invalid_request`. The endpoint's
   description of the refusal, which is what says why, is logged at debug level by the
   `ak.identity.credential.rfc8693` logger, with the caller's token and the client's secret struck out.
-  An answer that is not an OAuth error is `failed: HTTP <status>`.
+  An answer that is not an OAuth error, or whose `error` repeats what was sent, is
+  `failed: HTTP <status>`.
 - **The authorization server decides** whether a client may exchange a token at all. Keycloak, for
   example, requires the requesting client to be confidential with standard token exchange enabled, the
   `audience` to be a client of the same realm, and the caller's token to name the requesting client in
@@ -615,9 +622,11 @@ class PartnerExchanger(TokenExchanger):
 and `client_secret_key` its descriptor declares, if any. `actor` is the same agent as a principal. Raise
 `CredentialError` for an exchange that is refused, and the tool receives it; any other exception reaches
 the tool as a `CredentialError` that names only the exception's type. Set `cacheable = False` on the class
-when what it returns must not be kept, such as a token that is the caller's own. An exchanger must never
-log a token. `agentkernel.identity.credential.testing.TokenExchangerContract` is a reusable pytest suite
-for an implementation.
+when what it returns must not be kept, such as a token that is the caller's own. Cached tokens are kept
+apart by `issued_to(agent)`, which answers the agent's `client_id`: override it when your exchanger asks
+as another client than that one. An exchanger must never log a token.
+`agentkernel.identity.credential.testing.TokenExchangerContract` is a reusable pytest suite for an
+implementation.
 
 ## Authorization
 
@@ -727,7 +736,10 @@ principal continues it. Anyone else who sends its `session_id`, an anonymous cal
 `403`, `Session '<id>' belongs to another principal`. A session nobody authenticated in has no owner
 and stays open. The owner is kept with the session under a key the runtime owns (`ak.owner`), which
 application code reads through `session.get_owner()` and cannot write or delete; an owner record that
-cannot be read refuses everyone rather than leaving the session open.
+cannot be read refuses everyone rather than leaving the session open. A session stored by 0.10.x, which
+kept the record under `owner`, is not carried over: it has no owner, and the first authenticated caller
+to send its id becomes its owner. Clear the session store when you upgrade if stored sessions must stay
+with their owners.
 
 A conversation on a messaging platform or a realtime call is shared by nature: several people post in
 one Slack thread. Such a session belongs to the place it started in (the platform and its workspace,
@@ -918,11 +930,11 @@ HTTP. Install `agentkernel[openfga]`. The server must offer batch check (OpenFGA
 authorization:
   type: openfga
   openfga:
-    api_url: http://openfga:8080
+    api_url: https://openfga.internal
     store_id: 01HVMMBCMGZNT3SED4Z17ECXCA
     authorization_model_id: null       # omitted, the store's latest model
     api_token_key: OPENFGA_API_TOKEN   # names a secret; omitted, no token is sent
-    timeout: 5                         # seconds to wait for one request
+    timeout: 5                         # seconds to wait for one request; a request is not retried
     membership_relation: member        # the relation between a caller and its groups, roles and provider
     tools:                             # the tool policy, as under static
       - agent: support-triage
@@ -960,6 +972,10 @@ with tuples:
   the log, and is never read as a refusal.
 - **Pin the model** with `authorization_model_id` when a new model should take effect only when you
   say so. Without it, a model written to the store is used at once.
+- **One attempt per request.** A request that fails or times out is not retried, so a decision is
+  bounded by `timeout` and an overloaded store is not asked again. The run that needed the decision fails.
+- **Use `https` when the store takes a token.** A token sent over plain `http` to another host is
+  accepted, for a network that encrypts the hop itself, and logged as a warning at startup.
 
 ### AuthZEN (`authzen`)
 
@@ -1024,6 +1040,8 @@ Only an answer whose `decision` is `true` approves.
   on, which is logged once as a warning.
 - **What is not read:** the `context` of a decision, the decision point's metadata document (the API is
   asked at its default paths under `pdp_url`) and the search endpoints. A redirect is not followed.
+- **Use `https`.** Each request carries who is asking and brings back a decision. Plain `http` to another
+  host is accepted, for a network that encrypts the hop itself, and logged as a warning at startup.
 
 ### An existing policy system
 
@@ -1034,7 +1052,7 @@ OAK asks in your names and you write no second policy:
 authorization:
   type: openfga
   openfga:
-    api_url: http://openfga:8080
+    api_url: https://openfga.internal
     store_id: 01HVMMBCMGZNT3SED4Z17ECXCA
     mapping:
       subject:
@@ -1114,10 +1132,12 @@ would have affected:
 - A [policy engine](#policy-engines)'s settings are checked the same way, with nothing sent to the
   engine. Its section must be present and its extra installed. A Casbin model or policy file must
   exist and load, every policy line must be of a rule type the model defines (Casbin itself drops such
-  a line without a word), and the model must answer a `(subject, resource, action)` question. An
-  OpenFGA `api_url` must be an `http` or `https` address and its `store_id` a valid id. An AuthZEN
-  `pdp_url` must be an `http` or `https` address with no credentials in it. A token secret an engine
-  names must exist, a `mapping` template may use only its own placeholders, and `tools` may not sit
+  a line without a word), every rule must have as many values as its definition takes (a `g` row with a
+  value too many would still grant the role), and the model must answer a `(subject, resource, action)`
+  question. An OpenFGA `api_url` must be an `http` or `https` address with no credentials in it, its
+  `store_id` a valid id, and each level's name a relation OpenFGA can hold. An AuthZEN `pdp_url` must
+  be an `http` or `https` address with no credentials in it. A token secret an engine names must exist
+  and not be empty, a `mapping` template may use only its own placeholders, and `tools` may not sit
   beside `mapping.tool`. The error names the setting, for example `authorization.casbin.policy`.
 - A grant that names an agent id or a tag no agent carries, and a `role:` subject with no role mapper
   configured, are logged as warnings: they match nothing today. So are an agent's hosted and
@@ -1214,7 +1234,10 @@ class AcmeAuthorizer(EngineAuthorizer):
 names, and `question.principal` the principal itself, for a system that decides on attributes. Only an
 answer that is `True` approves. Raise `AuthorizerError` when the system cannot answer; any other
 exception is turned into one that names the engine and the exception's type, and the run does not
-start. Override `_allowed_many` when the system answers several questions in one call.
+start. Override `_allowed_many` when the system answers several questions in one call. To change a tool
+decision in a subclass of a built-in authorizer, override `check_tools`, which decides a run's tools in
+one go. A rule you add in `check_tool` or `filter_tools` instead is enforced too, in runs and in
+listings, at the cost of deciding tool by tool.
 `agentkernel.identity.authz.testing.EngineToolContract` covers engine-decided tools, beside
 `AuthorizerContract`.
 
@@ -1272,7 +1295,9 @@ credential of a static provider reaches that process as an environment variable 
   as well. The authorizer module keeps
   its `handler_path` contract and the connections table its `user_id` hash key: the Terraform modules
   are unchanged. With `identity.credentials`, use a shared store (`redis`, `valkey` or `dynamodb`) that
-  the request-handler, `$connect` and agent-runner Lambdas can all reach.
+  the request-handler, `$connect` and agent-runner Lambdas can all reach, and give all three the
+  `encryption_key` secret. With an `rfc8693` exchanger they each build it too, so all three also need
+  the `auth` extra in their package and the secret of the exchanger's default client.
 - **AWS ECS** ([guide](../deployment/aws-containerized.md)): the REST service authenticates every
   request; in WebSocket mode the service authenticates the handshake's `?token=`, and custom WebSocket
   routes receive `{"message": ..., "principal": ...}`. With `identity.credentials` in WebSocket mode,
@@ -1284,8 +1309,10 @@ credential of a static provider reaches that process as an environment variable 
   the `secretStore` mount reaches only the agent-executing tier. With `identity.credentials`, the
   `encryption_key` secret reaches every tier, since the io handler and the gateway keep tokens and the
   agent runner reads them, and the store is a shared one. The secret of an `rfc8693` exchanger's
-  default client reaches every tier as well; an agent's own client secret reaches the agent runner
-  only.
+  default client reaches every tier as well, since each builds the exchanger and stops at startup
+  without it. The `secretStore` mount does not reach the io handler or the gateway, so deliver both
+  secrets to those tiers through `ioHandler.extraEnv` and `wsGateway.extraEnv` from a Secret, as a
+  static provider's keys are. An agent's own client secret reaches the agent runner only.
 - **GCP** ([guides](../deployment/gcp-serverless.md)): the examples authenticate Google identity
   tokens at the API Gateway, and the application runs as the anonymous principal. The gateway calls
   Cloud Run with its own token in `Authorization` and forwards the caller's header as

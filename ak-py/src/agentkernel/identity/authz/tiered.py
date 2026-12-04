@@ -77,7 +77,12 @@ class TieredAuthorizer(Authorizer):
     """An authorizer whose tool decisions are the tool policy applied to the level its subclass answers.
 
     A subclass implements ``agent_level`` and may override ``visible_agents`` and extend ``validate``;
-    ``check_tool``, ``filter_tools`` and the tool half of ``validate`` are this class's.
+    ``check_tool``, ``filter_tools``, ``check_tools`` and the tool half of ``validate`` are this class's.
+
+    The tools of a run are decided by ``check_tools``, a listing's by ``filter_tools``, and here both come
+    from one decision over the whole list. A subclass that changes a tool decision overrides ``check_tools``
+    to keep that. One that overrides ``check_tool`` or ``filter_tools`` instead is still enforced
+    everywhere: the list is then decided tool by tool through its methods, at a level question per tool.
     """
 
     def __init__(
@@ -147,10 +152,35 @@ class TieredAuthorizer(Authorizer):
         return self._tier_decision(tool, self._tier(policy, tool, lambda: self._declared_tiers(agent_id)), level)
 
     async def filter_tools(self, principal: Principal, agent_id: str, tools: list[str]) -> list[str]:
+        if not self._decides_lists():
+            # A subclass answers tool by tool: the list is the walk over its `check_tool`.
+            return await Authorizer.filter_tools(self, principal, agent_id, tools)
         decisions = await self.check_tools(principal, agent_id, tools)
         return [tool for tool in tools if decisions[tool].allowed]
 
     async def check_tools(self, principal: Principal, agent_id: str, tools: list[str], level: AccessLevel | None = None) -> dict[str, Decision]:
+        if not self._decides_lists():
+            # A subclass changed a single-tool method: its list form, then its reason for each tool left out.
+            return await Authorizer.check_tools(self, principal, agent_id, tools, level)
+        return await self._decided_by_the_policy(principal, agent_id, tools, level)
+
+    @classmethod
+    def _decides_lists(cls) -> bool:
+        """Say whether ``check_tools`` may decide a list of tools in one go for this class.
+
+        It may not once a subclass has overridden ``check_tool`` or ``filter_tools`` below the class whose
+        ``check_tools`` is in use: a list decided in one go never calls them, so a rule added there (a tool
+        switched off, say) would hold in a listing and not in a run. The base class's composition, which is
+        built on the two, is used then.
+        """
+        defined = {
+            name: next(depth for depth, owner in enumerate(cls.__mro__) if name in vars(owner))
+            for name in ("check_tools", "check_tool", "filter_tools")
+        }
+        return defined["check_tools"] <= min(defined["check_tool"], defined["filter_tools"])
+
+    async def _decided_by_the_policy(self, principal: Principal, agent_id: str, tools: list[str], level: AccessLevel | None) -> dict[str, Decision]:
+        """Decide a list from the tool policy and one level: what ``check_tools`` answers when no subclass decides tool by tool."""
         if not tools:
             return {}
         policy = self._policies.for_agent(agent_id)

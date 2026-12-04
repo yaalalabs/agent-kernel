@@ -15,6 +15,7 @@ from ...core.model import AccessLevel
 from ...core.util.factory import AKConfigError
 from ...secret import SecretManager, SecretNotFoundError
 from ..errors import AuthorizerError
+from ..http import ServiceHttp
 from .engine import EngineAuthorizer, EngineQuestion
 from .mapping import AuthorizerMapping
 from .tags import AgentTags
@@ -145,6 +146,12 @@ class AuthZENAuthorizer(EngineAuthorizer):
         self._user_type = AuthorizerMapping.typed(user.value)[0]
         self._properties = SubjectProperties(subject_properties, self.SECTION)
         address = self._address(pdp_url)
+        if ServiceHttp.is_plain_to_another_host(address):
+            # Not refused: a mesh or a tunnel may encrypt the hop, which nothing here can see.
+            self._log.warning(
+                f"{self.SECTION}.pdp_url is plain http to another host: who is asking, the token and the decisions travel unencrypted "
+                "unless the network between them encrypts. Use https outside development"
+            )
         self._evaluation_url = f"{address}{self.EVALUATION_PATH}"
         self._evaluations_url = f"{address}{self.EVALUATIONS_PATH}"
         if timeout <= 0:
@@ -158,8 +165,9 @@ class AuthZENAuthorizer(EngineAuthorizer):
             self._headers["Authorization"] = f"Bearer {self._token(token_key, secrets)}"
         # One client for the life of the authorizer: building one costs milliseconds and a new connection a
         # handshake, and a level is asked for every run. It is synchronous, so it belongs to no event loop,
-        # and its connection pool is safe to share between the worker threads that ask through it.
-        self._client = httpx.Client(timeout=timeout, follow_redirects=False, transport=transport)
+        # and its connection pool is safe to share between the worker threads that ask through it. Every
+        # caller shares it, so it keeps no cookie an answer sets.
+        self._client = httpx.Client(timeout=timeout, follow_redirects=False, transport=transport, cookies=ServiceHttp.no_cookies())
         self._batched = True
         self._batched_lock = threading.Lock()
 

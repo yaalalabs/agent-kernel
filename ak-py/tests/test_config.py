@@ -1203,10 +1203,16 @@ class TestAuthorizationConfig:
         with pytest.raises(ValueError, match="agent"):
             _AuthorizerMappingConfig.model_validate({"resource": {"agent": None}})
 
-    def test_a_tool_policy_beside_a_tool_mapping_is_refused(self):
-        # Two deciders for a tool: the deny list would be dropped without a word once the engine is asked.
-        with pytest.raises(AKConfigError, match=r"tools and mapping\.tool both decide tools; keep one"):
-            _EngineAuthorizerConfig.model_validate({"tools": [{"agent": "billing", "deny": ["purge"]}], "mapping": {"tool": {}}})
+    @pytest.mark.parametrize("selected", ["casbin", "static"])
+    def test_a_tool_policy_beside_a_tool_mapping_is_refused_naming_its_section(self, selected):
+        # Two deciders for a tool: the deny list would be dropped without a word once the engine is asked. The
+        # error names the section, whether or not `type` selects it: a load that fails must say where to look.
+        both = {"policy": "policy.csv", "tools": [{"agent": "billing", "deny": ["purge"]}], "mapping": {"tool": {}}}
+
+        with pytest.raises(AKConfigError) as refused:
+            _AuthorizationConfig.model_validate({"type": selected, "static": {}, "casbin": both})
+
+        assert str(refused.value) == "authorization.casbin.tools and authorization.casbin.mapping.tool both decide tools; keep one"
 
     def test_an_empty_tool_policy_beside_a_tool_mapping_is_accepted(self):
         section = _EngineAuthorizerConfig.model_validate({"tools": [], "mapping": {"tool": {"names": {"refund": "payments.refund"}}}})
@@ -1269,7 +1275,9 @@ class TestAuthorizationConfig:
             _AuthorizationConfig.model_validate({"type": "casbin", "casbin": {"policy": "policy.csv", key: []}})
 
     def test_the_casbin_section_refuses_a_tool_policy_beside_a_tool_mapping(self):
-        with pytest.raises(AKConfigError, match=r"tools and mapping\.tool both decide tools; keep one"):
+        with pytest.raises(
+            AKConfigError, match=r"^authorization\.casbin\.tools and authorization\.casbin\.mapping\.tool both decide tools; keep one$"
+        ):
             _AuthorizationConfig.model_validate(
                 {"type": "casbin", "casbin": {"policy": "policy.csv", "tools": [{"agent": "billing"}], "mapping": {"tool": {}}}}
             )
@@ -1362,7 +1370,9 @@ class TestAuthorizationConfig:
             _AuthorizationConfig.model_validate({"type": "openfga", "openfga": {**self.OPENFGA, "timeout": timeout}})
 
     def test_the_openfga_section_refuses_a_tool_policy_beside_a_tool_mapping(self):
-        with pytest.raises(AKConfigError, match=r"tools and mapping\.tool both decide tools; keep one"):
+        with pytest.raises(
+            AKConfigError, match=r"^authorization\.openfga\.tools and authorization\.openfga\.mapping\.tool both decide tools; keep one$"
+        ):
             _AuthorizationConfig.model_validate(
                 {"type": "openfga", "openfga": {**self.OPENFGA, "tools": [{"agent": "billing"}], "mapping": {"tool": {}}}}
             )
@@ -1485,7 +1495,9 @@ class TestAuthorizationConfig:
         assert (properties.groups, properties.roles, properties.namespace, properties.provider) == (None, None, None, "provider")
 
     def test_the_authzen_section_refuses_a_tool_policy_beside_a_tool_mapping(self):
-        with pytest.raises(AKConfigError, match=r"tools and mapping\.tool both decide tools; keep one"):
+        with pytest.raises(
+            AKConfigError, match=r"^authorization\.authzen\.tools and authorization\.authzen\.mapping\.tool both decide tools; keep one$"
+        ):
             _AuthorizationConfig.model_validate(
                 {"type": "authzen", "authzen": {**self.AUTHZEN, "tools": [{"agent": "billing"}], "mapping": {"tool": {}}}}
             )

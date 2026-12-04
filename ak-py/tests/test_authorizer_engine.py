@@ -310,6 +310,31 @@ class TestToolsDecidedByTheEngine:
         assert await self._authorizer().check_tool(ALICE, "billing", "lookup_invoice") == Decision(allowed=True)
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("overridden", ["check_tool", "filter_tools"])
+    async def test_a_rule_a_subclass_adds_in_a_single_tool_method_reaches_the_run_and_the_listing(self, overridden):
+        # An engine the application subclasses to switch one tool off, in the method the contract answers in. The
+        # engine allows the tool, so only the subclass's rule can refuse it, in the run's filter as in a listing.
+        class SwitchedOff(TableAuthorizer):
+            if overridden == "check_tool":
+
+                async def check_tool(self, principal, agent_id, tool):
+                    if tool == "lookup_invoice":
+                        return Decision(allowed=False, reason="Tool 'lookup_invoice' is switched off")
+                    return await super().check_tool(principal, agent_id, tool)
+
+            else:
+
+                async def filter_tools(self, principal, agent_id, tools):
+                    return [tool for tool in await super().filter_tools(principal, agent_id, tools) if tool != "lookup_invoice"]
+
+        authorizer = SwitchedOff(self.ROWS, mapping=self.MAPPING, system_tiers=self._system_tiers)
+
+        decisions = await authorizer.check_tools(ALICE, "billing", ["lookup_invoice", "refund"], WRITE)
+
+        assert (decisions["lookup_invoice"].allowed, decisions["refund"].allowed) == (False, True)
+        assert await authorizer.filter_tools(ALICE, "billing", ["lookup_invoice", "refund"]) == ["refund"]
+
+    @pytest.mark.asyncio
     async def test_a_refusal_names_the_tool_and_the_engine(self):
         assert await self._authorizer().check_tool(ALICE, "billing", "export_ledger") == Decision(
             allowed=False, reason="Tool 'export_ledger' is refused by the table policy"

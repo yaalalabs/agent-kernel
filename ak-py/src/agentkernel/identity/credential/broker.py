@@ -101,7 +101,7 @@ class CredentialBroker:
         if inbound is None:
             raise CredentialError("no inbound credential for this run")
 
-        key = self._cache_key(audience, wanted, inbound)
+        key = self._cache_key(audience, wanted, inbound, exchanger.issued_to(self._identity))
         cached = await self._stored(self._store.get, key) if exchanger.cacheable else None
         if cached is not None:
             issued = IssuedToken.model_validate_json(cached)
@@ -118,13 +118,15 @@ class CredentialBroker:
             await self._stored(self._store.put, key, issued.model_dump_json().encode(), issued.expires_at)
         return issued.access_token
 
-    def _cache_key(self, audience: str, scopes: list[str], inbound: bytes) -> str:
+    def _cache_key(self, audience: str, scopes: list[str], inbound: bytes, issued_to: str) -> str:
         """
         The store key of an issued token: a digest, so the key names no user, no audience and no token.
 
         :param audience: The audience.
         :param scopes: The scopes asked for, in any order.
         :param inbound: The run's inbound credential, so a token is reused only for the credential it was issued for.
+        :param issued_to: The client the exchange is made as (``TokenExchanger.issued_to``), so a token is reused
+            only for the client it was issued to: the agent's id alone does not say which client it exchanges as.
         """
         principal = self._principal
         parts = [
@@ -132,6 +134,7 @@ class CredentialBroker:
             principal.provider if principal else None,
             principal.namespace if principal else None,
             self._agent_id,
+            issued_to,
             audience,
             sorted(scopes),
             hashlib.sha256(inbound).hexdigest(),

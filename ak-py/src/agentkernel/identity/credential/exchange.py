@@ -63,6 +63,19 @@ class TokenExchanger(ABC):
         :return: The issued token.
         """
 
+    def issued_to(self, agent: AgentIdentitySpec) -> str:
+        """
+        Says who a token exchanged for an agent is issued to, as far as this exchanger decides it. The broker
+        keeps the tokens it caches apart by the answer, so one issued to a client is never served to a run that
+        exchanges as another: after an agent is given another client, or while two deployments that share a
+        credential store name different ones.
+
+        :param agent: How the run's agent identifies itself.
+        :return: The client's id; empty when the exchanger asks as nobody in particular. The default is the
+            client the agent declares. An exchanger that falls back to a client of its own names that one.
+        """
+        return agent.client_id or ""
+
     @staticmethod
     def _expiry(token: str) -> float | None:
         """

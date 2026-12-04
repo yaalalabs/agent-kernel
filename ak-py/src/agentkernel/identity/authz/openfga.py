@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from openfga_sdk import ClientConfiguration
 from openfga_sdk.client.models import ClientBatchCheckItem, ClientBatchCheckRequest, ClientTuple
+from openfga_sdk.configuration import RetryParams
 from openfga_sdk.credentials import CredentialConfiguration, Credentials
 from openfga_sdk.exceptions import ApiException
 from openfga_sdk.sync import OpenFgaClient
@@ -20,6 +21,7 @@ from ...core.model import AccessLevel
 from ...core.util.factory import AKConfigError
 from ...secret import SecretManager, SecretNotFoundError
 from ..errors import AuthorizerError
+from ..http import ServiceHttp
 from .engine import EngineAuthorizer, EngineQuestion
 from .mapping import AuthorizerMapping, Subject
 from .tags import AgentTags
@@ -82,6 +84,8 @@ class OpenFGAAuthorizer(EngineAuthorizer):
     # a control character) and what it would read as something else (`#` as a relation, `*` as everyone).
     _UNSAFE: ClassVar[re.Pattern[str]] = re.compile(r"[%:#*\s\x00-\x1f\x7f-\x9f]")
     _RELATION: ClassVar[re.Pattern[str]] = re.compile(r"[^:#@\s]{1,50}")
+    # The mapping's settings that name a relation.
+    _RELATIONS: ClassVar[tuple[str, ...]] = ("levels.read", "levels.write", "levels.admin", "tool.action")
     _log = logging.getLogger("ak.identity.authz.openfga")
 
     def __init__(
@@ -122,11 +126,16 @@ class OpenFGAAuthorizer(EngineAuthorizer):
                 f"{self.SECTION}.mapping.subject.user is null: OpenFGA is asked about a user, and the type of that user is the template's"
             )
         self._placeholder = f"{AuthorizerMapping.typed(user.value)[0]}:{self.PLACEHOLDER_ID}"
-        if not self._RELATION.fullmatch(membership_relation):
-            raise AKConfigError(
-                f"{self.SECTION}.membership_relation ('{membership_relation}') is not a relation OpenFGA can hold: "
-                "1 to 50 characters, none of them ':', '#', '@' or whitespace"
-            )
+        # Every name that is asked about as a relation and known now: the membership relation, each mapped level,
+        # and the action of a tool call when it is the same for every tool.
+        relations = {"membership_relation": membership_relation}
+        relations.update({f"mapping.{setting}": self._mapping.literal(setting) for setting in self._RELATIONS})
+        for setting, relation in relations.items():
+            if relation is not None and not self._RELATION.fullmatch(relation):
+                raise AKConfigError(
+                    f"{self.SECTION}.{setting} ('{relation}') is not a relation OpenFGA can hold: "
+                    "1 to 50 characters, none of them ':', '#', '@' or whitespace"
+                )
         self._membership_relation = membership_relation
         self._client = self._client_for(api_url, store_id, authorization_model_id, api_token_key, timeout, secrets)
 
@@ -266,9 +275,13 @@ class OpenFGAAuthorizer(EngineAuthorizer):
         """Build the synchronous client, refusing each setting it could not use. Nothing is sent until the first question."""
         try:
             address = urlsplit(api_url)
-            reachable = address.scheme in ("http", "https") and bool(address.netloc)
+            credentials = address.username is not None or address.password is not None
+            reachable = address.scheme in ("http", "https") and bool(address.hostname)
         except ValueError:
-            reachable = False
+            credentials, reachable = False, False
+        if credentials:
+            # Not repeated in the message: it holds a password. The SDK would drop it and ask with no token.
+            raise AKConfigError(f"{cls.SECTION}.api_url carries credentials: name the secret that holds the API token in {cls.SECTION}.api_token_key")
         if not reachable:
             raise AKConfigError(f"{cls.SECTION}.api_url ('{api_url}') is not an http or https address")
         cls._issued("store_id", store_id)
@@ -281,6 +294,12 @@ class OpenFGAAuthorizer(EngineAuthorizer):
         credentials = None
         if api_token_key is not None:
             credentials = Credentials(method="api_token", configuration=CredentialConfiguration(api_token=cls._token(api_token_key, secrets)))
+            if ServiceHttp.is_plain_to_another_host(api_url):
+                # Not refused: a mesh or a tunnel may encrypt the hop, which nothing here can see.
+                cls._log.warning(
+                    f"{cls.SECTION}.api_url is plain http to another host: the API token is sent unencrypted unless the network between "
+                    "them encrypts. Use https outside development"
+                )
         configuration = ClientConfiguration(
             # Without the slash it ends in: the client joins a path that begins with one.
             api_url=api_url.rstrip("/"),
@@ -288,6 +307,10 @@ class OpenFGAAuthorizer(EngineAuthorizer):
             authorization_model_id=authorization_model_id,
             credentials=credentials,
             timeout_millisec=milliseconds,
+            # One attempt. The SDK's default is three more, each waiting out a `Retry-After` of up to half an hour
+            # on the worker thread: a decision would outlast its timeout many times over, and a store that is
+            # already overloaded would be asked four times. A decision that cannot be had fails, as any other.
+            retry_params=RetryParams(max_retry=0),
         )
         try:
             configuration.is_valid()
@@ -311,4 +334,6 @@ class OpenFGAAuthorizer(EngineAuthorizer):
             raise AKConfigError(f"{cls.SECTION}.api_token_key: secret '{name}' not found: {e}") from e
         except ValueError as e:
             raise AKConfigError(f"{cls.SECTION}.api_token_key: '{name}' is not a secret key: {e}") from e
-        return token or ""
+        if not token:
+            raise AKConfigError(f"{cls.SECTION}.api_token_key: secret '{name}' is empty")
+        return token

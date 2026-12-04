@@ -83,6 +83,10 @@ class SessionStore(ABC):
     def load(self, session_id: str, strict: bool = False) -> Session:
         """
         Loads a session by its unique identifier.
+
+        Rebuild a stored session with ``Session(session_id).restore(entries)``, where ``entries`` is what
+        ``store`` wrote, by key. What a store persists includes keys the runtime owns (the owner record and
+        the non-volatile cache), which ``Session.set`` refuses and ``restore`` accepts.
         :param session_id: Unique identifier for the session.
         :param strict: If True, raises an exception if the session is not found.
         :return: The session associated with the identifier, or a new session if it does not exist

@@ -162,20 +162,32 @@ class Session:
         Retrieves the specified session data object.
         :param key: The key of the session data object.
         :return: The matching session object associated with the key, or None
-        if there is no data object with the specified key.
+        if there is no data object with the specified key. The owner record is returned as a copy:
+        the setters refuse its key, and a read must not be a way around them.
         """
-        return self._data.get(key)
+        return self._handed_out(key, self._data.get(key))
 
     def get_all(self, durable: bool = True, volatile: bool = True) -> Iterator[tuple[str, Any]]:
         """
         Returns all session data objects.
         :param durable: Whether to include non-volatile (durable) data objects.
         :param volatile: Whether to include volatile data objects.
-        :return: Iterator over matching session object key value pairs.
+        :return: Iterator over matching session object key value pairs. The owner record is a copy, as in ``get``.
         """
         for key, value in self._data.items():
             if (durable and key != Session.Keys.VOLATILE_CACHE.value) or (volatile and key == Session.Keys.VOLATILE_CACHE.value):
-                yield key, value
+                yield key, self._handed_out(key, value)
+
+    @staticmethod
+    def _handed_out(key: str, value: Any) -> Any:
+        """
+        What a read returns for a stored entry: the entry itself, except the owner record, which is copied.
+        The record is plain data (a dict), so handing out the stored one would let a caller change who
+        owns the session by changing what it read. The caches stay live: they are written through.
+        """
+        if key == Session.Keys.OWNER.value and isinstance(value, dict):
+            return dict(value)
+        return value
 
     def get_volatile_cache(self) -> KeyValueCache:
         """
@@ -325,14 +337,17 @@ class Session:
         if key in self._data:
             del self._data[key]
 
-    def _restore(self, key: str, value: Any) -> None:
+    def restore(self, entries: Mapping[str, Any]) -> Self:
         """
-        Puts back one stored entry, reserved or not. The path a session store rebuilds a session through:
-        the entries it persisted include the owner record and the non-volatile cache, which ``set`` refuses.
-        :param key: The key the entry was stored under.
-        :param value: The stored value.
+        Puts back the entries a session store persisted, reserved or not. This is how a ``SessionStore.load``
+        rebuilds a session: what it stored (``get_all(volatile=False)``) holds the owner record and the
+        non-volatile cache, which ``set`` refuses. It is for session stores; application code keeps to ``set``.
+
+        :param entries: The stored entries, by the key each was stored under. Not changed.
+        :return: This session.
         """
-        self._data[key] = value
+        self._data.update(entries)
+        return self
 
     @classmethod
     def _refuse_reserved(cls, key: str) -> None:

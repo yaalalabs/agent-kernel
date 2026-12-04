@@ -66,12 +66,14 @@ class FirestoreSessionStore(SessionStore):
             self._log.warning("Session %s not found, creating new session", session_id)
             return self.new(session_id)
 
-        session = Session(session_id)
+        stored = {}
         for k in keys:
             payload = self._driver.get(session_id, k)
             if payload is None:
                 continue
-            session._restore(k, self._serde.loads(payload))
+            stored[k] = self._serde.loads(payload)
+        # Rebuilt in one step: `restore` takes the keys `set` refuses, and reads the entries as a whole.
+        session = Session(session_id).restore(stored)
         if self._cache:
             self._cache.set(session)
         return session

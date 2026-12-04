@@ -7,7 +7,7 @@ import math
 import re
 import time
 from typing import TYPE_CHECKING, Any, ClassVar
-from urllib.parse import quote_plus, urlsplit
+from urllib.parse import quote, quote_plus, urlsplit
 
 import httpx
 
@@ -15,6 +15,7 @@ from ...core.model import AgentIdentitySpec, Principal
 from ...core.util.factory import AKConfigError
 from ...secret import SecretManager, SecretNotFoundError
 from ..errors import CredentialError
+from ..http import ServiceHttp
 from .exchange import IssuedToken, TokenExchanger
 
 if TYPE_CHECKING:
@@ -44,15 +45,22 @@ class RFC8693TokenExchanger(TokenExchanger):
     says, read without verifying it, and without either it expires now, so the broker hands it over and keeps no
     copy. What the broker may keep is a token of its own for the audience, so ``cacheable`` is true.
 
+    The answer is held to what was asked for. A tool sends the token as a bearer token, so an answer whose
+    ``issued_token_type`` is another type than the one requested (an access token unless the entry names one),
+    or whose access token is not a ``Bearer`` one (``N_A``, ``DPoP``), is a failure and no token.
+
     A refusal is a ``CredentialError`` carrying the endpoint's ``error`` code and nothing else of its answer; the
     description is logged at debug level, with the subject token and the client's secret struck out should it
-    quote them. A request that gets no answer raises what the HTTP client raised, which the broker reports by its
-    type. One synchronous HTTP client is kept and asked on a worker thread, and a redirect is not followed: the
-    subject token and the client's secret go to the endpoint that was named.
+    quote them, raw or as they were sent. An ``error`` that repeats any of what was sent is no code and is not
+    repeated. A request that gets no answer raises what the HTTP client raised, which the broker reports by its
+    type. One synchronous HTTP client is kept and asked on a worker thread. It keeps no cookie, so nothing an
+    answer set travels with the next caller's token, and a redirect is not followed: the subject token and the
+    client's secret go to the endpoint that was named.
     """
 
     cacheable: ClassVar[bool] = True
     GRANT_TYPE: ClassVar[str] = "urn:ietf:params:oauth:grant-type:token-exchange"
+    ACCESS_TOKEN_TYPE: ClassVar[str] = "urn:ietf:params:oauth:token-type:access_token"
     SETTING: ClassVar[str] = "identity.credentials.exchangers[].rfc8693"
 
     # What an `error` must look like to be repeated: a short code. Anything else an endpoint writes there stays unread.
@@ -76,6 +84,12 @@ class RFC8693TokenExchanger(TokenExchanger):
                 f"identity.credentials.exchangers[]: the exchanger for audience '{self.audience}' is of type rfc8693 and has no rfc8693 block"
             )
         self._endpoint = self._address(settings.token_endpoint)
+        if ServiceHttp.is_plain_to_another_host(self._endpoint):
+            # Not refused: a mesh or a tunnel may encrypt the hop, which nothing here can see.
+            self._log.warning(
+                f"{self.SETTING}.token_endpoint for audience '{self.audience}' is plain http to another host: the caller's token and the "
+                "client's secret are sent unencrypted unless the network between them encrypts. Use https outside development"
+            )
         self._client_auth = settings.client_auth
         self._subject_token_type = settings.subject_token_type
         self._requested_token_type = settings.requested_token_type
@@ -85,8 +99,9 @@ class RFC8693TokenExchanger(TokenExchanger):
             self._default = (settings.client_id, settings.client_secret_key)
             self._check_default_secret(settings.client_secret_key)
         # One client for the life of the exchanger, as the authzen authorizer keeps one: building a client costs
-        # milliseconds and a new connection a handshake. It is synchronous, so it belongs to no event loop.
-        self._client = httpx.Client(timeout=settings.timeout, follow_redirects=False, transport=transport)
+        # milliseconds and a new connection a handshake. It is synchronous, so it belongs to no event loop, and
+        # every caller shares it, so it keeps no cookie an answer sets.
+        self._client = httpx.Client(timeout=settings.timeout, follow_redirects=False, transport=transport, cookies=ServiceHttp.no_cookies())
 
     async def exchange(self, inbound: str, audience: str, scopes: list[str], actor: Principal | None, agent: AgentIdentitySpec) -> IssuedToken:
         # Off the event loop: the client is synchronous, and reading a client's secret may be a call to a secret store.
@@ -109,26 +124,54 @@ class RFC8693TokenExchanger(TokenExchanger):
         if self._requested_token_type is not None:
             form["requested_token_type"] = self._requested_token_type
         headers = {"Accept": "application/json"}
+        # What must not come back in an error or a log line, under the name it is struck out as.
+        sent = {inbound: "<subject token>", client_secret: "<client secret>"}
         if self._client_auth == "basic":
             headers["Authorization"] = self._basic(client_id, client_secret)
+            sent[headers["Authorization"].removeprefix("Basic ")] = "<client secret>"
         else:
             form["client_id"] = client_id
             form["client_secret"] = client_secret
         response = self._client.post(self._endpoint, data=form, headers=headers)
         if response.status_code != httpx.codes.OK:
-            raise self._refusal(response, audience, inbound, client_secret)
+            raise self._refusal(response, audience, sent)
         answer = self._json(response)
         if not isinstance(answer, dict):
             raise CredentialError(f"the token exchange for audience '{audience}' failed: an answer that is not a JSON object")
         token = answer.get("access_token")
         if not isinstance(token, str) or not token:
             raise CredentialError(f"the token exchange for audience '{audience}' failed: an answer with no token")
-        token_type = answer.get("token_type")
         return IssuedToken(
-            access_token=token,
-            expires_at=self._expires_at(answer.get("expires_in"), token),
-            token_type=token_type if isinstance(token_type, str) and token_type else "Bearer",
+            access_token=token, expires_at=self._expires_at(answer.get("expires_in"), token), token_type=self._token_type(answer, audience)
         )
+
+    def _token_type(self, answer: dict[str, Any], audience: str) -> str:
+        """Return how the issued token is presented, refusing an answer that is not what was asked for.
+
+        RFC 8693 section 2.2.1 has the endpoint say what it issued (``issued_token_type``) and how it is used
+        (``token_type``: ``Bearer``, or ``N_A`` for a token that is no access token). A tool sends what it gets as
+        a bearer token, so an ID token handed back for an access token, or a token bound to a proof nobody here
+        makes, must not reach it. An endpoint that leaves a field out is not refused for that alone.
+
+        :raises CredentialError: For a token of another type than the one asked for, or an access token that is
+            not a bearer token. Neither field is repeated: both are the endpoint's to write.
+        """
+        wanted = self._requested_token_type or self.ACCESS_TOKEN_TYPE
+        issued = answer.get("issued_token_type")
+        if isinstance(issued, str) and issued and issued != wanted:
+            raise CredentialError(f"the token exchange for audience '{audience}' failed: an answer whose token is not of the type asked for")
+        token_type = answer.get("token_type")
+        if not isinstance(token_type, str) or not token_type:
+            return "Bearer"
+        if wanted == self.ACCESS_TOKEN_TYPE and token_type.lower() != "bearer":
+            raise CredentialError(f"the token exchange for audience '{audience}' failed: an answer whose token is not a bearer token")
+        return token_type
+
+    def issued_to(self, agent: AgentIdentitySpec) -> str:
+        # The client `_asking_as` exchanges as: the agent's own when it declares one, else the entry's default.
+        if agent.client_id is not None or agent.client_secret_key is not None:
+            return agent.client_id if agent.client_id and agent.client_secret_key else ""
+        return self._default[0] if self._default is not None else ""
 
     def _asking_as(self, agent: AgentIdentitySpec, audience: str) -> tuple[str, str]:
         """Return the client an exchange for an agent is made as: its id and its secret.
@@ -136,16 +179,17 @@ class RFC8693TokenExchanger(TokenExchanger):
         :raises CredentialError: Naming the agent, when it declares half a client, when neither it nor the entry
             names one, or when the client's secret cannot be read.
         """
-        if agent.client_id or agent.client_secret_key:
-            if not agent.client_secret_key:
-                raise CredentialError(
-                    f"agent '{agent.subject}' declares a client_id and no client_secret_key: its identity needs both to exchange a token"
-                )
-            if not agent.client_id:
-                raise CredentialError(
-                    f"agent '{agent.subject}' declares a client_secret_key and no client_id: its identity needs both to exchange a token"
-                )
-            return agent.client_id, self._secret_of(agent.client_secret_key, audience, f"agent '{agent.subject}'")
+        # By presence, not by truth: an empty id is a client the agent declares, and never a reason to use the default.
+        if agent.client_id is not None or agent.client_secret_key is not None:
+            if agent.client_id and not agent.client_secret_key:
+                said = "a client_id and no client_secret_key"
+            elif agent.client_secret_key and not agent.client_id:
+                said = "a client_secret_key and no client_id"
+            elif not agent.client_id:
+                said = "a client with an empty client_id or client_secret_key"
+            else:
+                return agent.client_id, self._secret_of(agent.client_secret_key or "", audience, f"agent '{agent.subject}'")
+            raise CredentialError(f"agent '{agent.subject}' declares {said}: its identity needs both to exchange a token")
         if self._default is None:
             raise CredentialError(
                 f"the token exchange for audience '{audience}' has no client to ask as: agent '{agent.subject}' declares none in its identity, "
@@ -238,27 +282,49 @@ class RFC8693TokenExchanger(TokenExchanger):
         except ValueError:
             return None
 
-    def _refusal(self, response: httpx.Response, audience: str, inbound: str, client_secret: str) -> CredentialError:
+    def _refusal(self, response: httpx.Response, audience: str, sent: dict[str, str]) -> CredentialError:
         """Return the error for an answer that is not a token: the endpoint's error code when it gave one, else the status.
 
         The description an endpoint adds is logged at debug level and is no part of the error: it is written for
         whoever sets the exchange up, and may quote what was sent.
+
+        :param response: The endpoint's answer.
+        :param audience: The audience the exchange was for.
+        :param sent: The credentials the request carried, each with the name it is struck out as.
         """
         body = self._json(response)
         error = body.get("error") if isinstance(body, dict) else None
-        if not isinstance(error, str) or not self._ERROR_CODE.fullmatch(error):
+        on_the_wire = self._as_sent(sent)
+        # A code is short and code-shaped, and so is an opaque token or a secret: one the endpoint echoes there is
+        # not repeated, whole or in part.
+        if not isinstance(error, str) or not self._ERROR_CODE.fullmatch(error) or any(error in form or form in error for form in on_the_wire):
             return CredentialError(f"the token exchange for audience '{audience}' failed: HTTP {response.status_code}")
         description = body.get("error_description")
         if isinstance(description, str) and description:
-            # Struck out before the text is cut, so neither can be left in part.
-            for quoted, named in ((inbound, "<subject token>"), (client_secret, "<client secret>")):
-                if quoted:
-                    description = description.replace(quoted, named)
+            # Struck out before the text is cut, so none can be left in part; the longest first, so a form that
+            # holds another (the encoded one, where nothing needed encoding) is not left half replaced.
+            for form in sorted(on_the_wire, key=len, reverse=True):
+                description = description.replace(form, on_the_wire[form])
             self._log.debug(
                 f"The token endpoint refused the exchange for audience '{audience}' (HTTP {response.status_code}, {error}): "
                 f"{description[: self._LOGGED]}"
             )
         return CredentialError(f"the token exchange for audience '{audience}' was refused: {error}")
+
+    @staticmethod
+    def _as_sent(sent: dict[str, str]) -> dict[str, str]:
+        """Return each credential in every form it travelled or may be quoted in: as it is, and form-encoded.
+
+        A body carries a secret form-encoded (``+`` for a space, ``%2B`` for a plus), and an endpoint that
+        quotes its input may quote either form.
+        """
+        forms: dict[str, str] = {}
+        for value, named in sent.items():
+            if not value:
+                continue
+            for form in (value, quote_plus(value), quote(value, safe="")):
+                forms.setdefault(form, named)
+        return forms
 
     def _address(self, token_endpoint: str) -> str:
         """Return the token endpoint, refusing one that is no address or that carries credentials."""

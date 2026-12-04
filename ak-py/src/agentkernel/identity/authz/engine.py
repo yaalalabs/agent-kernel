@@ -159,11 +159,16 @@ class EngineAuthorizer(TieredAuthorizer):
     async def check_tool(self, principal: Principal, agent_id: str, tool: str) -> Decision:
         if not self._mapping.decides_tools:
             return await super().check_tool(principal, agent_id, tool)
-        return (await self.check_tools(principal, agent_id, [tool]))[tool]
+        # Not through `check_tools`: a subclass that decides tool by tool has that method walk this one.
+        return (await self._decided_by_the_engine(principal, agent_id, [tool], None))[tool]
 
     async def check_tools(self, principal: Principal, agent_id: str, tools: list[str], level: AccessLevel | None = None) -> dict[str, Decision]:
-        if not self._mapping.decides_tools:
+        if not self._mapping.decides_tools or not self._decides_lists():
             return await super().check_tools(principal, agent_id, tools, level)
+        return await self._decided_by_the_engine(principal, agent_id, tools, level)
+
+    async def _decided_by_the_engine(self, principal: Principal, agent_id: str, tools: list[str], level: AccessLevel | None) -> dict[str, Decision]:
+        """Decide a list by asking the engine about each tool, in one batch: what ``check_tools`` answers under ``mapping.tool``."""
         names = list(dict.fromkeys(tools))
         if not names:
             return {}

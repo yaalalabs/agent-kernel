@@ -797,11 +797,8 @@ class RealtimeConnection:
 
     def _rebuild(self, snapshot: dict[str, bytes]) -> Session:
         """Build the session a turn's copy stands for. Runs on the worker thread: nothing else holds this object."""
-        session = Session(self.session.id)
-        for key, payload in snapshot.items():
-            # A rebuild, like a store's load: the copy holds the owner record and the cache, which `set` refuses.
-            session._restore(key, BinarySerde.loads(payload))
-        return session
+        # A rebuild, like a store's load: the copy holds the owner record and the cache, which `set` refuses.
+        return Session(self.session.id).restore({key: BinarySerde.loads(payload) for key, payload in snapshot.items()})
 
     async def _write_session(self, previous: asyncio.Task | None, session_of) -> None:
         """Store a session on a worker thread, after ``previous`` (the write before it) has finished.

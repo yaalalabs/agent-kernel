@@ -1911,12 +1911,13 @@ class _EngineAuthorizerConfig(_TieredAuthorizerConfig):
         default_factory=_AuthorizerMappingConfig, description="The names the engine knows subjects, resources, levels and tools by"
     )
 
-    @model_validator(mode="after")
-    def _one_decider_for_tools(self) -> "_EngineAuthorizerConfig":
-        """Refuse a tool policy beside ``mapping.tool``: once the engine is asked, a deny list here would be dropped without a word."""
-        if self.tools and self.mapping.tool is not None:
-            raise AKConfigError("tools and mapping.tool both decide tools; keep one")
-        return self
+    def decides_tools_twice(self) -> bool:
+        """Say whether the section states a tool policy beside ``mapping.tool``.
+
+        Once the engine is asked about tools, a deny list here would be dropped without a word, so the block
+        refuses the pair (``_AuthorizationConfig``, which knows the section's name for the error).
+        """
+        return bool(self.tools) and self.mapping.tool is not None
 
 
 class _CasbinAuthorizerConfig(_EngineAuthorizerConfig):
@@ -1979,7 +1980,9 @@ class _OpenFGAAuthorizerConfig(_EngineAuthorizerConfig):
             "configured secret provider). Omitted, no token is sent"
         ),
     )
-    timeout: float = Field(default=5.0, gt=0.1, description="Seconds to wait for OpenFGA to answer one request; more than 0.1")
+    timeout: float = Field(
+        default=5.0, gt=0.1, description="Seconds to wait for OpenFGA to answer one request; more than 0.1. A request is not retried"
+    )
     membership_relation: str = Field(
         default="member",
         description=(
@@ -2126,6 +2129,11 @@ class _AuthorizationConfig(BaseModel):
         backend = self.type.lower()
         if backend in self._SECTIONS and getattr(self, backend) is None:
             raise AKConfigError(f"authorization.type {backend} requires the authorization.{backend} block")
+        for name in self._SECTIONS:
+            section = getattr(self, name)
+            # Raised here, where the section's name is known: an error from inside the section would not say which.
+            if isinstance(section, _EngineAuthorizerConfig) and section.decides_tools_twice():
+                raise AKConfigError(f"authorization.{name}.tools and authorization.{name}.mapping.tool both decide tools; keep one")
         return self
 
 

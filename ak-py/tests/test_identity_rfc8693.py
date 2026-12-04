@@ -399,6 +399,40 @@ class TestTheClientAnExchangeIsMadeAs:
         assert endpoint.requests == []
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "declared",
+        [{"client_id": ""}, {"client_secret_key": ""}, {"client_id": "", "client_secret_key": ""}],
+        ids=["an-empty-id", "an-empty-secret-key", "both-empty"],
+    )
+    async def test_an_agent_that_declares_an_empty_client_is_refused_and_not_given_the_default(self, declared):
+        # Empty is not absent: the default is for an agent that declares neither field.
+        endpoint = TokenEndpoint()
+
+        with pytest.raises(CredentialError) as refused:
+            await _exchanger(endpoint).exchange(ALICE_TOKEN, AUDIENCE, [], None, AgentIdentitySpec(subject="billing", **declared))
+
+        assert str(refused.value) == (
+            "agent 'billing' declares a client with an empty client_id or client_secret_key: its identity needs both to exchange a token"
+        )
+        assert endpoint.requests == []
+
+    @pytest.mark.asyncio
+    async def test_an_empty_id_beside_a_secret_key_is_refused_as_half_a_client(self):
+        odd = AgentIdentitySpec(subject="billing", client_id="", client_secret_key=BILLING_SECRET_KEY)
+
+        with pytest.raises(CredentialError, match=r"^agent 'billing' declares a client_secret_key and no client_id: "):
+            await _exchanger().exchange(ALICE_TOKEN, AUDIENCE, [], None, odd)
+
+    def test_a_token_is_issued_to_the_client_the_exchange_is_made_as(self):
+        # What the broker keeps tokens apart by: the agent's own client, else the entry's default, else nobody.
+        assert _exchanger().issued_to(BILLING) == BILLING_CLIENT
+        assert _exchanger().issued_to(PLAIN) == DEFAULT_CLIENT
+        assert _exchanger(client_id=None, client_secret_key=None).issued_to(PLAIN) == ""
+        # Half a client is never the default's: the exchange itself will refuse it.
+        assert _exchanger().issued_to(AgentIdentitySpec(subject="billing", client_id="")) == ""
+        assert _exchanger().issued_to(AgentIdentitySpec(subject="billing", client_secret_key=BILLING_SECRET_KEY)) == ""
+
+    @pytest.mark.asyncio
     async def test_an_agents_secret_that_is_not_set_is_refused_here_naming_the_secret_and_not_its_value(self, monkeypatch):
         monkeypatch.delenv(BILLING_SECRET_KEY)
         endpoint = TokenEndpoint()
@@ -615,9 +649,7 @@ class TestTheAnswer:
         assert before + lasts <= issued.expires_at <= time.time() + lasts
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("answered", "kept"), [("Bearer", "Bearer"), ("bearer", "bearer"), ("N_A", "N_A"), (None, "Bearer"), (7, "Bearer"), ("", "Bearer")]
-    )
+    @pytest.mark.parametrize(("answered", "kept"), [("Bearer", "Bearer"), ("bearer", "bearer"), (None, "Bearer"), (7, "Bearer"), ("", "Bearer")])
     async def test_the_token_type_is_the_answers_and_bearer_when_it_gives_none(self, answered, kept):
         endpoint = TokenEndpoint()
         endpoint.answer = {"token_type": answered}
@@ -625,9 +657,56 @@ class TestTheAnswer:
         assert (await _exchanger(endpoint).exchange(ALICE_TOKEN, AUDIENCE, [], None, PLAIN)).token_type == kept
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("token_type", ["N_A", "DPoP", "mac", "Bearer "])
+    async def test_an_access_token_that_is_not_a_bearer_token_is_refused(self, token_type):
+        # A tool sends what it is handed as `Authorization: Bearer`. `N_A` says it is no access token at all, and
+        # a DPoP-bound one needs a proof nobody here makes.
+        endpoint = TokenEndpoint()
+        endpoint.answer = {"token_type": token_type}
+
+        with pytest.raises(CredentialError) as refused:
+            await _exchanger(endpoint).exchange(ALICE_TOKEN, AUDIENCE, [], None, PLAIN)
+
+        assert str(refused.value) == "the token exchange for audience 'orders-api' failed: an answer whose token is not a bearer token"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("issued", [ID_TOKEN, "urn:ietf:params:oauth:token-type:refresh_token", "urn:ietf:params:oauth:token-type:jwt"])
+    async def test_a_token_of_another_type_than_the_one_asked_for_is_refused(self, issued):
+        # Nothing was asked for by name, so an access token was: an ID token handed back in its place is not one.
+        endpoint = TokenEndpoint()
+        endpoint.answer = {"issued_token_type": issued}
+
+        with pytest.raises(CredentialError) as refused:
+            await _exchanger(endpoint).exchange(ALICE_TOKEN, AUDIENCE, [], None, PLAIN)
+
+        assert str(refused.value) == "the token exchange for audience 'orders-api' failed: an answer whose token is not of the type asked for"
+
+    @pytest.mark.asyncio
+    async def test_a_requested_type_is_what_the_answer_is_held_to(self):
+        endpoint = TokenEndpoint()
+        asking_for_an_id_token = _exchanger(endpoint, requested_token_type=ID_TOKEN)
+
+        # An ID token is no access token, so `N_A` is what RFC 8693 has the endpoint say of it.
+        endpoint.answer = {"token_type": "N_A"}
+        assert (await asking_for_an_id_token.exchange(ALICE_TOKEN, AUDIENCE, [], None, PLAIN)).token_type == "N_A"
+
+        endpoint.answer = {"issued_token_type": ACCESS_TOKEN}
+        with pytest.raises(CredentialError, match=r"failed: an answer whose token is not of the type asked for$"):
+            await asking_for_an_id_token.exchange(ALICE_TOKEN, AUDIENCE, [], None, PLAIN)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("issued", [None, "", 7])
+    async def test_an_answer_that_names_no_issued_type_is_taken_as_the_one_asked_for(self, issued):
+        # RFC 8693 requires the field; an endpoint that leaves it out is not refused for that alone.
+        endpoint = TokenEndpoint()
+        endpoint.answer = {"issued_token_type": issued}
+
+        assert (await _exchanger(endpoint).exchange(ALICE_TOKEN, AUDIENCE, [], None, PLAIN)).access_token
+
+    @pytest.mark.asyncio
     async def test_what_else_the_answer_holds_is_not_read(self):
         endpoint = TokenEndpoint()
-        endpoint.answer = {"refresh_token": "a-refresh-token", "not-before-policy": 0, "issued_token_type": None}
+        endpoint.answer = {"refresh_token": "a-refresh-token", "not-before-policy": 0}
 
         issued = await _exchanger(endpoint).exchange(ALICE_TOKEN, AUDIENCE, [], None, PLAIN)
 
@@ -755,6 +834,44 @@ class TestWhenTheExchangeIsRefused:
 
         with pytest.raises(CredentialError, match=rf"^the token exchange for audience 'orders-api' was refused: {code}$"):
             await _answering(handler).exchange(ALICE_TOKEN, AUDIENCE, [], None, PLAIN)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "echoed",
+        ["opaque-token-1", "opaque", "xx-opaque-token-1-xx", BILLING_SECRET, BILLING_SECRET[:8], quote_plus("s3cret+with%signs")],
+        ids=["the-token", "part-of-the-token", "the-token-inside-more", "the-secret", "part-of-the-secret", "the-secret-as-it-was-sent"],
+    )
+    async def test_an_error_that_repeats_what_was_sent_is_not_a_code(self, echoed, monkeypatch, caplog):
+        # A short opaque token, or a secret, is shaped like a code. An endpoint that puts one in `error` must not
+        # get it repeated to the tool (and from there to the model) or into the log.
+        monkeypatch.setenv(BILLING_SECRET_KEY, "s3cret+with%signs" if "%" in echoed else BILLING_SECRET)
+        handler = lambda request: httpx.Response(400, json={"error": echoed, "error_description": "see the error"})  # noqa: E731
+
+        with caplog.at_level(logging.DEBUG, logger=LOGGER), pytest.raises(CredentialError) as refused:
+            await _answering(handler, client_auth="post").exchange("opaque-token-1", AUDIENCE, [], None, BILLING)
+
+        assert str(refused.value) == "the token exchange for audience 'orders-api' failed: HTTP 400"
+        assert echoed not in caplog.text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("client_auth", ["basic", "post"])
+    async def test_a_description_that_quotes_a_credential_as_it_was_sent_is_logged_without_it(self, client_auth, monkeypatch, caplog):
+        # On the wire the secret is form-encoded, and under Basic it is Base64-encoded with the client's id.
+        secret = "s3cret+with%signs and a space"
+        token = "a token/with+signs"
+        monkeypatch.setenv(BILLING_SECRET_KEY, secret)
+        basic = base64.b64encode(f"{quote_plus(BILLING_CLIENT)}:{quote_plus(secret)}".encode()).decode()
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            description = f"form secret {quote_plus(secret)}, header {basic}, token {quote_plus(token)}, raw {secret} and {token}"
+            return httpx.Response(400, json={"error": "invalid_client", "error_description": description})
+
+        with caplog.at_level(logging.DEBUG, logger=LOGGER), pytest.raises(CredentialError):
+            await _answering(handler, client_auth=client_auth).exchange(token, AUDIENCE, [], None, BILLING)
+
+        for sent in (secret, quote_plus(secret), token, quote_plus(token), *([basic] if client_auth == "basic" else [])):
+            assert sent not in caplog.text
+        assert "form secret <client secret>, " in caplog.text and "token <subject token>, raw <client secret> and <subject token>" in caplog.text
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("status", [401, 404, 500, 502, 503])
@@ -932,6 +1049,45 @@ class TestTheExchanger:
     def test_the_timeout_is_the_entrys(self):
         assert RFC8693TokenExchanger(_entry(timeout=2.5))._client.timeout == httpx.Timeout(2.5)
 
+    @pytest.mark.asyncio
+    async def test_a_cookie_the_endpoint_sets_is_neither_kept_nor_sent_with_the_next_exchange(self):
+        # The client is shared by every caller and agent: a cookie one answer set would travel with the next
+        # caller's token.
+        cookies: list[str | None] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            cookies.append(request.headers.get("Cookie"))
+            answer = {"access_token": "issued", "token_type": "Bearer", "expires_in": 60}
+            return httpx.Response(200, json=answer, headers={"Set-Cookie": "AUTH_SESSION=alice; Path=/"})
+
+        exchanger = RFC8693TokenExchanger(_entry(), transport=httpx.MockTransport(handler))
+        await exchanger.exchange(ALICE_TOKEN, AUDIENCE, [], None, PLAIN)
+        await exchanger.exchange(ALICE_TOKEN, AUDIENCE, [], None, BILLING)
+
+        assert cookies == [None, None]
+        assert len(exchanger._client.cookies) == 0
+
+    @pytest.mark.parametrize("token_endpoint", ["http://idp.internal/token", "http://10.0.0.7:8080/realms/corp/token", "http://keycloak:8080/token"])
+    def test_a_plain_http_endpoint_on_another_host_is_warned_about_when_it_is_built(self, token_endpoint, caplog):
+        with caplog.at_level(logging.WARNING, logger=LOGGER):
+            RFC8693TokenExchanger(_entry(token_endpoint=token_endpoint))
+
+        assert [record.levelname for record in caplog.records] == ["WARNING"]
+        assert caplog.records[0].getMessage() == (
+            "identity.credentials.exchangers[].rfc8693.token_endpoint for audience 'orders-api' is plain http to another host: the caller's "
+            "token and the client's secret are sent unencrypted unless the network between them encrypts. Use https outside development"
+        )
+
+    @pytest.mark.parametrize(
+        "token_endpoint",
+        [ENDPOINT, "http://localhost:8080/realms/corp/token", "http://127.0.0.1:8080/token", "http://[::1]:8080/token", "http://idp.localhost/token"],
+    )
+    def test_https_and_this_machine_are_not_warned_about(self, token_endpoint, caplog):
+        with caplog.at_level(logging.WARNING, logger=LOGGER):
+            RFC8693TokenExchanger(_entry(token_endpoint=token_endpoint))
+
+        assert caplog.records == []
+
 
 class TestTheFactory:
     @pytest.mark.parametrize("name", ["rfc8693", "RFC8693"])
@@ -1009,6 +1165,19 @@ class TestThroughTheBroker:
 
         assert (_claims(billing)["azp"], _claims(support)["azp"]) == (BILLING_CLIENT, DEFAULT_CLIENT)
         assert endpoint.authenticated == [(BILLING_CLIENT, "basic"), (DEFAULT_CLIENT, "basic")]
+
+    @pytest.mark.asyncio
+    async def test_a_kept_token_is_not_served_once_the_agent_exchanges_as_another_client(self, manager, principal, endpoint, monkeypatch):
+        # The same caller, agent id, audience and inbound credential, as during a deployment that gives the agent
+        # a client of its own: the token issued to the default client is not the new client's to use.
+        monkeypatch.setenv("BILLING_V2_SECRET", "v2-s3cret")
+        endpoint.clients["billing-agent-v2"] = "v2-s3cret"
+        moved = AgentIdentitySpec(subject="billing", client_id="billing-agent-v2", client_secret_key="BILLING_V2_SECRET")
+
+        before = await manager.broker(principal, "billing", AgentIdentitySpec(subject="billing")).token_for(AUDIENCE)
+        after = await manager.broker(principal, "billing", moved).token_for(AUDIENCE)
+
+        assert (_claims(before)["azp"], _claims(after)["azp"]) == (DEFAULT_CLIENT, "billing-agent-v2")
 
     @pytest.mark.asyncio
     async def test_a_token_whose_lifetime_cannot_be_read_is_handed_over_and_not_kept(self, manager, principal, endpoint):

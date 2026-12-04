@@ -27,6 +27,7 @@ import re
 import threading
 import unicodedata
 import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -53,6 +54,7 @@ from agentkernel.identity.errors import AuthorizerError  # noqa: E402
 
 READ, WRITE, ADMIN = AccessLevel.READ, AccessLevel.WRITE, AccessLevel.ADMIN
 SECTION = "authorization.openfga"
+LOGGER = "ak.identity.authz.openfga"
 API_URL = "http://openfga.test:8080"
 STORE_ID = "01JDF0T9Z8Q5X8V4N7K2M6R3WY"
 MODEL_ID = "01JDF0T9Z8Q5X8V4N7K2M6R3WZ"
@@ -826,12 +828,22 @@ class TestWhenOpenFGACannotAnswer:
 class TestSettingsThatCannotBeUsed:
     """Each is refused when the authorizer is built, naming the setting."""
 
-    @pytest.mark.parametrize("api_url", ["openfga.internal:8080", "ftp://openfga.internal", "http://", ""])
+    @pytest.mark.parametrize("api_url", ["openfga.internal:8080", "ftp://openfga.internal", "http://", "http://:8080", ""])
     def test_an_api_url_that_is_not_an_http_address(self, api_url):
         with pytest.raises(AKConfigError) as refused:
             OpenFGAAuthorizer(api_url, STORE_ID)
 
         assert str(refused.value) == f"authorization.openfga.api_url ('{api_url}') is not an http or https address"
+
+    @pytest.mark.parametrize("api_url", ["https://bob:s3cret@fga.example", "https://bob@fga.example", "ftp://bob:s3cret@fga.example"])
+    def test_an_api_url_that_carries_credentials_and_is_not_repeated(self, api_url):
+        # The SDK would drop them and ask with no token, so every question would be refused with nothing said here.
+        with pytest.raises(AKConfigError) as refused:
+            OpenFGAAuthorizer(api_url, STORE_ID)
+
+        assert str(refused.value) == (
+            "authorization.openfga.api_url carries credentials: name the secret that holds the API token in authorization.openfga.api_token_key"
+        )
 
     @pytest.mark.parametrize("store_id", ["my-store", "", STORE_ID[:-1]])
     def test_a_store_id_that_is_not_one(self, store_id):
@@ -866,6 +878,43 @@ class TestSettingsThatCannotBeUsed:
     def test_a_token_key_that_is_not_the_name_of_a_secret(self):
         with pytest.raises(AKConfigError, match=r"^authorization\.openfga\.api_token_key: 'the token itself' is not a secret key"):
             OpenFGAAuthorizer(API_URL, STORE_ID, api_token_key="the token itself")
+
+    def test_a_token_whose_secret_is_empty(self, monkeypatch):
+        from agentkernel.secret import SecretManager, SecretProvider
+
+        class _Vault(SecretProvider):
+            def get_secret(self, key):
+                return ""
+
+        monkeypatch.delenv("OPENFGA_API_TOKEN", raising=False)
+
+        with pytest.raises(AKConfigError) as refused:
+            OpenFGAAuthorizer(API_URL, STORE_ID, api_token_key="OPENFGA_API_TOKEN", secrets=SecretManager(provider=_Vault(), cache_ttl=0))
+
+        assert str(refused.value) == "authorization.openfga.api_token_key: secret 'OPENFGA_API_TOKEN' is empty"
+
+    @pytest.mark.parametrize("level", ["read", "write", "admin"])
+    @pytest.mark.parametrize("relation", ["can read", "viewer#x", "a:b", "x" * 51])
+    def test_a_level_named_as_no_relation_openfga_could_hold(self, level, relation):
+        # A level is asked about as a relation. One OpenFGA cannot hold would pass here and fail every decision.
+        with pytest.raises(AKConfigError) as refused:
+            OpenFGAAuthorizer(API_URL, STORE_ID, mapping={"levels": {level: relation}})
+
+        assert str(refused.value) == (
+            f"authorization.openfga.mapping.levels.{level} ('{relation}') is not a relation OpenFGA can hold: "
+            "1 to 50 characters, none of them ':', '#', '@' or whitespace"
+        )
+
+    @pytest.mark.parametrize("action", ["can call", "call#x", "a:b"])
+    def test_a_tool_action_named_as_no_relation_openfga_could_hold(self, action):
+        with pytest.raises(AKConfigError) as refused:
+            OpenFGAAuthorizer(API_URL, STORE_ID, mapping={"tool": {"action": action}})
+
+        assert str(refused.value).startswith(f"authorization.openfga.mapping.tool.action ('{action}') is not a relation OpenFGA can hold: ")
+
+    def test_a_tool_action_that_is_a_template_is_rendered_per_tool_and_not_checked_here(self):
+        OpenFGAAuthorizer(API_URL, STORE_ID, mapping={"tool": {"action": "{tool}"}})
+        OpenFGAAuthorizer(API_URL, STORE_ID, mapping={"levels": {"read": "viewer", "write": None, "admin": "owner"}})  # a null level is not asked
 
     def test_a_user_template_set_to_null(self):
         with pytest.raises(AKConfigError) as refused:
@@ -928,6 +977,36 @@ class TestTheClient:
         assert settings.authorization_model_id is None  # the store's latest model
         assert settings.timeout_millisec == 5000
         assert settings.credentials is None
+
+    def test_a_request_is_not_retried(self):
+        # The SDK's default is three more attempts, each waiting out a `Retry-After`: a decision would then take
+        # many times the timeout, and an overloaded OpenFGA four times the questions.
+        assert OpenFGAAuthorizer(API_URL, STORE_ID)._client._client_configuration.retry_params.max_retry == 0
+
+    @pytest.mark.parametrize("api_url", ["http://openfga.internal:8080", "http://10.0.0.7:8080"])
+    def test_a_token_sent_over_plain_http_to_another_host_is_warned_about_when_it_is_built(self, api_url, monkeypatch, caplog):
+        monkeypatch.setenv("OPENFGA_API_TOKEN", "s3cret")
+
+        with caplog.at_level(logging.WARNING, logger=LOGGER):
+            OpenFGAAuthorizer(api_url, STORE_ID, api_token_key="OPENFGA_API_TOKEN")
+
+        assert [record.getMessage() for record in caplog.records] == [
+            "authorization.openfga.api_url is plain http to another host: the API token is sent unencrypted unless the network between "
+            "them encrypts. Use https outside development"
+        ]
+
+    @pytest.mark.parametrize(
+        ("api_url", "token"),
+        [("https://fga.example", True), ("http://localhost:8080", True), ("http://127.0.0.1:8080", True), ("http://openfga.internal:8080", False)],
+        ids=["https", "localhost", "loopback", "no-token"],
+    )
+    def test_https_this_machine_and_a_store_with_no_token_are_not_warned_about(self, api_url, token, monkeypatch, caplog):
+        monkeypatch.setenv("OPENFGA_API_TOKEN", "s3cret")
+
+        with caplog.at_level(logging.WARNING, logger=LOGGER):
+            OpenFGAAuthorizer(api_url, STORE_ID, api_token_key="OPENFGA_API_TOKEN" if token else None)
+
+        assert caplog.records == []
 
     def test_a_model_id_and_a_timeout_are_handed_to_it(self):
         settings = OpenFGAAuthorizer(API_URL, STORE_ID, authorization_model_id=MODEL_ID, timeout=2.5)._client._client_configuration
@@ -1028,6 +1107,129 @@ class TestTheFactory:
         import agentkernel.identity as identity
 
         assert identity.OpenFGAAuthorizer is OpenFGAAuthorizer
+
+
+class StubOpenFGA:
+    """The batch check endpoint of an OpenFGA HTTP API, served on this machine for the SDK's own client to call.
+
+    Everything above replaces the client with `FakeOpenFGA`, so the SDK's own work is not run there: building the
+    request, splitting a batch into the requests a server takes, and matching the answers back to the checks.
+    This stub answers a check with a yes when its (user, relation, object) is one it was told to allow, and
+    keeps each request as it arrived.
+    """
+
+    def __init__(self):
+        self.allowed: set[tuple[str, str, str]] = set()
+        self.status = 200
+        self.requests: list[tuple[str, dict, dict[str, str]]] = []
+        stub = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):  # the test output is not a server log
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                stub.requests.append((self.path, body, {name.lower(): value for name, value in self.headers.items()}))
+                if stub.status != 200:
+                    payload = json.dumps({"code": "unavailable", "message": "the store is busy"}).encode()
+                else:
+                    answers = {
+                        check["correlation_id"]: {
+                            "allowed": (check["tuple_key"]["user"], check["tuple_key"]["relation"], check["tuple_key"]["object"]) in stub.allowed
+                        }
+                        for check in body["checks"]
+                    }
+                    payload = json.dumps({"result": answers}).encode()
+                self.send_response(stub.status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                if stub.status != 200:
+                    self.send_header("Retry-After", "1")
+                self.end_headers()
+                self.wfile.write(payload)
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self._server.server_port}"
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+
+
+class TestThroughTheSDKsOwnClient:
+    """The real `OpenFgaClient`, over HTTP, against `StubOpenFGA`: what the SDK sends for a decision and how it reads the answers."""
+
+    @pytest.fixture
+    def stub(self):
+        stub = StubOpenFGA()
+        try:
+            yield stub
+        finally:
+            stub.close()
+
+    @staticmethod
+    def _asking(stub: StubOpenFGA, **kwargs) -> OpenFGAAuthorizer:
+        return OpenFGAAuthorizer(stub.url, STORE_ID, system_tiers=_no_tiers, tags=_tags(), **kwargs)
+
+    @pytest.mark.asyncio
+    async def test_a_level_is_one_batch_check_in_the_shape_the_api_takes(self, stub):
+        stub.allowed = {("user:alice", "write", "agent:billing")}
+
+        assert await self._asking(stub).agent_level(ALICE, "billing") == AccessLevel.WRITE
+
+        assert len(stub.requests) == 1
+        path, body, headers = stub.requests[0]
+        assert path == f"/stores/{STORE_ID}/batch-check"
+        assert "authorization" not in headers and "authorization_model_id" not in body
+        checks = body["checks"]
+        assert sorted((check["tuple_key"]["relation"], check["tuple_key"]["object"]) for check in checks) == [
+            ("admin", "agent:billing"),
+            ("read", "agent:billing"),
+            ("write", "agent:billing"),
+        ]
+        assert len({check["correlation_id"] for check in checks}) == 3
+        for check in checks:
+            assert check["tuple_key"]["user"] == "user:alice"
+            # What the caller is a member of travels with each check, and is written nowhere.
+            assert sorted((held["user"], held["relation"], held["object"]) for held in check["contextual_tuples"]["tuple_keys"]) == [
+                ("user:alice", "member", "access:authenticated"),
+                ("user:alice", "member", "group:support"),
+                ("user:alice", "member", "provider:oidc"),
+                ("user:alice", "member", "role:operator"),
+            ]
+
+    @pytest.mark.asyncio
+    async def test_a_listing_is_split_into_the_requests_a_server_takes_and_each_answer_finds_its_check(self, stub):
+        # 40 agents at three levels are 120 checks: three requests of at most 50, sent side by side, whose answers
+        # come back as maps in no order. Every third agent is readable, so a mismatch would list the wrong ones.
+        agents = [f"agent-{number:02}" for number in range(40)]
+        readable = agents[::3]
+        stub.allowed = {("user:alice", "read", f"agent:{agent}") for agent in readable}
+
+        assert await self._asking(stub).visible_agents(ALICE, agents) == readable
+
+        assert sorted(len(body["checks"]) for _, body, _ in stub.requests) == [20, 50, 50]
+
+    @pytest.mark.asyncio
+    async def test_the_model_id_and_the_token_travel_with_the_request(self, stub, monkeypatch):
+        monkeypatch.setenv("OPENFGA_API_TOKEN", "s3cret")
+
+        await self._asking(stub, authorization_model_id=MODEL_ID, api_token_key="OPENFGA_API_TOKEN").agent_level(ALICE, "billing")
+
+        _, body, headers = stub.requests[0]
+        assert body["authorization_model_id"] == MODEL_ID
+        assert headers["authorization"] == "Bearer s3cret"
+
+    @pytest.mark.asyncio
+    async def test_a_server_that_cannot_answer_is_asked_once(self, stub):
+        stub.status = 503
+
+        with pytest.raises(AuthorizerError, match=r"^openfga could not answer: ServiceException \(HTTP 503"):
+            await self._asking(stub).agent_level(ALICE, "billing")
+
+        assert len(stub.requests) == 1  # no retry: the decision fails within the timeout, and an overloaded store is not asked again
 
 
 OPENFGA_URL = os.getenv("AK_TEST_OPENFGA_URL")

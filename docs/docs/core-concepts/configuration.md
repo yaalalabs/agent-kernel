@@ -293,7 +293,7 @@ authorization:
     store_id: 01HVMMBCMGZNT3SED4Z17ECXCA
     authorization_model_id: null  # omitted, the store's latest model
     api_token_key: null  # secret key name of the API token; omitted, no token is sent
-    timeout: 5  # seconds to wait for one request; more than 0.1
+    timeout: 5  # seconds to wait for one request; more than 0.1. A request is not retried
     membership_relation: member  # the relation between a caller and its groups, roles and provider
     tools: []
     mapping: {}  # as under authzen, with two defaults of its own: subject.everyone null, subject.authenticated access:authenticated

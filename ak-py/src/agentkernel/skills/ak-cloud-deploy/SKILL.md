@@ -437,8 +437,12 @@ that runs the agents. That process needs a network path to the authorization ser
 (`registry.agents.<id>.identity.client_secret_key`). Every process that carries the
 `identity.credentials` block builds the exchangers, so each of them, the one that only accepts
 requests included, needs the `auth` extra in its package or image and the secret of the block's default
-client (`rfc8693.client_secret_key`), which is checked when the exchanger is built. Deliver the client
-secrets like any other secret.
+client (`rfc8693.client_secret_key`), which is checked when the exchanger is built: a process that
+lacks it stops at startup. Deliver the client secrets like any other secret, with one exception on
+Kubernetes: the chart's `secretStore` mount reaches only the agent-executing tier, so the io handler
+and the WebSocket gateway get `encryption_key` and the default client's secret through
+`ioHandler.extraEnv` and `wsGateway.extraEnv` from a Secret. Use an `https` token endpoint: plain `http`
+to another host is accepted for a network that encrypts the hop itself, and logged as a warning.
 
 When the project restricts which agents and tools each caller may use (an `authorization` block, see
 `ak-add-capabilities`), put the same block in the configuration of every process that accepts requests

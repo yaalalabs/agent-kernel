@@ -1814,7 +1814,7 @@ p, role:operator, agent:support-triage, admin
 authorization:
   type: openfga
   openfga:
-    api_url: http://openfga:8080
+    api_url: https://openfga.internal
     store_id: 01HVMMBCMGZNT3SED4Z17ECXCA
     api_token_key: OPENFGA_API_TOKEN # names a secret; omit when the server takes no token
 ```
@@ -1846,6 +1846,9 @@ Tell the user:
   decide each tool call itself; `tools` must then be empty, and every tool needs a rule, since an
   engine denies what it holds nothing about.
 - **An engine that cannot answer approves nothing**: the request fails and the run does not start.
+  An OpenFGA request is not retried, so a decision is bounded by `timeout`.
+- Use `https` for `api_url` (when it takes a token) and `pdp_url`: plain `http` to another host is
+  accepted for a network that encrypts the hop itself, and logged as a warning at startup.
 - Every process that carries the block must reach the engine: the Casbin files in each image, the
   OpenFGA or decision point address and its token secret in each environment.
 - A policy system that is none of these is an `EngineAuthorizer` subclass with one method
@@ -1892,7 +1895,8 @@ registry:
 
 A refused exchange reaches the tool as a `CredentialError` carrying only the endpoint's error code
 (`was refused: invalid_request`); the endpoint's description of why is in the debug log of the
-`ak.identity.credential.rfc8693` logger. The authorization server decides who may exchange: on
+`ak.identity.credential.rfc8693` logger. An answer that is not what was asked for (an ID token for an
+access token, or an access token that is not a `Bearer` one) is a failure too. The authorization server decides who may exchange: on
 Keycloak the requesting client must be confidential with standard token exchange enabled, the
 audience a client of the same realm, and the user's token must name the requesting client in its
 `aud` claim.

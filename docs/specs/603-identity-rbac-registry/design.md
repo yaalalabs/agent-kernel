@@ -1020,7 +1020,7 @@ registry:
   downstream credentials (13.3). Azure Functions is gone from `develop` (#984), so the two
   planned `azure-serverless` examples move or go.
 - Two branches, one PR each (Q23): Phase H is the code (13.4 first, then 13.1 and 13.2), Phase I
-  the examples (13.3), which depend on it.
+  the examples (13.3), which depend on it. (As built: H shares phase G's branch and PR #1042.)
 
 ### 13.1 Authorizer engines
 
@@ -1028,16 +1028,12 @@ registry:
   - `casbin`: in-process, a policy in files, CI with no service (Q11's first engine).
   - `openfga`: relationship-based; lists the objects a user may reach natively, so it is the first
     backend with `capabilities.lists_resources = True` and its own `visible_agents`.
-    - Refined while building (2026-12-02, spec refinement 30): it lists by checking the candidates in
-      one batch, and `lists_resources` stays false. OpenFGA's list call stops at a maximum and a
-      deadline the server sets without saying it did, so an agent a caller may run could be missing
-      from its catalog; the candidates are the registry's agents, a known and short list, for which
-      a check each is exact.
+    - Refined while building (2026-12-02): it lists by batch check and `lists_resources` stays
+      false; see spec refinement 30.
   - `authzen`: one HTTP client for the Authorization API 1.0 (an OpenID Final Specification since
     January 2026), reaching any decision point that conforms to it.
-    - Refined while building (2026-12-02, spec refinement 31): it reaches a decision point at the
-      API's default paths; the decision point's own metadata is not read, since a decision point
-      behind a proxy names another address than the one it was reached at and would be discarded.
+    - Refined while building (2026-12-02): it asks at the API's default paths and does not read the
+      decision point's metadata; see spec refinement 31.
 - Each one, the shape `static` set (`ak-dev-new-authorizer`):
   - an `Authorizer` subclass in `identity/authz/<name>.py`, built by `from_config` from its own
     section `authorization.<name>`; the section is required when `type` names it;
@@ -1068,51 +1064,32 @@ registry:
   each section takes the same `tools` list as `static`.
   - `casbin`: `model` (path to a model file; a shipped default expresses the mapping above) and
     `policy` (path to a policy file). Extra `casbin`.
-    - Refined while building (2026-12-01, spec refinement 29): the shipped model orders no levels
-      (the highest allowed level is the answer either way); the files are checked when the process
-      starts, since Casbin drops or defers what it cannot use; a question scans the policy, so it
-      runs off the event loop; and one yes among a caller's subjects is enough, so a deny rule in an
-      operator's own model refuses only the subject it names.
+    - Refined while building (2026-12-01): the shipped model orders no levels, the files are checked
+      at startup, and a question runs off the event loop; see spec 10.3 and refinement 29.
   - `openfga`: `api_url`, `store_id`, optional `authorization_model_id`, optional `api_token_key`
     (a secret name, through the `secret` capability). Extra `openfga`; its synchronous client,
     called off the event loop, since one authorizer serves more than one loop.
-    - Refined while building (2026-12-02, spec refinement 30):
-      - a caller's user is the user of each check, and everything else it is (authenticated, its
-        groups, roles and provider) travels as contextual tuples under `membership_relation`
-        (default `member`), at most the 100 a request carries; a caller with more is refused;
-      - a caller with no user (anonymous, a messaging sender) is asked as a reserved placeholder
-        user of the same type, which a public tuple still reaches and no subject can render to;
-      - an id is percent-encoded where OpenFGA cannot take it (`%`, `:`, `#`, `*`, whitespace,
-        control characters), so a store names `provider:messaging:slack` as
-        `provider:messaging%3Aslack`;
-      - the questions of one decision are one batch check (OpenFGA 1.8 or later), and a check
-        OpenFGA will not evaluate is an error, never a no;
-      - `timeout` (seconds) joins the settings; a reference model is packaged as DSL and as JSON.
+    - Refined while building (2026-12-02): what a caller is beyond its user travels as contextual
+      tuples under `membership_relation`, a caller with no user is asked as a reserved placeholder,
+      one decision is one batch check, and `timeout` joins the settings; see spec 10.4 and
+      refinement 30.
   - `authzen`: `pdp_url`, optional `token_key` (a secret name), `timeout`. Extra `auth`, which
     holds `httpx` (section 5's "no extra" for `authzen` is corrected here).
-    - Refined while building (2026-12-02, spec refinement 31):
-      - the caller's user is the subject, and what else it is travels as the subject's properties:
-        every name it goes by, its groups, roles, provider and namespace, and whether it is
-        anonymous. `subject_properties` gives each the name the decision point's policy reads it by
-        (Cerbos reads roles from `cerbos.roles`), null for one that is not sent. New fields for the
-        reason `mapping` has them (13.5);
-      - a caller with no user (anonymous, a messaging sender) is asked as the reserved placeholder
-        subject `openfga` uses, and its own subject is never sent: a policy that names a user by id
-        must not reach a sender whose platform id is that user's;
-      - the questions of one decision are one batch, sent in requests of `batch_size` (default 50),
-        since a decision point limits a request in its own way; one with no batch endpoint is asked
-        one evaluation at a time;
-      - one HTTP client is kept, synchronous and asked off the event loop, in place of one per call;
-      - `tag:` grants are asked as resources of their own (`tag:<name>`), like every engine since
-        13.5, and not sent as properties of the agent, which the bullet below first said.
+    - Refined while building (2026-12-02): what a caller is beyond its user travels as subject
+      properties named by `subject_properties`, a caller with no user is asked as a reserved
+      placeholder, one decision is one batch in requests of `batch_size`, one HTTP client is kept,
+      and `tag:` grants are resources of their own; see spec 10.5 and refinement 31.
 - `validate`: every engine refuses a tool policy naming a tool its hosted agent lacks (the static
   rule, in the shared base class), since the tool policy is Open Agent Kernel's.
 - An engine that cannot answer raises, never approves: the run does not start, the tool is refused.
-- A run asks its authorizer for the level once (added 2026-12-02, spec refinement 30): the gate
-  hands the level a run was admitted at to `Authorizer.check_tools`, which decides every tool of the
-  run in one call. Before, the level was asked for again inside `filter_tools` and once more for the
-  reason of each refused tool, a round trip each for a remote engine. The default implementation
-  asks a bring-your-own authorizer exactly as before.
+- A run asks its authorizer for the level once (added 2026-12-02): the gate hands the level a run
+  was admitted at to `Authorizer.check_tools`, which decides every tool of the run in one call; see
+  spec 10.2a and refinement 30.
+- Refined in the review of PR #1042 (2026-12-04, spec refinement 33):
+  - a request to OpenFGA is made once, with no retry and no setting for one;
+  - an engine or a token endpoint reached over plain `http` on another host is a warning at startup,
+    not a refusal, and a kept HTTP client keeps no cookie;
+  - a subclass that overrides `check_tool` or `filter_tools` decides the run's tools through it.
 
 ### 13.2 Token exchange
 
@@ -1132,18 +1109,13 @@ registry:
   `error` code, never a token.
 - `TokenExchangerContract` passing on a fake token endpoint. Extra `auth` (`httpx`). `entra_obo` and
   `id_jag` stay reserved names.
-- Refined while building (2026-12-02, spec refinement 32):
-  - an agent that declares half a client is refused, never given the default client in its place, and
-    an entry that carries the `rfc8693` settings under another type is refused when the configuration
-    loads, since the default type forwards the user's own token;
-  - the client authenticates by HTTP Basic with its id and secret form-encoded first, as RFC 6749 has
-    it and Keycloak expects, or in the request body when the entry says so;
-  - a client's secret is read for each exchange, so a rotated one is picked up, and the default
-    client's once more at startup, so a missing one stops the process;
-  - what the endpoint writes about a refusal reaches the debug log only, with the token and the
-    secret struck out, and its error code alone reaches the tool;
-  - the issued token is kept only as long as a finite `expires_in`, or its own `exp`, says; with
-    neither it is handed over and not kept.
+- Refined while building (2026-12-02): half a client is refused and never replaced by the default
+  one, a client's secret is read for each exchange, a refusal reaches the tool as its error code
+  alone, and an issued token is kept only as long as it says it lives; see spec 10.7 and
+  refinement 32.
+- Refined in the review of PR #1042 (2026-12-04, spec refinement 33): the answer must be the token
+  type asked for and a bearer token, a cached token is kept apart by the client it was issued to
+  (`TokenExchanger.issued_to`), and a queue worker builds the capability when it starts.
 
 ### 13.3 Examples
 
@@ -1189,11 +1161,16 @@ registry:
   overwriting it reassigns the session; an unreadable value reads as no owner, so the gate admits
   everyone (`identity/authz/gate.py:232-234`) and the owner is never recorded again
   (`core/base.py:299`).
-- The record moves to `ak.owner`. No release wrote `owner` (absent from v0.10.0 to v0.10.2), so
-  nothing migrates.
+- The record moves to `ak.owner`. ~~No release wrote `owner` (absent from v0.10.0 to v0.10.2), so
+  nothing migrates.~~ Corrected in the review of PR #1042 (spec refinement 33): v0.10.0 to v0.10.2
+  record the owner under `owner`. Nothing migrates all the same (section 10, no compatibility
+  shims): a session stored by 0.10.x has no owner until its next authenticated run, and the
+  breaking fragment says to clear the session store on upgrade if that matters.
 - `Session.set` and `Session.delete` refuse any `ak.` key, and the two cache keys (`v_cache`,
   `nv_cache`), whose replacement would drop the reserved keys inside them.
-- The stores rebuild a session through a private restore path, not `Session.set`.
+- The stores rebuild a session through a private restore path, not `Session.set`. (As built after
+  the review: the path is public, `Session.restore`, since a session store of an application's own
+  needs it too.)
 - An owner record that exists but cannot be read refuses every principal (fail closed).
 
 ### 13.5 An existing policy system, in its own names (added 2026-11-30)
@@ -1357,12 +1334,14 @@ graph TD
   channel) and needs no further plumbing in this change.
 - Q21 (settled 2026-11-27). `casbin`, `openfga` and `authzen` ship in Phase H; `cedar` stays
   reserved: one in-process engine, one relationship-based (the case `lists_resources` exists for),
-  one standard protocol that reaches many decision points.
+  one standard protocol that reaches many decision points. (Refined: `openfga` lists by batch
+  check and `lists_resources` stays false, spec refinement 30.)
 - Q22 (settled 2026-11-27; reopens Q19 for this flow only). `rfc8693` ships in Phase H: an exchange
   example needs a real exchange, and `passthrough` forwards the user's own token, which the MCP
   specification forbids and an API that checks its audience refuses.
 - Q23 (settled 2026-11-27). Two phases: H is the code (the session owner record, the engines, the
-  exchanger), I the examples, one branch and one PR each.
+  exchanger), I the examples, one branch and one PR each. (As built: H shares phase G's branch and
+  PR #1042.)
 - Q24 (settled 2026-11-27). The exchange's client credential is the agent's own (descriptor
   `identity`, section 3.1), with an exchanger entry's default for an agent that declares none.
 - Q25 (settled 2026-11-27). The `authzen` example runs against a published decision point: Cerbos,

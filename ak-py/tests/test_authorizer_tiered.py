@@ -173,6 +173,71 @@ class TestTheToolPolicyOverASubclassLevel:
             FixedLevels({}, [{"agent": "triage"}, {"agent": "triage"}], section="authorization.openfga")
 
 
+class _RefusingPurgeOneByOne(FixedLevels):
+    """A subclass that adds a rule of its own where the contract tells an authorizer to answer: in `check_tool`."""
+
+    async def check_tool(self, principal, agent_id, tool):
+        if tool == "purge":
+            return Decision(allowed=False, reason="Tool 'purge' is switched off for the audit")
+        return await super().check_tool(principal, agent_id, tool)
+
+
+class _DroppingPurgeFromTheList(FixedLevels):
+    """A subclass that narrows the list form only."""
+
+    async def filter_tools(self, principal, agent_id, tools):
+        return [tool for tool in await super().filter_tools(principal, agent_id, tools) if tool != "purge"]
+
+
+class _DecidingTheWholeList(FixedLevels):
+    """A subclass that overrides the list decision itself: it is asked as it stands, and its single-tool methods are not consulted."""
+
+    async def check_tools(self, principal, agent_id, tools, level=None):
+        return {tool: Decision(allowed=True) if tool == "lookup" else Decision(allowed=False, reason="only lookup today") for tool in tools}
+
+
+class TestASubclassThatChangesAToolDecision:
+    """A run's tools come from `check_tools`, a listing's from `filter_tools`, and the contract has an authorizer
+    answer in `check_tool`. Whichever of them a subclass overrides, the three must give one decision: a rule
+    enforced in the listing and not in the run would let the run call what the catalog hides."""
+
+    OPEN = [{"agent": "triage"}]  # no tier, no deny: at any level every tool is allowed by the policy itself
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("subclass", [_RefusingPurgeOneByOne, _DroppingPurgeFromTheList], ids=["check_tool", "filter_tools"])
+    async def test_a_rule_added_in_a_single_tool_method_reaches_the_run_and_the_listing(self, subclass):
+        authorizer = subclass({"triage": ADMIN}, self.OPEN)
+
+        decisions = await authorizer.check_tools(ALICE, "triage", ["lookup", "purge"], ADMIN)
+
+        assert (decisions["lookup"].allowed, decisions["purge"].allowed) == (True, False)
+        assert await authorizer.filter_tools(ALICE, "triage", ["lookup", "purge"]) == ["lookup"]
+
+    @pytest.mark.asyncio
+    async def test_the_reason_of_a_rule_added_in_check_tool_is_the_one_the_run_reads(self):
+        decisions = await _RefusingPurgeOneByOne({"triage": ADMIN}, self.OPEN).check_tools(ALICE, "triage", ["purge"], ADMIN)
+
+        assert decisions["purge"] == Decision(allowed=False, reason="Tool 'purge' is switched off for the audit")
+
+    @pytest.mark.asyncio
+    async def test_a_subclass_that_overrides_the_list_decision_is_asked_as_it_stands(self):
+        authorizer = _DecidingTheWholeList({"triage": ADMIN}, self.OPEN)
+
+        assert {tool: decision.allowed for tool, decision in (await authorizer.check_tools(ALICE, "triage", ["lookup", "purge"])).items()} == {
+            "lookup": True,
+            "purge": False,
+        }
+        assert await authorizer.filter_tools(ALICE, "triage", ["lookup", "purge"]) == ["lookup"]
+
+    @pytest.mark.asyncio
+    async def test_a_subclass_that_overrides_nothing_still_decides_a_list_from_one_level_question(self):
+        authorizer = FixedLevels({"triage": WRITE}, TOOLS)
+
+        await authorizer.check_tools(ALICE, "triage", ["lookup", "create", "refund"])
+
+        assert authorizer.asked == 1
+
+
 class TestSubjectForms:
     PRINCIPALS = [
         Principal.anonymous(),

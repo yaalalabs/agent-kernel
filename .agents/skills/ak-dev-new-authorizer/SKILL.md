@@ -103,6 +103,9 @@ further engine adds its name the same way.
   decides tools from the level (`TieredAuthorizer`, `EngineAuthorizer`) uses the level it is handed,
   so a run asks for its level once. A backend of your own that subclasses `Authorizer` directly and
   pays for each question overrides it too. Both contracts assert that it agrees with `check_tool`.
+  A subclass of `TieredAuthorizer` or `EngineAuthorizer` that changes a tool decision overrides
+  `check_tools`: one that overrides only `check_tool` or `filter_tools` is still obeyed, but through
+  the base composition, which asks for the level again for each question (`_decides_lists()`).
 - **`capabilities: ClassVar[AuthorizerCapabilities]`** declares `lists_resources` (the backend lists
   the agents a principal may see itself). Set it `True` when you override `visible_agents` with a
   native listing. Nothing branches on it today: the gate calls `visible_agents` either way, and the
@@ -198,7 +201,7 @@ Two things `CasbinAuthorizer` does that every engine adapter needs an answer for
   blocks (a network call, or CPU: Casbin scans its policy per subject) goes through
   `asyncio.to_thread`, one hop for the whole batch, with a client that is safe across threads.
 
-Four more that `OpenFGAAuthorizer` answers, for an engine that is a service:
+Five more that `OpenFGAAuthorizer` answers, for an engine that is a service:
 
 - **Read the service's rules for a name before sending it one.** OpenFGA takes one colon in an
   object, reads a `#` as a relation and an id of `*` as everyone, so the adapter percent-encodes an
@@ -212,12 +215,18 @@ Four more that `OpenFGAAuthorizer` answers, for an engine that is a service:
   error in its place. Match answers to questions by an id, raise `AuthorizerError` for an error or a
   missing answer, and put the status and the engine's error code in the message, never its text
   (log that at debug level).
-- **Check at construction what needs no request.** An address, an id's format, a timeout the client
-  would misread, a secret that is missing: each an `AKConfigError` naming the setting. What needs a
-  request (that the model has the names the mapping uses) is left to the first question, where the
-  engine says so itself.
+- **Check at construction what needs no request.** An address (one that carries credentials is
+  refused without repeating it), an id's format, a timeout the client would misread, a secret that
+  is missing or empty, and every name the engine has rules for that is known without a question
+  (`AuthorizerMapping.literal(setting)` gives a mapped level or a fixed tool action): each an
+  `AKConfigError` naming the setting. What needs a request (that the model has the names the mapping
+  uses) is left to the first question, where the engine says so itself.
+- **Read the client library's defaults for a retry.** OpenFGA's SDK retries a 429 or a 5xx three
+  times and waits out a `Retry-After` on the worker thread, so a decision would outlast its
+  `timeout` many times over. The adapter asks once (`RetryParams(max_retry=0)`); a decision that
+  cannot be had fails, like any other.
 
-Four more that `AuthZENAuthorizer` answers, for an engine that decides on attributes over HTTP:
+Five more that `AuthZENAuthorizer` answers, for an engine that decides on attributes over HTTP:
 
 - **Never send a sender as a user.** An engine that takes one subject per question is tempted to
   render the `user` template for every caller. A policy that names a user by id would then reach a
@@ -235,6 +244,10 @@ Four more that `AuthZENAuthorizer` answers, for an engine that decides on attrib
 - **Keep one client when the transport has no event loop.** A client per call is a TLS context and a
   handshake for every decision, and a level is asked for every run. A synchronous client is bound to
   no loop and its pool is shared safely between worker threads; an async one is neither.
+- **A kept client carries nothing between callers.** Build it with `cookies=ServiceHttp.no_cookies()`
+  (`identity/http.py`), so a cookie one answer set is not sent with the next caller's question, and
+  with `follow_redirects=False`. Warn at construction, not refuse, when
+  `ServiceHttp.is_plain_to_another_host(address)`: a mesh or a tunnel may encrypt the hop.
 
 A backend that is not a policy engine (it holds its policy itself, as `static` does) subclasses
 `TieredAuthorizer` (`identity/authz/tiered.py`) with `agent_level` instead, and still gets the tool

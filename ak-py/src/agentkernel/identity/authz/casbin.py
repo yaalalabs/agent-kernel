@@ -103,7 +103,9 @@ class CasbinAuthorizer(EngineAuthorizer):
         Casbin loads a policy line of a rule type the model does not have by dropping it, and a rule of the
         wrong length, a request of another shape or a matcher that is no expression only when it enforces. Each
         would otherwise show as a grant (or a refusal) that silently does nothing, or as a failure on every
-        request, so each is checked here.
+        request, so each is checked here. A grouping rule with a value too many is kept whole and still links
+        its first two, so a row meant to be narrower (a third value for a tenant, say) would grant the role
+        outright: its length is checked against its own definition too.
         """
         model_path, policy_path = cls._file("model", model), cls._file("policy", policy)
         try:
@@ -116,13 +118,15 @@ class CasbinAuthorizer(EngineAuthorizer):
             raise AKConfigError(f"{cls.SECTION}.policy ('{policy}') is not a policy Casbin can load with the model: {type(e).__name__}: {e}") from e
         policies, mappings = cls._rule_types(loaded, "p"), cls._rule_types(loaded, "g")
         cls._check_lines(policy, policy_path, [*policies, *mappings])
-        for kind, takes in policies.items():
-            for rule in enforcer.get_named_policy(kind):
-                if len(rule) != takes:
-                    shown = ", ".join([kind, *rule])
-                    raise AKConfigError(
-                        f"{cls.SECTION}.policy ('{policy}'): the rule '{shown}' has {len(rule)} values where the model's '{kind}' takes {takes}"
-                    )
+        loaded_rules = [(policies, enforcer.get_named_policy), (mappings, enforcer.get_named_grouping_policy)]
+        for kinds, rules_of in loaded_rules:
+            for kind, takes in kinds.items():
+                for rule in rules_of(kind):
+                    if len(rule) != takes:
+                        shown = ", ".join([kind, *rule])
+                        raise AKConfigError(
+                            f"{cls.SECTION}.policy ('{policy}'): the rule '{shown}' has {len(rule)} values where the model's '{kind}' takes {takes}"
+                        )
         try:
             enforcer.enforce(*cls._PROBE)
         except Exception as e:
@@ -142,8 +146,13 @@ class CasbinAuthorizer(EngineAuthorizer):
 
     @staticmethod
     def _rule_types(model: Any, section: str) -> dict[str, int]:
-        """The rule types of one section of a model (``p`` and any ``p2``; ``g`` and any ``g2``), each with the number of values it takes."""
-        return {kind: len(assertion.tokens) for kind, assertion in model[section].items()} if section in model.keys() else {}
+        """The rule types of one section of a model (``p`` and any ``p2``; ``g`` and any ``g2``), each with the number of values it takes.
+
+        A conditional role definition (``g = _, _, (_, _)``) takes its parameters after the names it links.
+        """
+        if section not in model.keys():
+            return {}
+        return {kind: len(assertion.tokens) + len(getattr(assertion, "params_tokens", None) or ()) for kind, assertion in model[section].items()}
 
     @classmethod
     def _check_lines(cls, policy: str, path: Path, kinds: Sequence[str]) -> None:
