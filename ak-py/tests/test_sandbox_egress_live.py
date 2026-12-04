@@ -162,7 +162,8 @@ class TestBoxdEgressAllowlistLive(EgressAllowlistContract):
         from agentkernel.core.config import _SandboxBoxdConfig
         from agentkernel.sandbox.providers.boxd import BoxdSandboxProvider
 
-        return BoxdSandboxProvider(_SandboxBoxdConfig(region=os.getenv("BOXD_REGION") or None, name_prefix="ak-egress-"))
+        # idle_timeout sets the machine's destroy timer too, so a machine of a killed run does not stay behind.
+        return BoxdSandboxProvider(_SandboxBoxdConfig(region=os.getenv("BOXD_REGION") or None, name_prefix="ak-egress-"), idle_timeout=600)
 
 
 # --------------------------------------------------------------------------- #

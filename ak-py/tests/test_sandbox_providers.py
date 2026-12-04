@@ -12,6 +12,7 @@ import importlib
 import io
 import itertools
 import json
+import logging
 import shlex
 import subprocess
 import sys
@@ -2721,7 +2722,9 @@ class FakeBoxdMachines:
             raise self.create_error
         egress = list(self.snapshot_egress.get(from_snapshot, [])) if from_snapshot else []
         egress += [entry for entry in spec.get("egress", []) if entry not in egress]  # like the server: lists combine
-        machine = types.SimpleNamespace(id=f"m-{len(self.machines) + 1}", name=name, status="running", egress_allow=egress)
+        vcpu, memory_gib = (int(part) for part in spec.get("size", "1x4").split("x"))  # the account default: 1 vCPU / 4 GiB
+        resources = types.SimpleNamespace(vcpu=vcpu, memory_bytes=memory_gib * 2**30)
+        machine = types.SimpleNamespace(id=f"m-{len(self.machines) + 1}", name=name, status="running", egress_allow=egress, resources=resources)
         self.machines[machine.id] = machine
         if self.create_error is not None:
             raise self.create_error
@@ -3151,14 +3154,38 @@ async def test_boxd_exec_does_not_run_after_the_start_used_up_its_timeout(boxd_e
 
 
 @pytest.mark.asyncio
-async def test_boxd_exec_after_a_start_gets_only_the_time_left(boxd_env):
+async def test_boxd_exec_after_a_start_gets_only_the_time_left(boxd_env, monkeypatch):
+    # A fake clock that only the start moves, so the expected budget is exact and host scheduling cannot change it.
+    module, machines, _clients = boxd_env
+    _provider, sandbox = await _boxd_sandbox(module, machines)
+    clock = [1000.0]
+    monkeypatch.setattr(module, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
+    machine = machines.machines["m-1"]
+    machine.status = "stopped"
+
+    async def start_taking_1_25s(machine_id, region=None):
+        machines.calls.append(("start", machine_id))
+        clock[0] += 1.25
+        machine.status = "running"
+
+    machines.start = start_taking_1_25s
+    await sandbox.execute_command("echo hi", timeout=5)
+    first, second = machines.named("exec")
+    assert first[4] == 5 and second[4] == pytest.approx(3.75)
+
+
+@pytest.mark.asyncio
+async def test_boxd_slow_start_of_a_stopped_machine_ends_at_the_timeout(boxd_env):
+    # The lookup and the start call count against the exec's timeout too, not only the readiness wait.
     module, machines, _clients = boxd_env
     _provider, sandbox = await _boxd_sandbox(module, machines)
     machines.machines["m-1"].status = "stopped"
-    machines.start_delay = 0.1
-    await sandbox.execute_command("echo hi", timeout=5)
-    first, second = machines.named("exec")
-    assert first[4] == 5 and 4.0 < second[4] < 4.95
+    machines.start_delay = 2.0
+    started = time.monotonic()
+    with pytest.raises(SandboxTimeoutError):
+        await sandbox.execute_command("echo hi", timeout=0.2)
+    assert time.monotonic() - started < 1.0
+    assert len(machines.named("exec")) == 1  # only the refused exec
 
 
 @pytest.mark.asyncio
@@ -3282,6 +3309,21 @@ async def test_boxd_attach_fails_closed_when_the_egress_cannot_be_set(boxd_env):
     machines.egress_error = FakeBoxdError("permission denied", code="permission_denied")
     with pytest.raises(SandboxPolicyError, match="could not set the egress policy"):
         await provider.attach(sandbox.id, principal=principal, policy=SandboxPolicy(network_egress="deny"))
+
+
+@pytest.mark.asyncio
+async def test_boxd_strict_attach_to_a_larger_machine_is_refused(boxd_env, caplog):
+    # A session's machine made under a bigger policy must not be handed out under a strict smaller one.
+    module, machines, _clients = boxd_env
+    provider, sandbox = await _boxd_sandbox(module, machines)  # the default size: 1 vCPU / 4 GiB
+    principal, _policy = _principal_policy()
+    with pytest.raises(SandboxPolicyError, match="1 vCPU / 4 GiB"):
+        await provider.attach(sandbox.id, principal=principal, policy=SandboxPolicy(cpu=1, memory_mb=2048, strict=True))
+    with caplog.at_level(logging.WARNING, logger="ak.sandbox.provider"):
+        again = await provider.attach(sandbox.id, principal=principal, policy=SandboxPolicy(cpu=1, memory_mb=2048, strict=False))
+    assert again.id == sandbox.id and "strict=false" in caplog.text
+    fits = await provider.attach(sandbox.id, principal=principal, policy=SandboxPolicy(cpu=1, memory_mb=4096, strict=True))
+    assert fits.id == sandbox.id
 
 
 @pytest.mark.asyncio

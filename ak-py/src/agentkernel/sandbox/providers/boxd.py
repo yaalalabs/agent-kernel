@@ -17,7 +17,8 @@ directories.
 ``idle_timeout`` is passed as the machine's ``auto_suspend_timeout``, so a machine nobody
 uses goes to standby and uses no compute, and twice that as its ``auto_destroy_timeout``,
 so boxd deletes a machine left idle that long (for example after the process that created
-it exited). A stopped machine is started again on ``attach`` or exec.
+it exited). A stopped machine is started again on ``attach`` or exec; for an exec, the start
+counts against the exec's timeout.
 
 Policy mapping: ``deny`` egress becomes the egress allowlist ``["none"]``; an ``allowlist``
 becomes that machine's egress allowlist (hostnames, public IPv4 addresses and CIDRs). A
@@ -25,7 +26,7 @@ machine whose egress allowlist differs from the requested one is never handed ou
 deletes it (a snapshot's own allowlist is combined with the requested one) and ``attach``
 sets the requested allowlist again. cpu/memory pick the smallest machine size that covers
 both (1 vCPU/4 GiB, 2/8, 4/16, 8/32); under ``strict`` a size larger than a set limit is a
-policy error.
+policy error, on ``create`` and on ``attach``.
 
 The API key is read from the environment variable named by ``api_key_env`` and passed
 explicitly to the client.
@@ -125,9 +126,9 @@ class BoxdSandbox(Sandbox):
             try:
                 result = await self._run(command, timeout)
             except ConflictError as exc:
-                if exc.code != _STOPPED_CODE or not await self._provider._start_if_stopped(self.id, _remaining(timeout, started)):
+                if exc.code != _STOPPED_CODE or not await self._provider._start_if_stopped(self.id, self._remaining(timeout, started)):
                     raise
-                remaining = _remaining(timeout, started)
+                remaining = self._remaining(timeout, started)
                 if remaining is not None and remaining <= 0:
                     raise SandboxTimeoutError(f"boxd {what} exceeded timeout {timeout}s while its stopped machine started") from exc
                 result = await self._run(command, remaining)
@@ -135,12 +136,22 @@ class BoxdSandbox(Sandbox):
             raise SandboxGoneError(f"boxd machine '{self.id}' no longer exists") from exc
         except BoxdError as exc:
             raise self._exec_error(exc, started, timeout, what) from exc
-        return SandboxResult(stdout=_text(result.stdout), stderr=_text(result.stderr), exit_code=result.exit_code)
+        return SandboxResult(stdout=self._text(result.stdout), stderr=self._text(result.stderr), exit_code=result.exit_code)
 
     async def _run(self, command: str | Sequence[str], timeout: float | None) -> "ExecResult":
         """The bare SDK exec call for this machine."""
         client = await self._provider._client()
         return await client.machines.exec(self.id, command, env=self._env or None, timeout=timeout, region=self._provider._region)
+
+    @staticmethod
+    def _remaining(timeout: float | None, started: float) -> float | None:
+        """What is left of ``timeout`` since ``started`` (zero or less once it has run out), or None."""
+        return None if timeout is None else timeout - (time.monotonic() - started)
+
+    @staticmethod
+    def _text(output: str | bytes) -> str:
+        """Exec output as text; the SDK returns ``str`` unless raw bytes were asked for."""
+        return output if isinstance(output, str) else output.decode(errors="replace")
 
     @staticmethod
     def _exec_error(exc: BoxdError, started: float, timeout: float | None, what: str) -> SandboxError:
@@ -283,7 +294,7 @@ class BoxdSandboxProvider(SandboxProvider):
             raise
         try:
             requested = kwargs["spec"].get("egress")
-            if requested is not None and _egress_differs(machine.egress_allow, requested):
+            if requested is not None and self._egress_differs(machine.egress_allow, requested):
                 source = f" (snapshot '{self._config.snapshot}' adds its own allowlist)" if self._config.snapshot else ""
                 raise SandboxPolicyError(
                     f"boxd machine '{machine.id}' came up with egress {list(machine.egress_allow)} instead of the policy's " f"{requested}{source}"
@@ -302,11 +313,11 @@ class BoxdSandboxProvider(SandboxProvider):
         spec: dict[str, Any] = {"isolated": True}  # untrusted code: no private network, no credentials inside
         if self._config.labels:
             spec["labels"] = dict(self._config.labels)
-        egress = _egress_entries(policy)
+        egress = self._egress_entries(policy)
         if egress is not None:
             spec["egress"] = egress
-        size = _machine_size(policy)
-        if size is not None and _size_exceeds(policy, size):
+        size = self._machine_size(policy)
+        if size is not None and self._size_exceeds(policy, size[0], size[1] * 1024):
             vcpu, memory_gib = size
             if policy.strict:
                 sizes = ", ".join(f"cpu={c} memory_mb={g * 1024}" for c, g in _MACHINE_SIZES)
@@ -364,28 +375,14 @@ class BoxdSandboxProvider(SandboxProvider):
     async def _start_if_stopped(self, machine_id: str, timeout: float | None = None) -> bool:
         """Start the machine and wait until it runs when it is stopped; True when it was.
         Standby and hibernated machines need nothing: an exec wakes them. The wait lasts at
-        most ``timeout`` seconds (``create_timeout`` when None); running out raises
-        ``SandboxTimeoutError`` when ``timeout`` was given. A machine deleted meanwhile raises
-        ``SandboxGoneError``."""
+        most ``timeout`` seconds (``create_timeout`` when None), the lookup and the start call
+        included; running out raises ``SandboxTimeoutError`` when ``timeout`` was given. A machine
+        deleted meanwhile raises ``SandboxGoneError``."""
         client = await self._client()
         budget = self._config.create_timeout if timeout is None else min(timeout, self._config.create_timeout)
-        deadline = time.monotonic() + budget
         try:
-            machine = await client.machines.get(machine_id, region=self._region)
-            if machine.status != "stopped":
-                return False
-            logger.info("boxd: starting stopped machine %s", machine_id)
-            await client.machines.start(machine_id, region=self._region)
-            # The readiness wait treats "stopped" as final, so first wait for the start to show.
-            while machine.status == "stopped":
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(f"machine {machine_id} is still stopped after start")
-                await asyncio.sleep(_START_POLL_SECONDS)
-                machine = await client.machines.get(machine_id, region=self._region)
-            left = deadline - time.monotonic()
-            if left <= 0:
-                raise TimeoutError(f"machine {machine_id} did not run within {budget}s")
-            await client.machines.wait_until_ready(machine_id, timeout=left, region=self._region)
+            async with asyncio.timeout(max(budget, 0)):  # bounds every call below, the lookup and the start included
+                return await self._start_and_wait(client, machine_id, time.monotonic() + budget)
         except NotFoundError as exc:
             raise SandboxGoneError(f"boxd machine '{machine_id}' no longer exists") from exc
         except TimeoutError as exc:
@@ -394,6 +391,25 @@ class BoxdSandboxProvider(SandboxProvider):
             raise SandboxError(f"boxd machine '{machine_id}' did not start: {exc}") from exc
         except BoxdError as exc:
             raise SandboxError(f"boxd machine '{machine_id}' did not start: {exc}") from exc
+
+    async def _start_and_wait(self, client: AsyncBoxd, machine_id: str, deadline: float) -> bool:
+        """The steps of ``_start_if_stopped``: look the machine up, start it when it is stopped,
+        and wait until it runs, at most until ``deadline`` (a ``time.monotonic()`` value)."""
+        machine = await client.machines.get(machine_id, region=self._region)
+        if machine.status != "stopped":
+            return False
+        logger.info("boxd: starting stopped machine %s", machine_id)
+        await client.machines.start(machine_id, region=self._region)
+        # The readiness wait treats "stopped" as final, so first wait for the start to show.
+        while machine.status == "stopped":
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"machine {machine_id} is still stopped after start")
+            await asyncio.sleep(_START_POLL_SECONDS)
+            machine = await client.machines.get(machine_id, region=self._region)
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError(f"machine {machine_id} did not run in time")
+        await client.machines.wait_until_ready(machine_id, timeout=left, region=self._region)
         return True
 
     async def attach(self, sandbox_id: str, *, principal: SandboxPrincipal, policy: SandboxPolicy) -> Sandbox:
@@ -402,7 +418,8 @@ class BoxdSandboxProvider(SandboxProvider):
         since the worker replaces it with a new one. A machine whose egress allowlist is not the
         policy's (``deny`` or ``allowlist``) gets the policy's allowlist before the handle is
         returned, so the workspace stays; when that cannot be confirmed, ``SandboxPolicyError``
-        is raised."""
+        is raised. Under ``strict``, a machine larger than a set ``cpu`` or ``memory_mb`` raises
+        ``SandboxPolicyError`` too."""
         client = await self._client()
         try:
             machine = await client.machines.get(sandbox_id, region=self._region)
@@ -414,17 +431,33 @@ class BoxdSandboxProvider(SandboxProvider):
             if machine.status == "failed":
                 await self._discard(machine.id)
             raise SandboxGoneError(f"boxd machine '{sandbox_id}' is {machine.status}")
-        requested = _egress_entries(policy)
+        self._check_attached_size(machine, policy)
+        requested = self._egress_entries(policy)
         if requested is not None:
             await self._apply_egress(client, machine, requested)
         if machine.status == "stopped":
             await self._start_if_stopped(machine.id)
         return self._handle(machine.id)
 
+    @classmethod
+    def _check_attached_size(cls, machine: Any, policy: SandboxPolicy) -> None:
+        """Under ``strict``, refuse a machine whose size gives more than a cpu or memory_mb limit
+        the policy sets (it was made under another policy); otherwise log it and go on."""
+        vcpu, memory_bytes = machine.resources.vcpu, machine.resources.memory_bytes
+        if not cls._size_exceeds(policy, vcpu, memory_bytes // (1024 * 1024)):
+            return
+        message = (
+            f"boxd machine '{machine.id}' has {vcpu} vCPU / {memory_bytes / 2**30:g} GiB, more than the policy's "
+            f"cpu={policy.cpu} memory_mb={policy.memory_mb}"
+        )
+        if policy.strict:
+            raise SandboxPolicyError(f"{message} (strict)")
+        logger.warning("%s; using it because strict=false", message)
+
     async def _apply_egress(self, client: AsyncBoxd, machine: Any, requested: list[str]) -> None:
         """Set the machine's egress allowlist to ``requested`` when it differs, and check what
         boxd reports back; anything else raises ``SandboxPolicyError`` before code runs."""
-        if not _egress_differs(machine.egress_allow, requested):
+        if not self._egress_differs(machine.egress_allow, requested):
             return
         logger.info("boxd: machine %s has egress %s; setting the policy's %s", machine.id, list(machine.egress_allow), requested)
         try:
@@ -433,7 +466,7 @@ class BoxdSandboxProvider(SandboxProvider):
             raise SandboxGoneError(f"boxd machine '{machine.id}' no longer exists") from exc
         except BoxdError as exc:
             raise SandboxPolicyError(f"boxd could not set the egress policy {requested} on machine '{machine.id}': {exc}") from exc
-        if _egress_differs(applied, requested):
+        if self._egress_differs(applied, requested):
             raise SandboxPolicyError(f"boxd machine '{machine.id}' has egress {list(applied)} instead of the policy's {requested}")
 
     async def destroy(self, sandbox_id: str) -> None:
@@ -445,57 +478,48 @@ class BoxdSandboxProvider(SandboxProvider):
         except BoxdError as exc:
             raise SandboxError(f"boxd could not delete machine '{sandbox_id}': {exc}") from exc
 
+    @classmethod
+    def _egress_differs(cls, actual: Sequence[str], requested: Sequence[str]) -> bool:
+        """Whether the machine's egress allowlist is not the requested one (an empty list is
+        unrestricted). Compared as sets, case-insensitively and with internationalized hostnames
+        in their ASCII form, since boxd may reorder and normalize the entries."""
+        return {cls._egress_key(entry) for entry in actual} != {cls._egress_key(entry) for entry in requested}
 
-def _remaining(timeout: float | None, started: float) -> float | None:
-    """What is left of ``timeout`` since ``started`` (zero or less once it has run out), or None."""
-    return None if timeout is None else timeout - (time.monotonic() - started)
+    @staticmethod
+    def _egress_key(entry: str) -> str:
+        """An allowlist entry in the form boxd compares: lowercase, IDNA-encoded where it is a hostname."""
+        try:
+            return entry.encode("idna").decode("ascii").lower()
+        except UnicodeError:
+            return entry.lower()
 
-
-def _text(output: str | bytes) -> str:
-    """Exec output as text; the SDK returns ``str`` unless raw bytes were asked for."""
-    return output if isinstance(output, str) else output.decode(errors="replace")
-
-
-def _egress_differs(actual: Sequence[str], requested: Sequence[str]) -> bool:
-    """Whether the machine's egress allowlist is not the requested one (an empty list is
-    unrestricted). Compared as sets, case-insensitively and with internationalized hostnames
-    in their ASCII form, since boxd may reorder and normalize the entries."""
-    return {_egress_key(entry) for entry in actual} != {_egress_key(entry) for entry in requested}
-
-
-def _egress_key(entry: str) -> str:
-    """An allowlist entry in the form boxd compares: lowercase, IDNA-encoded where it is a hostname."""
-    try:
-        return entry.encode("idna").decode("ascii").lower()
-    except UnicodeError:
-        return entry.lower()
-
-
-def _egress_entries(policy: SandboxPolicy) -> list[str] | None:
-    """The machine egress allowlist for the policy; None leaves egress unrestricted."""
-    if policy.network_egress == "deny":
-        return [_EGRESS_NONE]
-    if policy.network_egress == "allowlist":
-        return list(policy.network_allow) or [_EGRESS_NONE]
-    return None
-
-
-def _size_exceeds(policy: SandboxPolicy, size: tuple[int, int]) -> bool:
-    """Whether the machine size gives more than a cpu or memory_mb limit the policy sets.
-    boxd sizes are fixed, so only a size's own values are enforced exactly."""
-    vcpu, memory_gib = size
-    return (policy.cpu is not None and vcpu > policy.cpu) or (policy.memory_mb is not None and memory_gib * 1024 > policy.memory_mb)
-
-
-def _machine_size(policy: SandboxPolicy) -> tuple[int, int] | None:
-    """The smallest machine size (vcpu, GiB) covering the policy's cpu and memory; None when
-    the policy sets neither (the account's default size). Beyond the largest size is a policy error."""
-    if policy.cpu is None and policy.memory_mb is None:
+    @staticmethod
+    def _egress_entries(policy: SandboxPolicy) -> list[str] | None:
+        """The machine egress allowlist for the policy; None leaves egress unrestricted."""
+        if policy.network_egress == "deny":
+            return [_EGRESS_NONE]
+        if policy.network_egress == "allowlist":
+            return list(policy.network_allow) or [_EGRESS_NONE]
         return None
-    cpu = math.ceil(policy.cpu) if policy.cpu is not None else 0
-    memory_mb = policy.memory_mb or 0
-    for vcpu, memory_gib in _MACHINE_SIZES:
-        if vcpu >= cpu and memory_gib * 1024 >= memory_mb:
-            return vcpu, memory_gib
-    vcpu, memory_gib = _MACHINE_SIZES[-1]
-    raise SandboxPolicyError(f"boxd: cpu={policy.cpu} memory_mb={policy.memory_mb} exceeds the largest machine size ({vcpu} vCPU, {memory_gib} GiB)")
+
+    @staticmethod
+    def _size_exceeds(policy: SandboxPolicy, vcpu: int, memory_mb: int) -> bool:
+        """Whether a machine of this size gives more than a cpu or memory_mb limit the policy sets.
+        boxd sizes are fixed, so only a size's own values are enforced exactly."""
+        return (policy.cpu is not None and vcpu > policy.cpu) or (policy.memory_mb is not None and memory_mb > policy.memory_mb)
+
+    @staticmethod
+    def _machine_size(policy: SandboxPolicy) -> tuple[int, int] | None:
+        """The smallest machine size (vcpu, GiB) covering the policy's cpu and memory; None when
+        the policy sets neither (the account's default size). Beyond the largest size is a policy error."""
+        if policy.cpu is None and policy.memory_mb is None:
+            return None
+        cpu = math.ceil(policy.cpu) if policy.cpu is not None else 0
+        memory_mb = policy.memory_mb or 0
+        for vcpu, memory_gib in _MACHINE_SIZES:
+            if vcpu >= cpu and memory_gib * 1024 >= memory_mb:
+                return vcpu, memory_gib
+        vcpu, memory_gib = _MACHINE_SIZES[-1]
+        raise SandboxPolicyError(
+            f"boxd: cpu={policy.cpu} memory_mb={policy.memory_mb} exceeds the largest machine size ({vcpu} vCPU, {memory_gib} GiB)"
+        )

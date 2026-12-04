@@ -23,7 +23,8 @@ with every provider. The same `idle_timeout` becomes the machine's `auto_suspend
 machine whose session is never destroyed (for example when the CLI exits) goes to standby and
 uses no compute, and twice it becomes the machine's `auto_destroy_timeout`, so boxd deletes that
 machine after twice `idle_timeout` without use. A stopped machine is started again on the next
-turn.
+turn while the session has not expired; after `idle_timeout` the session is reset and gets a new
+machine instead.
 
 Because each sandbox is its own VM, policy is **actually enforced**, not merely declared
 ([../policy/](../policy/) explores the policy envelope and the fail-closed `strict` model in
