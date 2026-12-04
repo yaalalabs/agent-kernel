@@ -4,6 +4,10 @@ Iteration 24: the encrypted credential store. `CredentialCipher`, `CredentialSto
 Redis, Valkey and DynamoDB backends (the redis-likes over a fake client at `store._driver._client`, DynamoDB over a
 fake driver, the `test_schedule_store.py` pattern), and `CredentialStoreFactory`.
 
+Iteration 34: an exchange is made for the run's agent. The broker hands every exchanger the agent's identity
+(`AgentIdentitySpec`), from `ToolContext.credentials` down; `rfc8693`, the exchanger that reads it, has its own
+file, `test_identity_rfc8693.py`.
+
 Iteration 25: exchange, the broker and retention. `TokenExchangerContract` over `passthrough` and a recording fake,
 `TokenExchangerFactory`, `CredentialManager` (retain, release, forget), `CredentialBroker`, `ToolContext.credentials`,
 and the inbound credential deleted when its run ends on the direct and the queued paths, with no token in a queue
@@ -27,7 +31,7 @@ from boto3.dynamodb.types import Binary
 from agentkernel.core.base import Agent, Runner
 from agentkernel.core.config import _CredentialsConfig, _ExchangerConfig
 from agentkernel.core.event import MessageEnd, MessageStart, TextDelta
-from agentkernel.core.model import AgentReplyText, AgentRequestText, Principal
+from agentkernel.core.model import AgentIdentitySpec, AgentReplyText, AgentRequestText, Principal
 from agentkernel.core.runtime import Runtime
 from agentkernel.core.session.in_memory import InMemorySessionStore
 from agentkernel.core.tool import ToolContext
@@ -574,6 +578,8 @@ def _jwt(**claims) -> str:
 
 
 AUDIENCE = "https://api.billing.example"
+# The agent an exchange is made for, as one that declares nothing of its own.
+AGENT = AgentIdentitySpec(subject="billing")
 
 
 class TestPassthroughExchanger(TokenExchangerContract):
@@ -587,7 +593,7 @@ class TestPassthroughExchanger(TokenExchangerContract):
 
     @pytest.mark.asyncio
     async def test_the_inbound_token_is_forwarded_as_it_came(self, exchanger, inbound):
-        assert (await exchanger.exchange(inbound, self.AUDIENCE, [], None)).access_token == inbound
+        assert (await exchanger.exchange(inbound, self.AUDIENCE, [], None, AGENT)).access_token == inbound
 
     def test_what_it_issues_is_never_cached(self, exchanger):
         # It is the user's token: a cached copy would outlive the run it was kept for.
@@ -597,23 +603,30 @@ class TestPassthroughExchanger(TokenExchangerContract):
     async def test_it_expires_with_the_inbound_token(self, exchanger):
         exp = int(time.time()) + 120
 
-        issued = await exchanger.exchange(_jwt(exp=exp), self.AUDIENCE, [], None)
+        issued = await exchanger.exchange(_jwt(exp=exp), self.AUDIENCE, [], None, AGENT)
 
         assert issued.expires_at == exp
 
     @pytest.mark.asyncio
     async def test_it_is_never_kept_longer_than_an_inbound_credential(self, exchanger):
         # A cached copy of the inbound token must not outlive what inbound_ttl allows the inbound credential.
-        issued = await exchanger.exchange(_jwt(exp=int(time.time()) + 3600), self.AUDIENCE, [], None)
+        issued = await exchanger.exchange(_jwt(exp=int(time.time()) + 3600), self.AUDIENCE, [], None, AGENT)
 
         assert issued.expires_at <= time.time() + 300
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("token", ["opaque-token", "a.b.c", _jwt(sub="alice"), _jwt(exp="soon")])
     async def test_a_token_whose_expiry_cannot_be_read_gets_the_inbound_ttl(self, exchanger, token):
-        issued = await exchanger.exchange(token, self.AUDIENCE, [], None)
+        issued = await exchanger.exchange(token, self.AUDIENCE, [], None, AGENT)
 
         assert time.time() + 299 <= issued.expires_at <= time.time() + 300
+
+    @pytest.mark.asyncio
+    async def test_it_forwards_the_same_token_whichever_agent_asks(self, exchanger, inbound):
+        # It has no client to ask as: the agent's identity changes nothing.
+        billing = AgentIdentitySpec(subject="billing", client_id="billing-agent", client_secret_key="BILLING_AGENT_SECRET")
+
+        assert (await exchanger.exchange(inbound, self.AUDIENCE, [], None, billing)).access_token == inbound
 
     def test_it_says_at_startup_that_it_is_for_development(self, caplog):
         with caplog.at_level(logging.WARNING, logger="ak.identity.credential.exchange"):
@@ -628,12 +641,14 @@ class _RecordingExchanger(TokenExchanger):
     def __init__(self, config):
         super().__init__(config)
         self.calls: list[tuple] = []
+        self.agents: list[AgentIdentitySpec] = []
         self.realm = config.model_extra.get("realm")
         self.lifetime = 600.0
         self.failure: Exception | None = None
 
-    async def exchange(self, inbound, audience, scopes, actor):
+    async def exchange(self, inbound, audience, scopes, actor, agent):
         self.calls.append((inbound, audience, list(scopes), actor))
+        self.agents.append(agent)
         if self.failure is not None:
             raise self.failure
         return IssuedToken(access_token=f"issued-{len(self.calls)}", expires_at=time.time() + self.lifetime)
@@ -649,10 +664,11 @@ class TestAFakeExchanger(TokenExchangerContract):
         return "inbound-token"
 
     @pytest.mark.asyncio
-    async def test_the_actor_reaches_the_exchanger(self, exchanger, inbound, actor):
-        await exchanger.exchange(inbound, self.AUDIENCE, ["read"], actor)
+    async def test_the_actor_and_the_agent_reach_the_exchanger(self, exchanger, inbound, actor, agent):
+        await exchanger.exchange(inbound, self.AUDIENCE, ["read"], actor, agent)
 
         assert exchanger.calls == [(inbound, self.AUDIENCE, ["read"], actor)]
+        assert exchanger.agents == [agent]
 
 
 class TestTokenExchangerFactory:
@@ -675,13 +691,25 @@ class TestTokenExchangerFactory:
         assert isinstance(exchanger, _RecordingExchanger)
         assert exchanger.realm == "corp"
 
-    @pytest.mark.parametrize("name", ["rfc8693", "entra_obo", "id_jag", "RFC8693"])
+    @pytest.mark.parametrize("name", ["entra_obo", "id_jag", "ID_JAG"])
     def test_a_name_reserved_for_a_later_release_fails_loudly(self, name):
         with pytest.raises(AKConfigError, match=f"identity.credentials.exchangers\\[\\].type: {name.lower()} is not shipped yet; use a dotted path"):
             TokenExchangerFactory.create(_ExchangerConfig(audience=AUDIENCE, type=name), inbound_ttl=300)
 
+    def test_the_reserved_names_are_the_two_flows_not_shipped_yet(self):
+        assert TokenExchangerFactory.RESERVED == ("entra_obo", "id_jag")
+
+    def test_the_rfc8693_type_without_httpx_names_the_extra_that_ships_it(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "agentkernel.identity.credential.rfc8693", None)  # as if `httpx` were not installed
+        entry = _ExchangerConfig.model_validate({"audience": AUDIENCE, "type": "rfc8693", "rfc8693": {"token_endpoint": "https://idp.example/token"}})
+
+        with pytest.raises(ImportError, match=r"identity\.credentials\.exchangers\[\]\.type: rfc8693 requires the 'auth' extra"):
+            TokenExchangerFactory.create(entry, inbound_ttl=300)
+
     def test_an_unknown_short_name_is_a_configuration_error(self):
-        with pytest.raises(AKConfigError, match="unknown token exchanger type 'oauth'"):
+        with pytest.raises(
+            AKConfigError, match="unknown token exchanger type 'oauth'; expected passthrough, rfc8693 or a dotted path to a TokenExchanger subclass"
+        ):
             TokenExchangerFactory.create(_ExchangerConfig(audience=AUDIENCE, type="oauth"), inbound_ttl=300)
 
     def test_every_exchanger_is_built_by_its_audience(self):
@@ -907,8 +935,39 @@ class TestCredentialBroker:
         assert len(exchanger.calls) == 4
 
     @pytest.mark.asyncio
+    async def test_a_cached_token_is_kept_for_the_client_it_was_issued_to(self, manager, exchanger, principal):
+        # The same caller, agent, audience, scopes and inbound credential: only the client the agent exchanges as
+        # differs, as it does when an agent is given another client while tokens issued to the old one are cached.
+        first_client = AgentIdentitySpec(client_id="billing-agent", client_secret_key="BILLING_SECRET")
+        second_client = AgentIdentitySpec(client_id="billing-agent-v2", client_secret_key="BILLING_SECRET")
+
+        first = await manager.broker(principal, "billing", first_client).token_for(AUDIENCE)
+        again = await manager.broker(principal, "billing", first_client).token_for(AUDIENCE)
+        second = await manager.broker(principal, "billing", second_client).token_for(AUDIENCE)
+
+        assert first == again == "issued-1"
+        assert second == "issued-2"
+        assert [agent.client_id for agent in exchanger.agents] == ["billing-agent", "billing-agent-v2"]
+
+    @pytest.mark.asyncio
+    async def test_an_exchanger_says_who_else_a_token_is_issued_to(self, manager, exchanger, principal):
+        # An exchanger that asks as a client of its own when the agent declares none (the rfc8693 default client)
+        # names it through `issued_to`: a token issued to one such client is never served under another.
+        exchanger.issued_to = lambda agent: agent.client_id or "default-a"
+        await manager.broker(principal, "billing").token_for(AUDIENCE)
+        await manager.broker(principal, "billing").token_for(AUDIENCE)
+        exchanger.issued_to = lambda agent: agent.client_id or "default-b"
+        await manager.broker(principal, "billing").token_for(AUDIENCE)
+
+        assert len(exchanger.calls) == 2
+
+    def test_an_exchanger_issues_to_the_agents_client_unless_it_says_otherwise(self, exchanger):
+        assert exchanger.issued_to(AgentIdentitySpec(subject="billing", client_id="billing-agent")) == "billing-agent"
+        assert exchanger.issued_to(AgentIdentitySpec(subject="billing")) == ""
+
+    @pytest.mark.asyncio
     async def test_the_cache_key_names_no_one(self, manager, principal):
-        key = manager.broker(principal, "billing")._cache_key(AUDIENCE, ["a"], b"inbound-token")
+        key = manager.broker(principal, "billing")._cache_key(AUDIENCE, ["a"], b"inbound-token", "billing-agent")
 
         assert key.startswith("cred:issued:") and "alice" not in key and AUDIENCE not in key and "inbound-token" not in key
 
@@ -942,6 +1001,37 @@ class TestCredentialBroker:
         monkeypatch.setattr(type(exchanger), "cacheable", False)
 
         assert await broker.token_for(AUDIENCE) == "issued-2"
+
+    @pytest.mark.asyncio
+    async def test_the_identity_of_the_runs_agent_reaches_the_exchanger(self, manager, exchanger, principal):
+        billing = AgentIdentitySpec(subject="billing-prod", client_id="billing-agent", client_secret_key="BILLING_AGENT_SECRET")
+
+        await manager.broker(principal, "billing", billing).token_for(AUDIENCE)
+
+        assert exchanger.agents == [billing]
+
+    @pytest.mark.asyncio
+    async def test_an_agent_with_no_subject_of_its_own_is_named_by_its_id(self, manager, exchanger, principal):
+        # What a descriptor holds until a registry overlay names a subject: an exchanger still learns who asks.
+        declared = AgentIdentitySpec(client_id="billing-agent", client_secret_key="BILLING_AGENT_SECRET")
+
+        await manager.broker(principal, "billing", declared).token_for(AUDIENCE)
+        await manager.broker(principal, "support").token_for(AUDIENCE)
+
+        assert exchanger.agents == [
+            AgentIdentitySpec(subject="billing", client_id="billing-agent", client_secret_key="BILLING_AGENT_SECRET"),
+            AgentIdentitySpec(subject="support"),
+        ]
+        assert declared.subject is None  # the descriptor's own is left as it was
+
+    @pytest.mark.asyncio
+    async def test_a_broker_built_for_a_run_is_handed_the_agents_identity(self, manager, exchanger, principal):
+        billing = AgentIdentitySpec(subject="billing", client_id="billing-agent", client_secret_key="BILLING_AGENT_SECRET")
+
+        await CredentialBroker.for_run(principal, "billing", billing).token_for(AUDIENCE)
+        await CredentialBroker.for_run(principal, "support").token_for(AUDIENCE)
+
+        assert exchanger.agents == [billing, AgentIdentitySpec(subject="support")]
 
     @pytest.mark.asyncio
     async def test_a_run_without_an_inbound_credential_gets_none(self, manager, principal):
@@ -1058,6 +1148,23 @@ class TestWhatAToolReads:
             await runtime.run(_Billing(runner), runtime.sessions().new("s1"), [AgentRequestText(prompt="hi")], principal=principal)
 
         assert runner.answers == [inbound]
+
+    @pytest.mark.asyncio
+    async def test_the_exchange_is_made_for_the_agent_the_tool_runs_in(self, credentials):
+        # The client an agent exchanges as is declared on its descriptor, where a registry overlay puts it.
+        manager = credentials(exchangers=[{"audience": AUDIENCE, "type": f"{__name__}._RecordingExchanger"}])
+        principal = await manager.retain(_alice(), "inbound-token")
+        runner = _TokenAsker()
+        agent = _Billing(runner)
+        declared = AgentIdentitySpec(client_id="billing-agent", client_secret_key="BILLING_AGENT_SECRET")
+        agent._set_descriptor(agent.descriptor.model_copy(update={"identity": declared}))
+        with Runtime(InMemorySessionStore()) as runtime:
+            await runtime.run(agent, runtime.sessions().new("s1"), [AgentRequestText(prompt="hi")], principal=principal)
+
+        assert runner.answers == ["issued-1"]
+        assert manager.exchangers[AUDIENCE].agents == [
+            AgentIdentitySpec(subject="billing", client_id="billing-agent", client_secret_key="BILLING_AGENT_SECRET")
+        ]
 
     def test_a_credentials_block_that_cannot_be_built_is_reported_when_used_not_when_read(self, credentials, monkeypatch):
         credentials()
@@ -1264,6 +1371,53 @@ class TestTheStoreAcrossProcesses:
 
         with pytest.raises(AKConfigError, match="identity.credentials.store.type in_memory"):
             AgentRunner.run()
+
+    @staticmethod
+    def _a_worker_with(monkeypatch, exchanger: dict) -> None:
+        """The configuration of a queue worker: a shared credential store, its key set, and one exchanger."""
+        from agentkernel.core.config import AKConfig, _IdentityConfig
+        from agentkernel.pipeline.transport.base import QueueTransportFactory
+
+        monkeypatch.setenv(KEY_NAME, _encoded(os.urandom(32)))
+        provider = {"type": "static", "static": {"principals": {"ALICE_TOKEN": {"subject": "alice"}}}}
+        block = {"store": {"type": "redis", "redis": {}}, "encryption_key": KEY_NAME, "exchangers": [exchanger]}
+        monkeypatch.setattr(AKConfig.get(), "identity", _IdentityConfig.model_validate({"provider": provider, "credentials": block}))
+        monkeypatch.setattr(QueueTransportFactory, "resolve_type", staticmethod(lambda *args, **kwargs: "sqs"))
+        CredentialManager.reset()
+
+    def test_the_agent_runner_builds_the_capability_before_it_takes_a_message(self, monkeypatch):
+        # A queue worker authenticates nobody, so nothing built the manager until the first run asked for a token:
+        # a block that cannot be built (here the secret of an rfc8693 default client) left the worker up and
+        # every such run failing with "credentials are unavailable".
+        from agentkernel.pipeline.agent_runner import AgentRunner
+
+        endpoint = {"token_endpoint": "https://idp.test/token", "client_id": "oak-agents", "client_secret_key": "OAK_AGENTS_SECRET"}
+        self._a_worker_with(monkeypatch, {"audience": "orders-api", "type": "rfc8693", "rfc8693": endpoint})
+        monkeypatch.delenv("OAK_AGENTS_SECRET", raising=False)
+        monkeypatch.setattr(AgentRunner, "start", lambda self, exit_on_shutdown=True: pytest.fail("the runner started"))
+
+        try:
+            with pytest.raises(AKConfigError, match="client_secret_key for audience 'orders-api': secret 'OAK_AGENTS_SECRET' not found"):
+                AgentRunner.run()
+        finally:
+            CredentialManager.reset()
+
+    def test_a_worker_whose_capability_can_be_built_starts_with_it_built(self, monkeypatch):
+        from agentkernel.pipeline.agent_runner import AgentRunner
+        from agentkernel.pipeline.thread_runner import ThreadRunner
+
+        self._a_worker_with(monkeypatch, {"audience": "orders-api", "type": "passthrough"})
+        built: list[bool] = []
+        monkeypatch.setattr(AgentRunner, "__init__", lambda self: None)
+        monkeypatch.setattr(AgentRunner, "start", lambda self, exit_on_shutdown=True: built.append(CredentialManager._instance is not None))
+        monkeypatch.setattr(ThreadRunner, "install_shutdown_signal_handlers", staticmethod(lambda log: None))
+
+        try:
+            AgentRunner.run()
+        finally:
+            CredentialManager.reset()
+
+        assert built == [True]
 
     def test_the_io_handler_checks_it_too(self, monkeypatch):
         from agentkernel.pipeline.io_handler import IOHandler

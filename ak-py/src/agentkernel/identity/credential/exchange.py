@@ -1,8 +1,9 @@
 """Token exchange (#603): how the inbound credential of a run becomes a token for one downstream audience.
 
-No exchange flow ships in this change (design section 3.1, Q19): ``passthrough`` forwards the inbound token as it
-came, for development, so the seam is exercised end to end. A deployment that needs an exchange brings one by
-dotted path; the names of the flows a later release will ship are reserved and refused.
+Two exchangers ship. ``passthrough`` forwards the inbound token as it came, for development, so the seam is
+exercised end to end. ``rfc8693`` (``rfc8693.py``, design 13.2) is OAuth 2.0 Token Exchange at a token endpoint,
+made as the run's agent. A deployment that needs another flow brings one by dotted path; the names of the flows a
+later release will ship are reserved and refused.
 """
 
 import base64
@@ -15,8 +16,8 @@ from typing import TYPE_CHECKING, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ...core.model import Principal
-from ...core.util.factory import AKConfigError, resolve_dotted
+from ...core.model import AgentIdentitySpec, Principal
+from ...core.util.factory import AKConfigError, require_extra, resolve_dotted
 
 if TYPE_CHECKING:
     from ...core.config import _CredentialsConfig, _ExchangerConfig
@@ -51,14 +52,48 @@ class TokenExchanger(ABC):
         self.scopes = list(config.scopes)
 
     @abstractmethod
-    async def exchange(self, inbound: str, audience: str, scopes: list[str], actor: Principal | None) -> IssuedToken:
+    async def exchange(self, inbound: str, audience: str, scopes: list[str], actor: Principal | None, agent: AgentIdentitySpec) -> IssuedToken:
         """
         :param inbound: The run's inbound credential.
         :param audience: The audience the token is for.
         :param scopes: The scopes asked for.
         :param actor: The agent acting for the user, for an exchange that records who acts (RFC 8693 ``actor_token``).
+        :param agent: How the run's agent identifies itself: its subject, always set, and the client it exchanges
+            as (``client_id``, and ``client_secret_key`` naming its secret) when its descriptor declares one.
         :return: The issued token.
         """
+
+    def issued_to(self, agent: AgentIdentitySpec) -> str:
+        """
+        Says who a token exchanged for an agent is issued to, as far as this exchanger decides it. The broker
+        keeps the tokens it caches apart by the answer, so one issued to a client is never served to a run that
+        exchanges as another: after an agent is given another client, or while two deployments that share a
+        credential store name different ones.
+
+        :param agent: How the run's agent identifies itself.
+        :return: The client's id; empty when the exchanger asks as nobody in particular. The default is the
+            client the agent declares. An exchanger that falls back to a client of its own names that one.
+        """
+        return agent.client_id or ""
+
+    @staticmethod
+    def _expiry(token: str) -> float | None:
+        """
+        Reads the ``exp`` claim of a JWT without verifying it. Nothing may trust the claim beyond deciding how long
+        a copy of the token is kept: whoever takes the token verifies it.
+
+        :param token: A token.
+        :return: The expiry in epoch seconds, or None when the token is not a JWT or carries no numeric ``exp``.
+        """
+        parts = token.split(".")
+        if len(parts) != 3:
+            return None
+        try:
+            payload = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+        except (binascii.Error, ValueError):
+            return None
+        exp = payload.get("exp") if isinstance(payload, dict) else None
+        return float(exp) if isinstance(exp, (int, float)) and not isinstance(exp, bool) else None
 
 
 class PassthroughTokenExchanger(TokenExchanger):
@@ -81,53 +116,44 @@ class PassthroughTokenExchanger(TokenExchanger):
         self._inbound_ttl = inbound_ttl
         self._log.warning(f"passthrough exchanger configured for {config.audience}: the inbound token is forwarded as-is; dev only")
 
-    async def exchange(self, inbound: str, audience: str, scopes: list[str], actor: Principal | None) -> IssuedToken:
+    async def exchange(self, inbound: str, audience: str, scopes: list[str], actor: Principal | None, agent: AgentIdentitySpec) -> IssuedToken:
+        # The identity provider verified the token when the run's request was authenticated; its `exp` only caps how long a copy is kept.
         expires_at = time.time() + self._inbound_ttl
         exp = self._expiry(inbound)
         return IssuedToken(access_token=inbound, expires_at=min(exp, expires_at) if exp is not None else expires_at)
-
-    @staticmethod
-    def _expiry(token: str) -> float | None:
-        """
-        Reads the ``exp`` claim of a JWT without verifying it: the identity provider verified the token when the
-        run's request was authenticated, and nothing here trusts the claim beyond capping how long a copy is kept.
-
-        :param token: The inbound token.
-        :return: The expiry in epoch seconds, or None when the token is not a JWT or carries no numeric ``exp``.
-        """
-        parts = token.split(".")
-        if len(parts) != 3:
-            return None
-        try:
-            payload = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
-        except (binascii.Error, ValueError):
-            return None
-        exp = payload.get("exp") if isinstance(payload, dict) else None
-        return float(exp) if isinstance(exp, (int, float)) and not isinstance(exp, bool) else None
 
 
 class TokenExchangerFactory:
     """Builds the exchangers ``identity.credentials.exchangers`` lists."""
 
-    RESERVED: ClassVar[tuple[str, ...]] = ("rfc8693", "entra_obo", "id_jag")
+    RESERVED: ClassVar[tuple[str, ...]] = ("entra_obo", "id_jag")
     """Exchange flows a later release will ship; refused now, so a configuration written for one fails loudly."""
 
     @staticmethod
     def create(config: "_ExchangerConfig", inbound_ttl: int) -> TokenExchanger:
         """
-        :param config: One entry of ``identity.credentials.exchangers``. ``type`` is ``passthrough``, matched whatever
-            its case, or a dotted path to a ``TokenExchanger`` subclass, built with the entry.
+        :param config: One entry of ``identity.credentials.exchangers``. ``type`` is ``passthrough`` or ``rfc8693``,
+            matched whatever its case, or a dotted path to a ``TokenExchanger`` subclass, built with the entry.
         :param inbound_ttl: ``identity.credentials.inbound_ttl``.
         :return: The exchanger.
-        :raises AKConfigError: If the type is reserved, unknown, or a dotted path that does not resolve to one.
+        :raises AKConfigError: If the type is reserved, unknown, or a dotted path that does not resolve to one, or
+            the exchanger's own settings cannot be used.
+        :raises ImportError: If the type needs an extra that is not installed, naming the extra.
         """
         key = config.type.lower()
         if key == "passthrough":
             return PassthroughTokenExchanger(config, inbound_ttl)
+        if key == "rfc8693":
+            with require_extra("auth", "identity.credentials.exchangers[].type: rfc8693"):
+                from .rfc8693 import RFC8693TokenExchanger
+
+            return RFC8693TokenExchanger(config)
         if key in TokenExchangerFactory.RESERVED:
             raise AKConfigError(f"identity.credentials.exchangers[].type: {key} is not shipped yet; use a dotted path")
         if "." not in config.type:
-            raise AKConfigError(f"unknown token exchanger type '{config.type}'; expected passthrough or a dotted path to a TokenExchanger subclass")
+            raise AKConfigError(
+                f"unknown token exchanger type '{config.type}'; expected passthrough, rfc8693 or a dotted path to a TokenExchanger subclass"
+            )
         return resolve_dotted(config.type, base=TokenExchanger)(config)
 
     @staticmethod

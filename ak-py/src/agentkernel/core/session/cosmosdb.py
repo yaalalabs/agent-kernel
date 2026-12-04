@@ -70,12 +70,14 @@ class CosmosDBSessionStore(SessionStore):
             return self.new(session_id)
 
         # Reconstruct session from stored data
-        session = Session(session_id)
+        stored = {}
         for k in keys:
             payload = self._driver.get(session_id, k)
             if payload is None:
                 continue
-            session.set(k, self._serde.loads(payload))
+            stored[k] = self._serde.loads(payload)
+        # Rebuilt in one step: `restore` takes the keys `set` refuses, and reads the entries as a whole.
+        session = Session(session_id).restore(stored)
 
         # Update cache
         if self._cache:

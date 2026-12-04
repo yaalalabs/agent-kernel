@@ -254,6 +254,18 @@ class TestAuthorizeAgent:
         with pytest.raises(AgentNotFoundError):
             gate.authorize_agent(BOB, "vault")
 
+    @pytest.mark.asyncio
+    async def test_every_other_sync_form_answers_inside_a_running_event_loop_as_its_async_twin(self, runtime):
+        # A sync form that ran its coroutine itself, rather than through the gate's worker thread, would raise here.
+        gate = _gate()
+        descriptors = runtime.registry.descriptors()
+        billing = runtime.registry.get("billing")
+
+        assert gate.visible_agents(ALICE) == await gate.visible_agents_async(ALICE)
+        assert gate.narrow(ALICE, descriptors) == await gate.narrow_async(ALICE, descriptors)
+        assert gate.tool_filter(ALICE, billing) == await gate.tool_filter_async(ALICE, billing)
+        assert gate.visible_agents(ALICE) != []  # the comparison is over real answers, not two empty ones
+
 
 class TestVisibility:
     """Which agents a principal may see: those it holds a level on, public ones, and internal ones once signed in."""
@@ -387,6 +399,65 @@ class TestToolFilter:
         # `faq` has no tools, so nothing but the level could have asked.
         assert (tool_filter.level, _OneLevelQuestion.asked) == (READ, 0)
 
+    def test_the_tools_are_decided_from_the_level_handed_over_with_no_question_of_their_own(self, runtime):
+        # A run is admitted at a level and builds its filter from it: for an engine each question is a round trip.
+        class _Counting(StaticAuthorizer):
+            asked = 0
+
+            async def agent_level(self, principal, agent_id):
+                type(self).asked += 1
+                return await super().agent_level(principal, agent_id)
+
+        gate = AccessGate(_Counting(grants=GRANTS, tools=TOOLS, descriptor_lookup=lambda: runtime.registry.descriptors()))
+        triage = runtime.registry.get("triage")
+
+        handed = gate.tool_filter(ALICE, triage, level=WRITE)
+
+        # Two of the four tools are refused, each with its reason, and the level was asked for by none of them.
+        assert _Counting.asked == 0
+        assert handed == _gate().tool_filter(ALICE, triage)
+        assert set(handed.reasons) == {"refund", "purge"}
+
+    def test_without_a_level_handed_over_the_filter_asks_for_it_once(self, runtime):
+        class _Counting(StaticAuthorizer):
+            asked = 0
+
+            async def agent_level(self, principal, agent_id):
+                type(self).asked += 1
+                return await super().agent_level(principal, agent_id)
+
+        gate = AccessGate(_Counting(grants=GRANTS, tools=TOOLS, descriptor_lookup=lambda: runtime.registry.descriptors()))
+
+        tool_filter = gate.tool_filter(ALICE, runtime.registry.get("triage"))
+
+        # Once to know there is a run to filter for; the four tools are decided from that answer.
+        assert (tool_filter.level, _Counting.asked) == (WRITE, 1)
+
+    def test_an_authorizer_of_the_applications_own_is_asked_as_a_list_and_then_for_each_reason(self, runtime):
+        class _Own(Authorizer):
+            def __init__(self):
+                self.asked: list[tuple[str, object]] = []
+
+            async def agent_level(self, principal, agent_id):
+                self.asked.append(("level", agent_id))
+                return WRITE
+
+            async def check_tool(self, principal, agent_id, tool):
+                self.asked.append(("tool", tool))
+                return Decision(allowed=tool != "purge", reason="" if tool != "purge" else "purge is not for agents")
+
+            async def filter_tools(self, principal, agent_id, tools):
+                self.asked.append(("list", tuple(tools)))
+                return [tool for tool in tools if tool != "purge"]
+
+        authorizer = _Own()
+
+        tool_filter = AccessGate(authorizer).tool_filter(ALICE, runtime.registry.get("triage"), level=WRITE)
+
+        assert tool_filter.allowed == frozenset({"lookup", "create", "refund"})
+        assert tool_filter.reasons == {"purge": "purge is not for agents"}
+        assert authorizer.asked == [("list", ("lookup", "create", "refund", "purge")), ("tool", "purge")]
+
     def test_a_principal_with_no_level_has_no_filter(self, runtime):
         with pytest.raises(PermissionError, match="^Principal 'bob' holds no level on agent 'triage'$"):
             _gate().tool_filter(BOB, runtime.registry.get("triage"))
@@ -505,6 +576,23 @@ class TestAuthorizeSession:
     def test_anyone_else_is_refused(self, principal):
         with pytest.raises(PermissionError, match="^Session 's1' belongs to another principal$"):
             _gate().authorize_session(principal, _session(self.OWNED_BY_ALICE))
+
+    @pytest.mark.parametrize("principal", [ALICE, BOB, ANONYMOUS], ids=["the-subject-it-names", "another", "anonymous"])
+    def test_an_owner_record_that_cannot_be_read_refuses_everyone(self, principal):
+        # Read as no owner, it would open the session to anyone and never be recorded again (#603, spec 10.1).
+        session = _session()
+        session.restore({"ak.owner": {"subject": "alice"}})  # a record missing its provider and namespace
+
+        with pytest.raises(PermissionError, match="^Session 's1' has an owner record that cannot be read$"):
+            _gate().authorize_session(principal, session)
+
+    def test_changing_what_a_read_returned_does_not_change_who_owns_the_session(self):
+        session = _session(self.OWNED_BY_ALICE)
+
+        session.get("ak.owner")["subject"] = BOB.subject
+
+        with pytest.raises(PermissionError, match="^Session 's1' belongs to another principal$"):
+            _gate().authorize_session(BOB, session)
 
     def test_a_shared_channel_session_admits_another_sender_of_its_platform_scope(self):
         colleague = Principal(subject="U2", provider="messaging:slack", namespace="T1")

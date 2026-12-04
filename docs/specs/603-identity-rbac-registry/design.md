@@ -350,6 +350,7 @@ and `research/design-options.md` section 4).
   when a deployment requires one without touching the surfaces, the queue or the runners
   (settled, Q19). No exchange flow is implemented in this change; `passthrough` is the only
   built-in exchanger and exists so the seam is exercised end to end.
+  - Reopened 2026-11-27 (section 13.2, Q22): `rfc8693` ships in Phase H, on this seam unchanged.
 - `Principal.credential_ref` is minted by `RequestAuthenticator` when identity is configured: an
   opaque random id under which the surface stores the inbound credential in the `CredentialStore`
   with TTL `min(token exp, identity.credentials.inbound_ttl)`. `Runtime` deletes the entry in the
@@ -513,6 +514,8 @@ and `research/design-options.md` section 4).
   branches whose adapters subclass the contract suite when they land. Every backend is built from
   the block alone: a built-in one reads the section of the block named after it, a dotted path
   is handed the whole block (spec refinement 15).
+  - Replanned 2026-11-27 (section 13.1, Q21): `casbin`, `openfga` and `authzen` ship in Phase H;
+    `cedar` stays reserved. `authzen` needs the `auth` extra, which holds `httpx`.
 - `StaticAuthorizer` (`static`) evaluates the `grants` and `tools` of its own section of the
   block, `authorization.static` (its policy source, the shape `identity.provider.static` has;
   an engine backend has a section of its own and owns its policy; spec refinement 15):
@@ -1010,6 +1013,246 @@ registry:
   A2A with bearer tokens, the sandbox's default resolver, and Cognito, Entra ID and Firebase in
   their deployments. The features phases C to F add are outside its scope.
 
+### 13. Phase H, replanned (2026-11-27): engines, token exchange and examples
+
+- Phase H grows from identity examples into three parts: more authorizers (13.1), the first real
+  token exchanger (13.2), and examples for every identity provider, every authorizer and
+  downstream credentials (13.3). Azure Functions is gone from `develop` (#984), so the two
+  planned `azure-serverless` examples move or go.
+- Two branches, one PR each (Q23): Phase H is the code (13.4 first, then 13.1 and 13.2), Phase I
+  the examples (13.3), which depend on it. (As built: H shares phase G's branch and PR #1042.)
+
+### 13.1 Authorizer engines
+
+- `casbin`, `openfga` and `authzen` ship beside `static`; `cedar` stays a reserved name (Q21).
+  - `casbin`: in-process, a policy in files, CI with no service (Q11's first engine).
+  - `openfga`: relationship-based; lists the objects a user may reach natively, so it is the first
+    backend with `capabilities.lists_resources = True` and its own `visible_agents`.
+    - Refined while building (2026-12-02): it lists by batch check and `lists_resources` stays
+      false; see spec refinement 30.
+  - `authzen`: one HTTP client for the Authorization API 1.0 (an OpenID Final Specification since
+    January 2026), reaching any decision point that conforms to it.
+    - Refined while building (2026-12-02): it asks at the API's default paths and does not read the
+      decision point's metadata; see spec refinement 31.
+- Each one, the shape `static` set (`ak-dev-new-authorizer`):
+  - an `Authorizer` subclass in `identity/authz/<name>.py`, built by `from_config` from its own
+    section `authorization.<name>`; the section is required when `type` names it;
+  - a factory branch in place of its reserved name, its import behind `require_extra`, a lazy
+    export from `agentkernel.identity`;
+  - `AuthorizerContract` passing with the contract's policy loaded into the engine (casbin from
+    files; openfga and authzen against a fake of the service, never the network in unit tests).
+- One mapping from Open Agent Kernel's two questions to every engine, so a policy reads the same
+  across them. These names are the defaults: 13.5 (2026-11-30) lets a section replace them, and
+  lets it hand tool decisions to the engine.
+  - agent level: ask `admin`, `write`, `read` on resource `agent:<id>`, in that order; the first
+    allowed is the level, none allowed is `None` (the gate keeps deciding 404 against 403);
+  - tools: the engine is not asked. Refined while specifying (2026-11-27, spec refinement 26):
+    an engine cannot express the tier defaults (a tool with no tier is `read`, a system tool's
+    declared tier), since a relationship store denies an object it has no tuples for. So the tool
+    policy stays Open Agent Kernel's, the `tools` list `static` takes (tiers, allow, deny),
+    evaluated by one shared base class against the level the engine answers;
+  - subject: the principal in the static grammar's forms (`user:`, `group:`, `role:`,
+    `provider:`, `authenticated`, `*`); a messaging or realtime sender never matches `user:`,
+    the static rule;
+  - groups and roles come from the principal on each request and are never written into an
+    engine: openfga receives them as contextual tuples, authzen as subject properties, casbin
+    evaluates each of the principal's forms.
+- `tag:` grants: each engine is asked about the agent's tags too (`tag:<name>` objects in casbin
+  and openfga, resource properties in authzen), read the way `static` reads them (the hosted
+  agent's own descriptor first).
+- Configuration: one section per engine under the existing `authorization` block, no new block;
+  each section takes the same `tools` list as `static`.
+  - `casbin`: `model` (path to a model file; a shipped default expresses the mapping above) and
+    `policy` (path to a policy file). Extra `casbin`.
+    - Refined while building (2026-12-01): the shipped model orders no levels, the files are checked
+      at startup, and a question runs off the event loop; see spec 10.3 and refinement 29.
+  - `openfga`: `api_url`, `store_id`, optional `authorization_model_id`, optional `api_token_key`
+    (a secret name, through the `secret` capability). Extra `openfga`; its synchronous client,
+    called off the event loop, since one authorizer serves more than one loop.
+    - Refined while building (2026-12-02): what a caller is beyond its user travels as contextual
+      tuples under `membership_relation`, a caller with no user is asked as a reserved placeholder,
+      one decision is one batch check, and `timeout` joins the settings; see spec 10.4 and
+      refinement 30.
+  - `authzen`: `pdp_url`, optional `token_key` (a secret name), `timeout`. Extra `auth`, which
+    holds `httpx` (section 5's "no extra" for `authzen` is corrected here).
+    - Refined while building (2026-12-02): what a caller is beyond its user travels as subject
+      properties named by `subject_properties`, a caller with no user is asked as a reserved
+      placeholder, one decision is one batch in requests of `batch_size`, one HTTP client is kept,
+      and `tag:` grants are resources of their own; see spec 10.5 and refinement 31.
+- `validate`: every engine refuses a tool policy naming a tool its hosted agent lacks (the static
+  rule, in the shared base class), since the tool policy is Open Agent Kernel's.
+- An engine that cannot answer raises, never approves: the run does not start, the tool is refused.
+- A run asks its authorizer for the level once (added 2026-12-02): the gate hands the level a run
+  was admitted at to `Authorizer.check_tools`, which decides every tool of the run in one call; see
+  spec 10.2a and refinement 30.
+- Refined in the review of PR #1042 (2026-12-04, spec refinement 33):
+  - a request to OpenFGA is made once, with no retry and no setting for one;
+  - an engine or a token endpoint reached over plain `http` on another host is a warning at startup,
+    not a refusal, and a kept HTTP client keeps no cookie;
+  - a subclass that overrides `check_tool` or `filter_tools` decides the run's tools through it.
+
+### 13.2 Token exchange
+
+- `rfc8693` ships as the first exchanger beyond `passthrough` (Q22, reopening Q19): OAuth 2.0 Token
+  Exchange at the entry's `token_endpoint`, `subject_token` the run's inbound credential, `audience`
+  and `scope` from the entry and the tool's request. The broker's cache (section 3.1) serves
+  repeats unchanged.
+- The client credential is the agent's own: `client_id` and `client_secret_key` in the descriptor's
+  `identity` block, resolved through the `secret` capability (section 3.1, settled); an exchanger
+  entry may name a default client for an agent that declares none (Q24).
+  - Refined while specifying (2026-11-27, spec refinement 27): the broker is built from the run's
+    own agent (`ToolContext`), so it hands the exchanger that agent's `identity` with each exchange;
+    `TokenExchanger.exchange` gains the argument (unreleased, so nothing breaks).
+- No `actor_token` in this version: Keycloak's standard exchange takes none, and the agent principal
+  stays the run's `actor`.
+- A refused exchange or an unreachable endpoint is a `CredentialError` carrying the endpoint's OAuth
+  `error` code, never a token.
+- `TokenExchangerContract` passing on a fake token endpoint. Extra `auth` (`httpx`). `entra_obo` and
+  `id_jag` stay reserved names.
+- Refined while building (2026-12-02): half a client is refused and never replaced by the default
+  one, a client's secret is read for each exchange, a refusal reaches the tool as its error code
+  alone, and an issued token is kept only as long as it says it lives; see spec 10.7 and
+  refinement 32.
+- Refined in the review of PR #1042 (2026-12-04, spec refinement 33): the answer must be the token
+  type asked for and a bearer token, a cached token is kept apart by the client it was issued to
+  (`TokenExchanger.issued_to`), and a queue worker builds the capability when it starts.
+
+### 13.3 Examples
+
+- One per identity provider:
+  - `oidc`: `api/identity/oidc-keycloak` (a Keycloak container; Auth0 and Okta as documented
+    configurations of the same app);
+  - `static`: `api/identity/principal-in-tools` (also what most existing examples run on);
+  - bring-your-own: `api/identity/custom-provider`;
+  - `cognito`: `aws-serverless/openai-cognito`;
+  - `entra`: `azure-containerized/openai-entra`, on Azure Container Apps, in place of the removed
+    `azure-serverless/openai-entra`;
+  - `firebase`: `gcp-containerized/openai-firebase`;
+  - the GCP `openai-auth` examples gain the bring-your-own provider for `X-Forwarded-Authorization`,
+    as planned.
+- One per authorizer, each over the same small policy (two agents, two groups, one tiered tool) so
+  the four read side by side: `api/authorization/static`, `api/authorization/casbin` (no service),
+  `api/authorization/openfga` (an OpenFGA container; the test creates the store and model),
+  `api/authorization/authzen` (a Cerbos container as the decision point, Q25).
+- Two for 13.5, the existing-system case shown end to end:
+  - `api/authorization/existing-model`: an OpenFGA store whose model is written in an enterprise's
+    own names, reached through a `mapping`, with the `refund` decision handed to the engine
+    (`mapping.tool`). It runs on OpenFGA until Q28 names another system.
+  - `api/authorization/custom-engine`: a proprietary policy service, a small stand-in the example
+    ships, reached through a dotted-path `EngineAuthorizer` subclass with one method. No service.
+- Downstream credentials, one example (`api/identity/token-exchange`):
+  - Keycloak 26.2 or later issues the user's token and serves the exchange (its standard token
+    exchange is RFC 8693 between two clients of one realm, the requesting client confidential);
+  - the agent's tool calls a small downstream API that accepts only tokens for its own audience;
+  - the `redis` credential store keeps the inbound credential, encrypted (the one store shown);
+  - the test asserts the downstream API received a token for its audience and not the inbound
+    token, and that an anonymous run's tool reports `CredentialError`.
+- Kept from the 2026-11-10 plan: MCP and A2A (`api/identity/protocols`), the CLI
+  (`cli/openai-identity`) and the sandbox's default resolver (`sandbox/identity-provider`).
+- Dropped: the `azure-serverless/openai` step, since the target is gone.
+- CI: local suites in `.github/test-config.yaml`, the container ones self-skipping without docker;
+  cloud ones in the weekly tier.
+
+### 13.4 The session owner record (Phase H, first; decided 2026-11-27)
+
+- Today the owner is a plain `"owner"` key in the session's data, written and deleted through the
+  public `Session.set` and `Session.delete` (`core/base.py:73, 292-317`), while the principal and
+  tool filter sit under reserved `ak.` keys. Deleting it makes the next caller the owner;
+  overwriting it reassigns the session; an unreadable value reads as no owner, so the gate admits
+  everyone (`identity/authz/gate.py:232-234`) and the owner is never recorded again
+  (`core/base.py:299`).
+- The record moves to `ak.owner`. ~~No release wrote `owner` (absent from v0.10.0 to v0.10.2), so
+  nothing migrates.~~ Corrected in the review of PR #1042 (spec refinement 33): v0.10.0 to v0.10.2
+  record the owner under `owner`. Nothing migrates all the same (section 10, no compatibility
+  shims): a session stored by 0.10.x has no owner until its next authenticated run, and the
+  breaking fragment says to clear the session store on upgrade if that matters.
+- `Session.set` and `Session.delete` refuse any `ak.` key, and the two cache keys (`v_cache`,
+  `nv_cache`), whose replacement would drop the reserved keys inside them.
+- The stores rebuild a session through a private restore path, not `Session.set`. (As built after
+  the review: the path is public, `Session.restore`, since a session store of an application's own
+  needs it too.)
+- An owner record that exists but cannot be read refuses every principal (fail closed).
+
+### 13.5 An existing policy system, in its own names (added 2026-11-30)
+
+- Requirement (2026-11-30): Open Agent Kernel plugs into an enterprise authorization system that
+  already exists, holds the policy and has its own role pattern. Its subjects, resources and
+  actions are not Open Agent Kernel's names.
+- Motivation:
+  - 13.1 fixes the names an engine is asked in: the caller's forms (`SubjectMatcher.forms`,
+    `identity/authz/subjects.py:66`), `agent:<id>`, `tag:<name>` and `admin`, `write`, `read`
+    (spec 10.2). An existing model would have to be rewritten in them.
+  - 13.1 keeps every tool decision in Open Agent Kernel (`TieredAuthorizer.check_tool`,
+    `identity/authz/tiered.py:140`). A policy that gives a role a permission ("this role may
+    create refunds") has no place in the `tools` list, which only tiers a tool by level.
+  - What already works and stays: an enterprise's roles reach the principal under their own names
+    through the role mapper (`pass_through`, or a dotted-path `RoleMapper`; `_RoleMapperConfig`,
+    `core/config.py:1525`), where a `static` grant names them; and a bring-your-own `Authorizer`
+    decides everything itself.
+- Mapping: each engine section takes an optional `mapping`. Its defaults are 13.1's names, so a
+  deployment that sets none behaves as 13.1 says.
+  - `subject`: one template per form (`everyone`, `authenticated`, `user`, `group`, `role`,
+    `provider`), with placeholders `{subject}`, `{namespace}`, `{provider}` and `{name}`. A form
+    set to null is never sent, for a model that has no notion of it.
+    - A messaging or realtime sender still has no `user` form, whatever the template.
+  - `resource`: a template for `agent` (`{id}`) and one for `tag` (`{name}`); `tag` set to null asks
+    about the agent alone.
+  - `levels`: the engine's own action or relation for `read`, `write` and `admin`. A level set to
+    null is never answered. Asked highest first, as in 13.1.
+  - One template form for every engine, `type:id`, split at the first colon where an engine takes a
+    type and an id apart (`openfga`, `authzen`).
+  - An unknown placeholder, an empty template or no level at all is an `AKConfigError` at load.
+  - Refined while building (2026-12-01, spec 10.2a): a brace outside a placeholder is refused too,
+    since it cannot be escaped, and the type of a `type:id` template is literal text, so a value
+    never chooses the type it is checked as.
+- Engine-decided tools, opt-in (Q26, settled): a `mapping.tool` block hands tool decisions to the
+  engine, for that section only.
+  - `resource` and `action` templates with `{agent}` and `{tool}`; defaults `tool:{agent}/{tool}`
+    and `call`.
+  - `names`: a tool's name to the engine's own (a permission such as `refunds:create`), applied
+    before the templates, so a tool can be a resource or an action on the agent, as the model has it.
+  - With the block, the section's `tools` list must be empty: one side decides tools, never both
+    (`AKConfigError`).
+  - The engine's own default applies: a tool it holds no rule for is refused. The refusal names the
+    tool and the engine, nothing about another principal.
+  - Built-in tools keep their declared tier against the level the engine answers (Q27, settled).
+  - A principal with no level on the agent is refused every tool, whatever the engine says of the
+    tool: the rule the contract already holds every backend to.
+  - A `names` entry for a tool no registered agent has is a startup warning. Refined while
+    specifying (2026-11-30, spec 10.2a): the map is not per agent, so another process may host the
+    tool, and stopping the process would be wrong.
+- Components:
+  - `AuthorizerMapping` (`identity/authz/mapping.py`): renders a principal's subjects, an agent's
+    resources, the level names and a tool question from the section's `mapping`; validates at
+    construction.
+  - `EngineAuthorizer(TieredAuthorizer)`: what the engines share: the mapping, the highest-first
+    walk over subjects and resources, the engine-decided tool path and `AuthorizerError` on
+    failure. An engine implements one question (may this subject do this action on this resource)
+    and a batch form where its API has one.
+    - Refined while building (2026-12-01, spec 10.2a): the question carries the principal as well
+      as its subjects in the engine's names, for an engine that decides on attributes (`authzen`
+      sends them as subject properties, 13.1); only an answer that is true approves.
+  - A proprietary system is a dotted-path `EngineAuthorizer` subclass with that one method. It reads
+    `mapping` and its own settings from the block (`model_extra`).
+- Configuration: `_AuthorizerMappingConfig` (new) on `_EngineAuthorizerConfig(_TieredAuthorizerConfig)`
+  (new), which the three engine sections subclass. New fields because the names are facts about an
+  external system and cannot be derived from anything configured. `static` takes none: its policy
+  is already written in its own YAML.
+- Tests:
+  - `AuthorizerContract` passes for each engine twice: with no mapping, and with every name remapped
+    and the contract's policy loaded in the remapped names.
+  - `EngineToolContract` (new, `identity/authz/testing.py`) for the engine-decided path: allowed when
+    the engine says yes; refused with a reason when it says no or holds no rule; `filter_tools`
+    equal to the walk; built-in tools decided by tier.
+- House pattern 1 (adapters wrap the native API as-is, with no intermediate abstraction for
+  consistency): `TieredAuthorizer`'s default path departs from it, deliberately. The contract
+  already demands one tool behaviour from every backend, and tiers are Open Agent Kernel's own
+  concept, which an engine cannot express (refinement 26). `mapping` and `mapping.tool` are the way
+  back: with them an engine is asked in its native model.
+- Non-goals: writing or syncing policy into an engine; a Casbin model whose request is not
+  (subject, resource, action), such as one with domains, which is a dotted-path `EngineAuthorizer`;
+  request context for attribute rules (time, network); chaining two authorizers.
+
 ## Component diagram
 
 ```mermaid
@@ -1029,9 +1272,9 @@ graph TD
 ## Non-goals
 
 - A token vault for refresh tokens and third-party consent, and asynchronous approval (CIBA):
-  round 2. The exchange flows themselves (`rfc8693`, `entra_obo`, `id_jag`) and the adapter MCP
-  client header wiring: built when a deployment requires them, on the retention architecture
-  section 3.1 ships (settled, Q19). The descriptor's `identity` block gains only the
+  round 2. The exchange flows `entra_obo` and `id_jag` and the adapter MCP client header wiring:
+  built when a deployment requires them, on the retention architecture section 3.1 ships (Q19;
+  `rfc8693` moved into Phase H, Q22). The descriptor's `identity` block gains only the
   client-credential key names, which narrows the Q7 decision.
 - Migrating OKF roles and the capability `agents:` scopes (`sandbox.agents`, `schedule.agents`,
   `multimodal.agents`, `agui.state.agents`, `agui.client_context.agents`) onto tool grants: a
@@ -1044,14 +1287,15 @@ graph TD
   user; the recorded session owner is the hook for both.
 - Absorbing thread and schedule ownership checks, or sandbox policy, into the authorizer.
 - Authenticated extended A2A cards and A2A card signing.
-- Engine adapters beyond `static` are named branches of this design but ship in later iterations
-  of its plan; no remote registry discovery (A2A well-known crawling, curated registries).
+- A `cedar` adapter (a reserved name; `casbin`, `openfga` and `authzen` ship in Phase H, Q21); no
+  remote registry discovery (A2A well-known crawling, curated registries).
 - Per-run filtering of the system-prompt text about tools.
 
 ## Open questions
 
 - Q11 (settled 2026-11-05). `casbin` is the first engine after `static` (in-process, runs in CI
-  with no service); `openfga`, `cedar` and `authzen` follow as named branches.
+  with no service); `openfga`, `cedar` and `authzen` follow as named branches. Which of them ship
+  in Phase H is Q21.
 - Q12 (settled 2026-11-05). Refuse to start: with `authorization` configured, an agent on
   LangGraph or smolagents that has natively bound tools fails configuration validation with
   `AKConfigError`. Once-per-runner warnings remain only for a framework's hosted or built-in
@@ -1073,8 +1317,8 @@ graph TD
 - Q18 (settled 2026-11-05). An `agents` entry accepts `tag:<name>`, resolved through the registry
   against `AgentDescriptor.tags`; a tag no descriptor carries matches nothing and warns once at
   validation.
-- Q19 (settled 2026-11-04). Token exchange is built when a deployment requires it, not in this
-  change; what this change delivers is the architecture that allows it: the inbound credential
+- Q19 (settled 2026-11-04; reopened 2026-11-27 by Q22 for `rfc8693` only). Token exchange is
+  built when a deployment requires it, not in this change; what this change delivers is the architecture that allows it: the inbound credential
   retained by `credential_ref` in a shared, encrypted `CredentialStore` and read through the
   `CredentialBroker` seam, so no token rides the queue and a later exchanger plugs in at the
   runner, lazily, without touching the surfaces, the queue or the runners. Eager exchange at the
@@ -1088,3 +1332,29 @@ graph TD
   unverified messaging senders. The channel a turn arrived on derives from `provider`
   (`messaging:<platform>` and `realtime:<gateway>` name it, everything else is the shared direct
   channel) and needs no further plumbing in this change.
+- Q21 (settled 2026-11-27). `casbin`, `openfga` and `authzen` ship in Phase H; `cedar` stays
+  reserved: one in-process engine, one relationship-based (the case `lists_resources` exists for),
+  one standard protocol that reaches many decision points. (Refined: `openfga` lists by batch
+  check and `lists_resources` stays false, spec refinement 30.)
+- Q22 (settled 2026-11-27; reopens Q19 for this flow only). `rfc8693` ships in Phase H: an exchange
+  example needs a real exchange, and `passthrough` forwards the user's own token, which the MCP
+  specification forbids and an API that checks its audience refuses.
+- Q23 (settled 2026-11-27). Two phases: H is the code (the session owner record, the engines, the
+  exchanger), I the examples, one branch and one PR each. (As built: H shares phase G's branch and
+  PR #1042.)
+- Q24 (settled 2026-11-27). The exchange's client credential is the agent's own (descriptor
+  `identity`, section 3.1), with an exchanger entry's default for an agent that declares none.
+- Q25 (settled 2026-11-27). The `authzen` example runs against a published decision point: Cerbos,
+  which documents the Authorization API's `/access/v1/evaluation` endpoint and took part in the
+  AuthZEN interoperability round.
+- Q26 (settled 2026-11-30). Engine-decided tools (`mapping.tool`, 13.5) ship in Phase H, opt-in. A
+  system that holds the policy for an enterprise role model gives roles permissions per action,
+  which a level on an agent cannot express.
+- Q27 (settled 2026-11-30). When the engine decides tools, built-in tools keep their declared tier
+  against the engine's level, since an existing policy cannot know Open Agent Kernel's own tools.
+- Q28 (open, 2026-11-30). The first system to plug into. One that speaks Casbin, OpenFGA or the
+  Authorization API is served by a built-in engine with a `mapping`; a proprietary one by an
+  `EngineAuthorizer` subclass. It blocks nothing: 13.3's `existing-model` example runs on OpenFGA
+  until a system is named, and is retargeted then.
+- Settled by the 13.5 requirement (2026-11-30): the fixed names of 13.1 become defaults. The shared
+  tool policy (`TieredAuthorizer`) stays the default path.

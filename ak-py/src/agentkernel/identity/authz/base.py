@@ -86,6 +86,32 @@ class Authorizer(ABC):
         """
         return [tool for tool in tools if (await self.check_tool(principal, agent_id, tool)).allowed]
 
+    async def check_tools(self, principal: Principal, agent_id: str, tools: list[str], level: AccessLevel | None = None) -> dict[str, Decision]:
+        """Decide every tool of a list, each with its reason: what the tool filter of one run is built from.
+
+        The default is ``filter_tools`` and then ``check_tool`` for the reason of each tool it left out. A
+        backend that decides tools from the level overrides it to decide the whole list from one level,
+        the one it is handed when the caller holds it.
+
+        :param principal: Who is asking.
+        :param agent_id: The id of the agent the tools belong to.
+        :param tools: The tool names to decide on.
+        :param level: The level ``agent_level`` answered for the principal on the agent, when the caller has
+            already asked (a run is admitted at a level before its tools are decided). None has it asked for.
+            The default has no use for it.
+        :return: The decision on each tool, by name, in the order given; a tool named twice is decided once.
+        """
+        names = list(dict.fromkeys(tools))
+        allowed = set(await self.filter_tools(principal, agent_id, names))
+        decisions: dict[str, Decision] = {}
+        for tool in names:
+            if tool in allowed:
+                decisions[tool] = Decision(allowed=True)
+            else:
+                # A refusal whatever `check_tool` answers: the list form left the tool out.
+                decisions[tool] = Decision(allowed=False, reason=(await self.check_tool(principal, agent_id, tool)).reason)
+        return decisions
+
     async def visible_agents(self, principal: Principal, candidates: list[str]) -> list[str]:
         """Return the candidate agents ``principal`` holds a level on, in the order given.
 
