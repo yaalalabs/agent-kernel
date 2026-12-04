@@ -94,7 +94,7 @@ class _Crew:
 
 def _session(tool_filter: ToolFilter | None) -> Session:
     session = Session("s1")
-    session._publish_run(ALICE, tool_filter)
+    session._publish_run(ALICE, tool_filter, "req-1")
     return session
 
 

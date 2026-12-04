@@ -88,7 +88,7 @@ class _Billing:
 
 def _session(tool_filter: ToolFilter | None) -> Session:
     session = Session("s1")
-    session._publish_run(ALICE, tool_filter)
+    session._publish_run(ALICE, tool_filter, "req-1")
     return session
 
 
@@ -183,7 +183,7 @@ class TestWhatACallAnswers:
         decisions = [ResumeDecision(id=paused.interruptions[0].id, status="approved")]
         requests = [AgentResumeRequestAny(decisions=decisions)]
 
-        session._publish_run(ALICE, REFUND_DENIED)
+        session._publish_run(ALICE, REFUND_DENIED, "req-1")
         if stream:
             [event async for event in b.runner.resume_stream(b.agent, session, requests, decisions, record)]
         else:

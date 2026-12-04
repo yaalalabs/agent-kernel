@@ -103,7 +103,7 @@ def _billing(*, refund_needs_approval: bool = False, **options):
 
 def _session(tool_filter: ToolFilter | None) -> Session:
     session = Session("s1")
-    session._publish_run(ALICE, tool_filter)
+    session._publish_run(ALICE, tool_filter, "req-1")
     return session
 
 
@@ -252,7 +252,7 @@ class TestARun:
             answers.append(await _hook(client.options)({"tool_name": REFUND, "tool_input": {"order_id": "7"}}, "tu-1", {}))
 
         fake_client.script = [call_refund, _finish]
-        session._publish_run(ALICE, REFUND_DENIED)
+        session._publish_run(ALICE, REFUND_DENIED, "req-1")
         if stream:
             [event async for event in agent.runner.resume_stream(agent, session, requests, decisions, record)]
         else:
