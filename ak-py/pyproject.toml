@@ -118,7 +118,7 @@ nats = [
 ]
 
 pubsub = [
-    "google-cloud-pubsub>=2.43.0",
+    "google-cloud-pubsub>=2.43.0,<3.0.0",
 ]
 
 thread = [
