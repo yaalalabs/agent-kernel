@@ -98,7 +98,8 @@ export const INTEGRATION_ROWS: IntegrationRow[] = [
     items: [
       { name: "Slack", role: "Channel", href: "/docs/integrations/slack", icon: <TbBrandSlack /> },
       { name: "Microsoft Teams", role: "Channel", href: "/docs/integrations/teams", icon: <TbBrandTeams /> },
-      { name: "WhatsApp", role: "Channel", href: "/docs/integrations/whatsapp", icon: <SiWhatsapp /> },
+      // Drop /next from WhatsApp after voice calling is released.
+      { name: "WhatsApp", role: "Channel & voice", href: "/docs/next/integrations/whatsapp#voice-calls", icon: <SiWhatsapp /> },
       { name: "Messenger", role: "Channel", href: "/docs/integrations/messenger", icon: <SiMessenger /> },
       { name: "Instagram", role: "Channel", href: "/docs/integrations/instagram", icon: <SiInstagram /> },
       { name: "Telegram", role: "Channel", href: "/docs/integrations/telegram", icon: <SiTelegram /> },

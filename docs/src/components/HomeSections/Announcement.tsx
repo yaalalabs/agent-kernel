@@ -13,12 +13,12 @@ export function Announcement(): JSX.Element {
       <div className={clsx('ak-container', styles.inner)}>
         <span className={clsx('ak-tag', styles.tag)}>New</span>
         <p className={styles.text}>
-          <strong>Identity provider support.</strong>{' '}
+          <strong>WhatsApp voice calling.</strong>{' '}
           <span className={styles.detail}>
-            Auth0, Keycloak, Okta, Cognito, Entra ID or Firebase now authenticates every surface.
+            Answer user calls directly over WebRTC with OAK realtime agents.
           </span>
         </p>
-        <Link to="/docs/advanced/identity-and-access" className={clsx('ak-link', styles.link)}>
+        <Link to="/docs/next/integrations/whatsapp#voice-calls" className={clsx('ak-link', styles.link)}>
           <span className={styles.linkText}>Read more</span>
         </Link>
       </div>

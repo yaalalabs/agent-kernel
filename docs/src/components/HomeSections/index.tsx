@@ -108,7 +108,7 @@ if __name__ == "__main__":
     points: [
       'Slack, WhatsApp, Teams, Telegram, Gmail, Messenger and Instagram',
       'REST with streaming, WebSocket delivery and an interactive CLI',
-      'MCP and A2A servers, and AG-UI for agent front ends',
+      'MCP and A2A servers, AG-UI, and direct WhatsApp voice calls',
     ],
     file: 'config.yaml',
     language: 'yaml',

@@ -315,6 +315,12 @@ whatsapp:
   app_secret_key: "AK_WHATSAPP__APP_SECRET"  # Secret key used when app_secret is empty
   phone_number_id: ""  # Business phone number ID
   api_version: "v24.0"  # API version
+  calling:
+    ice_servers:
+      - urls: ["stun:stun.l.google.com:19302"]  # STUN/TURN server URLs
+        username: ""  # TURN username, when required
+        credential: ""  # TURN credential, or use credential_key
+        credential_key: ""  # SecretManager key for the TURN credential
 
 messenger:
   agent: ""  # Default agent for Facebook Messenger
@@ -875,7 +881,13 @@ export AK_WHATSAPP__ACCESS_TOKEN=your-access-token  # Business API access token
 export AK_WHATSAPP__APP_SECRET=your-app-secret  # App secret for signature verification
 export AK_WHATSAPP__PHONE_NUMBER_ID=your-phone-id  # Business phone number ID
 export AK_WHATSAPP__API_VERSION=v24.0  # API version (default: v24.0)
+export AK_WHATSAPP__CALLING__ICE_SERVERS='[{"urls":["stun:stun.example.com:3478"]}]'  # Optional STUN/TURN server list as JSON
 ```
+
+`whatsapp.calling.ice_servers` defaults to Google's public STUN server. Use your own TURN
+credentials when direct UDP connectivity is unavailable; set `credential_key` to a key resolved by
+SecretManager instead of keeping a TURN credential inline. See
+[WhatsApp voice calls](../integrations/whatsapp.md#voice-calls).
 
 #### Facebook Messenger
 

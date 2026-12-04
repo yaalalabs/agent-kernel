@@ -103,6 +103,8 @@ class LambdaWebhookGuard:
         :raises AKConfigError: Mode, transport, base-path environment or verification settings.
         """
         webhook_handler = self._check_type(handler)
+        if getattr(webhook_handler, "serverless_compatible", True) is False:
+            raise AKConfigError(f"{type(webhook_handler).__name__} needs a long-running process and cannot run on Lambda")
         self._check_mode()
         self._check_transport(webhook_handler)
         self._check_base_path_env()

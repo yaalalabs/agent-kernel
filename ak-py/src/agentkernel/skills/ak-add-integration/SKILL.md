@@ -33,7 +33,7 @@ If not found, suggest using the `ak-init` skill first.
 Which messaging platform would you like to integrate?
 
 1. **Slack** — Bot that responds in Slack channels and threads
-2. **WhatsApp** — Bot via WhatsApp Business API (Meta)
+2. **WhatsApp** — Bot via WhatsApp Business API (Meta), for text or realtime voice calls
 3. **Facebook Messenger** — Bot via Messenger Platform (Meta)
 4. **Instagram** — Bot via Instagram Messaging API (Meta)
 5. **Telegram** — Bot via Telegram Bot API
@@ -181,6 +181,27 @@ export AK_WHATSAPP__APP_SECRET="..."           # App secret for signature verifi
 - Set up WhatsApp Business API
 - Configure webhook URL: `https://<your-domain>/whatsapp/webhook`
 - Set verify token to match your `config.yaml`
+
+**Optional: realtime voice calling**
+
+If the user wants to answer WhatsApp Business calls rather than only text messages, use a
+`RealtimeAgent`, set `execution.mode: realtime`, and mount the calling handler on the existing
+callback:
+
+```python
+from agentkernel.integration.whatsapp import WhatsAppWebhookRESTRequestHandler
+from agentkernel.pipeline import IOHandler
+
+if __name__ == "__main__":
+    IOHandler.run(handlers=[WhatsAppWebhookRESTRequestHandler()])
+```
+
+Install `agentkernel[api,openai,whatsapp]`, set `AK_WHATSAPP__APP_SECRET`, and add
+`whatsapp.calling.ice_servers` when a TURN server is needed. In Meta, enable calling, subscribe to
+both `messages` and `calls` on the same callback, and check its recipient-limit and `call_hours`
+requirements. This needs a long-running host with public UDP/TURN connectivity; AWS Lambda is not
+supported. See the [WhatsApp voice guide](https://kernel.yaala.ai/docs/integrations/whatsapp#voice-calls)
+and `examples/api/whatsapp-voice/`.
 
 ---
 

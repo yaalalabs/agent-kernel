@@ -25,7 +25,7 @@ These are built on REST APIs and you can install custom integrations as well.
 The following built-in integrations are available.
 
 - **[Slack](./slack)** - Deploy agents as Slack bots that can respond to mentions and direct messages in Slack workspaces
-- **[WhatsApp](./whatsapp)** - Deploy agents as WhatsApp bots
+- **[WhatsApp](./whatsapp)** - Deploy agents as WhatsApp bots, and answer user-initiated Business calls directly over WebRTC with a realtime agent
 - **[Messenger](./messenger)** - Deploy agents as FB Messenger bots
 - **[Instagram](./instagram)** - Deploy agents as Instagram DM bots
 - **[Telegram](./telegram)** - Deploy agents as Telegram bots

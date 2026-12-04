@@ -8,7 +8,7 @@ slug: /
 **The Operating System for Scalable & Compliant Enterprise AI Agents.**
 
 :::tip What's new
-Credentials for downstream calls, authorization and the agent registry are the latest additions.
+Direct WhatsApp voice calls, credentials for downstream calls, authorization and the agent registry are the latest additions.
 [See everything that is new](./whats-new.md).
 :::
 
@@ -42,6 +42,7 @@ flowchart LR
     PA["Pydantic AI"] --> B
     CA["Claude Agent SDK"] --> B
     LK["LiveKit"] -->|Voice integration| B
+    WA["WhatsApp"] -->|Text and direct voice| B
     G["Test Framework"]
     B --> G
     style A fill:#FF5E32,stroke:#fff,stroke-width:2px,color:#02284F

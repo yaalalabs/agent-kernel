@@ -11,4 +11,18 @@ try:
 except importlib.metadata.PackageNotFoundError:
     __version__ = "0.1.0"
 
-from .adapter import WhatsAppInboundAdapter, WhatsAppOutboundAdapter
+from .adapter import (
+    WhatsAppCallingEdgeAdapter,
+    WhatsAppCallingLifecycleAdapter,
+    WhatsAppInboundAdapter,
+    WhatsAppOutboundAdapter,
+    WhatsAppWebhookRESTRequestHandler,
+)
+
+__all__ = [
+    "WhatsAppInboundAdapter",
+    "WhatsAppOutboundAdapter",
+    "WhatsAppCallingEdgeAdapter",
+    "WhatsAppCallingLifecycleAdapter",
+    "WhatsAppWebhookRESTRequestHandler",
+]

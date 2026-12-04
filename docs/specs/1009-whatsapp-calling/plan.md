@@ -1,22 +1,19 @@
 # #1009: Realtime voice on WhatsApp calls (direct, no LiveKit bridge) — Implementation Plan
 
-## Iteration 1: Configuration, packaging and public shim
+## Iteration 1: Configuration and packaging
 
-- **Goal:** The new configuration parses, the optional dependency extra resolves, and the public
-  import path exists without changing the text integration.
+- **Goal:** The new configuration parses and the optional dependency extra resolves without changing
+  the text integration.
 - **Files:**
   - `ak-py/src/agentkernel/core/config.py`
   - `ak-py/pyproject.toml`
   - `ak-py/uv.lock`
-  - `ak-py/src/agentkernel/whatsapp_calling.py`
 - **Steps:**
   1. Add `_IceServerConfig` and `_WhatsAppCallingConfig`; add `calling` to `_WhatsAppConfig`
      (spec: Config changes).
-  2. Add the `whatsapp-calling` extra with `aiortc`, `av`, `httpx` and `fastapi`; do not add
-     WebRTC packages to the existing `whatsapp` extra.
-  3. Add the `agentkernel.whatsapp_calling` shim exporting the three public classes; leave
-     `integration/whatsapp/__init__.py` unchanged.
-  4. Refresh `ak-py/uv.lock` with `uv lock` (or `uv sync --all-extras --no-extra crewai`).
+  2. Add `aiortc` and `av` to the existing `whatsapp` extra (which already has `httpx` and
+     `fastapi`); do not add a separate `whatsapp-calling` extra.
+  3. Refresh `ak-py/uv.lock` with `uv lock` (or `uv sync --all-extras --no-extra crewai`).
 - **Verify:** `cd ak-py && uv run python -c "from agentkernel.core.config import AKConfig; print(AKConfig.get().whatsapp.calling.ice_servers)"` and `make lint-check`.
 
 ## Iteration 2: Calling client, lifecycle and shared-path dispatcher
@@ -24,7 +21,8 @@
 - **Goal:** A signed `calls` webhook starts or stops a call edge, while text webhooks keep their
   existing behavior.
 - **Files:**
-  - `ak-py/src/agentkernel/integration/whatsapp/calling.py`
+  - `ak-py/src/agentkernel/integration/whatsapp/adapter.py`
+  - `ak-py/src/agentkernel/integration/whatsapp/__init__.py`
   - `ak-py/src/agentkernel/deployment/aws/serverless/core/webhook_host.py`
   - `ak-py/tests/test_whatsapp_calling.py`
 - **Steps:**
@@ -39,8 +37,9 @@
      that reads the cached body once, routes `field: "calls"` through the lifecycle handler, then
      always runs the text path; declare `serverless_compatible = False`
      (spec: `WhatsAppWebhookRESTRequestHandler`).
-  4. Add the `LambdaWebhookGuard` check for `serverless_compatible` and its test.
-  5. Add lifecycle/dispatch tests for signed and unsigned deliveries, connect/terminate,
+  4. Re-export the three public calling classes from `integration/whatsapp/__init__.py`.
+  5. Add the `LambdaWebhookGuard` check for `serverless_compatible` and its test.
+  6. Add lifecycle/dispatch tests for signed and unsigned deliveries, connect/terminate,
      business-initiated and malformed payloads, duplicate connects, missing configuration,
      text/mixed delivery routing, safe `create_edge`, and the Lambda refusal.
 - **Verify:** `cd ak-py && uv run pytest tests/test_whatsapp_calling.py tests/test_whatsapp_integration.py tests/test_lambda_webhook_host.py -q`.
@@ -50,7 +49,7 @@
 - **Goal:** An accepted call carries PCM16 audio both ways between WhatsApp and the realtime
   pool, and releases cleanly when the call ends.
 - **Files:**
-  - `ak-py/src/agentkernel/integration/whatsapp/calling.py`
+  - `ak-py/src/agentkernel/integration/whatsapp/adapter.py`
   - `ak-py/tests/test_whatsapp_calling.py`
 - **Steps:**
   1. Implement `WhatsAppCallingEdgeAdapter`: staging queue, drain task, `start` order
@@ -93,15 +92,15 @@
 - **Goal:** Users can find, run and configure WhatsApp calling; repository guidance reflects the
   new realtime edge.
 - **Files:**
-  - `examples/api/whatsapp-calling/server.py`
-  - `examples/api/whatsapp-calling/config.yaml`
-  - `examples/api/whatsapp-calling/pyproject.toml`
-  - `examples/api/whatsapp-calling/README.md`
-  - `examples/api/whatsapp-calling/build.sh`
+  - `examples/api/whatsapp-voice/server.py`
+  - `examples/api/whatsapp-voice/config.yaml`
+  - `examples/api/whatsapp-voice/pyproject.toml`
+  - `examples/api/whatsapp-voice/README.md`
+  - `examples/api/whatsapp-voice/build.sh`
   - `docs/docs/integrations/whatsapp.md`
   - `docs/docs/core-concepts/configuration.md`
   - `docs/docs/whats-new.md`
-  - `changelog.d/1009.feature.md`
+  - `changelog.d/1009.added.md`
   - `.agents/skills/ak-dev-architecture/SKILL.md`
   - `.agents/skills/ak-dev-new-messaging-integration/SKILL.md` (if its WhatsApp notes describe
     text only)
@@ -111,7 +110,7 @@
     integration/capability lists)
 - **Steps:**
   1. Add the runnable example: `WhatsAppWebhookRESTRequestHandler`, a `RealtimeAgent`, realtime
-     mode, the `whatsapp-calling` extra, and a README covering the Meta setup
+     mode, the `whatsapp` extra, and a README covering the Meta setup
      (`calling.status: "ENABLED"` via `POST /{phone_number_id}/settings`, the 2,000-recipient
      messaging limit, `calls` subscription, shared callback URL, `call_hours` blocking, SIP
      disabling calling webhooks, up to 7 days for client settings), public UDP/TURN, and the
@@ -123,7 +122,7 @@
      capability is called out there.
   4. Update the dev skills that describe realtime edges / messaging integrations, and the
      bundled user skills if they enumerate WhatsApp capabilities.
-  5. Write `changelog.d/1009.feature.md` with `ak-dev-sync-changelog-from-branch`; confirm the
+  5. Write `changelog.d/1009.added.md` with `ak-dev-sync-changelog-from-branch`; confirm the
      docs/skills sync with `ak-dev-sync-docs-from-branch` and
      `ak-dev-sync-skills-from-branch`.
 - **Verify:** `make lint-check-all`, the Iteration 4 pytest command, and the docs checks touched

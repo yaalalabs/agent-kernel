@@ -4,7 +4,7 @@ The WhatsApp integration allows you to deploy Open Agent Kernel agents as WhatsA
 
 ## Overview
 
-The `WhatsAppInboundAdapter` class handles conversations with agents via WhatsApp Business API webhooks. This integration uses the WhatsApp Cloud API without requiring third-party libraries beyond standard HTTP clients.
+The `WhatsAppInboundAdapter` class handles text conversations via WhatsApp Business API webhooks. Text-only deployments use the WhatsApp Cloud API and HTTP clients; the optional realtime calling path also uses `aiortc` and `av`.
 
 ## How It Works
 
@@ -65,7 +65,7 @@ Please follow the steps at [WhatsApp Cloud API Get Started Guide](https://develo
 2. **Get Your Credentials**
    - **Phone Number ID**: This is the test number you are given or it could be an actual business phone number you have set up. Test number can be found in WhatsApp > Getting Started
    - **Access Token**: Generate a permanent token in WhatsApp > Getting Started
-   - **App Secret**: A token is an optional validation to verify that the webhook is called from WhatsApp. This is recommended, but the handler will work without setting this
+   - **App Secret**: Used to verify webhook signatures. It is optional for text-only integrations but required for voice calling.
    - **Verify Token**: Create your own secure random string for webhook verification
 
 3. **Configure Webhook**
@@ -82,7 +82,7 @@ export AK_WHATSAPP__VERIFY_TOKEN="your_verify_token"  # Used when verification o
 export AK_WHATSAPP__ACCESS_TOKEN="your_permanent_access_token"
 export AK_WHATSAPP__APP_SECRET="your_app_secret"  # Optional
 export AK_WHATSAPP__PHONE_NUMBER_ID="your test or business whatsapp phone number"
-export AK_WHATSAPP__API_VERSION="v21.0"  # Optional, defaults to v24.0
+export AK_WHATSAPP__API_VERSION="v24.0"  # Optional, defaults to v24.0
 ```
 
 > **Secret providers:** these credentials can also live in your configured secret provider (AWS SSM Parameter Store, mounted Kubernetes Secrets) instead of the environment; see [Framework-owned credentials](../advanced/secrets.md#framework-owned-credentials). The keys they are read under are set by `whatsapp.access_token_key`, `verify_token_key` and `app_secret_key` in `config.yaml`, defaulting to the names above.
@@ -203,6 +203,58 @@ class CustomWhatsAppHandler(WhatsAppInboundAdapter):
         await super()._handle_message(message, value)
 ```
 
+## Voice calls
+
+Open Agent Kernel can answer user-initiated WhatsApp Business calls directly over WebRTC and send
+their audio through the existing realtime execution pipeline. Calls use the same
+`/whatsapp/webhook` callback as messages, but the voice handler is
+`WhatsAppWebhookRESTRequestHandler`; existing text deployments can keep using
+`WebhookRESTRequestHandler(WhatsAppInboundAdapter())`.
+
+The calling handler requires `whatsapp.app_secret` so it can authenticate call webhooks. Install
+the existing WhatsApp extra, which includes the WebRTC dependencies:
+
+```bash
+uv add "agentkernel[api,openai,whatsapp]"
+```
+
+Configure a realtime agent and a long-running process:
+
+```yaml
+execution:
+  mode: realtime
+whatsapp:
+  agent: general
+  calling:
+    ice_servers:
+      - urls: ["stun:stun.l.google.com:19302"]
+      # For TURN, set username and credential, or use credential_key with SecretManager.
+```
+
+The runnable [WhatsApp voice example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/whatsapp-voice)
+shows the `RealtimeAgent`, handler, and `IOHandler.run(...)` setup. A container or VM with a
+publicly reachable UDP candidate is required; configure a TURN server when direct UDP connectivity
+is unavailable. AWS Lambda is not supported because it cannot keep the WebRTC edge alive after a
+webhook request returns.
+
+### Meta setup and calling limitations
+
+1. In Meta's WhatsApp Business settings, enable calling with
+   `POST /{phone_number_id}/settings` and `{"calling":{"status":"ENABLED"}}`.
+2. Subscribe the app to the `calls` webhook field. Keep the existing `messages` subscription and
+   configure both to the same `/whatsapp/webhook` callback URL.
+3. Meta requires the business account to have a messaging limit of at least 2,000 unique
+   recipients. Calls outside configured `call_hours` are blocked. Enabling SIP disables calling
+   webhooks.
+4. Meta changes to calling client settings can take up to seven days to reach WhatsApp clients.
+
+Set `AK_WHATSAPP__APP_SECRET` alongside the existing WhatsApp access token, phone-number ID, and
+verify token. The app secret remains optional for a text-only handler, but is mandatory when
+constructing `WhatsAppWebhookRESTRequestHandler`.
+
+See the runnable [WhatsApp voice example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/whatsapp-voice)
+for complete credentials, startup, and Meta configuration instructions.
+
 ## Troubleshooting
 
 ### Common Issues
@@ -233,7 +285,8 @@ class CustomWhatsAppHandler(WhatsAppInboundAdapter):
 
 ## Example Projects
 
-Complete working examples are available in the **examples/api/whatsapp** directory.
+Complete working examples are available in the **examples/api/whatsapp** and
+**examples/api/whatsapp-voice** directories.
 
 ## References
 

@@ -214,6 +214,23 @@ class _SlackConfig(BaseModel):
     )
 
 
+class _IceServerConfig(BaseModel):
+    urls: list[str] = Field(description="STUN/TURN URLs for the WhatsApp call peer connection")
+    username: str = Field(default="", description="TURN username, when the server needs one")
+    credential: str = Field(default="", description="TURN credential, when it is safe to keep inline")
+    credential_key: str = Field(
+        default="",
+        description="Secret key holding the TURN credential when credential is empty, resolved through SecretManager",
+    )
+
+
+class _WhatsAppCallingConfig(BaseModel):
+    ice_servers: list[_IceServerConfig] = Field(
+        default_factory=lambda: [_IceServerConfig(urls=["stun:stun.l.google.com:19302"])],
+        description="ICE servers for the WhatsApp WebRTC call edge; defaults to Google STUN",
+    )
+
+
 class _WhatsAppConfig(BaseModel):
     agent: str = Field(default="", description="Default agent to use for WhatsApp interactions")
     agent_acknowledgement: str = Field(
@@ -249,6 +266,10 @@ class _WhatsAppConfig(BaseModel):
     )
     phone_number_id: str = Field(default="", description="WhatsApp Business phone number ID")
     api_version: str = Field(default="v24.0", description="WhatsApp API version")
+    calling: _WhatsAppCallingConfig = Field(
+        default_factory=_WhatsAppCallingConfig,
+        description="WhatsApp Business Calling (realtime voice) settings",
+    )
     outbound_adapter: str = Field(
         default="",
         description="Dotted path to an OutboundAdapter subclass replacing the built-in WhatsApp outbound adapter",

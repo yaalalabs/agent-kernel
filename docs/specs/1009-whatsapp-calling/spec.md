@@ -2,8 +2,8 @@
 
 This spec implements `design.md` for #1009: a WhatsApp Business Calling edge that answers a
 user-initiated call over WebRTC with `aiortc`, feeds the caller's audio to the existing realtime
-pool, and plays the agent's audio back. It adds one implementation module,
-`integration/whatsapp/calling.py`, plus a thin import shim, an optional dependency extra, an
+pool, and plays the agent's audio back. It adds the calling classes to the existing
+`integration/whatsapp/adapter.py`, extends the `whatsapp` optional dependency extra, and adds an
 example, docs and tests. No LiveKit room and no bridge are involved.
 
 The design's proposed choices are carried forward:
@@ -25,18 +25,17 @@ The design's proposed choices are carried forward:
 
 ```text
 ak-py/src/agentkernel/
+  whatsapp.py               unchanged: existing `from .integration.whatsapp import *`
   integration/whatsapp/
-    adapter.py              unchanged: existing text adapters and _WhatsAppClient
-    __init__.py             unchanged: still exports only the text adapters
-    calling.py              new: all call code below
-  whatsapp_calling.py       new: shim exporting the three public classes
+    adapter.py              existing text adapters and _WhatsAppClient, plus all call code below
+    __init__.py             exports the text adapters and the calling classes
 ak-py/tests/
   test_whatsapp_calling.py  new
-examples/api/whatsapp-calling/
+examples/api/whatsapp-voice/
   server.py, config.yaml, pyproject.toml, README.md, build.sh   new
 ```
 
-`calling.py` defines:
+`adapter.py` gains:
 
 - `_WhatsAppCallingClient(_WhatsAppClient)` — the Calling API HTTP calls, on the text client's
   inherited configuration;
@@ -48,27 +47,20 @@ examples/api/whatsapp-calling/
 - `WhatsAppCallingLifecycleAdapter(EdgeLifecycleAdapter)` — verify and map `connect`/`terminate`;
 - `WhatsAppWebhookRESTRequestHandler(WebhookRESTRequestHandler)` — the shared-path dispatcher.
 
-`calling.py` also defines one module-level function, `_filter_sdp_fingerprints(sdp: str) -> str`.
+It also gains one module-level function, `_filter_sdp_fingerprints(sdp: str) -> str`.
 It is a pure, stateless string transform, kept module-level so the SDP rule has one home and can be
 tested without constructing a peer connection.
 
 `__all__` is `["WhatsAppCallingEdgeAdapter", "WhatsAppCallingLifecycleAdapter", "WhatsAppWebhookRESTRequestHandler"]`.
-The new shim follows `agentkernel/livekit.py`:
 
-```python
-import importlib.metadata
+`integration/whatsapp/__init__.py` re-exports the text adapters and the three calling classes, and
+`agentkernel/whatsapp.py` stays the existing simple `from .integration.whatsapp import *` shim. No
+new file and no lazy `__getattr__` are added.
 
-try:
-    __version__ = importlib.metadata.version("agentkernel")
-except importlib.metadata.PackageNotFoundError:
-    __version__ = "0.1.0"
-
-from .integration.whatsapp.calling import *
-```
-
-`calling.py` imports `aiortc` and `av` at module level. Without the `whatsapp-calling` extra, the
-shim therefore raises the ordinary `ModuleNotFoundError`; there is no hidden fallback and no import
-of `aiortc` through the existing `whatsapp` package.
+`adapter.py` imports `aiortc` and `av` at module level: `_OutboundAudioTrack` subclasses
+`MediaStreamTrack`, so the import cannot be deferred past class definition. The `whatsapp` extra
+installs `aiortc` and `av`, so importing the WhatsApp integration loads them; without the extra the
+import raises the ordinary `ModuleNotFoundError`, with no hidden fallback.
 
 ### `_WhatsAppCallingClient`
 
@@ -422,16 +414,16 @@ binding a queue or event to the FastAPI loop that built the edge.
 - `integration/adapter/`, `realtime/`, `pipeline/`, `integration/livekit/` and
   `StatefulEdgeRegistry` are not modified. The realtime pool and Response Handler routing are
   unchanged.
-- `integration/whatsapp/__init__.py` is not modified, so text-only imports never load aiortc.
+- `integration/whatsapp/adapter.py` gains the calling classes and `__init__.py` re-exports them eagerly, so importing the WhatsApp integration loads `aiortc`/`av`; the `whatsapp` extra installs them. No new top-level file.
 - `deployment/aws/serverless/core/webhook_host.py` gains one guard: `LambdaWebhookGuard` refuses
   a handler with `serverless_compatible = False`. No other deployment path changes.
 
 ### Example, docs and changelog
 
-- New `examples/api/whatsapp-calling/`: `server.py` mounts
+- New `examples/api/whatsapp-voice/`: `server.py` mounts
   `WhatsAppWebhookRESTRequestHandler` with a `RealtimeAgent`; `config.yaml` sets
   `execution.mode: realtime` and `whatsapp.agent`; `pyproject.toml` depends on
-  `agentkernel[api,openai,whatsapp-calling]`; `README.md` covers the full Meta setup:
+  `agentkernel[api,openai,whatsapp]`; `README.md` covers the full Meta setup:
   `POST /{phone_number_id}/settings` with `calling.status: "ENABLED"`, the 2,000-recipient
   messaging limit, the `calls` field subscription, the shared callback URL, `call_hours` blocking
   calls outside configured hours, no calling webhooks while SIP is enabled, settings taking up
@@ -439,7 +431,7 @@ binding a queue or event to the FastAPI loop that built the edge.
 - `docs/docs/integrations/whatsapp.md` gains a "Voice calls" section with the same setup and
   limits; `docs/docs/core-concepts/configuration.md` documents `whatsapp.calling`;
   `docs/docs/whats-new.md` gets one entry.
-- `changelog.d/1009.feature.md` records the user-visible change.
+- `changelog.d/1009.added.md` records the user-visible change.
 - The docs/skills sync pass checks the hard-coded integration inventories and the WhatsApp
   package README; WhatsApp is already listed, so no new integration name is expected.
 
@@ -517,8 +509,8 @@ calling: _WhatsAppCallingConfig = Field(
    waiting for idle eviction. This mirrors `LiveKitEdgeAdapter._send_session_end`.
 7. **New `whatsapp.calling` configuration block.** It has only `ice_servers`; it does not add an
    enable switch or a second agent selector.
-8. **New optional dependency surface.** `agentkernel[whatsapp-calling]` installs `aiortc`, `av`,
-   `httpx` and `fastapi`; the existing `whatsapp` extra does not grow WebRTC dependencies.
+8. **New optional dependency surface.** The existing `whatsapp` extra now also installs `aiortc`
+   and `av` alongside `httpx` and `fastapi`; there is no separate `whatsapp-calling` extra.
 9. **New handler requires `app_secret`.** A text-only deployment that keeps the old handler is
    unaffected; one that mounts the new handler fails at startup if `app_secret` is missing,
    because unsigned call webhooks must not start a call.
@@ -559,7 +551,7 @@ deployment guard, not a pipeline change.
 | Outbound audio queue full | Drops the new frame with one warning; the call continues. |
 | Inbound staging queue full | Drops the frame with one warning; the call continues. |
 | Response Handler delivers after the edge is gone | Existing Response Handler behavior retries then reports a permanent failure; the edge is already unregistered. |
-| Missing `whatsapp-calling` extra | Importing `agentkernel.whatsapp_calling` raises `ModuleNotFoundError` for `aiortc`/`av`; no silent fallback. |
+| Missing `whatsapp` extra | Importing `agentkernel.whatsapp` raises `ModuleNotFoundError` for `httpx`/`fastapi`/`aiortc`/`av`; no silent fallback. |
 
 ## Testing
 

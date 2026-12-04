@@ -39,6 +39,25 @@
       ]
     },
     {
+      "id": "int-whatsapp-voice",
+      "name": "Add WhatsApp realtime voice calling",
+      "input": "Add WhatsApp Business voice calling to my Open Agent Kernel project",
+      "expected_outputs": [
+        "agentkernel[",
+        "whatsapp",
+        "WhatsAppWebhookRESTRequestHandler",
+        "RealtimeAgent",
+        "execution.mode: realtime",
+        "AK_WHATSAPP__APP_SECRET",
+        "call_hours",
+        "calls",
+        "Lambda"
+      ],
+      "must_not_contain": [
+        "WhatsAppInboundAdapter()"
+      ]
+    },
+    {
       "id": "int-messenger",
       "name": "Add Facebook Messenger integration",
       "input": "Add Messenger integration",

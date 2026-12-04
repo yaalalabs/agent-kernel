@@ -48,6 +48,12 @@ ak-py/src/agentkernel/integration/<platform>/
 
 ### 2. Implement the Inbound Adapter
 
+WhatsApp voice calling is a realtime edge within the same WhatsApp integration, not a separate
+`InboundAdapter` messaging delivery: signed `calls` lifecycle events share the text webhook through
+`WhatsAppWebhookRESTRequestHandler`, and `WhatsAppCallingEdgeAdapter` carries WebRTC audio into
+the realtime pool. Keep new text-channel behavior in the `InboundAdapter`/`OutboundAdapter` seam;
+see the WhatsApp calling implementation and `ak-dev-architecture` for its distinct lifecycle.
+
 ```python
 # ak-py/src/agentkernel/integration/<platform>/adapter.py
 import logging
