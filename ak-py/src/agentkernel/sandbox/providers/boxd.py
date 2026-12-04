@@ -24,9 +24,9 @@ Policy mapping: ``deny`` egress becomes the egress allowlist ``["none"]``; an ``
 becomes that machine's egress allowlist (hostnames, public IPv4 addresses and CIDRs). A
 machine whose egress allowlist differs from the requested one is never handed out: ``create``
 deletes it (a snapshot's own allowlist is combined with the requested one) and ``attach``
-sets the requested allowlist again. cpu/memory pick the smallest machine size that covers
-both (1 vCPU/4 GiB, 2/8, 4/16, 8/32); under ``strict`` a size larger than a set limit is a
-policy error, on ``create`` and on ``attach``.
+sets the requested allowlist again and waits until it is in force. cpu/memory pick the
+smallest machine size that covers both (1 vCPU/4 GiB, 2/8, 4/16, 8/32); under ``strict`` a
+size larger than a set limit is a policy error, on ``create`` and on ``attach``.
 
 The API key is read from the environment variable named by ``api_key_env`` and passed
 explicitly to the client.
@@ -75,6 +75,8 @@ _EGRESS_NONE = "none"
 _STOPPED_CODE = "failed_precondition"
 # Seconds between status polls while a started machine leaves "stopped".
 _START_POLL_SECONDS = 0.5
+# Seconds attach waits after changing a machine's egress allowlist: the SDK documents that a change takes effect within a second.
+_EGRESS_SETTLE_SECONDS = 1.0
 
 
 class BoxdSandbox(Sandbox):
@@ -456,7 +458,9 @@ class BoxdSandboxProvider(SandboxProvider):
 
     async def _apply_egress(self, client: AsyncBoxd, machine: Any, requested: list[str]) -> None:
         """Set the machine's egress allowlist to ``requested`` when it differs, and check what
-        boxd reports back; anything else raises ``SandboxPolicyError`` before code runs."""
+        boxd reports back; anything else raises ``SandboxPolicyError`` before code runs. After a
+        change it waits ``_EGRESS_SETTLE_SECONDS``, so the new allowlist is in force before the
+        handle is returned; a machine that already has it is returned at once."""
         if not self._egress_differs(machine.egress_allow, requested):
             return
         logger.info("boxd: machine %s has egress %s; setting the policy's %s", machine.id, list(machine.egress_allow), requested)
@@ -468,6 +472,7 @@ class BoxdSandboxProvider(SandboxProvider):
             raise SandboxPolicyError(f"boxd could not set the egress policy {requested} on machine '{machine.id}': {exc}") from exc
         if self._egress_differs(applied, requested):
             raise SandboxPolicyError(f"boxd machine '{machine.id}' has egress {list(applied)} instead of the policy's {requested}")
+        await asyncio.sleep(_EGRESS_SETTLE_SECONDS)
 
     async def destroy(self, sandbox_id: str) -> None:
         """Delete the machine. Idempotent; an already-gone machine is a no-op."""

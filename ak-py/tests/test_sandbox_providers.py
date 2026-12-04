@@ -2842,6 +2842,7 @@ def boxd_env(monkeypatch):
     monkeypatch.setattr(module, "ConflictError", FakeBoxdConflict)
     monkeypatch.setattr(module, "NotFoundError", FakeBoxdNotFound)
     monkeypatch.setattr(module, "_START_POLL_SECONDS", 0)
+    monkeypatch.setattr(module, "_EGRESS_SETTLE_SECONDS", 0)
     monkeypatch.setenv("BOXD_API_KEY", "boxd-test-key")
     return module, machines, clients
 
@@ -3299,6 +3300,21 @@ async def test_boxd_attach_sets_the_policy_egress_on_a_machine_without_it(boxd_e
     await provider.attach(sandbox.id, principal=principal, policy=SandboxPolicy(network_egress="deny"))
     await provider.attach(sandbox.id, principal=principal, policy=SandboxPolicy())  # "allow" never widens a machine
     assert len(machines.named("set_egress_allow")) == 1
+
+
+@pytest.mark.asyncio
+async def test_boxd_attach_waits_for_a_changed_egress_allowlist_before_returning(boxd_env, monkeypatch):
+    # A changed allowlist takes effect within a second, so no code may run on the handle before that.
+    module, machines, _clients = boxd_env
+    provider, sandbox = await _boxd_sandbox(module, machines)  # created with unrestricted egress
+    principal, _policy = _principal_policy()
+    monkeypatch.setattr(module, "_EGRESS_SETTLE_SECONDS", 0.3)
+    started = time.monotonic()
+    await provider.attach(sandbox.id, principal=principal, policy=SandboxPolicy(network_egress="deny"))
+    assert time.monotonic() - started >= 0.3
+    started = time.monotonic()
+    await provider.attach(sandbox.id, principal=principal, policy=SandboxPolicy(network_egress="deny"))  # already in force
+    assert time.monotonic() - started < 0.2
 
 
 @pytest.mark.asyncio
