@@ -176,6 +176,17 @@ class TestRealtimeAgentRunner:
 
         pool.dispatch.assert_called_once()
 
+    def test_an_untagged_permanent_failure_falls_back_to_the_message_id(self, monkeypatch, pool):
+        """#1015: the room's error chunk gets a dedup id even when its input carried none."""
+        _use_mode(monkeypatch, ExecutionMode.REALTIME)
+        message = _input_msg({"request_id": "r1", "user_id": "u1"}, receive_count=4)
+        message.dedup_id = None
+
+        RealtimeAgentRunner(transport=InMemoryTransport(), chat_service=MagicMock()).on_permanent_failure(message)
+
+        [_transport, _attributes, _group_id, dedup_id, _reason] = pool.send_permanent_failure.call_args.args
+        assert dedup_id == "m1-4-error"
+
 
 class TestResponseHandler:
     @pytest.mark.parametrize("mode, message_type", ALL_MODES)
