@@ -431,6 +431,15 @@ secret holding a base64url-encoded 32-byte key. The Terraform modules and the ch
 this: create the table or reach the cache, grant the request, connection and agent-runner processes
 access, and deliver the key like any other secret.
 
+An `rfc8693` exchanger (OAuth 2.0 token exchange, see `ak-add-capabilities`) exchanges in the process
+that runs the agents. That process needs a network path to the authorization server's token endpoint
+(a Lambda in a VPC needs a route out, or a private endpoint) and the secret of each agent's own client
+(`registry.agents.<id>.identity.client_secret_key`). Every process that carries the
+`identity.credentials` block builds the exchangers, so each of them, the one that only accepts
+requests included, needs the `auth` extra in its package or image and the secret of the block's default
+client (`rfc8693.client_secret_key`), which is checked when the exchanger is built. Deliver the client
+secrets like any other secret.
+
 When the project restricts which agents and tools each caller may use (an `authorization` block, see
 `ak-add-capabilities`), put the same block in the configuration of every process that accepts requests
 or runs agents: the request-handler and agent-runner Lambdas, the ECS REST service and its agent runner,
@@ -439,6 +448,19 @@ runner. The process that runs the agents enforces it on every run whatever route
 request took; the one that accepts requests filters listings and refuses a request before queueing it
 from the same policy, when its agent registry knows the agents. The API Gateway authorizer and the
 WebSocket connection handler only authenticate, so they need the `identity` block and not this one.
+
+When the block names a policy engine (`type: casbin`, `openfga` or `authzen`), each of those processes
+must also reach the engine, since each asks it:
+- `casbin`: add the `casbin` extra, and package the policy file (and the model, when there is one) in
+  every image and Lambda ZIP beside `config.yaml`. The files are read once at startup, so a policy
+  change is a new deployment.
+- `openfga`: add the `openfga` extra, give every process a network path to `api_url`, and deliver the
+  secret `api_token_key` names to each.
+- `authzen`: add the `auth` extra, give every process a network path to `pdp_url`, and deliver the
+  secret `token_key` names to each.
+An engine that cannot be reached approves nothing: requests fail with a 500 and no run starts, so
+treat the engine as a dependency of the deployment (same VPC or a private link, a timeout that fits
+the route's own, alarms on 5xx).
 
 ## AWS Serverless (Lambda + API Gateway)
 

@@ -226,6 +226,23 @@
       ]
     },
     {
+      "id": "deploy-authorization-policy-engine",
+      "name": "Deploy a Casbin policy to every process of a queued Lambda deployment",
+      "input": "Deploy my agents to AWS Lambda in rest_async queue mode. Who may use which agent is decided by our Casbin policy file",
+      "expected_outputs": [
+        "yaalalabs/ak-serverless/aws",
+        "queue_mode = true",
+        "authorization:",
+        "type: casbin",
+        "policy:",
+        "casbin"
+      ],
+      "must_not_contain": [
+        "agentkernel.auth",
+        "AuthValidator"
+      ]
+    },
+    {
       "id": "deploy-azure-serverless",
       "name": "Deploy to Azure Functions",
       "input": "Deploy my agent to Azure Functions",

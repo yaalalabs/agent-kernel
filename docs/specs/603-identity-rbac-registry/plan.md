@@ -2049,6 +2049,90 @@ to 28. Built on `feature/603-tests-docs-skills`, after phase G's iterations, at 
   (`rfc8693`); `603.breaking.4.md` landed with iteration 29; correct `603.added.1.md`, which says only
   `passthrough` ships. Write "Phase H as shipped".
 - **Verify:** the full suite; `make lint-check-all`'s checks (with `uv run --no-sync`); the docs build.
+- **As built (2026-12-03):** no package code changed; everything below is documentation, skills, evals
+  and changelog fragments.
+  - **The identity page.** Under *Authorization*: *Policy engines* (the three types, the one question
+    an engine is asked, and that an engine that cannot answer approves nothing), *Casbin*, *OpenFGA*,
+    *AuthZEN* and *An existing policy system* (the `mapping`, its keys and defaults, engine-decided
+    tools); the engines' checks under *Startup checks*, their reach under *Where the block goes*, and
+    `check_tools` and the `EngineAuthorizer` subclass under *Bring your own authorizer*. Under
+    *Credentials for downstream calls*: *Token exchange (`rfc8693`)* (the settings, the agent's client
+    on its descriptor, what a tool sees on a refusal, what Keycloak asks for) and *Bring your own
+    exchanger* (the `agent` argument). The overview table, the diagram and its walk-through name the
+    engines.
+  - **The other pages.** `core-concepts/configuration.md` (the reference YAML with the three sections,
+    the `mapping` and an `rfc8693` entry, the environment variables, and a YAML comment that still said
+    a tool call was not refused, stale since phase E), `ak-py/README.md`, the root `README.md`,
+    `whats-new.md` and the intro tip, `installation.md` (the two new extras), `agent-skills.md`.
+  - **The site's React pages.** The features page's *Authorization* and *Identity and access*
+    capabilities, `AccessFlowDiagram`, and three integrations with their logos (Casbin's and OpenFGA's
+    own, AuthZEN under the OpenID mark).
+    - A departure from this entry: the engines' role is `Authorization`, not `Identity`, and the Guard
+      stage's set is renamed *Identity and access* and takes both roles. An engine is not an identity
+      provider, and the set's name is the docs page's own.
+  - **Skills.** `ak-add-capabilities` (*Policy engines* under *Granting access*, token exchange under
+    credentials) and `ak-cloud-deploy` (what each process needs to reach an engine and to exchange),
+    with four evals: `cap-authorization-casbin`, `cap-authorization-existing-openfga`,
+    `cap-credentials-token-exchange`, `deploy-authorization-policy-engine`. The dev skills were kept in
+    step by iterations 30 to 34; this one changed only where the docs now name the engines
+    (`ak-dev-new-authorizer`'s documentation step, two rows in `ak-dev-sync-docs-from-branch`).
+  - **Changelog.** `603.added.2.md` (the engines, the mapping, engine-decided tools) and
+    `603.added.3.md` (`rfc8693`); `603.added.1.md` no longer says only `passthrough` ships.
+  - **How the pages were checked** (`iter35/check_docs.py`): every YAML block of the changed pages that
+    carries an `authorization`, `identity.credentials`, `registry` or `mapping` key loads through the
+    configuration models (27 blocks), and the examples are built by their factories: the Casbin policy
+    asked as the page reads it, the OpenFGA blocks, the AuthZEN request compared with the JSON the page
+    shows, the `rfc8693` form and the client it is made as, and both bring-your-own classes. Tampering
+    with a copy of the page in four places failed the script each time.
+  - **Found while writing, documented as it is:** every process that carries `identity.credentials`
+    builds the exchangers, so the process that only accepts requests needs the `auth` extra and the
+    default client's secret though it never exchanges. Building them only where agents run would keep
+    that secret on the agent runner; not done here.
+  - **Verified:** the docs build on the final tree (exit 0, no broken link or anchor), then the built
+    site in a browser: the three integrations with their logos in both colour modes, the features
+    page's *Authorization* card at 1440 and 390 px, the access flow diagram, every new heading and
+    in-page link of the identity page, no console error. Both eval files parse with unique ids; the
+    fragments validate and `towncrier --draft` renders them. isort, black and ruff are clean, with no
+    Python file changed. Full suite in the venv: 9209 passed, 137 skipped, as after iteration 34.
+    One claim the docs make had no test and was probed: an engine that cannot answer gives a 500 on
+    the chat route and on the catalog, and the agent does not run.
+
+### Phase H as shipped
+
+What phase H delivered (iterations 29 to 35, 2026-11-27 to 2026-12-03), on
+`feature/603-tests-docs-skills` with phase G. Each point is recorded in the spec section it changes.
+
+- **The session owner record (29).** The owner is `ak.owner`, which `Session.set` and `Session.delete`
+  refuse with every other `ak.` key and the two cache keys; an owner record that cannot be read
+  refuses every principal.
+- **The shared policy code (30, 30b).** `TieredAuthorizer`, `AgentTags` and `SubjectMatcher.forms`
+  under `StaticAuthorizer`, whose behaviour is unchanged; then the `mapping` models,
+  `AuthorizerMapping` and `EngineAuthorizer`, on which an engine is one question asked in the names a
+  policy already uses, with tool decisions handed to the engine when `mapping.tool` is set.
+- **Three engines (31 to 33).** `casbin` (a policy file, in the process), `openfga` (a store, one batch
+  check per decision) and `authzen` (any decision point with the OpenID Authorization API 1.0). With
+  them, `Authorizer.check_tools`, so a run asks for its level once. `cedar` stays reserved.
+- **Token exchange (34).** `rfc8693`, made as the client the run's agent declares, with the agent's
+  identity reaching every exchanger. `entra_obo` and `id_jag` stay reserved.
+- **Docs, skills and changelog (35).** As above. Fragments: `603.breaking.4.md`, `603.added.2.md`,
+  `603.added.3.md`, and `603.added.1.md` corrected.
+- **Spec refinements 26 to 32** hold what building settled differently, each mirrored in `design.md`
+  section 13.
+- **Not verified against the real thing, each said where it is documented:**
+  - no OpenFGA server, decision point or authorization server was run in the building sessions. The
+    engines and the exchanger are tested over fakes that read a request as the published
+    specifications say, and OpenFGA's answers were cross-checked in its own engine through
+    `fga model test`;
+  - the `...Live` classes of `test_authorizer_openfga.py` (`AK_TEST_OPENFGA_URL`) are not known to have
+    been run;
+  - what Cerbos and Keycloak do with a request was read from their source, not run. The first runs
+    are the Phase I examples (iterations 37 and 38).
+- **Known limits, each in the docs:** the Casbin files are read once, so a policy change is a restart;
+  a Casbin question scans the policy; an OpenFGA model and a decision point are not asked anything at
+  startup, so one that cannot answer shows on the first request; `authzen` reads no metadata, no
+  decision `context` and no search endpoint; `rfc8693` sends no `actor_token` and no `resource`.
+- **Left open:** Q28 (the first enterprise system to plug into, which only decides the Phase I
+  existing-system example); building the exchangers only in the process that runs agents.
 
 ## Phase I: Examples (iterations 36 to 40, with 37b)
 

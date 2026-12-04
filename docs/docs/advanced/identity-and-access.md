@@ -11,8 +11,9 @@ static credential map, or your own class), and every surface the agent is reache
 WebSocket, AG-UI, MCP, A2A, the CLI, the messaging integrations) resolves the caller through it. Tools
 and hooks read the same principal, threads and scheduled tasks belong to it, and a credential value is
 never written in a configuration file. An optional `authorization` block then decides what each
-principal may do: which agents it may run and see, and which of their tools it is offered
-([Authorization](#authorization)).
+principal may do: which agents it may run and see, and which of their tools it is offered. The policy
+is written in the block, or kept in a policy engine you already run: Casbin, OpenFGA, or any decision
+point that speaks AuthZEN ([Authorization](#authorization)).
 
 ```yaml
 identity:
@@ -40,8 +41,8 @@ def whoami() -> str:
 | **Principal** | The subject, its namespace, groups, roles and claims, plus the agent acting on its behalf. Read it with `ToolContext.get().principal` in tools and `Session.get_principal()` in hooks. |
 | **Anonymous** | With a provider configured, a request without a credential is anonymous and a credential that does not validate is a `401`. Which routes refuse the anonymous principal is each surface's rule (below). |
 | **Roles** | The token providers issue no roles; a `static` entry may list them. An optional `role_mapper` replaces them with roles derived from groups and listed claims. A grant names one as `role:<name>`. |
-| **Authorization** | An `authorization` block grants principals a level (`read`, `write`, `admin`) on agents. With it, a caller runs only the agents it is granted and sees only the ones it may see; without it nothing is restricted. See [Authorization](#authorization). |
-| **Extra** | `oidc`, `cognito`, `entra` and `firebase` need `agentkernel[auth]` (PyJWT, cryptography, httpx). `static` needs nothing extra. |
+| **Authorization** | An `authorization` block grants principals a level (`read`, `write`, `admin`) on agents. With it, a caller runs only the agents it is granted and sees only the ones it may see; without it nothing is restricted. The grants are written in the block (`static`) or held by a [policy engine](#policy-engines): `casbin`, `openfga` or `authzen`. See [Authorization](#authorization). |
+| **Extra** | `oidc`, `cognito`, `entra` and `firebase` need `agentkernel[auth]` (PyJWT, cryptography, httpx), and so do the `authzen` authorizer and the `rfc8693` token exchanger. The `casbin` and `openfga` authorizers each have an extra of their own name. The `static` provider and the `static` authorizer need nothing extra. |
 
 ## How it fits together
 
@@ -68,7 +69,7 @@ flowchart TD
 
     subgraph authz ["2 · Authorization: what the caller may do"]
         Registry[("Agent registry<br/>visibility · surfaces · tags · tools")]
-        Authorizer["Authorizer<br/>grants and tool policy, static or your own"]
+        Authorizer["Authorizer<br/>static · casbin · openfga · authzen · your own"]
         Gate{{"Access gate"}}
         Registry --> Gate
         Authorizer --> Gate
@@ -95,8 +96,9 @@ flowchart TD
    voice edges build the principal from the platform's sender (`messaging:<platform>`,
    `realtime:<gateway>`).
 3. **The access gate decides** from two things: the agent registry, which says which agents exist and
-   how each is described, and the authorizer, which holds the grants and the tool policy of the
-   [`authorization` block](#authorization). Without the block nothing is restricted.
+   how each is described, and the authorizer, which answers from the grants and the tool policy of the
+   [`authorization` block](#authorization), or asks the [policy engine](#policy-engines) the block
+   names. Without the block nothing is restricted.
 4. **At the surface**, before a session is loaded or anything is queued, the gate checks that the
    caller may use the agent it named and narrows what the caller is listed. An agent it may not see is a
    `404`, exactly as if it did not exist; one it sees and holds no level on is a `403`.
@@ -446,7 +448,7 @@ identity:
         url: redis://cache:6379
     exchangers:
       - audience: https://api.billing.example
-        type: passthrough              # forwards the inbound token unchanged: development only
+        type: passthrough              # development only: forwards the inbound token unchanged; rfc8693 exchanges it (below)
         scopes: [invoices.read]        # asked for when a tool names none
 ```
 
@@ -470,14 +472,14 @@ How it works:
   without one is kept for `inbound_ttl` from the latest frame (on the CLI, the latest prompt). A WebSocket
   route you add to a router behind the identity dependency keeps none.
 - **Exchange.** A tool asks for an audience, and the exchanger configured for exactly that audience issues
-  the token. A token a real exchanger issues is a token of its own, for that audience: it is cached per user,
-  agent, audience, scopes and inbound credential until 30 seconds before it expires, so only a run that still
-  holds the same inbound credential is served it. `passthrough` logs a warning at startup:
-  it forwards the inbound token as it came, which an MCP server or an API that checks its audience will
-  refuse. `rfc8693` exchanges it at an authorization server's token endpoint (OAuth 2.0 Token Exchange),
-  as the client the run's agent declares. For another exchange (Entra on-behalf-of),
-  write a `TokenExchanger` subclass and name it by its dotted path; it receives its entry, with any settings of
-  its own in `model_extra`. The names `entra_obo` and `id_jag` are reserved for later releases.
+  the token. `passthrough` forwards the inbound token as it came, which an MCP server or an API that checks
+  its audience will refuse: it is for development, and logs a warning at startup.
+  [`rfc8693`](#token-exchange-rfc8693) exchanges the token at an authorization server's token endpoint
+  (OAuth 2.0 Token Exchange), as the client the run's agent declares. For another flow (Entra
+  on-behalf-of), [bring your own exchanger](#bring-your-own-exchanger). A token an exchanger issues is a
+  token of its own, for that audience: it is cached per user, agent, audience, scopes and inbound credential
+  until 30 seconds before it expires, so only a run that still holds the same inbound credential is served
+  it. The names `entra_obo` and `id_jag` are reserved for later releases.
 - **Errors.** `token_for` raises `CredentialError` when the block is not configured, the run has no credential
   of its own (an anonymous caller, a scheduled task), no exchanger serves the audience, the exchange fails or
   the store cannot be reached. Return it to the model as the tool's result.
@@ -495,6 +497,128 @@ A queued request that is delivered again after its run started finds its credent
 that changes a record without running an agent (amending or cancelling a schedule, an A2A `tasks/get`), or whose
 body the route cannot parse (a `422`), leaves its encrypted entry to expire within `inbound_ttl`.
 
+### Token exchange (`rfc8693`)
+
+`rfc8693` is OAuth 2.0 Token Exchange ([RFC 8693](https://www.rfc-editor.org/rfc/rfc8693)). OAK posts the
+caller's token to your authorization server's token endpoint and receives a token for the audience the
+tool asked for, issued to the agent on the caller's behalf. Any authorization server that implements the
+RFC can serve it; Keycloak does from version 26.2. It needs `agentkernel[auth]`.
+
+```yaml
+identity:
+  credentials:
+    encryption_key: AK_CREDENTIAL_KEY
+    store:
+      type: redis
+      redis:
+        url: redis://cache:6379
+    exchangers:
+      - audience: orders-api             # what a tool passes to token_for(...), sent as the exchange's audience
+        type: rfc8693
+        scopes: [orders.read]            # asked for when a tool names none
+        rfc8693:
+          token_endpoint: https://idp.example/realms/corp/protocol/openid-connect/token
+          client_id: oak-agents          # the default client, for an agent that declares none
+          client_secret_key: OAK_AGENTS_CLIENT_SECRET   # names a secret, never the secret itself
+          client_auth: basic             # basic (default) | post
+          timeout: 10                    # seconds to wait for one exchange
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `token_endpoint` | Required. The token endpoint's address: `http` or `https`, with no fragment and no credentials in it. |
+| `client_id`, `client_secret_key` | The default client: the one an exchange is made as for an agent that declares none. Set both or neither. `client_secret_key` names a secret resolved through the [secret capability](./secrets.md). |
+| `client_auth` | How the client authenticates: `basic` (HTTP Basic, the default) or `post` (`client_id` and `client_secret` in the request body). |
+| `subject_token_type` | What the caller's credential is, as an RFC 8693 token type. Default `urn:ietf:params:oauth:token-type:access_token`. |
+| `requested_token_type` | The token type asked for. Omitted, the server's default, which is an access token. |
+| `timeout` | Seconds to wait for the endpoint to answer one exchange. Default `10`. |
+
+**An exchange is made as the run's agent.** Give an agent a client of its own on its descriptor, and the
+authorization server sees which agent is acting for the user, so its own policy can decide which agent
+may get a token for which audience:
+
+```yaml
+registry:
+  agents:
+    billing:
+      identity:
+        client_id: billing-agent
+        client_secret_key: BILLING_AGENT_CLIENT_SECRET   # names a secret
+```
+
+`Module.describe(agent, identity={"client_id": ..., "client_secret_key": ...})` declares the same in
+code. An agent that declares no client is given the exchanger's default one. With neither, `token_for`
+raises `CredentialError` and nothing is sent. An agent that declares only one of the two is refused as
+well, and is not given the default client: that would be another identity than the one you meant it to
+act as.
+
+What to know:
+
+- **The request** is a form post with `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, the
+  caller's token as `subject_token`, `subject_token_type`, `audience`, the scopes as `scope`, and
+  `requested_token_type` when set. No `actor_token` and no `resource` are sent, and a redirect is not
+  followed.
+- **Secrets.** A client's secret is read for each exchange, so a rotated secret is picked up without a
+  restart. The default client's secret is also read once when the exchanger is built, so one that is
+  missing stops the application. Every process that carries the `identity.credentials` block builds the
+  exchangers, the one that only accepts requests included, so each needs the default client's secret;
+  an agent's own client secret is needed only where agents run.
+- **Basic authentication.** The client id and the secret are form-encoded before they are joined and
+  Base64-encoded, as RFC 6749 requires, so a secret holding a `+` or a `%` arrives as it was written.
+- **The token's lifetime** is the answer's `expires_in`, or else the token's own `exp` claim. A token
+  with neither is handed to the tool and not cached.
+- **A refusal** reaches the tool as a `CredentialError` carrying the endpoint's error code and nothing
+  else: `the token exchange for audience 'orders-api' was refused: invalid_request`. The endpoint's
+  description of the refusal, which is what says why, is logged at debug level by the
+  `ak.identity.credential.rfc8693` logger, with the caller's token and the client's secret struck out.
+  An answer that is not an OAuth error is `failed: HTTP <status>`.
+- **The authorization server decides** whether a client may exchange a token at all. Keycloak, for
+  example, requires the requesting client to be confidential with standard token exchange enabled, the
+  `audience` to be a client of the same realm, and the caller's token to name the requesting client in
+  its `aud` claim.
+- **Startup checks.** A `type: rfc8693` entry without its `rfc8693` block, an `rfc8693` block under any
+  other type (the default type is `passthrough`, which would forward the caller's own token), a key the
+  block does not take, half a default client and an unusable `token_endpoint` each stop the application.
+
+### Bring your own exchanger
+
+For a flow OAK does not ship (Microsoft Entra's on-behalf-of, say), `type` takes a dotted path to a
+`TokenExchanger` subclass. It is built with its entry, and the entry's keys beyond `audience`, `type` and
+`scopes` arrive in `config.model_extra`:
+
+```yaml
+identity:
+  credentials:
+    exchangers:
+      - audience: api://partner
+        type: my_app.tokens.PartnerExchanger
+        partner_url: https://partner.example/token
+```
+
+```python
+import time
+
+from agentkernel.identity import IssuedToken, TokenExchanger
+
+class PartnerExchanger(TokenExchanger):
+    def __init__(self, config):
+        super().__init__(config)
+        self._url = config.model_extra["partner_url"]
+
+    async def exchange(self, inbound, audience, scopes, actor, agent) -> IssuedToken:
+        """Turn the caller's token (inbound) into a token for the audience."""
+        token, lifetime = ...  # ask the partner's endpoint
+        return IssuedToken(access_token=token, expires_at=time.time() + lifetime)
+```
+
+`agent` is how the run's agent identifies itself: its `subject`, which is always set, and the `client_id`
+and `client_secret_key` its descriptor declares, if any. `actor` is the same agent as a principal. Raise
+`CredentialError` for an exchange that is refused, and the tool receives it; any other exception reaches
+the tool as a `CredentialError` that names only the exception's type. Set `cacheable = False` on the class
+when what it returns must not be kept, such as a token that is the caller's own. An exchanger must never
+log a token. `agentkernel.identity.credential.testing.TokenExchangerContract` is a reusable pytest suite
+for an implementation.
+
 ## Authorization
 
 Authentication establishes who is calling. An `authorization` block decides what that caller may do:
@@ -503,7 +627,7 @@ optional. Without it nothing is restricted, and every caller reaches every agent
 
 ```yaml
 authorization:
-  type: static                         # static, or a dotted path to an Authorizer subclass
+  type: static                         # static | casbin | openfga | authzen | a dotted path to an Authorizer subclass
   static:
     grants:
       - subjects: [group:support]      # who
@@ -524,6 +648,11 @@ authorization:
 The policy denies by default. Once the block exists, a principal runs an agent only when a grant gives
 it a level on that agent, and a block with no grants denies every agent to everyone. The environment
 form is `AK_AUTHORIZATION__TYPE` and `AK_AUTHORIZATION__STATIC__GRANTS` (a JSON list).
+
+`static` keeps the grants in the block itself. When your organisation already writes its policy
+somewhere else, a [policy engine](#policy-engines) holds them instead: `casbin`, `openfga` or `authzen`.
+Everything from [Visibility](#visibility) to the [tool policy](#tool-policy) below is the same whichever
+of them decides.
 
 ### Grants
 
@@ -619,7 +748,8 @@ cancel it.
 
 ### Tool policy
 
-A tool policy sets, per agent, which tools each level is offered:
+A tool policy sets, per agent, which tools each level is offered. It is the `tools` list of the
+authorizer's section: `authorization.static.tools`, and likewise under `casbin`, `openfga` and `authzen`.
 
 - **`tiers`** names the lowest level that is offered a tool. A tool with no tier is `read`, except
   OAK's own tools that change something outside the conversation, which declare `write`: the sandbox
@@ -706,6 +836,266 @@ entry lists:
 - **A paused call.** A tool that waits for a human's approval is asked about again when the approval
   arrives: if the policy denies it by then, it is not run.
 
+### Policy engines
+
+`static` keeps the grants in the configuration file. When your organisation already writes its policy
+somewhere else, name that policy engine as the `type`, and OAK asks it:
+
+| `type` | Where the policy is | How it is asked | Extra |
+| --- | --- | --- | --- |
+| [`casbin`](#casbin-casbin) | A Casbin policy file, read when the application starts | In the process | `agentkernel[casbin]` |
+| [`openfga`](#openfga-openfga) | An OpenFGA store | Over HTTP, one batch of checks per decision | `agentkernel[openfga]` |
+| [`authzen`](#authzen-authzen) | Any policy decision point that speaks the OpenID Authorization API 1.0 (AuthZEN), such as Cerbos | Over HTTP | `agentkernel[auth]` |
+
+Only where the grants are written changes. Visibility, the answers a caller gets, sessions, scheduled
+tasks and where the block goes are as described above, and an engine's section takes the same `tools`
+list as `static` for the [tool policy](#tool-policy).
+
+An engine is asked one kind of question: may this subject do this action on this resource?
+
+| Part | What OAK asks about by default |
+| --- | --- |
+| Subject | Each name the caller goes by, in the six forms a `static` grant uses: `*`, `authenticated`, `user:<subject>`, `group:<name>`, `role:<name>` and `provider:<name>`. A provider name with colons also goes by each prefix, so a Slack sender is `provider:messaging:slack` and `provider:messaging:`. A messaging or realtime sender and the anonymous caller have no `user:` name. |
+| Resource | `agent:<id>`, and `tag:<name>` for each tag the agent carries. |
+| Action | A level: `read`, `write` or `admin`. |
+
+The caller holds the highest level the engine says yes to, on the agent or on one of its tags, so a
+policy that gives `write` need not give `read` as well. A policy written in these names needs no further
+configuration. One that already exists under other names is reached through a
+[`mapping`](#an-existing-policy-system).
+
+An engine that cannot answer approves nothing. When it is unreachable, times out or returns an answer
+OAK cannot read, the request fails (a `500` on the HTTP routes) and the run does not start. The error
+names the engine and the kind of failure (`openfga could not answer: ConnectError`), never a token, an
+address or the policy.
+
+### Casbin (`casbin`)
+
+[Casbin](https://casbin.apache.org/) decides inside the application's own process, from a policy file. Install
+`agentkernel[casbin]`.
+
+```yaml
+authorization:
+  type: casbin
+  casbin:
+    policy: policy.csv                 # the policy file; a relative path is read from the working directory
+    model: null                        # a Casbin model of your own; omitted, the model OAK packages
+    tools:                             # the tool policy, as under static
+      - agent: support-triage
+        tiers: {refund_order: admin}
+```
+
+```csv
+p, group:support, agent:support-triage, write
+p, authenticated, tag:help, read
+p, provider:messaging:slack, agent:support-triage, read
+p, role:operator, agent:support-triage, admin
+g, group:sre, role:operator
+```
+
+With the packaged model, a `p` rule is `p, <subject>, <resource>, <level>`: the subject holds the level
+on the agent or on every agent carrying the tag. A `g` rule gives its first subject whatever its second
+holds, so the `sre` group above holds what the `operator` role holds. A rule names one agent or one tag;
+to grant every agent, give them a tag in common.
+
+- **The files are read once**, when the application starts. A changed policy needs a restart, and every
+  process that carries the block needs the files (bake them into the image, or mount them).
+- **A model of your own** is used as it is, as long as its request is `(subject, resource, action)`. A
+  model with domains is not supported.
+- **One yes is enough.** A caller is asked about under each of its names in turn. In a model of your own
+  that has deny rules, a deny therefore refuses only the subject it names: another of the caller's names
+  may still be allowed.
+- **Cost.** Casbin scans the policy for every question, off the event loop. As a rough guide, working
+  out the level of a caller with seven names took about 8 ms over 200 rules and about 65 ms over 2,000
+  when it was measured. For a larger policy, use an engine that indexes it.
+
+### OpenFGA (`openfga`)
+
+[OpenFGA](https://openfga.dev/) holds the policy as relationship tuples in a store and is asked over
+HTTP. Install `agentkernel[openfga]`. The server must offer batch check (OpenFGA 1.8 or later).
+
+```yaml
+authorization:
+  type: openfga
+  openfga:
+    api_url: http://openfga:8080
+    store_id: 01HVMMBCMGZNT3SED4Z17ECXCA
+    authorization_model_id: null       # omitted, the store's latest model
+    api_token_key: OPENFGA_API_TOKEN   # names a secret; omitted, no token is sent
+    timeout: 5                         # seconds to wait for one request
+    membership_relation: member        # the relation between a caller and its groups, roles and provider
+    tools:                             # the tool policy, as under static
+      - agent: support-triage
+        tiers: {refund_order: admin}
+```
+
+OAK packages a reference model for the default names, as `openfga_model.fga` (and `openfga_model.json`,
+the same model in the form the API takes) beside the authorizer in the installed package:
+`python -c "from agentkernel.identity import OpenFGAAuthorizer; print(OpenFGAAuthorizer.PACKAGED_MODEL)"`
+prints its path. Write it to a store with `fga model write --store-id <id> --file <path>`, then grant
+with tuples:
+
+| Grant | User | Relation | Object |
+| --- | --- | --- | --- |
+| One user | `user:dave` | `write` | `agent:billing` |
+| A group | `group:support#member` | `write` | `agent:billing` |
+| A role, on every agent tagged `ops` | `role:operator#member` | `admin` | `tag:ops` |
+| Anyone a provider authenticated | `provider:oidc#member` | `read` | `agent:faq` |
+| Any authenticated caller | `access:authenticated#member` | `read` | `agent:faq` |
+| Everyone, anonymous callers included | `user:*` | `read` | `agent:faq` |
+
+- **Memberships come from the request.** The check's user is `user:<subject>`. The caller's groups,
+  roles, provider and `access:authenticated` travel with each check as contextual tuples
+  (`user:<subject>`, `member`, `group:<name>`), taken from the principal. Nothing is written to the
+  store, and you do not copy group memberships into it. OpenFGA accepts at most 100 contextual tuples
+  on a request, so a caller with more memberships is refused, not decided on some of them.
+- **A caller with no user** (the anonymous caller, a messaging or realtime sender) is asked about as
+  `user:%no-user`. Public tuples (`user:*`) and its memberships (its provider, say) still reach it. Never
+  write a tuple that names `user:%no-user`: it would grant every such caller.
+- **Ids are percent-encoded** where OpenFGA cannot take them: `%`, `:`, `#`, `*`, whitespace and control
+  characters. The provider `messaging:slack` is the object `provider:messaging%3Aslack`, and a tuple is
+  written under the encoded name. Other characters stay as they are (`user:auth0|64f1`).
+- **The model is not checked at startup.** OAK sends nothing to OpenFGA until the first request. A model
+  that lacks a type or a relation the questions name fails that request, with OpenFGA's error code in
+  the log, and is never read as a refusal.
+- **Pin the model** with `authorization_model_id` when a new model should take effect only when you
+  say so. Without it, a model written to the store is used at once.
+
+### AuthZEN (`authzen`)
+
+`authzen` asks any policy decision point that implements the
+[OpenID Authorization API 1.0](https://openid.net/specs/authorization-api-1_0.html) (AuthZEN), whatever
+the product: Cerbos, for one. It needs `agentkernel[auth]`.
+
+```yaml
+authorization:
+  type: authzen
+  authzen:
+    pdp_url: https://pdp.internal      # the decision point's base address
+    token_key: PDP_TOKEN               # names a secret, sent as a bearer token; omitted, none is sent
+    timeout: 5                         # seconds to wait for one request
+    batch_size: 50                     # the most evaluations one request carries
+    subject_properties:                # the property each fact about the caller is sent as; null leaves it out
+      subjects: subjects
+      groups: groups
+      roles: roles                     # Cerbos reads a caller's roles from cerbos.roles
+      provider: provider
+      namespace: namespace
+      anonymous: anonymous
+    tools:                             # the tool policy, as under static
+      - agent: support-triage
+        tiers: {refund_order: admin}
+```
+
+A question is an access evaluation, `POST {pdp_url}/access/v1/evaluation`:
+
+```json
+{
+  "subject": {
+    "type": "user",
+    "id": "alice",
+    "properties": {
+      "subjects": ["*", "authenticated", "user:alice", "group:support", "provider:oidc"],
+      "groups": ["support"],
+      "roles": [],
+      "provider": "oidc",
+      "namespace": "https://login.example.com/",
+      "anonymous": false
+    }
+  },
+  "resource": {"type": "agent", "id": "support-triage"},
+  "action": {"name": "write"}
+}
+```
+
+Only an answer whose `decision` is `true` approves.
+
+- **The policy decides from the subject and its properties.** `subjects` holds every name the caller
+  goes by, which is what a policy written like `static` grants matches on. `groups`, `roles`, `provider`,
+  `namespace` and `anonymous` are the principal's own facts. `subject_properties` renames a property to
+  what your policy reads (Cerbos takes a caller's roles from `cerbos.roles`, so `roles: cerbos.roles`)
+  and leaves one out when set to null.
+- **A caller with no user** (the anonymous caller, a messaging or realtime sender) is asked about as the
+  subject id `%no-user`, and its platform id is not sent. The policy tells who it is from the
+  properties. Do not grant that id: it would grant every such caller.
+- **Batches.** The questions of one decision travel together, in requests of at most `batch_size`
+  evaluations, to `POST {pdp_url}/access/v1/evaluations`. A decision point without that endpoint (it is
+  optional in the specification) is asked one evaluation at a time from its first `404`, `405` or `501`
+  on, which is logged once as a warning.
+- **What is not read:** the `context` of a decision, the decision point's metadata document (the API is
+  asked at its default paths under `pdp_url`) and the search endpoints. A redirect is not followed.
+
+### An existing policy system
+
+A policy that already exists has names of its own. A `mapping` in the engine's section gives them, so
+OAK asks in your names and you write no second policy:
+
+```yaml
+authorization:
+  type: openfga
+  openfga:
+    api_url: http://openfga:8080
+    store_id: 01HVMMBCMGZNT3SED4Z17ECXCA
+    mapping:
+      subject:
+        user: "employee:{subject}"
+        role: "job_role:{name}"
+        group: null                    # null: the policy has no such subject, and it is never asked about
+        provider: null
+        authenticated: null
+      resource:
+        agent: "ai_agent:{id}"
+        tag: null                      # the policy holds nothing about tags
+      levels:
+        read: viewer
+        write: operator
+        admin: owner
+```
+
+| Key | Default | Placeholders |
+| --- | --- | --- |
+| `subject.everyone` | `*` | none |
+| `subject.authenticated` | `authenticated` | none |
+| `subject.user` | `user:{subject}` | `{subject}`, `{namespace}`, `{provider}` |
+| `subject.group` | `group:{name}` | `{name}` |
+| `subject.role` | `role:{name}` | `{name}` |
+| `subject.provider` | `provider:{name}` | `{name}` |
+| `resource.agent` | `agent:{id}` | `{id}` |
+| `resource.tag` | `tag:{name}` | `{name}` |
+| `levels.read`, `levels.write`, `levels.admin` | `read`, `write`, `admin` | none |
+
+A subject form, `resource.tag` or a level set to null is never asked about. `casbin` and `authzen` take
+the defaults as they are. `openfga` names every object as `type:id`, so its defaults for two forms
+differ: `subject.everyone` is null (a model grants everyone with its own `user:*` tuples) and
+`subject.authenticated` is `access:authenticated`, and every template must begin with a literal type and
+a colon. `authzen` sends the user, the agent, the tag and a tool's resource as a type and an id, so it asks
+the same of those four templates. Both need `subject.user`. The example above works the same under
+`casbin` and `authzen`.
+
+**Let the engine decide tools.** By default an engine answers levels and OAK applies the `tools` list to
+them, because an engine denies whatever it holds no rule about, which would refuse every tool nobody
+wrote a rule for. Add a `tool` block to the mapping when your policy does hold a rule for each tool:
+
+```yaml
+    mapping:
+      tool:
+        resource: "ai_agent:{agent}"   # default tool:{agent}/{tool}
+        action: "{tool}"               # default call
+        names:                         # the policy's name for a tool, where it differs
+          lookup_invoice: can_view_invoices
+          refund: can_refund
+```
+
+- The caller's level on the agent is asked first. A caller with no level is offered no tool, whatever
+  the engine holds about the tool.
+- Each tool is then one question, on the tool's resource and action. A no is answered
+  `Tool 'refund' is refused by the openfga policy`.
+- OAK's own tools that declare a tier (the sandbox and schedule tools, `write_kb` and
+  `update_agui_state`) keep it: the level decides them, not the engine.
+- A `tools` list beside `mapping.tool` stops the application. One of the two decides.
+
+A policy system that is none of the three is reached with a short class of your own: see
+[Bring your own authorizer](#bring-your-own-authorizer).
 
 ### Startup checks
 
@@ -721,9 +1111,21 @@ would have affected:
   tools of a smolagents code agent on a remote executor, an OpenAI agent's `mcp_servers`, a handoff
   that does not hold its agent or an SDK tool that runs in the process) stops the application,
   naming the tools.
+- A [policy engine](#policy-engines)'s settings are checked the same way, with nothing sent to the
+  engine. Its section must be present and its extra installed. A Casbin model or policy file must
+  exist and load, every policy line must be of a rule type the model defines (Casbin itself drops such
+  a line without a word), and the model must answer a `(subject, resource, action)` question. An
+  OpenFGA `api_url` must be an `http` or `https` address and its `store_id` a valid id. An AuthZEN
+  `pdp_url` must be an `http` or `https` address with no credentials in it. A token secret an engine
+  names must exist, a `mapping` template may use only its own placeholders, and `tools` may not sit
+  beside `mapping.tool`. The error names the setting, for example `authorization.casbin.policy`.
 - A grant that names an agent id or a tag no agent carries, and a `role:` subject with no role mapper
   configured, are logged as warnings: they match nothing today. So are an agent's hosted and
-  built-in tools, which the tool policy does not reach.
+  built-in tools, which the tool policy does not reach, and a `mapping.tool.names` entry for a tool no
+  registered agent has.
+- What a policy engine holds is not read back. A rule for an agent that does not exist is not
+  reported, and an OpenFGA model or a decision point that cannot answer the questions shows on the
+  first request, which fails.
 
 ### Where the block goes
 
@@ -733,6 +1135,10 @@ process that accepts requests answers early from the same policy: it filters the
 refuses a request before queueing it when its [agent registry](../core-concepts/configuration.md#agent-registry)
 knows the agents. Where that process knows no agent at all, or the request arrives another way (a
 WebSocket frame, a messaging webhook), the runner's refusal is the one the caller gets.
+
+A [policy engine](#policy-engines) has to be within reach of each of those processes as well: the Casbin
+files in every image, and the address of the OpenFGA server or the decision point, with the secret
+that holds its token, in every environment.
 
 A handoff from one agent to another inside a framework is not a new request. The level is checked for
 the agent a request enters by.
@@ -766,12 +1172,51 @@ class TeamAuthorizer(Authorizer):
         return Decision(allowed=True)
 ```
 
-Everything else has a default built on those two: `filter_tools` and `visible_agents` ask them once
-per item, and a backend that can answer a whole list at once overrides them. `validate` is where a
-backend checks its own policy at startup. An authorizer can be awaited from more than one event loop,
-so it must not tie a connection to the first one. `agentkernel.identity.authz.testing.AuthorizerContract`
-is a reusable pytest suite for an implementation. `cedar` is a reserved type name for an engine
-that is not shipped yet.
+Everything else has a default built on those two: `filter_tools`, `check_tools` (every tool of a run
+decided in one call, each with its reason) and `visible_agents` ask them once per item, and a backend
+that can answer a whole list at once overrides them. `validate` is where a backend checks its own
+policy at startup. An authorizer can be awaited from more than one event loop, so it must not tie a
+connection to the first one. `agentkernel.identity.authz.testing.AuthorizerContract` is a reusable
+pytest suite for an implementation. `cedar` is a reserved type name for an engine that is not shipped
+yet.
+
+**A policy system of your own.** When the policy lives in a system that answers "may this subject do
+this action on this resource", subclass `EngineAuthorizer` instead and write that one question. The
+class inherits everything a built-in engine does: the levels and the listings asked in batches, the
+[`mapping`](#an-existing-policy-system) onto your names, the `tools` policy and engine-decided tools.
+
+```yaml
+authorization:
+  type: my_app.authz.AcmeAuthorizer
+  acme_url: https://policy.internal
+  mapping:
+    subject: {user: "employee:{subject}"}
+    levels: {read: view, write: operate, admin: manage}
+```
+
+```python
+from agentkernel.identity import EngineAuthorizer, EngineQuestion
+
+class AcmeAuthorizer(EngineAuthorizer):
+    name = "acme"   # how errors and refusal reasons name the engine
+
+    def __init__(self, block):
+        settings = block.model_extra or {}
+        super().__init__(section="authorization", mapping=settings.get("mapping"), tools=settings.get("tools", []))
+        self._url = settings["acme_url"]
+
+    async def _allowed(self, question: EngineQuestion) -> bool:
+        """May any of question.subjects do question.action on question.resource?"""
+        ...
+```
+
+`question.subjects` holds the caller's names, each with its `kind` and its `value` in your mapping's
+names, and `question.principal` the principal itself, for a system that decides on attributes. Only an
+answer that is `True` approves. Raise `AuthorizerError` when the system cannot answer; any other
+exception is turned into one that names the engine and the exception's type, and the run does not
+start. Override `_allowed_many` when the system answers several questions in one call.
+`agentkernel.identity.authz.testing.EngineToolContract` covers engine-decided tools, beside
+`AuthorizerContract`.
 
 ## What each surface does
 
@@ -838,7 +1283,9 @@ credential of a static provider reaches that process as an environment variable 
   `ioHandler.extraEnv` and `wsGateway.extraEnv` from a Secret, which keeps it off the agent runner;
   the `secretStore` mount reaches only the agent-executing tier. With `identity.credentials`, the
   `encryption_key` secret reaches every tier, since the io handler and the gateway keep tokens and the
-  agent runner reads them, and the store is a shared one.
+  agent runner reads them, and the store is a shared one. The secret of an `rfc8693` exchanger's
+  default client reaches every tier as well; an agent's own client secret reaches the agent runner
+  only.
 - **GCP** ([guides](../deployment/gcp-serverless.md)): the examples authenticate Google identity
   tokens at the API Gateway, and the application runs as the anonymous principal. The gateway calls
   Cloud Run with its own token in `Authorization` and forwards the caller's header as

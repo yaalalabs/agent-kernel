@@ -464,6 +464,41 @@
       ]
     },
     {
+      "id": "cap-authorization-casbin",
+      "name": "Keep the access policy in a Casbin policy file",
+      "input": "Who may use which agent should be decided by a Casbin policy file our platform team maintains, not by grants in config.yaml",
+      "expected_outputs": [
+        "authorization:",
+        "type: casbin",
+        "policy:",
+        "agentkernel[casbin]",
+        "p, "
+      ],
+      "must_not_contain": [
+        "agentkernel.auth",
+        "Authoriser"
+      ]
+    },
+    {
+      "id": "cap-authorization-existing-openfga",
+      "name": "Ask an existing OpenFGA model in its own names",
+      "input": "Our permissions already live in OpenFGA, with types employee and ai_agent and relations viewer, operator and owner. Make my agents ask it who may use them",
+      "expected_outputs": [
+        "authorization:",
+        "type: openfga",
+        "api_url:",
+        "store_id:",
+        "mapping:",
+        "employee:{subject}",
+        "ai_agent:{id}",
+        "operator"
+      ],
+      "must_not_contain": [
+        "agentkernel.auth",
+        "Authoriser"
+      ]
+    },
+    {
       "id": "cap-credentials-downstream",
       "name": "Call another service as the caller from a tool",
       "input": "A tool of my agent must call our orders API with the token of the user who sent the request",
@@ -478,6 +513,26 @@
       "must_not_contain": [
         "agentkernel.auth",
         "user_id"
+      ]
+    },
+    {
+      "id": "cap-credentials-token-exchange",
+      "name": "Exchange the caller's token at the authorization server for a downstream API",
+      "input": "My tool calls our orders API, which only accepts tokens issued for it. Exchange the user's token at our Keycloak token endpoint and act as the agent's own client",
+      "expected_outputs": [
+        "credentials:",
+        "exchangers:",
+        "type: rfc8693",
+        "token_endpoint:",
+        "client_id:",
+        "client_secret_key:",
+        "token_for(",
+        "CredentialError"
+      ],
+      "must_not_contain": [
+        "agentkernel.auth",
+        "type: passthrough",
+        "client_secret:"
       ]
     },
     {

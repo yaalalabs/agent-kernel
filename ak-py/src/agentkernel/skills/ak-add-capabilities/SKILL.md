@@ -8,8 +8,9 @@ description: >
   (isolated code execution), identity and authentication (who may call: an identity
   provider such as Auth0, Keycloak or Okta through oidc, Amazon Cognito, Microsoft Entra ID,
   Firebase, static credentials or your own, plus role mapping), access control (an authorization
-  block granting callers a level on agents, with a per-agent tool policy), credentials for
-  downstream calls (a tool calling another service as the caller), the agent registry (describing agents
+  block granting callers a level on agents, with a per-agent tool policy, its grants in
+  configuration or in a policy engine: Casbin, OpenFGA or any AuthZEN decision point), credentials for
+  downstream calls (a tool calling another service as the caller, with OAuth 2.0 token exchange), the agent registry (describing agents
   for the catalog, A2A cards and MCP tools, choosing the surfaces each agent is served on, and sharing
   the registry between processes), and secret resolution (environment first, then AWS SSM
   Parameter Store, Kubernetes Secrets mounted into the pod, or a custom provider). Session
@@ -54,7 +55,7 @@ Which capability would you like to add?
 13. **Secret Resolution** — Read API keys through `SecretManager` (environment first, then AWS SSM Parameter Store, Kubernetes Secrets mounted into the pod, or a custom provider)
 14. **Human in the Loop** — Pause a run for a person's approval or answer and resume from their decision (a gated tool or an interrupt, a `resume` block on the next request)
 15. **A2UI** — Let an agent answer with an interface instead of prose: its JSON reply is labelled so the client receives a document, not a string
-16. **Identity** - Authenticate callers through a configured identity provider (static credentials, any OIDC issuer such as Auth0, Keycloak or Okta, Amazon Cognito, Microsoft Entra ID, Firebase, or your own) and read the caller as a `Principal` in tools and hooks; an optional `authorization` block then grants principals a level on agents, so each caller runs and is listed only the agents it may
+16. **Identity** - Authenticate callers through a configured identity provider (static credentials, any OIDC issuer such as Auth0, Keycloak or Okta, Amazon Cognito, Microsoft Entra ID, Firebase, or your own) and read the caller as a `Principal` in tools and hooks; an optional `authorization` block then grants principals a level on agents, so each caller runs and is listed only the agents it may, with the grants written in configuration or held by a policy engine (Casbin, OpenFGA, or an AuthZEN decision point such as Cerbos); and a tool can call another service as the caller, with a token exchanged for it at the authorization server (OAuth 2.0 Token Exchange)
 17. **Agent Registry** - Describe each agent for the catalog (`GET /api/v1/agents`), A2A cards and MCP tools, choose the surfaces it is served on, and share the registry between processes (Redis, Valkey or DynamoDB)
 
 ### Step 3: Generate Changes
@@ -1722,9 +1723,14 @@ suite. See `examples/api/thread-openai` (two users), `examples/api/agui` (one cr
 `authorization` block does. Without it nothing is restricted; with it the policy denies by default,
 so a caller runs an agent only when a grant gives it a level on that agent.
 
+**Ask:** Where does the policy live? In the configuration (`static`, below), or in a policy engine the
+organisation already runs: a Casbin policy file (`casbin`), an OpenFGA store (`openfga`), or a policy
+decision point that speaks the OpenID Authorization API, such as Cerbos (`authzen`). See "Policy
+engines" below for those.
+
 ```yaml
 authorization:
-  type: static                       # static, or a dotted path to an Authorizer subclass
+  type: static                       # static | casbin | openfga | authzen | a dotted path to an Authorizer subclass
   static:
     grants:
       - subjects: [group:support]    # '*' | authenticated | user:<subject> | group:<name> | role:<name> | provider:<name>
@@ -1776,13 +1782,88 @@ Tell the user what changes once the block exists:
   restrict them with the SDK's own permission settings (`allowed_tools`, `disallowed_tools`).
 - Put the same block in the configuration of every process (the one that accepts requests and the
   one that runs agents).
-- **Credentials for downstream calls**: an `identity.credentials` block keeps each authenticated
-  request's credential, encrypted, until its run ends; a tool asks
-  `await ToolContext.get().credentials.token_for(audience)` and returns `CredentialError` as its
-  result. Set `encryption_key` (a secret holding a base64url 32-byte key) and a shared store
-  (`redis`, `valkey`, `dynamodb`) whenever requests and agents run in different processes, and one
-  `exchangers` entry per audience. Only `passthrough` ships (development only: it forwards the
-  user's token unchanged); a real exchange is a `TokenExchanger` subclass named by dotted path.
+
+**Policy engines (when the grants already live somewhere else):** the engine replaces `static`'s
+`grants`; everything in the list above stays the same, and each engine's section takes the same `tools`
+list as `static`. An engine is asked whether a subject (`*`, `authenticated`, `user:<subject>`,
+`group:<name>`, `role:<name>`, `provider:<name>`) holds a level (`read`, `write`, `admin`) on a
+resource (`agent:<id>`, or `tag:<name>` for each tag the agent carries); the caller holds the highest
+level it says yes to. A messaging sender and a caller with no credential have no `user:` name.
+
+```yaml
+# Casbin: uv add "agentkernel[casbin]". The files are read once at startup.
+authorization:
+  type: casbin
+  casbin:
+    policy: policy.csv               # rules: p, <subject>, <resource>, <level>   and   g, <subject>, <subject>
+    # model: model.conf              # a Casbin model of your own; its request must be (subject, resource, action)
+    tools:
+      - agent: support-triage
+        tiers: {refund_order: admin}
+```
+
+```csv
+p, group:support, agent:support-triage, write
+p, authenticated, tag:help, read
+g, group:sre, role:operator
+p, role:operator, agent:support-triage, admin
+```
+
+```yaml
+# OpenFGA: uv add "agentkernel[openfga]". Needs OpenFGA 1.8 or later (batch check).
+authorization:
+  type: openfga
+  openfga:
+    api_url: http://openfga:8080
+    store_id: 01HVMMBCMGZNT3SED4Z17ECXCA
+    api_token_key: OPENFGA_API_TOKEN # names a secret; omit when the server takes no token
+```
+
+```yaml
+# AuthZEN: uv add "agentkernel[auth]". Any decision point with the OpenID Authorization API 1.0.
+authorization:
+  type: authzen
+  authzen:
+    pdp_url: https://pdp.internal
+    token_key: PDP_TOKEN             # names a secret, sent as a bearer token
+    subject_properties:
+      roles: cerbos.roles            # only when the policy reads a fact under another name (Cerbos reads roles here)
+```
+
+Tell the user:
+- **OpenFGA** grants are tuples: `group:support#member` `write` `agent:support-triage`, `user:*` `read`
+  `agent:faq` for everyone. A reference model for these names ships in the package
+  (`OpenFGAAuthorizer.PACKAGED_MODEL`; write it with `fga model write`). The caller's groups, roles and
+  provider travel with each check and are never written to the store. An id is percent-encoded where
+  OpenFGA cannot take it (`provider:messaging%3Aslack`).
+- **AuthZEN** sends the caller as the subject (`type: user`, `id: <subject>`) with properties the
+  policy reads: `subjects` (every name the caller goes by), `groups`, `roles`, `provider`, `namespace`
+  and `anonymous`.
+- **An existing policy** has names of its own. A `mapping` in the engine's section gives them, so no
+  second policy is written: `subject.user: "employee:{subject}"`, `resource.agent: "ai_agent:{id}"`,
+  `levels: {read: viewer, write: operator, admin: owner}`, and null for a subject form, the tag or a
+  level the policy does not have. Adding `mapping.tool` (`resource`, `action`, `names`) lets the engine
+  decide each tool call itself; `tools` must then be empty, and every tool needs a rule, since an
+  engine denies what it holds nothing about.
+- **An engine that cannot answer approves nothing**: the request fails and the run does not start.
+- Every process that carries the block must reach the engine: the Casbin files in each image, the
+  OpenFGA or decision point address and its token secret in each environment.
+- A policy system that is none of these is an `EngineAuthorizer` subclass with one method
+  (`async _allowed(question) -> bool`), named by its dotted path in `authorization.type`.
+
+**Credentials for downstream calls (optional):** an `identity.credentials` block keeps each
+authenticated request's credential, encrypted, until its run ends; a tool asks
+`await ToolContext.get().credentials.token_for(audience)` and returns `CredentialError` as its
+result. Set `encryption_key` (a secret holding a base64url 32-byte key) and a shared store
+(`redis`, `valkey`, `dynamodb`) whenever requests and agents run in different processes, and one
+`exchangers` entry per audience:
+- `rfc8693`: OAuth 2.0 Token Exchange at the authorization server's token endpoint (Keycloak 26.2 or
+  later, or any server that implements RFC 8693). Needs `agentkernel[auth]`. The exchange is made as
+  the run's agent: the client its descriptor declares (`registry.agents.<id>.identity`), or the
+  block's default client for an agent that declares none.
+- `passthrough`: forwards the user's token unchanged. Development only; an API that checks its
+  audience refuses it.
+- a dotted path to a `TokenExchanger` subclass, for another flow.
 
 ```yaml
 identity:
@@ -1794,9 +1875,27 @@ identity:
       redis:
         url: redis://cache:6379
     exchangers:
-      - audience: https://api.orders.example
-        type: passthrough              # forwards the inbound token unchanged: development only
+      - audience: orders-api           # what the tool passes to token_for(...)
+        type: rfc8693
+        rfc8693:
+          token_endpoint: https://idp.example/realms/corp/protocol/openid-connect/token
+          client_id: oak-agents        # the default client, for an agent that declares none
+          client_secret_key: OAK_AGENTS_CLIENT_SECRET   # names a secret, never the secret itself
+
+registry:
+  agents:
+    orders:                            # optional: a client of its own for one agent
+      identity:
+        client_id: orders-agent
+        client_secret_key: ORDERS_AGENT_CLIENT_SECRET
 ```
+
+A refused exchange reaches the tool as a `CredentialError` carrying only the endpoint's error code
+(`was refused: invalid_request`); the endpoint's description of why is in the debug log of the
+`ak.identity.credential.rfc8693` logger. The authorization server decides who may exchange: on
+Keycloak the requesting client must be confidential with standard token exchange enabled, the
+audience a client of the same realm, and the user's token must name the requesting client in its
+`aud` claim.
 
 ```python
 from agentkernel.core.tool import ToolContext
@@ -1805,9 +1904,9 @@ from agentkernel.identity import CredentialError
 async def list_orders(customer_id: str) -> str:
     """List a customer's orders."""
     try:
-        token = await ToolContext.get().credentials.token_for("https://api.orders.example")
+        token = await ToolContext.get().credentials.token_for("orders-api")
     except CredentialError as error:
-        return f"Cannot reach the orders API: {error}"   # anonymous caller, no exchanger, store down, ...
+        return f"Cannot reach the orders API: {error}"   # anonymous caller, no exchanger, a refused exchange, store down, ...
     ...  # call the API with Authorization: Bearer <token>
 ```
 

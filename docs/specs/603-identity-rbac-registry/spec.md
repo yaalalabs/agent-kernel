@@ -3856,7 +3856,30 @@ with phase D (2026-11-25, `plan.md`, "Phase D as shipped": the Authorization sec
 `advanced/identity-and-access.md`, the pages of each surface, the configuration reference, the
 READMEs, What's New and the features and landing pages). `plan.md`'s docs and skills iterations
 (27 and 28) cover phases E and F and the `ak-dev-new-authorizer` skill, and the sync skills
-verify the whole before merge.
+verify the whole before merge. The phase H portion landed with iteration 35 (2026-12-03, `plan.md`,
+"Phase H as shipped"): the policy engines, the mapping onto an existing policy system and token
+exchange, across the same surfaces.
+
+- **Phase H, as built (iteration 35)**:
+  - `advanced/identity-and-access.md`: under *Authorization*, *Policy engines* (what an engine is
+    asked, and that one that cannot answer approves nothing), a subsection for each of `casbin`,
+    `openfga` and `authzen`, and *An existing policy system* (the `mapping`, engine-decided tools);
+    the `EngineAuthorizer` subclass and `check_tools` under *Bring your own authorizer*; the engines'
+    checks under *Startup checks* and their reach under *Where the block goes*. Under *Credentials for
+    downstream calls*, *Token exchange (`rfc8693`)* and *Bring your own exchanger*.
+  - What 10.3 owed the user docs is there: a deny rule in a Casbin model of the operator's own
+    refuses only the subject it names.
+  - The landing page's integrations give the engines the role `Authorization`, where the plan said
+    `Identity`: the Guard stage's set is renamed *Identity and access* and takes both roles, so the
+    engines sit beside the identity providers without being called one.
+  - Every configuration block and class the pages show was loaded through the configuration models
+    and built by its factory (`iter35/check_docs.py`): the Casbin policy asked as the page reads it,
+    the AuthZEN request compared with the JSON shown, the `rfc8693` form and its client, both
+    bring-your-own classes.
+  - Found while writing, not changed: every process that carries `identity.credentials` builds the
+    exchangers (`CredentialManager.from_config`), so the process that only accepts requests needs the
+    default client's secret and the `auth` extra though it never exchanges. Documented as it is;
+    building the exchangers only where agents run is a possible follow-up.
 
 - **Docs site (`docs/docs/`)**: new `advanced/identity-and-access.md`; `api/rest-api.md`
   (the Authentication section 474-499 and the `user_id` context claim 192-207, already

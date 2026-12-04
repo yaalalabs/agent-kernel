@@ -318,21 +318,31 @@ dependency with.
 
 ### 6. Documentation
 
-- `docs/docs/advanced/identity-and-access.md`, *Authorization*: a subsection with the block, what the
-  engine is asked and when, the extra, and its startup checks under *Startup checks*; drop the name from
-  the reserved list at the end of *Bring your own authorizer*.
-- `docs/docs/core-concepts/configuration.md` (*Authorization*) and `ak-py/README.md` (*Authorization*):
-  the new section and the `type` value.
+- `docs/docs/advanced/identity-and-access.md`, *Authorization*: a row in the table under *Policy
+  engines* and a subsection of its own beside *Casbin*, *OpenFGA* and *AuthZEN* (the block, how a grant
+  is written in the engine, who a caller is to it, what it costs and what it does not check), the
+  engine's defaults under *An existing policy system* when its mapping model changes any, and its checks
+  in the engines point of *Startup checks*; drop the name from the reserved list at the end of *Bring
+  your own authorizer*. The same page names the backends in three more places: the *Authorization* and
+  *Extra* rows of the overview table, the comment on `type` in the first `authorization` block, and the
+  Authorizer node of the Mermaid diagram under *How it fits together*.
+- `docs/docs/core-concepts/configuration.md` (the reference YAML, the `AK_AUTHORIZATION__*` variables and
+  the *Policy engines* point under *Authorization*) and `ak-py/README.md` (*Authorization*): the new
+  section, its fields and the `type` value. The root `README.md` lists the backends in the
+  *Authorization* row of its supported-backends table.
+- `docs/docs/whats-new.md` (and the tip in `docs/docs/intro.md`) when the engine is worth announcing, and
+  a `changelog.d/<issue>.added.md` fragment (`ak-dev-sync-changelog-from-branch`).
 - `ak-dev-architecture/SKILL.md`, *Identity and Access*: the backend in the authorizers list and the
   factory mapping.
-- The bundled skills: `ak-add-capabilities` (*Granting access* in its *Identity* section) and
-  `ak-cloud-deploy` (its identity section), with their `evals/evals.json` when an expected output names
-  the backends.
+- The bundled skills: `ak-add-capabilities` (*Policy engines* under *Granting access* in its *Identity*
+  section) and `ak-cloud-deploy` (what each process needs to reach the engine, in *Deploying the
+  Identity Provider*), with an eval for the engine in each `evals/evals.json`.
 - Landing page inventories: a third-party engine gets an item in the **Observability, safety &
   testing** row of `INTEGRATION_ROWS` (`docs/src/components/HomeSections/integrations.data.tsx`) with
-  role `Identity`, the Guard stage's identity set, and the backend joins the points of the **Identity
-  and access** capability under Guard in `docs/src/pages/features.tsx`. Logo sourcing and the build
-  check are in `ak-dev-sync-docs-from-branch`.
+  role `Authorization`, which the Guard stage shows in its *Identity and access* set, and the backend
+  joins the engines point of the **Authorization** capability under Guard in
+  `docs/src/pages/features.tsx` and `AUTHORIZERS` in `docs/src/components/AccessFlowDiagram`. Logo
+  sourcing and the build check are in `ak-dev-sync-docs-from-branch`.
 
 ## Gotchas
 
