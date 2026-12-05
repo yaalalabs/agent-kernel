@@ -4,9 +4,9 @@ Adds the first real host to `ak-bench`: the deployment folder `benchmark/app/dep
 deploys the benchmark app on AWS Lambda + SQS in queue mode with WebSocket complete delivery; the shared AWS fetcher
 code (`fetchers/aws/`) that reads queue depth, trace lines, worker counts, memory and the billed cost (Cost Explorer);
 and the `lambda` entry in the host registry. Built on the #912 harness; everything plugs in through the deployment folder script contract, the
-`BaseFetcher` families and `HostRegistry`. **One harness fix is needed, against the issue's "adds no harness change":**
-the WebSocket complete driver must send `"route": "chat"` in each frame, or API Gateway never routes it to the chat
-handler (see Motivation and "Harness fix").
+`BaseFetcher` families and `HostRegistry`. The shared harness changes found while building it, the `"route": "chat"`
+frame among them (without it API Gateway never routes a frame to the chat handler, see Motivation), moved to #912;
+the only harness change left here is progress logging (see "Harness changes moved to #912").
 
 The system design is `docs/specs/786-benchmark-system/design.md` (PR #893): sections "Hosts", "Deployment folders",
 "Scaling", "Resource usage", "Cost", "Throughput and latency" and "Check on the first runs". This document cites them instead
@@ -31,7 +31,8 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - **Blocker: frames without a `route` never reach the chat handler on API Gateway.** The WebSocket API selects the
   route by `$request.body.route` (`modules/websocket-api-gateway/main.tf:15`); a frame without it goes to `$default`
   (`:32-36`), whose handler answers "Route ... not found" without enqueuing (`ws_lambda.py:328-338`). The #912 driver
-  sends `{"request_id", "body"}` with no `route` (`benchmark/ak_bench/load/driver/ws_complete.py:48`). The shared
+  sent `{"request_id", "body"}` with no `route` (`benchmark/ak_bench/load/driver/ws_complete.py:48`; fixed in #912,
+  see "Harness changes moved to #912"). The shared
   WebSocket handler (ECS / Kubernetes) treats a missing `route` and `route == chat_route` the same way
   (`pipeline/ws/handler.py:241-242`), so adding `"route": "chat"` works on every host. The module sets
   `AK_WEBSOCKET_API__CHAT_ROUTE` from `ws_chat_route`, default `chat` (`state.tf:547,637`, `variables.tf:242`).
@@ -386,23 +387,32 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - No `poll_interval_s` in the host: `sqs` takes `fetchers.sqs.poll_interval_s` (or the default) from `ak-bench.yaml`.
 - Importing `hosts/aws.py` makes no cloud call and needs no credentials or region.
 
-### Harness fix: the chat route in the client frame
+### Harness changes moved to #912 (decided 2026-12-05)
 
-- `load/driver/ws_complete.py` sends `{"route": "chat", "request_id": ..., "body": {...}}`. `chat` is AK's default
-  chat route, which every deployment folder keeps (`ws_chat_route` unset).
-- The driver test and the mock WebSocket server (`tests/mocks/ws_server.py`) check that every frame carries it.
+Shared harness changes made while building this host were moved to #912, the harness issue, so this issue's diff is
+Lambda work and progress logging only. Each is described in the #912 spec and the #786 design:
 
-### Harness fix: sends labelled as load, on one shared `TimeGrid`
+- the WebSocket complete driver sends `"route": "chat"` (AK's default chat route, which every deployment folder keeps:
+  `ws_chat_route` unset), and the mock WebSocket server answers a frame without it as API Gateway's `$default` does;
+- `per-time-window.csv`: the window that contains the load start (`t_load_up`) is `load` (decided 2026-12-03), and the
+  "which slot is time t in" maths is one class, `TimeGrid(start, size_s)` in `ak_bench/time_grid.py`, which this
+  issue's `DelayedPeriods` and `LogsInsights._split_points` use;
+- deployment folders at `<platform>/<host>/<mode>-<message-type>/`;
+- `--build-ak-local` on `deploy` and `run` (`AK_BENCH_BUILD_AK_LOCAL`), with `ak_source` and `git_dirty` in
+  `run-metadata.json`; this issue's `deploy.sh` acts on the flag;
+- late cloud data in the fetcher contract: `BaseFetcher.period_s` and `has_data_after()`, used by this issue's
+  CloudWatch and Logs Insights fetchers;
+- `during_step` polls run start to start, and a polled series is carried 1.5 × its poll interval;
+- graph fixes: a line style per fetcher, y-axes from 0, queue panels in the burst timeline, the stage-breakdown average
+  and the in-flight caption.
 
-- `per-time-window.csv` labelled each window with the step part covering most of it, so a load starting late in a
-  window (a burst at 30.6 s with 1 s windows) labelled that window, and every send in it, `before`.
-- The window that contains the load start (`t_load_up`) is `load`; every other window keeps the majority rule, so the
-  load-end side is unchanged (decided 2026-12-03).
-- The "which slot is time t in" maths, written separately in `WindowGrid` (and `fill_periods`), `DelayedPeriods` and
-  `LogsInsights._split_points`, is one class `TimeGrid(start, size_s)` in `ak_bench/time_grid.py`: the slot a time is
-  in, where that slot starts, and every slot start between two times.
-- Nothing else in the CSVs changes: a 1 s window across a minute edge still shows the later minute.
-- No other harness change.
+### Progress logging (the one harness change left here)
+
+- Every command writes its progress to the run log and prints the same lines to the console (#786 "Progress
+  logging"): deploy / destroy scripts, each step's stages, the request counts every 10 s during the load, each
+  cool-down poll (what each check saw, how long it has held), each fetcher read, graphs drawn, the deployment lock
+  and a failed step.
+- `INFO` lines (a failed step `ERROR`); they change nothing in the run.
 
 ### Tests (cloud-free, `benchmark/tests/`)
 
@@ -484,8 +494,8 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 
 - ECS, its fetchers and its billed cost (#915). Custom / estimated cost (done by hand).
 - WebSocket delta, `rest_async`; container-image packaging.
-- Any change to the harness (`run/`, `load/`, `results/`, `fetchers/core/`) other than the chat route in the driver
-  frame, or to `ak-deployment/` (the connection handler's SSM grant is added by the folder, not the module).
+- Any change to the harness (`run/`, `load/`, `results/`, `fetchers/core/`) other than progress logging (the other
+  harness changes are in #912), or to `ak-deployment/` (the connection handler's SSM grant is added by the folder, not the module).
 - Removing the shared `/aws/lambda-insights` log group.
 - Working around the API Gateway connect quota (500 new connections/s per account and region, burst not adjustable,
   [quotas](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-execution-service-websocket-limits-table.html))

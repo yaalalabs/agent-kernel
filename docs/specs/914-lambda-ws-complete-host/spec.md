@@ -3,8 +3,8 @@
 How the approved [design.md](design.md) is built: the deployment folder
 `benchmark/app/deploy/aws/lambda/async-complete/`, the shared AWS code under `benchmark/ak_bench/fetchers/aws/`, the
 `lambda` host bundle in `benchmark/ak_bench/hosts/aws.py` (with the billed cost from Cost Explorer in its
-`after_teardown` list), and the one harness fix (the chat route in the WebSocket
-frame). The design is the requirements source; this document says how each requirement is met. Everything plugs in
+`after_teardown` list), and progress logging. The shared harness changes found while building it moved to #912
+(design: "Harness changes moved to #912"). The design is the requirements source; this document says how each requirement is met. Everything plugs in
 through the existing seams: the deployment folder script contract (`benchmark/app/deploy/README.md`), the five
 `BaseFetcher` families (`benchmark/ak_bench/fetchers/core/`) and `HostRegistry`
 (`benchmark/ak_bench/hosts/registry.py:10`). No `ak-py/` or `ak-deployment/` file changes.
@@ -22,12 +22,13 @@ benchmark/
 ├── ak-bench.example.yaml                  # - fetchers.aws.ecs_api
 ├── README.md                              # lambda host, caller IAM (incl. ce:GetCostAndUsage), cost tag
 ├── ak_bench/
-│   ├── time_grid.py                       # NEW: TimeGrid, the slot maths shared by results/ and fetchers/aws/common/
-│   ├── results/csv/per_window.py          # WindowGrid on TimeGrid; the window the load starts in is `load`
+│   ├── cli.py                             # console handler for the ak_bench logger (progress logging)
+│   ├── run/                               # progress lines: commands.py, step_runner.py, step_end_check.py,
+│   │                                      # state.py, fetcher_invoker.py
 │   ├── hosts/
 │   │   ├── aws.py                         # NEW: HOSTS = {"lambda": ...}
 │   │   └── registry.py                    # _BUILTINS = {**aws.HOSTS}
-│   ├── load/driver/ws_complete.py         # frame gets "route": "chat"
+│   ├── load/generator.py                  # summary() / sent_count() for the progress lines
 │   └── fetchers/aws/                      # NEW (each folder has an empty __init__.py)
 │       ├── common/
 │       │   ├── session.py                 # AwsClients
@@ -61,8 +62,9 @@ benchmark/
     ├── fetchers/aws/...                   # one test file per fetcher / helper (see Testing),
     │                                      # incl. cost/test_aws_cost_cost_explorer.py
     ├── hosts/test_aws_hosts.py            # NEW
-    ├── load/test_ws_complete_driver.py    # route asserted
-    ├── mocks/ws_server.py                 # refuses frames without the chat route
+    ├── load/test_load_generator.py        # summary() counts
+    ├── run/                               # progress lines (test_step_runner, test_step_end_check, test_commands)
+    ├── test_config.py                     # one console handler however often the CLI runs
     └── test_registries.py                 # lambda is now a built-in
 ```
 
@@ -395,31 +397,11 @@ Billed cost (added with `aws.cost_explorer`):
 `benchmark/README.md` (with the caller IAM list the design adds there): `ce:GetCostAndUsage` and the cost allocation
 tag prerequisite.
 
-### Shared slot maths (`ak_bench/time_grid.py`)
+### Slot maths (`TimeGrid`, from #912)
 
-"Which slot is time t in" was written separately in `WindowGrid` (and its `fill_periods`), `DelayedPeriods` and
-`LogsInsights._split_points`; all four use one class now (decided 2026-12-03):
-
-```python
-EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-
-class TimeGrid:
-    def __init__(self, start: datetime, size_s: float): ...  # slot k is [start + k·size, start + (k+1)·size)
-    def slot(self, t: datetime) -> int: ...                  # the slot t is in: the slot that contains a time gets it
-    def slot_start(self, t: datetime) -> datetime: ...       # where that slot starts
-    def starts(self, a: datetime, b: datetime) -> list[datetime]: ...  # every slot start in [a, b)
-```
-
-- Maths in `timedelta` (exact microseconds), so a time on a slot edge is never put in the slot before it.
-- `WindowGrid(started, ended, time_window_s)` is a `TimeGrid` from `started`, cut to the windows covering
-  `[started, ended)`. `fill_periods` writes each period's value over every window from the one holding the period
-  start to the last one starting before the period end, in `ts` order, so a window across a period edge still shows
-  the later period.
-- `step_part`: the window that contains `t_load_up` is `load`, so a load starting mid-window (a burst at 30.6 s with
-  1 s windows) no longer labels that window, and its sends, `before`. Every other window keeps the majority rule
-  (#912 spec, Per-time-window CSV), so the load-end side is unchanged.
-- Nothing else in the CSVs changes: the old and new `WindowGrid`, `fill_periods`, `DelayedPeriods` and
-  `_split_points` were compared on random inputs and gave the same results.
+`TimeGrid` (`ak_bench/time_grid.py`, with `EPOCH`) and the `load` label of the window holding the first send are in
+#912 (#912 spec, Per-time-window CSV). `DelayedPeriods` and `LogsInsights._split_points` use `TimeGrid(EPOCH, ...)`
+for their period grids, so a time on a slot edge is never put in the slot before it.
 
 ### Shared AWS code (`fetchers/aws/common/`)
 
@@ -729,16 +711,18 @@ HOSTS: dict[str, Host] = {
 
 ### Consumer changes
 
-- **`load/driver/ws_complete.py:48`:** the sent frame becomes
-  `{"route": "chat", "request_id": request_id, "body": {"session_id": session_id, "prompt": prompt}}`. `chat` is a
-  class constant `CHAT_ROUTE = "chat"` with a one-line comment (API Gateway routes on `$request.body.route`; every
-  deployment folder keeps AK's default `ws_chat_route`). Nothing else in the driver changes.
-- **`tests/mocks/ws_server.py`:** a frame whose `route` isn't `"chat"` gets API Gateway's `$default` answer
-  (`{"status": "FAILED", "message": "Route '<route>' not found"}`, `ws_lambda.py:337`, plus `"type": "SYSTEM_RESPONSE"`)
-  and no `CHAT_QUEUED` or reply, and is counted in a new `misrouted` counter. So a driver that drops the route fails
-  every driver and load test, not only the shape test.
-- **`results/csv/per_window.py`:** `WindowGrid` and `step_part` as in Shared slot maths.
-- **Unchanged:** `run/`, the rest of `results/`, `fetchers/core/`, `load/` (other than the frame), `ak-py/`, `ak-deployment/`.
+- **Progress logging** (design: Progress logging):
+  - `cli.py`: one `StreamHandler` on the `ak_bench` logger (stderr, `INFO`), added once however often `run()` is
+    called; only `ak_bench`, so websockets / boto `INFO` lines stay off the console.
+  - `run/commands.py`: `INFO` lines around `deploy.sh` / `destroy.sh`, the step, the CSVs, the graphs, `finish`,
+    `post-run` and `run`'s deployments and steps; a step that raises is logged as `ERROR`, then re-raised.
+  - `run/step_runner.py`: a line per stage; during the load, the time elapsed and requests sent every
+    `PROGRESS_INTERVAL_S = 10`; each cool-down poll with `LoadGenerator.summary()` and `StepEndCheck.status`.
+  - `run/step_end_check.py`: `status`, what the last poll saw per check; `run/state.py`: lock taken / released;
+    `run/fetcher_invoker.py`: each stored fetcher read with its time.
+  - `load/generator.py`: `summary()` (sent, ok / error / timeout, awaiting a reply) and `sent_count()`.
+- **Unchanged:** the rest of `run/`, `results/`, `fetchers/core/`, `load/`, `ak-py/`, `ak-deployment/`. The other
+  harness changes are #912's (design: "Harness changes moved to #912").
 
 ### Config changes
 
@@ -756,19 +740,14 @@ HOSTS: dict[str, Host] = {
 
 ### Behavioural changes
 
-1. **Every WebSocket frame the harness sends carries `"route": "chat"`** (intentional: without it API Gateway sends
-   it to `$default`, which doesn't enqueue). On the shared WebSocket handler (ECS / Kubernetes) a missing route and
-   `chat` are handled the same (`pipeline/ws/handler.py:241-242`), so no host's behaviour changes there.
-2. **The mock WebSocket server refuses frames without the chat route** (intentional: it is the test of (1)).
-3. **`HostRegistry.names()` returns `["lambda"]`** instead of `[]`; `ak-bench run` with no `--host` and no `hosts`
+1. **`HostRegistry.names()` returns `["lambda"]`** instead of `[]`; `ak-bench run` with no `--host` and no `hosts`
    in the config now deploys `lambda` (intentional: first built-in host). The unknown-host error lists `lambda`.
-4. **`ak-bench.example.yaml` no longer configures `aws.ecs_api`** (intentional: the example deploys `lambda`).
-5. **`finish` on a `lambda` deployment prints `post-run needed: aws.cost_explorer` and returns `True`** instead of
+2. **`ak-bench.example.yaml` no longer configures `aws.ecs_api`** (intentional: the example deploys `lambda`).
+3. **`finish` on a `lambda` deployment prints `post-run needed: aws.cost_explorer` and returns `True`** instead of
    "post-run not needed"; `post-run` on it writes `cost.csv` and the billed cost graph (intentional: the billed cost,
    #786 Cost). The `finish` / `post-run` code is unchanged (`run/commands.py:253-255,269-275`).
-6. **`per-time-window.csv` labels the window that contains the first send `load`** instead of the part covering most of
-   it (intentional: a burst starting late in a window was labelled `before`, sends included). Every other value is
-   unchanged.
+4. **Every command prints its progress lines to the console** (stderr), the same lines as in `run.log` (intentional:
+   without a handler only warnings reached the console, so the `INFO` lines were invisible). Nothing else in the run changes.
 
 **Non-changes:** the `deployment.json` / `state.json` / CSV layouts; the script contract; `BaseFetcher` and family
 signatures; `app/` code and `config.yaml`; every `ak-py` and `ak-deployment` file.
@@ -818,7 +797,6 @@ returns them; `LogsInsights(poll_s=0)` in tests; the metric fetcher's clock thro
 | `tests/fetchers/aws/common/test_aws_common_logs_insights.py` | `@timestamp` half-open filter prepended with ms values; whole-second `startTime`/`endTime` rounded out; a 10,000-row result split into `ceil(recordsMatched / 10,000)` sub-queries whose filters chain without gaps or overlaps; split points on `align_s` multiples, clamped to the boundary inside the range when the equal-width point floors to `start` or before; a sub-range still at the limit split again (recursion); a one-bin (or one-second) range at the limit raises `LogsInsightsLimitError`; `Failed` raises; `Running` polled until `Complete`; pages read until no `nextToken` (2,500 rows in pages of 1,000); pages adding up to 10,000 rows still split; paging stops on an empty page with a token and at 10,000 rows |
 | `tests/fetchers/aws/common/test_aws_common_metric_data.py` | all queries in one `GetMetricData` call with `ScanBy=TimestampAscending`; `NextToken` followed; a query with no datapoints → `{}`; `Forbidden` / `InternalError` raise |
 | `tests/fetchers/aws/common/test_aws_common_periods.py` | `window()` floors, clips at `now − delay`, moves a short read back one period |
-| `tests/test_time_grid.py` | the slot that contains a time gets it (before the start too); a slot edge exact in microseconds (0.1 s slots); `starts()` is half-open and empty for an empty or reversed range; the epoch grid |
 | `tests/fetchers/aws/queue_depth/test_aws_queue_depth_sqs.py` | both queues read by URL; attributes → ints, `waiting` = visible + delayed, `in_flight` = not visible; one sample per queue at `end`; `is_settled()` true only when every count of both queues is 0 (visible, delayed, in flight); empty `queues` → no call |
 | `tests/fetchers/aws/trace/test_aws_trace_cloudwatch_logs.py` | parsing via `TraceLine`, non-trace lines skipped, all log groups in one query, earliest stage kept for a repeated stage, line timestamp used (not `@timestamp`) |
 | `tests/fetchers/aws/scaling/test_aws_scaling_cloudwatch_metric.py` | period-end `ts`; missing minute → 0 once older than `metric_delay_s`; newer minutes left out; short read moved back; idle lookback → zeros; one query per tier with `FunctionName`; a datapoint off the grid raises; empty `resources` → no samples and no call; `name == "aws.cloudwatch_metric.ConcurrentExecutions"`; `is_settled` through the base |
@@ -830,11 +808,10 @@ returns them; `LogsInsights(poll_s=0)` in tests; the metric fetcher's clock thro
 
 Changed tests:
 
-- `tests/load/test_ws_complete_driver.py:34`: the expected frame gains `"route": "chat"`; a new case drives the mock
-  server with a route-less frame and asserts the `$default` reply and `misrouted == 1`.
-- `tests/results/test_results.py`: the step-part cases call `PerWindowWriter._parts(grid, record)`; new cases: a
-  burst starting 0.6 s into its window is `load` there, and a load starting and ending mid-window keeps the majority
-  rule at its end.
+- Progress logging: `tests/run/test_step_runner.py` (the progress lines in order, the final counts),
+  `tests/run/test_step_end_check.py` (`status` after each poll), `tests/run/test_commands.py` (a failed step is an
+  `ERROR` in `run.log`), `tests/load/test_load_generator.py` (`summary()` while sending, replying and timing out),
+  `tests/test_config.py` (one console handler after three CLI runs).
 - `tests/test_registries.py`:
   - `:13-16` `test_unknown_host_lists_builtins`: expected message `built-ins: lambda, mock`.
   - `:19-21` `test_unknown_host_with_no_builtins`: patches `_BUILTINS` to `{}` with `monkeypatch.setattr`, so the

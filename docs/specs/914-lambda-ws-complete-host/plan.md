@@ -9,19 +9,22 @@ acceptance run, not in CI.
 
 - Fetcher chain, in order: 2 (`boto3` + `common/`) → 3 (sqs, trace) → 4 (scaling) → 5 (memory) → 6 (`lambda`
   host).
-- 1 (route fix) and 7 (deployment folder) depend on nothing else and can be done at any point before 8.
+- 7 (deployment folder) depends on nothing else and can be done at any point before 8.
 - Then 8 (tests) → 9 (billed cost, needs 2 and 6) → 10 (acceptance run, needs 1-7 and 9) → 11 (docs, skills,
   changelog).
 - 9's real `post-run` (its steps 6-7) runs about a day after iteration 10's `finish`.
-- 12 (load label, `TimeGrid`) depends on nothing else.
+- 1 (route fix) and 12 (load label, `TimeGrid`) were done here, then moved to #912 with the other shared harness
+  changes (2026-12-05; design: "Harness changes moved to #912").
 
 ## Iteration 1: Chat route in the WebSocket frame
+
+> Moved to #912 on 2026-12-05: the driver, the mock server and the driver test are #912's now.
 
 - **Goal:** every frame the driver sends carries `"route": "chat"`; the mock server proves it.
 - **Files:** `benchmark/ak_bench/load/driver/ws_complete.py`, `benchmark/tests/mocks/ws_server.py`,
   `benchmark/tests/load/test_ws_complete_driver.py`.
 - **Steps:**
-  1. Add `CHAT_ROUTE = "chat"` to the driver and put it in the frame (spec: Consumer changes).
+  1. Add `CHAT_ROUTE = "chat"` to the driver and put it in the frame (#912 spec, the driver's `send()`).
   2. Mock server: a frame whose `route` isn't `"chat"` gets the `$default` `SYSTEM_RESPONSE`, no `CHAT_QUEUED` or
      reply, and bumps a `misrouted` counter.
   3. Driver test (`:34`): expected frame gains the route; new case with a route-less frame asserts the `$default` reply and
@@ -220,13 +223,16 @@ Everything in design.md "Docs, skills, changelog and config". Every #914 change 
   findings and the chosen `metric_delay_s` / `per_log_stream` from iteration 10. The #914 decisions are already
   there (done 2026-11-27).
 - **Changelog** (with `ak-dev-sync-changelog-from-branch`): `changelog.d/914.added.md`, `ak-bench`'s first built-in
-  host `lambda` (behavioural changes 3 and 4). No `fixed` fragment for the chat route (behavioural change 1): the
+  host `lambda` (behavioural changes 1 and 2). No `fixed` fragment for the chat route (now in #912): the
   harness is unreleased, so no user had the bug.
 
 ## Iteration 12: Sends labelled as load, on a shared `TimeGrid`
 
+> Moved to #912 on 2026-12-05, except the `fetchers/aws/common/` part: `DelayedPeriods` and
+> `LogsInsights._split_points` on `TimeGrid` stay here.
+
 - **Goal:** the window that contains `t_load_up` is `load` in `per-time-window.csv`; one `TimeGrid` replaces the slot
-  maths in `WindowGrid`, `fill_periods`, `DelayedPeriods` and `LogsInsights._split_points` (spec: Shared slot maths).
+  maths in `WindowGrid`, `fill_periods`, `DelayedPeriods` and `LogsInsights._split_points` (spec: Slot maths).
 - **Files:** new `ak_bench/time_grid.py`, `tests/test_time_grid.py`; `ak_bench/results/csv/per_window.py`;
   `ak_bench/fetchers/aws/common/{periods,cloudwatch_logs}.py`; `tests/results/test_results.py`; the #912 spec's
   Per-time-window CSV; the bench skills naming `WindowGrid`.
