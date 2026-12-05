@@ -349,6 +349,7 @@ class CostInfo:       items: list[CostItem] = ...
 class BaseFetcher(ABC, Generic[T]):
     name: str                                   # registered name; class attribute or set in __init__
     result_type: ClassVar[type]                 # set once per family base
+    period_s: float | None = None               # seconds each sample covers, ending at its ts; None = a reading at ts
 
     def __init__(self, poll_interval_s: float | None = None, settle_window_s: float = 0): ...
 
@@ -362,6 +363,9 @@ class BaseFetcher(ABC, Generic[T]):
 
     def has_value(self, result: T) -> bool:
         return True                             # overridden by the two cooldown families
+
+    def has_data_after(self, result: T, t: datetime) -> bool:
+        return True                             # ScalingInfoFetcher: every tier's newest running sample is at or after t
 
     def fetch_and_store(self, run, deployment, start, end, results: Path) -> None:
         result = self.fetch(run, deployment, start, end)
@@ -384,6 +388,10 @@ class BaseFetcher(ABC, Generic[T]):
   `ScalingInfoFetcher` does for its tiers.
 - `has_value(result)` exists so `StepEndCheck` can tell "read returned no value" (not met + run-log entry) apart from
   "read returned a value that is not settled" without reading the result type itself.
+- `has_data_after(result, t_load_down)` keeps a late source (CloudWatch publishes a minute about 2 min late) from
+  passing the cool-down on data from before the load ended. A live reading always has it.
+- `period_s`: a fetcher whose samples each sum up a period stamped at its end sets it, and `per-time-window.csv`
+  fills each sample across the period before its `ts` (`WindowGrid.fill_periods`).
 
 **Family bases** (each sets `result_type` and writes `store()` once through `KeyedCsv`):
 
@@ -1005,7 +1013,8 @@ class StepEndCheck:
      step even while a check keeps failing);
   2. `all_settled()` (built in);
   3. each check in list order: fetch for `(now - lookback_s, now)`; raises or `not f.has_value(result)` → not met,
-     run-log `WARNING`, settle run reset; else `ok = f.is_settled(result, start[f])`.
+     run-log `WARNING`, settle run reset; `not f.has_data_after(result, t_load_down)` → not met, settle run reset;
+     else `ok = f.is_settled(result, start[f])`.
   4. **Settle window:** per fetcher, `since[f]` = time of the first poll of the current unbroken run of `ok` polls
      (reset to `None` by a failed, empty or not-settled poll). The check holds when `ok` and
      `now - since[f] >= f.settle_window_s` (`settle_window_s = 0` → this poll alone).

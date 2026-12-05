@@ -50,7 +50,16 @@ class ScalingInfoFetcher(BaseFetcher[ScalingInfo]):
     def has_value(self, result: ScalingInfo) -> bool:
         return any(sample.count_type == "running" for sample in result.samples)
 
+    def has_data_after(self, result: ScalingInfo, t: datetime) -> bool:
+        # CloudWatch is ~2 min late: until the minute holding t is published, its newest numbers are from before t
+        return all(s.ts >= t for s in self._latest_samples(result).values())
+
     @staticmethod
     def _latest_running(info: ScalingInfo) -> dict[str, int]:
         """{tier: value of its latest `running` sample}."""
-        return {s.tier: s.value for s in sorted(info.samples, key=lambda s: s.ts) if s.count_type == "running"}
+        return {tier: s.value for tier, s in ScalingInfoFetcher._latest_samples(info).items()}
+
+    @staticmethod
+    def _latest_samples(info: ScalingInfo) -> dict[str, CountSample]:
+        """{tier: its latest `running` sample}."""
+        return {s.tier: s for s in sorted(info.samples, key=lambda s: s.ts) if s.count_type == "running"}

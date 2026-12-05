@@ -164,6 +164,11 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
        flight); a queue of the starting read missing from this read counts as not settled (a queue depth fetcher
        returns a sample for every queue on every read).
      - `ScalingInfoFetcher.is_settled`: every tier's running count is back at its starting count.
+     - **A read must have data from after the load ended** (decided 2026-12-01, run review 20261201T104947Z, H2): before
+       `is_settled()`, the runner asks the fetcher's `has_data_after(result, t_load_down)`. `ScalingInfoFetcher.has_data_after`: every
+       tier's newest `running` sample is at or after `t_load_down` (a per-minute sample is stamped at the minute's
+       end). Otherwise the poll is not met. A late source (CloudWatch, about 2 min) can otherwise compare two minutes
+       from before the load and pass without seeing it. Other families always return true (their reads are live).
      - Both AWS hosts list the queue fetcher first, then the worker fetcher, so the order stays requests → queues →
        workers.
   - **`settle_window_s`** (constructor parameter of every fetcher, default 0): `is_settled()` must hold in every poll
@@ -453,8 +458,8 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   ```
 
   - Loaded with pydantic-settings' own YAML source, not AK's internal config loader (decided 2026-11-24, #912).
-  - The other fetcher settings (`settle_window_s`, `metric_delay_s`) stay in the host code: they follow how that
-    host's source behaves. See [Mock agent](#mock-agent) for the `mock_agent` rules.
+  - The other fetcher settings (`settle_window_s`, `metric_delay_s`, `period_s`) stay in the host code: they follow how
+    that host's source behaves. See [Mock agent](#mock-agent) for the `mock_agent` rules.
   - `hosts`, `modes`, `message_types`, `test_types` and `load_steps` are also CLI arguments; see L3.
 - The host registry and the driver factory have built-in short names only, no dotted-path bring-your-own: only the AK
   team runs the benchmark, so a new host or driver is a new built-in (decided 2026-11-23, #912). An unknown name →
@@ -970,6 +975,10 @@ flowchart TD
   reading can land a read's time late; a missed poll still leaves a gap; decided 2026-12-01, H3), or the series'
   sample period for a non-polled series; after that the window stays empty (e.g. a Lambda window with no
   invocations).
+  - **Per-period series** (decided 2026-12-01, run review 20261201T104947Z, H1 / H4): a fetcher whose each sample sums
+    up a period and is stamped at the period's end (CloudWatch `ConcurrentExecutions` per minute, the Lambda memory
+    bins, the Lambda log-stream counts) sets `period_s`. Each sample fills the minute it describes, the one before its
+    time, not the one after: "11:02, 5 workers" fills 11:01 to 11:02. A series of one sample fills its whole minute.
 - How each measurement is summarized:
   - per-request times, per-worker CPU / memory: p0 / p25 / p50 / p75 / p99 / p100. No avg column.
   - ECS service metrics: min / avg / max (all AWS gives).

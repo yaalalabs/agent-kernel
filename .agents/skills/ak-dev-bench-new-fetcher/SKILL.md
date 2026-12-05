@@ -118,16 +118,21 @@ Contract (`fetchers/core/base.py`):
   window when the source has history. A source with only a current value (SQS depth, a describe call) returns one
   sample at `end` and belongs in `during_step`.
 - **Timestamps:** timezone-aware UTC `datetime`. A value the source gives per period (a metric datapoint, a
-  `bin()` row) gets `ts` = the **end** of the period, because it is only known once the period is over.
+  `bin()` row) gets `ts` = the **end** of the period, because it is only known once the period is over. Such a
+  fetcher sets `self.period_s` (an `BaseFetcher` attribute): `per-time-window.csv` then fills each sample across the
+  period **before** its `ts` (`WindowGrid.fill_periods`), however many samples there are.
 - **Late data:** a source that publishes with a delay must not report a recent period as 0. Clip the read to
-  `now - <delay>` (a constructor parameter with a measured default) so a missing recent period is left out, not zero;
+  `now - <delay>` (a constructor parameter with a measured default) so a missing recent period is left out, not zero
+  (use `TimeGrid`, never hand-written floor maths, for any period grid);
   a missing older period may be a real 0 if the source sends nothing when idle. When the clipped window is empty
   (the cool-down reads only the last `cooldown_lookback_s`), move `start` back so the latest known period is still
-  returned; otherwise the check never gets a value.
-- **One sample per period, zeros included** for a fetcher that isn't polled (`after_step` etc.). In
-  `per-time-window.csv` a non-polled series carries each value forward only for its smallest gap between samples
-  (`WindowGrid.fill`), and a series of one sample fills only its own window. Leaving idle periods out makes gaps
-  show as empty cells. A polled (`during_step`) series carries for its poll interval instead.
+  returned; otherwise the check never gets a value. In `cooldown_checks`, the family's `has_data_after(result, t_load_down)`
+  (scaling: every tier's newest sample is at or after the load end) keeps a delayed read from passing before the
+  source has published the load; a new family with delayed data overrides `has_data_after()` the same way.
+- **One sample per period, zeros included** for a fetcher that isn't polled (`after_step` etc.). Leaving idle periods
+  out makes gaps show as empty cells. Without `period_s`, a non-polled series carries each value forward only for its
+  smallest gap between samples (`WindowGrid.fill`), and a series of one sample fills only its own window. A polled
+  (`during_step`) series carries for 1.5 × its poll interval instead (polls run start to start).
 - **Outside the steps the deployment can be empty.** `finish` after a failed `deploy.sh` passes
   `Deployment("", {}, {}, {}, {})`. A fetcher meant for `after_all_steps` / `after_teardown` (cost) should work from
   `run.deployment_id` alone, and every fetcher must cope with empty `resources` / `queues` / `logs` (return an empty

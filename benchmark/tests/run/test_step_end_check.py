@@ -133,3 +133,13 @@ def test_max_cooldown_with_host_override(invoker, fast_config):
     c = check(invoker, [failing], settled=lambda: False, max_cooldown_s=fast_config.max_cooldown_for("mock"))
     assert c.poll(at(14), at(10)) is None
     assert c.poll(at(15), at(10)) == StepEnd(at(15), max_reached=True)
+
+
+def test_scaling_read_from_before_the_load_end_does_not_pass(invoker):
+    # CloudWatch minutes stamped at their end: the start and first poll read only minutes before the load (ends at 90 s)
+    minute = lambda end_s, value: ScalingInfo([CountSample(at(end_s), "agent", "running", value)])
+    scaling = MockScalingFetcher("scaling", [minute(0, 0), minute(60, 0), minute(120, 0)])
+    c = check(invoker, [scaling], max_cooldown_s=1000)
+
+    assert c.poll(at(100), at(90)) is None  # 0 == 0, but the newest minute ended at 60 s, before the load end
+    assert c.poll(at(200), at(90)) == StepEnd(at(200), False)  # the 60-120 s minute includes the load end

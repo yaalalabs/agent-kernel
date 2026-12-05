@@ -1,5 +1,5 @@
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -42,9 +42,11 @@ class WindowGrid(TimeGrid):
     # A live reading is kept 1.5 × its poll interval: a slow read no longer breaks the line, a missed poll still shows a gap
     POLL_CARRY = 1.5
 
-    def fill(self, samples: list[tuple[datetime, Any]], poll_interval_s: float | None) -> list[Any]:
+    def fill(self, samples: list[tuple[datetime, Any]], poll_interval_s: float | None, period_s: float | None = None) -> list[Any]:
         """Per window, the newest sample at or before its end, kept only while still fresh; else None."""
         samples = sorted(samples, key=lambda s: s[0])
+        if period_s is not None:  # a per-minute value goes in the minute it describes, not the minute after its ts
+            return self.fill_periods(samples, period_s)
         carry = poll_interval_s * self.POLL_CARRY if poll_interval_s is not None else self.sample_period([ts for ts, _ in samples])
         out, last, i = [], None, 0
         for start, end in self.windows:
@@ -56,6 +58,16 @@ class WindowGrid(TimeGrid):
                 out.append(last[1] if start <= last[0] < end else None)
             else:
                 out.append(last[1] if (end - last[0]).total_seconds() <= carry else None)
+        return out
+
+    def fill_periods(self, samples: list[tuple[datetime, Any]], period_s: float) -> list[Any]:
+        """Per window, the value of the latest period that overlaps it; a sample's ts is the end of its period."""
+        period = timedelta(seconds=period_s)
+        out: list[Any] = [None] * len(self.windows)
+        for ts, value in samples:  # sorted by ts, so a window across a period edge ends up with the later period
+            for start in self.starts(self.slot_start(ts - period), ts):
+                if (k := self.index(start)) is not None:
+                    out[k] = value
         return out
 
     @staticmethod
@@ -72,14 +84,15 @@ class PerWindowWriter:
         self.deployment = deployment
         # Carry limit of a polled series: the fetcher's resolved poll interval
         self.polled = {f.name: config.fetchers.poll_interval_for(f.name, f.poll_interval_s) for f in host.fetchers.during_step}
+        self.periods = {f.name: f.period_s for f in host.fetchers.all() if f.period_s}  # fetchers whose samples are per-period
 
     def write(self, step_dir: Path, record: StepRecord) -> list[dict[str, Any]]:
         """Writes the file and returns its rows (values, not CSV cells)."""
         grid = WindowGrid(record.started, record.ended, self.config.step_run.time_window_s)
         columns = self._client_columns(grid, record)
         columns |= self._queue_columns(step_dir, grid)
-        columns |= ScalingCollector(self.host, self.deployment, self.polled).columns(step_dir, grid)
-        columns |= ResourceCollector(self.host, self.deployment, self.polled).columns(step_dir, grid)
+        columns |= ScalingCollector(self.host, self.deployment, self.polled, self.periods).columns(step_dir, grid)
+        columns |= ResourceCollector(self.host, self.deployment, self.polled, self.periods).columns(step_dir, grid)
         rows = [{c: values[k] for c, values in columns.items()} for k in range(len(grid.windows))]
         KeyedCsv(step_dir / "per-time-window.csv", list(columns), ["window_start"]).upsert(rows)
         return rows
@@ -111,7 +124,7 @@ class PerWindowWriter:
             lambda r: (r["queue"], r["fetcher"]), lambda r: (int(r["waiting"]), int(r["in_flight"]))
         )
         for (queue, fetcher), samples in series.items():
-            filled = grid.fill(samples, self.polled.get(fetcher))
+            filled = grid.fill(samples, self.polled.get(fetcher), self.periods.get(fetcher))
             columns[f"{queue}.waiting.{fetcher}"] = [v and v[0] for v in filled]
             columns[f"{queue}.in_flight.{fetcher}"] = [v and v[1] for v in filled]
         return columns

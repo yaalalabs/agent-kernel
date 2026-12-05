@@ -43,20 +43,22 @@ class StepEndCheck:
             self._reset(self.checks)
             return None
         for i, f in enumerate(self.checks):
-            if not self._holds(f, now):
+            if not self._holds(f, now, t_load_down):
                 # Later checks are not read this poll, so their settle runs break too (a run means "held in every poll").
                 self._reset(self.checks[i + 1 :])
                 return None
         return StepEnd(now, max_reached=False)
 
-    def _holds(self, f: BaseFetcher, now: datetime) -> bool:
-        """This poll's read is settled and has been in every poll of the last settle_window_s."""
+    def _holds(self, f: BaseFetcher, now: datetime, t_load_down: datetime) -> bool:
+        """True when this check's read is from after the load, is settled, and has stayed settled for settle_window_s."""
         if self._start.get(f) is None:
             return False  # no starting value: not met until the maximum cool-down, whatever is_settled() would say
         ok, result = self.invoker.fetch(f, self.LIST_NAME, now - self.lookback, now)
         if ok and not f.has_value(result):
             self.invoker.run_log.warning(f"{f.name}: no value in cool-down read")
-        if not ok or not f.has_value(result) or not f.is_settled(result, self._start.get(f)):
+        # Data still from before the load ended: "0 workers now == 0 at the start" would pass without seeing the load
+        fresh = ok and f.has_value(result) and f.has_data_after(result, t_load_down)
+        if not fresh or not f.is_settled(result, self._start.get(f)):
             self._since[f] = None
             return False
         self._since[f] = self._since[f] or now
