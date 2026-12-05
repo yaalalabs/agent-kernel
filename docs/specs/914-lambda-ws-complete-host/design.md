@@ -12,7 +12,7 @@ The system design is `docs/specs/786-benchmark-system/design.md` (PR #893): sect
 "Scaling", "Resource usage", "Cost", "Throughput and latency" and "Check on the first runs". This document cites them instead
 of restating them and pins down what the Lambda build needs. Script contract: `benchmark/app/deploy/README.md`.
 Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/platform-scaling-and-cost.md` and
-`research/resource-usage.md`.
+`research/resource-usage.md`. Research specific to this host: [research/](research/README.md).
 
 ## Motivation
 
