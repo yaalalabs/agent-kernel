@@ -307,7 +307,9 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   `finish` can't tear down under a running step, and a step can't start on a deployment being torn down. A lock whose
   process is gone on the same machine is stale and taken over, with a run-log entry. `run` holds no lock of its own;
   each command it calls takes and releases it.
-- `deploy --host --mode --message-type [--run-id]`:
+- `deploy --host --mode --message-type [--run-id] [--build-ak-local]`:
+  - `--build-ak-local` deploys agentkernel built from the ak-py working tree instead of PyPI (#786 Deployment
+    folders); `run` takes it too and passes it to every deploy;
   - new run id unless `--run-id`; refuses a host × mode × message type that already has a deployment in that run;
   - checks the `mock_agent` rules, `FetcherSchedule.validate()` and the deployment folder before deploying;
   - makes the signing secret, runs `deploy.sh`, reads `deployment.json`;
@@ -329,7 +331,8 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   recorded in the run log and `finish` exits with an error, so the person knows resources may be left running.
 - `post-run --deployment` or `--run-id`: runs `after_teardown` for (deploy start, teardown end), fills its CSVs,
   re-plots; can be run again (rows replace by key).
-- `run [--host] [--mode] [--message-type] [--steps]`: each repeatable, default all; every `--steps` value checked
+- `run [--host] [--mode] [--message-type] [--steps] [--build-ak-local]`: each list flag repeatable, default the config's
+  list, else all; every `--steps` value checked
   against `load_steps` before anything is deployed; then per host × mode × message type: deploy → steps in the default
   order (steady N, then burst N, then the next N, for the configured test types) → plot → finish.
 - **Failures never leave a deployment running unnoticed** (decided 2026-11-23):

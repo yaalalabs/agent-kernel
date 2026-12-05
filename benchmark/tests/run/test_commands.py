@@ -58,6 +58,9 @@ async def test_deploy_step_plot_finish_post_run(bench, monkeypatch, capsys):
     assert env["AK_BENCH_DEPLOYMENT_ID"] == DEPLOYMENT_ID and env["AK_BENCH_AUTH_SECRET"] == SECRET
     assert env["AK_BENCH_OUTPUT"] == str(out.resolve()) and json.loads(env["AK_BENCH_HOST_SETTINGS"]) == {}
     assert not any(k.startswith("AK_BENCH_MOCK_AGENT") for k in env)
+    assert env["AK_BENCH_BUILD_AK_LOCAL"] == "false"
+    metadata = json.loads((out / "run-metadata.json").read_text())
+    assert metadata["ak_source"] == "pypi" and isinstance(metadata["git_dirty"], bool)
 
     # state.json: the deployment round-trips unchanged, the steps are recorded, the secret is gone after finish
     state = bench.state()
@@ -75,6 +78,15 @@ def test_mock_delays_and_host_settings_go_to_the_scripts(bench):
     assert env["AK_BENCH_MOCK_AGENT_MIN_DELAY_S"] == "0.1" and env["AK_BENCH_MOCK_AGENT_MAX_DELAY_S"] == "0.2"
     assert json.loads(env["AK_BENCH_HOST_SETTINGS"]) == {"lambda_insights": True}  # max_cooldown_s stays with the harness
     assert json.loads((bench.deployment_dir() / "run-metadata.json").read_text())["agent"] == "mock"
+
+
+def test_build_ak_local_goes_to_the_scripts_and_metadata(bench, monkeypatch):
+    monkeypatch.setattr(Step, "execute", lambda *args: None)
+    bench(Run).execute(None, None, None, None, build_ak_local=True)
+    (out,) = bench.deployment_dirs()
+    assert env_of(out)["AK_BENCH_BUILD_AK_LOCAL"] == "true"
+    assert json.loads((out / "state.json").read_text())["build_ak_local"] is True
+    assert json.loads((out / "run-metadata.json").read_text())["ak_source"] == "local"
 
 
 def test_finish_says_when_post_run_is_not_needed(bench, capsys):

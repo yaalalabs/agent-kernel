@@ -483,12 +483,17 @@ graph LR
 
   | Command | What it does |
   |---|---|
-  | `deploy --host <h> --mode <m> --message-type <t> [--run-id <id>]` | Deploys one host × mode × message type (runs its deployment folder's `deploy.sh`), tags every resource, writes `run-metadata.json` and the deployment's `state.json` (the saved `Deployment`, the load steps from `ak-bench.yaml`, step windows, teardown time). Prints the **deployment id**: the tag value `<run-id>-<host>-<mode>-<message-type>`. Starts a new run id unless `--run-id` is given (to put several deployments in one run folder); refuses a host × mode × message type that already has a deployment in that run, since the tag value and folder would clash. |
+  | `deploy --host <h> --mode <m> --message-type <t> [--run-id <id>] [--build-ak-local]` | Deploys one host × mode × message type (runs its deployment folder's `deploy.sh`), tags every resource, writes `run-metadata.json` and the deployment's `state.json` (the saved `Deployment`, the load steps from `ak-bench.yaml`, step windows, teardown time). Prints the **deployment id**: the tag value `<run-id>-<host>-<mode>-<message-type>`. Starts a new run id unless `--run-id` is given (to put several deployments in one run folder); refuses a host × mode × message type that already has a deployment in that run, since the tag value and folder would clash. `--build-ak-local` deploys agentkernel built from the ak-py working tree instead of PyPI (see [Deployment folders](#deployment-folders)). |
   | `step --deployment <id> --test-type steady\|burst --step <N> [--replace]` | Runs **one** step run (the four parts of the [step timeline](#step-timeline)) with the host's `during_step`, `cooldown_checks` and `after_step` lists. `--step` is one number, not a list, and must be one of the load steps in the deployment's `state.json`. Writes `step-<N>/`. |
+  | `step --deployment <id> --force-unlock [--yes]` | Clears a deployment lock held from another machine and runs no step (see the lock rules below). `--yes` skips the confirmation. |
   | `plot --deployment <id>` or `--run-id <id>` | Draws every graph from the CSVs of the steps run so far, written into the same `graphs/` folders. Any time, as often as needed. |
   | `finish --deployment <id>` | Runs the `after_all_steps` list (and re-plots if it stored anything, so its data is in the graphs), tears down (`destroy.sh`), records the teardown time; refuses a deployment already torn down. Says whether `post-run` is needed (an `after_teardown` list that isn't empty). |
   | `post-run --deployment <id>` or `--run-id <id>` (optional) | Runs the `after_teardown` list (AWS: the billed cost); fills its CSVs, re-plots. The person decides when to run it (AWS: about a day after teardown, once Cost Explorer has the bill). Can be run again. |
-  | `run [--host] [--mode] [--message-type] [--steps]` | For each selected host × mode × message type: `deploy` → `step` for every configured step in the default order → `plot` → `finish`. |
+  | `run [--host] [--mode] [--message-type] [--steps] [--build-ak-local]` | For each selected host × mode × message type: `deploy` (with `--build-ak-local` passed on) → `step` for every configured step in the default order → `plot` → `finish`. |
+
+- Every command also takes the global options `--config <file>` (default: `$AK_BENCH_CONFIG_PATH_OVERRIDE`, else
+  `./ak-bench.yaml`), `--results-dir <dir>` (default: `benchmark/results/`, git-ignored) and `--deploy-root <dir>` (the folder holding the
+  deployment folders, default: `benchmark/app/deploy/`), given before the command name.
 
 - **Failures never leave a deployment running unnoticed** (decided 2026-11-23, #912):
   - `run` still runs `finish` (teardown) when a step fails;
@@ -503,10 +508,10 @@ graph LR
     `finish` for no deployment. Ctrl-C during `deploy.sh` still leaves the deployment in `state.json` (id, auth secret,
     deploy inputs), so a later `finish` runs `destroy.sh` for it.
 
-- `run`'s `--host <name>`, `--mode <name>` and `--message-type <name>` are each repeatable (default: all). Covers all ×
-  all, one host, one mode on one host, one mode on all hosts, one message type of a mode. `--steps` picks a subset of the
-  load steps in `ak-bench.yaml`; every value is checked before anything is deployed and a value not in that list is
-  refused (PR #893 review). Test types from config (default both).
+- `run`'s `--host <name>`, `--mode <name>` and `--message-type <name>` are each repeatable (default: the `hosts`,
+  `modes` and `message_types` lists in `ak-bench.yaml`, else all). Covers all × all, one host, one mode on one host,
+  one mode on all hosts, one message type of a mode. `--steps` picks a subset of the load steps in `ak-bench.yaml`;
+  every value is checked before anything is deployed and a value not in that list is refused (PR #893 review). Test types from config (default both).
 - `--mode` and `--message-type` take AK's config values (e.g. `--mode async --message-type complete`), the same names
   used in the results folders. `--test-type` takes `steady` or `burst`.
 - **One command at a time per deployment** (decided 2026-11-25, #912): `deploy`, `step`, `plot`, `finish` and
@@ -586,6 +591,9 @@ flowchart TD
 
 - **Run metadata** (`run-metadata.json`), recorded by `deploy`. Recorded only, never compared:
   - run: run id, start time, host, platform, execution mode and message type, region, AK version and git commit;
+    the AK version is the one deployed (the app's pinned release, or ak-py's version with `--build-ak-local`);
+    `ak_source` (`local` with `--build-ak-local`, else `pypi`); `git_dirty` (the working tree had uncommitted or
+    untracked changes when the deploy started, so the code may differ from the commit; `null` when git can't tell);
   - per tier: worker size, min / max workers, autoscaling settings (target, cooldowns, Lambda event source
     mapping mode / max concurrency);
   - transport type and settings (batch size); session store type and capacity;
@@ -803,7 +811,7 @@ flowchart TD
   - inputs as environment variables of the script process: `AK_BENCH_DEPLOYMENT_ID` (the tag value
     `<run-id>-<host>-<mode>-<message-type>`), `AK_BENCH_AUTH_SECRET`, `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` /
     `AK_BENCH_MOCK_AGENT_MAX_DELAY_S` (mock agent only), `AK_BENCH_HOST_SETTINGS` (JSON of `host_settings.<host>`'s extra keys, without `max_cooldown_s`),
-    `AK_BENCH_OUTPUT` (where `deploy.sh` writes its result);
+    `AK_BENCH_OUTPUT` (where `deploy.sh` writes its result), `AK_BENCH_BUILD_AK_LOCAL` (`true` / `false`, see below);
   - `deploy.sh` writes `deployment.json`: `endpoint` (URL only), `resources`, `queues`, `logs`, `settings` (the host
     values for `run-metadata.json`);
   - exit code 0 = done; anything else = failed;
@@ -812,6 +820,21 @@ flowchart TD
   variable on the deployed components. AWS: the folder's Terraform creates an SSM Parameter Store `SecureString` and
   gives every component read access; the app reads it through AK's secret capability (`secret.provider.type:
   aws_ssm`).
+- **Where agentkernel comes from** (decided 2026-12-03, after run `20261202T045707Z` deployed an older uv-cached build
+  of ak-py than its recorded git commit):
+  - Installed the way the repo's examples do: by default the PyPI release `benchmark/app/pyproject.toml` pins
+    (`agentkernel==<version>` in `dependencies`; the app's path source for tests ignores it, decided 2026-12-03); with `--build-ak-local` on `deploy` or `run`
+    (`AK_BENCH_BUILD_AK_LOCAL=true`) from the wheel in `ak-py/dist`, with the examples' `local` flags
+    (`--find-links ak-py/dist --upgrade-package agentkernel --reinstall-package agentkernel`).
+  - With the flag, `deploy.sh` first rebuilds `ak-py/dist` from the working tree (`rm -rf dist && uv build`, as
+    `ak-py/build.sh` does), so no older wheel or cached build is used, and pins `agentkernel` to the built wheel's
+    version, so a higher PyPI release can't win over it.
+  - Every package is checked: `deploy.sh` fails if its `agentkernel` files differ from `ak-py/src/agentkernel`.
+  - The tier's extra is exported without the app's path source for ak-py (that source is what uv served from an old
+    cached build) and `agentkernel` is added by name. `deploy` saves the flag in `state.json` (`build_ak_local`,
+    read with a default) so `destroy.sh` gets the same inputs.
+  - Every deploy script that installs agentkernel follows these rules.
+  - To benchmark the branch's code, pass `--build-ak-local` and commit first, so `git_dirty` is `false`.
 - The harness imports no cloud SDK for deploying; it only runs the scripts and reads `deployment.json`.
 
 ### Mock agent

@@ -201,3 +201,16 @@ def test_cli_config_flag_sets_the_path(tmp_path):
     assert BenchCli().run(["--config", str(path), "--results-dir", str(tmp_path), "plot", "--run-id", "r"]) == 1
     assert BenchConfig.get().step_run.time_window_s
     assert os.environ["AK_BENCH_CONFIG_PATH_OVERRIDE"] == str(path)
+
+
+def test_cli_build_ak_local_flag_reaches_deploy_and_run(tmp_path, monkeypatch):
+    from ak_bench.cli import BenchCli
+
+    seen = []
+    monkeypatch.setattr("ak_bench.cli.Deploy.execute", lambda self, *args: seen.append(("deploy", args[-1])))
+    monkeypatch.setattr("ak_bench.cli.Run.execute", lambda self, *args: seen.append(("run", args[-1])))
+    cli, path = BenchCli(), str(write(tmp_path, REQUIRED))
+    cli.run(["--config", path, "deploy", "--host", "h", "--mode", "m", "--message-type", "t", "--build-ak-local"])
+    cli.run(["--config", path, "deploy", "--host", "h", "--mode", "m", "--message-type", "t"])
+    cli.run(["--config", path, "run", "--build-ak-local"])
+    assert seen == [("deploy", True), ("deploy", False), ("run", True)]

@@ -2,8 +2,8 @@ version = 1
 revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
-    "python_full_version == '3.14.*'",
     "python_full_version >= '3.15'",
+    "python_full_version == '3.14.*'",
     "python_full_version < '3.14'",
 ]
 
@@ -64,7 +64,7 @@ requires-dist = [
     { name = "fastapi", marker = "extra == 'teams'", specifier = ">=0.118.0,<0.142.0" },
     { name = "fastapi", marker = "extra == 'telegram'", specifier = ">=0.118.0,<0.142.0" },
     { name = "fastapi", marker = "extra == 'whatsapp'", specifier = ">=0.118.0,<0.142.0" },
-    { name = "fastmcp", marker = "extra == 'mcp'", specifier = ">=3.4.10,<4.0.0" },
+    { name = "fastmcp", marker = "extra == 'mcp'", specifier = ">=4.2,<5" },
     { name = "google-adk", marker = "extra == 'adk'", specifier = ">=2.7.0,<3.0.0" },
     { name = "google-api-python-client", marker = "extra == 'gmail'", specifier = ">=2.0.0,<3.0.0" },
     { name = "google-auth", marker = "extra == 'gmail'", specifier = ">=2.0.0,<3.0.0" },
@@ -151,20 +151,22 @@ name = "ak-bench-app"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
-    { name = "agentkernel", extra = ["api", "openai"] },
+    { name = "agentkernel" },
 ]
 
 [package.dev-dependencies]
 dev = [
+    { name = "agentkernel", extra = ["api", "openai"] },
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "agentkernel", extras = ["api", "openai"], editable = "../../ak-py" }]
+requires-dist = [{ name = "agentkernel", editable = "../../ak-py" }]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "agentkernel", extras = ["api", "openai"], editable = "../../ak-py" },
     { name = "pytest" },
     { name = "pytest-asyncio", specifier = ">=1.2.0,<2.0.0" },
 ]
