@@ -178,7 +178,7 @@ def test_window_grid_boundary_sample_falls_in_the_window_it_starts():
 def test_run_metadata(tmp_path, run_info, deployment):
     deployment.settings["host"] = "not-the-host"
     git = {"git_commit": "abc123", "git_dirty": True}
-    RunMetadataWriter().write(tmp_path, run_info, at(0), deployment, (0.5, 2.0), git, True)
+    RunMetadataWriter().write(tmp_path, run_info, at(0), deployment, (0.5, 2.0), git, True, 600)
 
     data = json.loads((tmp_path / "run-metadata.json").read_text())
     assert data["run_id"] == run_info.run_id and data["started"] == "2026-11-24T10:00:00.000Z"
@@ -187,8 +187,9 @@ def test_run_metadata(tmp_path, run_info, deployment):
     assert data["ak_version"] and data["ak_source"] == "local"
     assert (data["git_commit"], data["git_dirty"]) == ("abc123", True)
     assert data["host"] == run_info.host  # a host setting can't replace a harness field
+    assert data["after_all_steps_wait_s"] == 600
 
-    RunMetadataWriter().write(tmp_path, run_info, at(0), deployment, None, git, False)
+    RunMetadataWriter().write(tmp_path, run_info, at(0), deployment, None, git, False, 0)
     data = json.loads((tmp_path / "run-metadata.json").read_text())
     assert data["agent"] == "real" and data["mock_agent_min_delay_s"] is None and data["ak_source"] == "pypi"
     assert data["ak_version"] == RunMetadataWriter.pinned_ak_version()  # the deployed release, not the harness's ak-py

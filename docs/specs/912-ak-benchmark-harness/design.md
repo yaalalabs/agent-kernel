@@ -301,8 +301,8 @@ of restating them, and only adds what the harness build needs to pin down. Part 
 - One class per command (`Deploy`, `Step`, `Plot`, `Finish`, `PostRun`, `Run`); `Run` calls the others.
 - `DeploymentState` reads / writes `state.json`: the `Deployment`, the load steps, step windows, the deployment lock,
   deploy start and teardown time.
-- **One command at a time per deployment** (decided 2026-11-25): `deploy`, `step`, `plot`, `finish` and `post-run`
-  each hold the deployment lock in `state.json` (process id + machine) while they work, and release it on every exit
+- **One command at a time per deployment** (decided 2026-11-25): `deploy`, `step`, `after-all-steps`, `plot`, `finish`
+  and `post-run` each hold the deployment lock in `state.json` (process id + machine) while they work, and release it on every exit
   (done, error, Ctrl-C). Another command on the same deployment is refused while a live process holds it, so e.g.
   `finish` can't tear down under a running step, and a step can't start on a deployment being torn down. A lock whose
   process is gone on the same machine is stale and taken over, with a run-log entry. `run` holds no lock of its own;
@@ -326,17 +326,26 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   - no warm-up option, and `run` runs no warm-up step (decided 2026-11-23); if a run needs one, it's added by hand
     to the run script (#786 Selecting what to run).
 - `plot --deployment` or `--run-id`: draws every graph from the CSVs so far into the same `graphs/` folders.
-- `finish --deployment`: runs `after_all_steps` (re-plots if it stored anything), runs `destroy.sh`, records the
-  teardown time, prints whether `post-run` is needed (non-empty `after_teardown`). A `destroy.sh` failure is
-  recorded in the run log and `finish` exits with an error, so the person knows resources may be left running.
-- `post-run --deployment` or `--run-id`: runs `after_teardown` for (deploy start, teardown end), fills its CSVs,
-  re-plots; can be run again (rows replace by key).
+- `after-all-steps --deployment` (decided 2026-12-05): runs `after_all_steps` once for (deploy start, now) and
+  stores what it returns in the deployment folder; refuses a deployment already torn down; can be run again (it
+  re-reads the whole window, rows replace by key). Runs before `plot`, so a graph of its data can be drawn.
+- `finish --deployment`: runs `destroy.sh`, records the teardown time, prints whether `post-run` is needed
+  (non-empty `after_teardown`). It reads no data and draws no graphs. A `destroy.sh` failure is recorded in the run
+  log and `finish` exits with an error, so the person knows resources may be left running.
+- `post-run --deployment` or `--run-id`: runs `after_teardown` for (deploy start, teardown end), fills its CSVs, then
+  draws only those fetchers' graphs (a fetcher family → graph map; today cost → `cost-by-service.png`; a fetcher with
+  no graph is logged and nothing is drawn for it); can be run again (rows replace by key).
 - `run [--host] [--mode] [--message-type] [--steps] [--build-ak-local]`: each list flag repeatable, default the config's
   list, else all; every `--steps` value checked
   against `load_steps` before anything is deployed; then per host × mode × message type: deploy → steps in the default
-  order (steady N, then burst N, then the next N, for the configured test types) → plot → finish.
+  order (steady N, then burst N, then the next N, for the configured test types) → wait
+  `step_run.after_all_steps_wait_s` (default 0; skipped when the host has no `after_all_steps` fetchers; once per
+  deployment; the by-hand commands never wait) → after-all-steps → plot → finish.
 - **Failures never leave a deployment running unnoticed** (decided 2026-11-23):
-  - `run`: if a step fails, it still runs `finish` (teardown) for that deployment before exiting;
+  - `run` (decided 2026-12-05): a failed step, after-all-steps or plot stops the run and tears nothing down, so the
+    deployment can be looked at; the error (`RunStopped`) and a run-log `ERROR` print
+    `ak-bench finish --deployment <id>` to tear it down. A failed `deploy.sh` still runs `destroy.sh` (inside `deploy`).
+    Risk: the resources keep running, and costing, until someone runs `finish`;
   - **Ctrl-C ends only the current command** (decided 2026-11-26): it tears nothing down (`destroy.sh` is not started,
     the teardown time stays unset), releases the deployment lock, leaves `state.json` whole, writes a run-log `WARNING`
     naming the deployment id, saying its resources may still be running and that `ak-bench finish --deployment <id>`
@@ -387,7 +396,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   at the local mock server), mock fetchers of each family, a mock host, a local mock WebSocket server that echoes by
   `request_id` with a set delay (and can drop replies).
 - Covered (the issue's acceptance criteria):
-  - a full deploy → step → plot → finish → post-run cycle against the mock host;
+  - a full deploy → step → after-all-steps → plot → finish → post-run cycle against the mock host;
   - burst sends one request per client, all N at once; steady follows the scheduled-send rule;
   - step-end order, settle window, failed read restarting the window, max cool-down, stale-lock takeover, `--force-unlock`;
   - `FetcherSchedule.validate()` refuses an invalid host before deploy;
@@ -402,7 +411,8 @@ of restating them, and only adds what the harness build needs to pin down. Part 
     `.` and an unsigned token are refused; a missing secret fails at build; `TokenSigner` gives the same token for the
     same user every time;
   - connections are opened before `before` starts, and a failed connect records `status = error`;
-  - teardown runs when a `run` step fails and when `deploy.sh` fails; Ctrl-C in `deploy`, `step` and `run` starts no
+  - a `run` whose step, after-all-steps or plot fails tears nothing down and names the `finish` command; teardown
+    runs when `deploy.sh` fails; Ctrl-C in `deploy`, `step` and `run` starts no
     `destroy.sh`, releases the lock, leaves the teardown time unset, logs the `WARNING` and exits with 130; `finish`
     tears down a deployment whose `deploy.sh` was interrupted; the deployment lock is released on a failed command,
     and every command is refused while another holds it;

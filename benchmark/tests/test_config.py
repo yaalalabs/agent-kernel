@@ -135,6 +135,11 @@ def test_time_window_must_be_positive(width):
         BenchConfig.model_validate({**REQUIRED, "step_run": {"time_window_s": width}})
 
 
+def test_after_all_steps_wait_must_not_be_negative():
+    with pytest.raises(ValueError, match="after_all_steps_wait_s"):
+        BenchConfig.model_validate({**REQUIRED, "step_run": {"time_window_s": 1, "after_all_steps_wait_s": -1}})
+
+
 def test_check_names_refuses_unknown_name_listing_known():
     config = BenchConfig.model_validate({**REQUIRED, "fetchers": {"default": {"poll_interval_s": 5}, "aws.ecs-api": {"poll_interval_s": 5}}})
     with pytest.raises(BenchConfigError, match=r"fetchers\.aws\.ecs-api: .*known: aws\.ecs_api, sqs"):

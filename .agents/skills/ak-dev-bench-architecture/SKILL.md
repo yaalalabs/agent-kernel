@@ -1,7 +1,7 @@
 ---
 name: ak-dev-bench-architecture
 description: >
-  Map of the ak-bench benchmark harness (benchmark/): how a run flows (deploy, step, plot, finish, post-run),
+  Map of the ak-bench benchmark harness (benchmark/): how a run flows (deploy, step, after-all-steps, plot, finish, post-run),
   where each piece of code lives (fetchers/, hosts/, load/, run/, results/, app/deploy/), the extension seams
   (fetchers, hosts, deployment folders, client drivers) and the rules every change to the harness follows
   (record and report only, the harness never calls a cloud API, built-ins only, stateless fetchers). Use this
@@ -96,7 +96,7 @@ and analysis read the files by name:
   name (it keys CSV columns and `fetchers.<name>`), a host name, a mode or message type, or a CLI flag. Add new ones
   next to them.
 - Read new `state.json` keys with `.get()` and a default, so a deployment created before the change still works
-  with `step`, `plot`, `finish` and `post-run`.
+  with `step`, `after-all-steps`, `plot`, `finish` and `post-run`.
 - A new `ak-bench.yaml` key gets a default unless the design says it's required.
 
 ## Run flow
@@ -109,13 +109,16 @@ step     -> StepRunner: every client's ClientDriver connects -> before window (d
             -> cooldown_checks read their starting values -> LoadGenerator sends load through the drivers
             -> cool-down: every request settled, then each cooldown_checks fetcher settled for its settle_window_s
             -> wait after_step_wait_s -> after_step fetchers once -> per-request.csv, per-time-window.csv, metadata
+(run only: wait after_all_steps_wait_s, skipped when the host has no after_all_steps fetchers)
+after-all-steps -> after_all_steps fetchers once over [deploy_started, now]
 plot     -> graphs from the step CSVs (and cost.csv)
-finish   -> after_all_steps fetchers -> destroy.sh
-post-run -> after_teardown fetchers (on AWS: billed cost, ~1 day later) -> re-plot
+finish   -> destroy.sh only, prints whether post-run is needed
+post-run -> after_teardown fetchers (on AWS: billed cost, ~1 day later) -> only those fetchers' graphs
 ```
 
 Each command holds the deployment's lock in `state.json`; `run` chains them per host × mode × message type.
-The numbered stage list (0 pre-checks → 5 post-run, with sub-stages and the command that runs each) is in
+A failed step, after-all-steps or plot stops `run` and leaves the deployment up (it prints the `finish` command).
+The numbered stage list (0 pre-checks → 6 post-run, with sub-stages and the command that runs each) is in
 `benchmark/README.md` → Stages and commands; keep it in step with any change to the flow.
 
 ## Code layout (split by role, not by topic)
@@ -165,7 +168,7 @@ it can, `is_settled()`. A platform subclass writes `fetch()` only. Only families
 | `during_step` | background, every `poll_interval_s`, start of before → end of cool-down | (last poll, now) | step folder |
 | `cooldown_checks` | each cool-down poll, in order; `fetch()` + `is_settled()`, nothing stored | (now − `cooldown_lookback_s`, now) | – |
 | `after_step` | once per step, after the cool-down and `after_step_wait_s` | (step start, step end) | step folder |
-| `after_all_steps` | `finish`, before teardown | (deploy start, now) | deployment folder |
+| `after_all_steps` | `after-all-steps`, before plot | (deploy start, now) | deployment folder |
 | `after_teardown` | `post-run` | (deploy start, teardown end) | deployment folder |
 
 The list picks the window; the fetcher never knows which list it is in. One object can be in several lists.

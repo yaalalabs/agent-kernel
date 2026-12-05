@@ -24,6 +24,7 @@ class StepRunConfig(BaseModel):
     before_window_s: float = 60
     max_cooldown_s: float = 2700
     after_step_wait_s: float = 60
+    after_all_steps_wait_s: float = Field(default=0, ge=0)  # `run` only
     client_timeout_s: float = 300
     time_window_s: float = Field(ge=1e-6)  # timedelta rounds anything smaller to 0
     cooldown_poll_interval_s: float = 10

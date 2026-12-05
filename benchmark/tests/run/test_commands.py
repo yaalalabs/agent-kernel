@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import socket
+from datetime import UTC, datetime
 
 import pytest
 from mocks.fetchers import MockResourceFetcher
@@ -10,9 +11,11 @@ from mocks.ws_server import MockWsServer
 from ak_bench.config import FetchersConfig, HostSettings, MockAgentConfig
 from ak_bench.errors import BenchConfigError, DeploymentLocked, StepRefused
 from ak_bench.fetchers.core.fetcher_schedule import FetcherSchedule
+from ak_bench.fetchers.core.resources import ResourceSample, ResourceUsage
 from ak_bench.hosts.host import Host
 from ak_bench.hosts.registry import HostRegistry
-from ak_bench.run.commands import Deploy, Finish, Plot, PostRun, Run, Step
+from ak_bench.results.graphs.step_graphs import StepPlots
+from ak_bench.run.commands import AfterAllSteps, Deploy, Finish, Plot, PostRun, Run, Step
 
 RUN_ID = "20261124T100000Z"
 DEPLOYMENT_ID = f"{RUN_ID}-mock-async-complete"
@@ -30,12 +33,13 @@ def deploy(bench) -> str:
 
 
 @pytest.mark.asyncio
-async def test_deploy_step_plot_finish_post_run(bench, monkeypatch, capsys):
+async def test_deploy_step_after_all_steps_plot_finish_post_run(bench, monkeypatch, capsys):
     async with MockWsServer(SECRET, delay_s=0.02) as server:
         monkeypatch.setenv("MOCK_WS_URL", server.url)
         assert deploy(bench) == DEPLOYMENT_ID
         await asyncio.to_thread(bench(Step).execute, DEPLOYMENT_ID, "steady", 1, False)
         await asyncio.to_thread(bench(Step).execute, DEPLOYMENT_ID, "burst", 2, False)
+    bench(AfterAllSteps).execute(DEPLOYMENT_ID)
     bench(Plot).execute(DEPLOYMENT_ID, None)
     assert bench(Finish).execute(DEPLOYMENT_ID) is True
     bench(PostRun).execute(None, RUN_ID)
@@ -140,12 +144,13 @@ def test_step_refusals(bench):
     "command",
     [
         lambda bench: bench(Step).execute(DEPLOYMENT_ID, "steady", 1, False),
+        lambda bench: bench(AfterAllSteps).execute(DEPLOYMENT_ID),
         lambda bench: bench(Plot).execute(DEPLOYMENT_ID, None),
         lambda bench: bench(Plot).execute(None, RUN_ID),
         lambda bench: bench(Finish).execute(DEPLOYMENT_ID),
         lambda bench: bench(PostRun).execute(DEPLOYMENT_ID, None),
     ],
-    ids=["step", "plot", "plot-run", "finish", "post-run"],
+    ids=["step", "after-all-steps", "plot", "plot-run", "finish", "post-run"],
 )
 def test_every_command_is_refused_while_another_holds_the_deployment(bench, command):
     deploy(bench)
@@ -218,10 +223,76 @@ def test_same_combination_twice_in_a_run_is_refused(bench):
 def test_run_order_and_teardown(bench, monkeypatch):
     calls = []
     monkeypatch.setattr(Step, "execute", lambda self, deployment_id, test_type, n, replace: calls.append((test_type, n)))
+    for command in (AfterAllSteps, Plot, Finish):
+        original = command.execute
+        monkeypatch.setattr(command, "execute", lambda self, *args, c=command, f=original: (calls.append(c.__name__), f(self, *args))[1])
     bench(Run).execute(None, None, None, None)
-    assert calls == [("steady", 1), ("burst", 1), ("steady", 2), ("burst", 2)]
+    assert calls == [("steady", 1), ("burst", 1), ("steady", 2), ("burst", 2), "AfterAllSteps", "Plot", "Finish"]
     (out,) = bench.deployment_dirs()
     assert json.loads((out / "state.json").read_text())["teardown_at"]
+
+
+def usage(value: float) -> ResourceUsage:
+    return ResourceUsage([ResourceSample(datetime(2026, 11, 24, 10, tzinfo=UTC), "agent", None, "cpu_pct", "max", value)])
+
+
+def test_after_all_steps_stores_and_a_rerun_replaces(bench):
+    fetcher = MockResourceFetcher("late", [usage(10), usage(20)])
+    bench.host.fetchers.after_all_steps.append(fetcher)
+    deploy(bench)
+    bench(AfterAllSteps).execute(DEPLOYMENT_ID)
+    bench(AfterAllSteps).execute(DEPLOYMENT_ID)
+    rows = (bench.deployment_dir() / "resource-usage.csv").read_text().splitlines()
+    assert len(rows) == 2 and rows[1].split(",")[5] == "20"  # header and the re-read row
+    deploy_started = datetime.fromisoformat(bench.state()["deploy_started"])
+    assert all(start == deploy_started for start, _ in fetcher.calls) and fetcher.calls[1][1] > fetcher.calls[0][1]
+
+
+def test_after_all_steps_is_refused_after_teardown(bench):
+    deploy(bench)
+    bench(Finish).execute(DEPLOYMENT_ID)
+    with pytest.raises(StepRefused, match=f"{DEPLOYMENT_ID} was torn down at"):
+        bench(AfterAllSteps).execute(DEPLOYMENT_ID)
+
+
+def test_finish_only_tears_down(bench, monkeypatch):
+    fetcher = MockResourceFetcher("late")
+    bench.host.fetchers.after_all_steps.append(fetcher)
+    monkeypatch.setattr(Plot, "draw", lambda *args: pytest.fail("finish must not plot"))
+    deploy(bench)
+    bench(Finish).execute(DEPLOYMENT_ID)
+    assert fetcher.calls == [] and bench.state()["teardown_at"]
+
+
+def test_post_run_draws_only_its_fetchers_graphs(bench, monkeypatch):
+    bench.host.fetchers.after_teardown.append(MockResourceFetcher("no-graph"))
+    monkeypatch.setattr(StepPlots, "draw", lambda *args: pytest.fail("post-run must not draw the step graphs"))
+    deploy(bench)
+    bench(Finish).execute(DEPLOYMENT_ID)
+    bench(PostRun).execute(DEPLOYMENT_ID, None)
+    assert [p.name for p in (bench.deployment_dir() / "graphs").iterdir()] == ["cost-by-service.png"]
+    assert "fetcher no-graph has no graph; nothing drawn for it" in bench.run_log()
+
+
+@pytest.mark.parametrize("after_all_steps, slept", [(True, [5.0]), (False, [])])
+def test_run_waits_before_after_all_steps_only_when_the_host_has_its_fetchers(bench, monkeypatch, after_all_steps, slept):
+    sleeps = []
+    monkeypatch.setattr("ak_bench.run.commands.time.sleep", sleeps.append)
+    monkeypatch.setattr(Step, "execute", lambda *args: None)
+    if after_all_steps:
+        bench.host.fetchers.after_all_steps.append(MockResourceFetcher("late"))
+    bench.config.step_run.after_all_steps_wait_s = 5
+    bench(Run).execute(None, None, None, None)
+    assert sleeps == slept
+    assert ("waiting 5 s (after_all_steps_wait_s)" in bench.run_log(bench.deployment_dirs()[0].parents[3].name)) == after_all_steps
+
+
+def test_after_all_steps_by_hand_never_waits(bench, monkeypatch):
+    monkeypatch.setattr("ak_bench.run.commands.time.sleep", lambda s: pytest.fail("the by-hand command must not wait"))
+    bench.host.fetchers.after_all_steps.append(MockResourceFetcher("late"))
+    bench.config.step_run.after_all_steps_wait_s = 5
+    deploy(bench)
+    bench(AfterAllSteps).execute(DEPLOYMENT_ID)
 
 
 def test_repeated_run_flags_deploy_once(bench, monkeypatch):

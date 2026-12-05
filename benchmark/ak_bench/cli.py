@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ak_bench.config import BenchConfig, TestType
 from ak_bench.errors import BenchError
-from ak_bench.run.commands import Deploy, Finish, Plot, PostRun, Run, Step
+from ak_bench.run.commands import AfterAllSteps, Deploy, Finish, Plot, PostRun, Run, Step
 
 DEFAULT_DEPLOY_ROOT = Path(__file__).resolve().parent.parent / "app" / "deploy"
 # Not the working directory: benchmark/.gitignore ignores this one, and state.json holds the auth secret
@@ -59,6 +59,8 @@ class BenchCli:
                 Step(*ctx).force_unlock(args.deployment, args.yes)
             case "step":
                 Step(*ctx).execute(args.deployment, args.test_type, args.step, args.replace)
+            case "after-all-steps":
+                AfterAllSteps(*ctx).execute(args.deployment)
             case "plot":
                 Plot(*ctx).execute(args.deployment, args.run_id)
             case "finish":
@@ -100,16 +102,24 @@ class BenchCli:
         step.add_argument("--force-unlock", action="store_true", help=FORCE_UNLOCK_HELP)
         step.add_argument("--yes", action="store_true", help="with --force-unlock: skip the confirmation prompt")
 
-        for name, help_text in (("plot", "draw every graph from the CSVs so far"), ("post-run", "run the after_teardown fetchers and re-plot")):
+        after_all_steps = sub.add_parser("after-all-steps", help="run the after_all_steps fetchers once over (deploy start, now)")
+        after_all_steps.add_argument("--deployment", required=True)
+
+        for name, help_text in (
+            ("plot", "draw every graph from the CSVs so far"),
+            ("post-run", "run the after_teardown fetchers and draw only their graphs"),
+        ):
             cmd = sub.add_parser(name, help=help_text)
             target = cmd.add_mutually_exclusive_group(required=True)
             target.add_argument("--deployment")
             target.add_argument("--run-id")
 
-        finish = sub.add_parser("finish", help="run after_all_steps, tear down, say whether post-run is needed")
+        finish = sub.add_parser("finish", help="tear down (destroy.sh), say whether post-run is needed")
         finish.add_argument("--deployment", required=True)
 
-        run = sub.add_parser("run", help="deploy, run every step, plot and finish for each selection")
+        run = sub.add_parser(
+            "run", help="deploy, every step, after-all-steps, plot and finish for each selection; a failure leaves the deployment up"
+        )
         run.add_argument("--host", action="append", help="repeatable; default: config hosts, else all")
         run.add_argument("--mode", action="append", help="repeatable; default: config modes, else all")
         run.add_argument("--message-type", action="append", help="repeatable; default: config message_types, else all")

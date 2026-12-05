@@ -9,6 +9,7 @@ step_run:
   before_window_s: 60
   max_cooldown_s: 2700           # 45 min
   after_step_wait_s: 60          # wait before the after-step fetch; Lambda: 300 (testing checklist)
+  after_all_steps_wait_s: 0      # run only: wait after the last step, before after-all-steps
   client_timeout_s: 300
   time_window_s: 1               # no default
   cooldown_poll_interval_s: 10   # time between two cool-down polls (step-end check)

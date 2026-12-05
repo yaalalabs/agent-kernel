@@ -162,6 +162,7 @@ class StepRefused(BenchError): ...               # folder exists, unknown step, 
 class DeploymentLocked(BenchError): ...          # another command holds the deployment lock
 class ScriptFailed(BenchError): ...              # deploy.sh / destroy.sh exit code != 0, or missing deployment.json
 class FetcherTypeError(BenchError): ...          # fetch() returned another type than the family's
+class RunStopped(BenchError): ...                # a step, after-all-steps or plot failed in `run`; the deployment is left up
 ```
 
 - Refusals happen before anything is deployed or any load is sent; each message names the key, path, host or fetcher
@@ -184,6 +185,7 @@ class StepRunConfig(BaseModel):
     before_window_s: float = 60
     max_cooldown_s: float = 2700
     after_step_wait_s: float = 60
+    after_all_steps_wait_s: float = 0        # >= 0; `run` only: wait after a deployment's last step, before after-all-steps
     client_timeout_s: float = 300
     time_window_s: float                     # required: "no default" in #786; >= 1e-6 (timedelta rounds smaller to 0)
     cooldown_poll_interval_s: float = 10     # new key (design.md)
@@ -580,7 +582,7 @@ class DeploymentLock:                   # one command at a time per deployment; 
 - **File safety:** `update()` takes an exclusive `fcntl.flock` on a sibling `state.json.lock` for the whole
   read-modify-write, so two commands (or `--force-unlock`) from two terminals can't interleave. `state.json` is created with
   mode `0600` because it holds the auth secret. (`fcntl`: Linux / macOS only; the benchmark is not run from Windows.)
-- **Lock rules** (`DeploymentLock.acquire`, inside one `update()`; taken by `deploy`, `step`, `plot`, `finish` and
+- **Lock rules** (`DeploymentLock.acquire`, inside one `update()`; taken by `deploy`, `step`, `after-all-steps`, `plot`, `finish` and
   `post-run` for the whole command, with `with DeploymentLock(...)`):
   - no lock → take it (`pid`, `socket.gethostname()`, command, now);
   - lock from this machine whose process is gone (`os.kill(pid, 0)` raises `ProcessLookupError`) → stale: take it over
@@ -644,28 +646,32 @@ class Run:      def execute(self, hosts, modes, message_types, steps, build_ak_l
 4. Step folder exists: refuse without `--replace`; with it, delete the folder.
 5. `host.fetchers.validate(host)`, then `StepRunner.run(...)` → `StepRecord`.
 6. Save the step window to `state.json`; write `per-request.csv`, `per-time-window.csv`, `step-metadata.json`. No
-   graphs: every graph is drawn by `plot` (and the `finish` / `post-run` re-plots).
+   graphs: every graph is drawn by `plot` (and `post-run` draws its fetchers' graphs).
 7. A failure in 5–6 leaves the partial folder.
 
 **`Plot.execute`:** for one deployment, or every deployment under `results/<run-id>/` (found by globbing
 `state.json`), under each deployment's lock, draws every step's graphs from its CSVs, and the cost graph when
 `cost.csv` exists.
 
+**`AfterAllSteps.execute`:** under the deployment lock, refuses (`StepRefused "<id> was torn down at <ts>"`) a
+deployment whose `teardown_at` is set. Otherwise `FetcherInvoker` runs `after_all_steps` for (deploy start, now) into
+the deployment directory (a failing fetcher is logged, as everywhere). Running it again re-reads the whole window;
+rows replace by key. It never waits: only `run` waits before it.
+
 **`Finish.execute`:** under the deployment lock, refuses (`StepRefused "<id> was torn down at <ts>"`) a deployment
 whose `teardown_at` is set, so a second `finish` can't move `teardown_at` (and the `post-run` cost window) past the
-real teardown. Otherwise `FetcherInvoker` runs `after_all_steps` for (deploy start, now) into the deployment directory;
-re-plots if any of them stored without error; runs `destroy.sh` (also when the re-plot raises an error, which is
-re-raised after the teardown; not on Ctrl-C, which tears nothing down); on success records `teardown_at` and deletes
-`auth_secret`; prints `post-run needed: <list of after_teardown fetcher names>` or `post-run not needed` (also before a
-re-plot error is re-raised). A
-`ScriptFailed` is logged as run-log `ERROR "destroy.sh failed (exit <n>): resources may be left running"` and
+real teardown. Otherwise runs `destroy.sh`; on success records `teardown_at` and deletes `auth_secret`; prints
+`post-run needed: <list of after_teardown fetcher names>` or `post-run not needed`. It reads no data and draws no
+graphs. A `ScriptFailed` is logged as run-log `ERROR "destroy.sh failed (exit <n>): resources may be left running"` and
 re-raised (exit code 1). A second `finish` after a failure runs `destroy.sh` again (`teardown_at` is only set on success).
 
 **`PostRun.execute`:** for each deployment (one, or every one of the run) with `teardown_at` set: runs
-`after_teardown` for (deploy start, teardown end) into the deployment directory, re-plots. Refuses a deployment with
-no `teardown_at` (`finish` first), checked for every deployment before any runs (a set `teardown_at` is never
-cleared, so no lock is needed for it); each deployment then runs under its lock. Re-running is safe: rows replace by
-key.
+`after_teardown` for (deploy start, teardown end) into the deployment directory, then `FetcherGraphs`
+(`results/graphs/fetcher_graphs.py`) draws only the graphs of those fetchers' families: a map from family to graph,
+today `CostFetcher` → `CostReport` (`graphs/cost-by-service.png`); a fetcher whose family has no graph gets a run-log
+line and nothing is drawn. Refuses a deployment with no `teardown_at` (`finish` first), checked for every deployment
+before any runs (a set `teardown_at` is never cleared, so no lock is needed for it); each deployment then runs under
+its lock. Re-running is safe: rows replace by key.
 
 **`Run.execute`**:
 
@@ -673,14 +679,17 @@ key.
    each `--steps` value against `config.load_steps` (`BenchConfigError` listing the allowed steps); then for every
    combination run steps 1–4 of `Deploy` as a dry check, so a bad combination is refused before the first deploy.
 2. For each host × mode × message type: `Deploy` → for each N in `load_steps` order (or the `--steps` subset, same
-   order), for each test type in `config.test_types` order: `Step` → `Plot` → `Finish`.
-3. **Teardown after a failure:** steps and plot run inside `try`; on an `Exception`, `Finish` runs (its own
-   `Exception` is logged as run-log `ERROR`, not raised over the first one), then the first exception is re-raised
-   (the remaining combinations are not started). `KeyboardInterrupt` is not caught: `run` stops at once and runs
-   `Finish` for no deployment; the interrupted command's lock logs the Ctrl-C `WARNING`.
+   order), for each test type in `config.test_types` order: `Step` → wait → `AfterAllSteps` → `Plot` → `Finish`.
+   The wait is `time.sleep(step_run.after_all_steps_wait_s)` with a run-log line, skipped when it is 0 or the host's
+   `after_all_steps` list is empty.
+3. **No teardown after a failure:** steps, the wait, after-all-steps and plot run inside `try`; on an `Exception`,
+   `run` logs a run-log `ERROR` and raises `RunStopped("<error>; <id> is still deployed: `ak-bench finish
+   --deployment <id>` tears it down")` from it. `Finish` does not run and the remaining combinations are not
+   started. `KeyboardInterrupt` is not caught: `run` stops at once and runs `Finish` for no deployment; the
+   interrupted command's lock logs the Ctrl-C `WARNING`.
 4. No warm-up step.
 
-**CLI (`cli.py`):** `argparse` with sub-commands `deploy`, `step`, `plot`, `finish`, `post-run`, `run` and the flags of
+**CLI (`cli.py`):** `argparse` with sub-commands `deploy`, `step`, `after-all-steps`, `plot`, `finish`, `post-run`, `run` and the flags of
 `design.md` Commands, plus global `--config`, `--results-dir`, `--deploy-root`. `step` has a mutually exclusive
 group: (`--test-type`, `--step`, `--replace`) or `--force-unlock [--yes]`; its `--help` text says when to use
 `--force-unlock` (only once the command on the other machine is known to be dead). `BenchError` → message on stderr,
@@ -1090,7 +1099,8 @@ and graphs comparing the steps" section (decided 2026-11-25).
   `importlib.metadata.version("agentkernel")`, the ak-py the harness runs with), git commit (`git rev-parse HEAD`, empty when unavailable),
   `git_dirty` (`git status --porcelain` not empty: uncommitted or untracked changes; `null` when git can't tell),
   `ak_source` (`local` with `--build-ak-local`, else `pypi`),
-  agent (`mock` / `real`) and both delays, then every #786 Run metadata field from `deployment.settings`; a field the
+  agent (`mock` / `real`) and both delays, `after_all_steps_wait_s` (the wait `run` makes; the by-hand commands
+  never wait), then every #786 Run metadata field from `deployment.settings`; a field the
   host doesn't give is written as `null`.
 - `step-metadata.json` (by `Step`): test type, step, min / max send interval and load time (steady only: `null` for
   burst, like the seed), before window, max cool-down (after the host override), after-step wait, cool-down poll
@@ -1202,7 +1212,8 @@ For the reviewer: none changes a `design.md` requirement, but each fills a gap i
 | `ak-bench.yaml` missing / invalid YAML / unknown key / missing required key | `BenchConfig.get()` | `BenchConfigError` naming the key path; exit 1; nothing runs |
 | unknown host / no driver for mode × message type | `HostRegistry.get`, `DriverFactory` | `BenchConfigError` naming the built-ins |
 | invalid host fetcher lists (incl. a duplicate name) | `FetcherSchedule.validate` | `HostRefused` naming host and fetcher, before deploy and before a step |
-| `finish` on a torn-down deployment | `Finish` | `StepRefused "<id> was torn down at <ts>"`; `teardown_at` kept |
+| `finish` or `after-all-steps` on a torn-down deployment | `Finish`, `AfterAllSteps` | `StepRefused "<id> was torn down at <ts>"`; `teardown_at` kept |
+| step, after-all-steps or plot fails inside `run` | `Run` | run-log `ERROR`, `RunStopped` naming `ak-bench finish --deployment <id>`; no teardown, exit 1 |
 | `step_run.time_window_s` <= 0 | `StepRunConfig` | `BenchConfigError` at load |
 | unknown `fetchers.<name>` | `FetchersConfig.check_names` | `BenchConfigError` naming key and known names, before deploy |
 | `mock_agent` half set / negative / min > max | `MockAgentConfig.delays` | `BenchConfigError` naming the key, before deploy |
@@ -1220,7 +1231,7 @@ For the reviewer: none changes a `design.md` requirement, but each fills a gap i
 | tracking task hangs at stop | `StepRunner` | cancelled after 30 s, run-log `WARNING` |
 | graph draw raises | plots | run-log `ERROR` naming the graph; other graphs drawn |
 | exception during `run` step or plot | `Run` | `Finish` runs for that deployment; first error raised; exit 1 |
-| Ctrl-C during any command (`deploy`, `step`, `plot`, `finish`, `post-run`, `run`) | `DeploymentLock`, CLI | nothing torn down (no `destroy.sh`, `teardown_at` unset); lock released; run-log `WARNING` naming the deployment id and `ak-bench finish --deployment <id>` (none when `teardown_at` is already set, e.g. in `post-run`); `run` stops without `Finish`; exit 130 |
+| Ctrl-C during any command (`deploy`, `step`, `after-all-steps`, `plot`, `finish`, `post-run`, `run`) | `DeploymentLock`, CLI | nothing torn down (no `destroy.sh`, `teardown_at` unset); lock released; run-log `WARNING` naming the deployment id and `ak-bench finish --deployment <id>` (none when `teardown_at` is already set, e.g. in `post-run`); `run` stops without `Finish`; exit 130 |
 | exception or Ctrl-C during any command | every command | deployment lock released; a failed step keeps its partial folder |
 | `BenchIdentityProvider` without a secret | app startup | `RuntimeError` at build |
 | bad token | `BenchIdentityProvider.authenticate` | `AuthenticationError` → AK closes the socket (`pipeline/ws/handler.py:199-218`, `_authenticate`) |
@@ -1266,8 +1277,8 @@ All tests run without a cloud account or network beyond `127.0.0.1`. Async tests
 | `load/test_ws_complete_driver.py` (MockWsServer sends AK's id-less FAILED and `error` replies) | frame shape; token in query; `CHAT_QUEUED` ignored; `SYSTEM_RESPONSE` FAILED and `error`-key replies → `error`; one in flight + id-less FAILED or `error` reply → `error` with its text; two in flight + id-less error reply → neither settled, `WARNING` logged, both left to time out; duplicate reply dropped |
 | `run/test_step_runner.py` | connect happens before `before` starts; `during_step` windows are contiguous (last poll, now) and a final poll after stop; a failed poll's interval is read again by the next poll; a hanging tracker is cancelled after the stop timeout (patched to 0.2 s); `after_step` gets (step start, step end) after the wait; a raising fetcher → empty columns + run-log entry, step completes; the missing-responses `WARNING` text and count |
 | `run/test_state_and_lock.py` | stale lock (dead pid, this host) taken over with log; live lock refused; other-host lock refused; `--force-unlock` prints holder, honours `--yes` / declined prompt, logs; lock released on success, exception and `KeyboardInterrupt` |
-| `run/test_commands.py` (mock folder + MockWsServer) | full deploy → step (steady and burst) → plot → finish → post-run produces every CSV, every graph, `run-metadata.json`, `step-metadata.json`, `cost.csv` and the cost graph; script env contains the contract variables (mock delays only with `mock_agent`); `state.json` round-trips `Deployment` unchanged and loses `auth_secret` after finish; refusals: existing step folder without `--replace` (and `--replace` replaces folder + row), step not in saved load steps, every command refused while another holds the deployment lock, `run --steps 7` before any deploy, unknown `fetchers.<name>` and missing folder before any script (a `fetchers.<name>` of another registered host is accepted); existing host × mode × message type in a run id refused |
-| `run/test_teardown_guarantee.py` | `run` with a step that raises → `destroy.sh` ran and the error surfaces (also when `destroy.sh` then fails); `deploy.sh` failure → `destroy.sh` ran, exit 1; `destroy.sh` failure → run-log `ERROR`, exit 1, `finish` can run again; Ctrl-C in `deploy`, `step` and `run` → no `destroy.sh`, lock released, `teardown_at` unset, one run-log `WARNING` with the deployment id, exit 130, and `run` calls no `finish`; `finish` tears down a deployment whose `deploy.sh` was interrupted; a second `finish` is refused and keeps `teardown_at`; `finish` tears down when the re-plot raises, and still prints whether post-run is needed; Ctrl-C during that re-plot tears nothing down; `finish` tears down after the host's fetchers stopped validating |
+| `run/test_commands.py` (mock folder + MockWsServer) | full deploy → step (steady and burst) → after-all-steps → plot → finish → post-run produces every CSV, every graph, `run-metadata.json`, `step-metadata.json`, `cost.csv` and the cost graph; script env contains the contract variables (mock delays only with `mock_agent`); `state.json` round-trips `Deployment` unchanged and loses `auth_secret` after finish; refusals: existing step folder without `--replace` (and `--replace` replaces folder + row), step not in saved load steps, every command refused while another holds the deployment lock, `run --steps 7` before any deploy, unknown `fetchers.<name>` and missing folder before any script (a `fetchers.<name>` of another registered host is accepted); existing host × mode × message type in a run id refused; `run` calls steps → after-all-steps → plot → finish; after-all-steps stores over (deploy start, now), a re-run replaces its rows, refused after teardown; `run` sleeps `after_all_steps_wait_s` only when the host has `after_all_steps` fetchers, the by-hand command never sleeps; `finish` reads no fetcher and draws nothing; `post-run` draws only `cost-by-service.png` and logs a fetcher with no graph |
+| `run/test_teardown_guarantee.py` | `run` with a step, after-all-steps or plot that raises → no `destroy.sh`, `teardown_at` unset, `RunStopped` names the `finish` command; `deploy.sh` failure → `destroy.sh` ran, exit 1; `destroy.sh` failure → run-log `ERROR`, exit 1, `finish` can run again; Ctrl-C in `deploy`, `step` and `run` → no `destroy.sh`, lock released, `teardown_at` unset, one run-log `WARNING` with the deployment id, exit 130, and `run` calls no `finish`; `finish` tears down a deployment whose `deploy.sh` was interrupted; a second `finish` is refused and keeps `teardown_at`; `finish` tears down after the host's fetchers stopped validating |
 | `results/test_results.py` (recorded CSV fixtures) | percentiles match `numpy.percentile(..., method="linear")` and are empty for no data; per-request durations incl. `REQUEST_HANDLER_START_s`, `CLIENT_RECEIVED_s`, empty `AGENT_FIRST_CHUNK_s`; per-window Tx / Rx / errors / timeouts / latency; carry-forward limit (poll interval, and sample gap for after-step series); declared-but-empty columns for a fetcher that stored nothing; step folder padding |
 | `results/test_plots.py` | every phase-1 graph file is produced from recorded data, including one with all-empty resource data (panels drawn, not skipped); cost graph only when `cost.csv` exists |
 | `load/test_token_cross_check.py` | a `TokenSigner` token is accepted by `BenchIdentityProvider` (imports the app module by path; the app's dependencies are a subset of the harness's) |

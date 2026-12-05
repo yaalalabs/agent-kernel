@@ -40,6 +40,7 @@ class RunMetadataWriter:
         mock_delays: tuple[float, float] | None,
         git: dict[str, Any],
         build_ak_local: bool,
+        after_all_steps_wait_s: float,
     ) -> None:
         data = {
             "run_id": run.run_id,
@@ -55,6 +56,7 @@ class RunMetadataWriter:
             "agent": "real" if mock_delays is None else "mock",
             "mock_agent_min_delay_s": mock_delays and mock_delays[0],
             "mock_agent_max_delay_s": mock_delays and mock_delays[1],
+            "after_all_steps_wait_s": after_all_steps_wait_s,  # the wait `run` makes; the by-hand commands never wait
         }
         # A host setting never replaces a field the harness records itself
         host_values = {**dict.fromkeys(self.HOST_FIELDS), **deployment.settings}
