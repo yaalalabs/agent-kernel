@@ -231,6 +231,9 @@ daytona = [
 kubernetes = [
     "kubernetes>=29.0.0,<37.0.0",
 ]
+boxd = [
+    "boxd>=0.3.7,<0.4.0",
+]
 opik = [
     "opik>=1.10.0,<3.0.0",
 ]

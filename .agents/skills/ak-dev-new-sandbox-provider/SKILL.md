@@ -3,7 +3,7 @@ name: ak-dev-new-sandbox-provider
 description: >
   Step-by-step guide for adding a new sandbox provider to Open Agent Kernel (OAK).
   Use this skill when you need to integrate a new code-execution backend for the sandbox
-  capability (beyond local_subprocess, docker, kubernetes, e2b, daytona, and ec2_ssm). Covers implementing
+  capability (beyond local_subprocess, docker, kubernetes, e2b, daytona, ec2_ssm, and boxd). Covers implementing
   the Sandbox / SandboxProvider ABCs, declaring capabilities honestly, factory registration,
   configuration, the contract test suite, and examples.
 license: Apache-2.0
@@ -28,6 +28,7 @@ This guide walks through adding a new sandbox provider to Open Agent Kernel (OAK
 | Daytona | `daytona` | `container` | `agentkernel[daytona]` |
 | EC2 via SSM | `ec2_ssm` | `none` (attach-only to an existing instance) | `agentkernel[aws]` |
 | Kubernetes | `kubernetes` | `container` | `agentkernel[kubernetes]` |
+| boxd | `boxd` | `micro_vm` | `agentkernel[boxd]` |
 
 Planned in later iterations: `bedrock_agentcore`.
 

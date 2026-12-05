@@ -125,7 +125,7 @@ Every agent request passes through six stages, and each one is switched on with 
 | Guardrails | OpenAI Guardrails, AWS Bedrock Guardrails, Walled AI |
 | Identity providers | Any OIDC issuer (Auth0, Keycloak, Okta), Amazon Cognito, Microsoft Entra ID, Firebase, a static credential map, or your own class |
 | Secret providers | Environment, AWS SSM Parameter Store, mounted Kubernetes Secrets, or your own provider |
-| Sandbox providers | `local_subprocess`, `docker`, `kubernetes`, `e2b`, `daytona`, `ec2_ssm`, or your own via a dotted path |
+| Sandbox providers | `local_subprocess`, `docker`, `kubernetes`, `e2b`, `daytona`, `ec2_ssm`, `boxd`, or your own via a dotted path |
 | Scheduling | `local` in-process timers or AWS EventBridge Scheduler, with task records in memory, Redis, Valkey or DynamoDB |
 | Test evaluators | DeepEval (default), Opik, JEV, or your own evaluator |
 

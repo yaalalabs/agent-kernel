@@ -296,7 +296,7 @@ const STAGES: StageGroup[] = [
         summary:
           'Agents run code, shell commands and file operations in isolated sandboxes. The Execution Broker routes each execution to a policy-governed provider.',
         points: [
-          'Six providers: local_subprocess, docker, kubernetes, e2b, daytona and ec2_ssm',
+          'Seven providers: local_subprocess, docker, kubernetes, e2b, daytona, ec2_ssm and boxd',
           'A queue broker for executions that outlive the agent turn',
           'Fail-closed network, filesystem, CPU and memory policies',
         ],
