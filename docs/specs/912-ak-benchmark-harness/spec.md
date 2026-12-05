@@ -2,7 +2,7 @@
 
 Builds the cloud-independent part of the #786 benchmark system: a new top-level `benchmark/` uv project with the
 `ak_bench` package and its `ak-bench` console script, plus the benchmarked app in `benchmark/app/` (its own uv
-project). The design idea: every platform-specific read is an `BaseFetcher` placed in one of a host's five lists, every
+project). The design idea: every platform-specific read is a `BaseFetcher` placed in one of a host's five lists, every
 deployment is a folder of scripts, and everything else (load, timing, step flow, CSVs, graphs) is
 shared code that only sees the ABCs, so the AWS issues under #917 add fetchers, a registry entry and deployment folders
 with no harness change.
