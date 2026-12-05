@@ -3,6 +3,7 @@
 One folder per host × mode × message type, at `<platform>/<host>/<mode>-<message-type>/` (for example
 `aws/lambda/async-complete/`), where `<platform>` is the host's `platform` in its `HostRegistry` entry.
 `ak-bench deploy` picks the folder and runs its scripts; the harness does not check what a script does inside.
+There are none yet: they come with the host issues. The layout, with `aws/lambda/` as an example host:
 
 ```
 deploy/
