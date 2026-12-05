@@ -226,18 +226,22 @@ class Step(Command):
 
 
 class AfterAllSteps(Command):
-    def execute(self, deployment_id: str) -> None:
+    def execute(self, deployment_id: str, wait_s: float = 0) -> None:
+        """wait_s: only `run` passes after_all_steps_wait_s; the by-hand command never waits."""
         state = DeploymentState.locate(self.results_root, deployment_id)
         run_log = self._run_log(state.read()["run_id"], "after-all-steps")
-        with DeploymentLock(state, run_log, "after-all-steps"):
-            self._fetch(state, run_log)
+        with DeploymentLock(state, run_log, "after-all-steps"):  # held through the wait, so Ctrl-C there is logged like any other
+            self._fetch(state, run_log, wait_s)
 
-    def _fetch(self, state: DeploymentState, run_log: RunLog) -> None:
+    def _fetch(self, state: DeploymentState, run_log: RunLog, wait_s: float) -> None:
         """The after_all_steps fetchers once over (deploy start, now); a re-run re-reads the window and replaces the stored rows."""
         data = state.read()
         if data["teardown_at"]:
             raise StepRefused(f"{data['deployment_id']} was torn down at {data['teardown_at']}")
         fetchers = HostRegistry.get(data["host"]).fetchers.after_all_steps
+        if wait_s and fetchers:  # nothing to wait for without after_all_steps fetchers
+            run_log.info(f"waiting {wait_s:g} s (after_all_steps_wait_s) for late cloud data")
+            time.sleep(wait_s)
         invoker = FetcherInvoker(state.run_info(), self._deployment(data), run_log)
         start, end = self._time(data["deploy_started"]), self._now()
         run_log.info(f"after-all-steps of {data['deployment_id']}: {len(fetchers)} after_all_steps fetchers")
@@ -340,18 +344,10 @@ class Run(Command):
                 for n in selected:
                     for test_type in self.config.test_types:
                         self.step.execute(deployment_id, test_type, n, False)
-                self._wait(deployment_id, combination[0], run_log)
-                self.after_all_steps.execute(deployment_id)
+                self.after_all_steps.execute(deployment_id, self.config.step_run.after_all_steps_wait_s)
                 self.plot.execute(deployment_id, None)
             except Exception as e:  # Ctrl-C stops the run at once, also without this message
                 message = f"{type(e).__name__}: {e}; {deployment_id} is still deployed: `ak-bench finish --deployment {deployment_id}` tears it down"
                 run_log.error(f"run stopped: {message}")
                 raise RunStopped(message) from e
             self.finish.execute(deployment_id)
-
-    def _wait(self, deployment_id: str, host: str, run_log: RunLog) -> None:
-        """after_all_steps_wait_s, so late cloud data is in; nothing to wait for when the host has no after_all_steps fetchers."""
-        wait_s = self.config.step_run.after_all_steps_wait_s
-        if wait_s and HostRegistry.get(host).fetchers.after_all_steps:
-            run_log.info(f"waiting {wait_s:g} s (after_all_steps_wait_s) before after-all-steps of {deployment_id}")
-            time.sleep(wait_s)

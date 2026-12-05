@@ -62,7 +62,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
       (`StepRunner`), `step_end_check.py` (`StepEndCheck`), the deployment folder runner, the run log.
     - `results/`: `common/` (results layout, keyed CSV, percentiles); `csv/`, the per-step CSV generators
       (per-request, per-window, `scaling_columns.py`, `resource_columns.py`);
-      `metadata.py`; `graphs/` (step and cost graphs).
+      `metadata.py`; `graphs/` (step and cost graphs, and `FetcherGraphs`, which picks the graphs `post-run` draws).
     - `app/`: the benchmarked AK app with the mock agent, a separate uv project with its own `pyproject.toml`
       (like `e2e/app/`), since it is deployed and the harness is not. One Python code base for every host.
     - `app/deploy/<platform>/<host>/<mode>-<message-type>/`: one deployment folder per host × mode × message type (e.g.
@@ -298,7 +298,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
 
 ### Commands and state
 
-- One class per command (`Deploy`, `Step`, `Plot`, `Finish`, `PostRun`, `Run`); `Run` calls the others.
+- One class per command (`Deploy`, `Step`, `AfterAllSteps`, `Plot`, `Finish`, `PostRun`, `Run`); `Run` calls the others.
 - `DeploymentState` reads / writes `state.json`: the `Deployment`, the load steps, step windows, the deployment lock,
   deploy start and teardown time.
 - **One command at a time per deployment** (decided 2026-11-25): `deploy`, `step`, `after-all-steps`, `plot`, `finish`
@@ -328,7 +328,9 @@ of restating them, and only adds what the harness build needs to pin down. Part 
 - `plot --deployment` or `--run-id`: draws every graph from the CSVs so far into the same `graphs/` folders.
 - `after-all-steps --deployment` (decided 2026-12-05): runs `after_all_steps` once for (deploy start, now) and
   stores what it returns in the deployment folder; refuses a deployment already torn down; can be run again (it
-  re-reads the whole window, rows replace by key). Runs before `plot`, so a graph of its data can be drawn.
+  re-reads the whole window, rows replace by key). Runs before `plot`, so a graph of its data can be drawn. The
+  wait `run` passes it happens inside it, under the deployment lock, so Ctrl-C during the wait is handled like any
+  other Ctrl-C (`WARNING` with the `finish` command, lock released).
 - `finish --deployment`: runs `destroy.sh`, records the teardown time, prints whether `post-run` is needed
   (non-empty `after_teardown`). It reads no data and draws no graphs. A `destroy.sh` failure is recorded in the run
   log and `finish` exits with an error, so the person knows resources may be left running.

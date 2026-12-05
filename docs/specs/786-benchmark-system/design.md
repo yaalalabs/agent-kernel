@@ -72,7 +72,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
 - The benchmark **records** results (CSVs) and **reports** them (graphs). People read the graphs and decide.
 - Phase 1 doesn't flag or judge results: no warnings like "Rx below Tx", no thresholds, alerts or pass/fail.
 - It doesn't act on results: no early stop, no load, deployment or scaling changes mid-run.
-- The only actions are the planned steps of a run: deploy → run → plot → tear down, then the optional `post-run` for
+- The only actions are the planned steps of a run: deploy → run the steps → after-all-steps → plot → tear down, then the optional `post-run` for
   data that's only ready later (AWS: the bill, about a day later).
 - The run flow may read recorded data to know where it is (e.g. the [step-end rule](#step-timeline)). That's flow
   control, not judging.
@@ -493,7 +493,8 @@ graph LR
 ### Selecting what to run (CLI)
 
 - One CLI, `ak-bench`. **The run is split into commands that can be run one at a time** (decided 2026-11-06), so a
-  person can deploy once, run single steps when they choose, plot, and tear down. `ak-bench run` chains them.
+  person can deploy once, run single steps when they choose, read the after-all-steps data, plot, and tear down.
+  `ak-bench run` chains them.
 
   | Command | What it does |
   |---|---|
@@ -698,7 +699,8 @@ flowchart TD
   - resource usage sources: which fetchers ran, Container Insights (standard / enhanced), Lambda Insights on / off;
   - front door (API Gateway WebSocket);
   - agent: mock or real; for the mock agent, min / max agent delay (set at deploy, see [Mock agent](#mock-agent));
-  - `after_all_steps_wait_s`: the wait `run` makes before `after-all-steps` (the by-hand commands never wait);
+  - `after_all_steps_wait_s` as configured: the wait `run` makes before `after-all-steps` when the host has
+    `after_all_steps` fetchers (the by-hand commands never wait);
   - the benchmark settings are recorded **per step**, in `step-<N>/step-metadata.json`, since `ak-bench.yaml` can
     change between step commands: test type and step number, min / max send interval, steady
     load time, before window, maximum cool-down, wait before the after-step fetch, poll intervals, client timeout,
@@ -845,7 +847,8 @@ flowchart TD
   - `logs: {component: log source}`: where each component logs, for the `TraceFetcher` and log-based fetchers. Read
     from the deployment, not built from tier names (ECS log groups come from the task definitions).
   - `settings`: the host values for `run-metadata.json`.
-  - Saved in the deployment's `state.json`, so `step`, `finish` and `post-run` rebuild it without deploying.
+  - Saved in the deployment's `state.json`, so `step`, `after-all-steps`, `plot` and `post-run` rebuild it
+    without deploying.
 - **`BaseFetcher[T]`: one generic base for everything read from the platform.** `ScalingInfoFetcher`,
   `ResourceUsageFetcher`, `TraceFetcher`, `QueueDepthFetcher` and `CostFetcher` all extend it:
   - constructor parameters `poll_interval_s` (used in `during_step`; `fetchers.<name>.poll_interval_s` in `ak-bench.yaml`
@@ -853,8 +856,8 @@ flowchart TD
     `settle_window_s` (used in `cooldown_checks`; default 0);
   - `fetch(run, deployment, start, end) -> T`: abstract, the only method a platform subclass writes. `run` and
     `deployment` are parameters, not instance variables: the fetchers are created in the host registry before anything
-    is deployed, one bundle serves a separate deployment per execution mode and message type, and the re-collect
-    commands deploy nothing. So a fetcher stays stateless and works for any deployment;
+    is deployed, one bundle serves a separate deployment per execution mode and message type, and the later
+    commands (`step`, `after-all-steps`, `post-run`) deploy nothing. So a fetcher stays stateless and works for any deployment;
   - a value the source gives per period (CloudWatch metrics, Logs Insights `bin()` rows) gets `ts` = the **end** of
     that period, set in `fetch()` (CloudWatch's 10:01 datapoint is stored as 10:02:00: it's the maximum over that
     minute, known only once the minute is over). Window fill (and the later derived times) then use `ts` as stored
@@ -1107,8 +1110,8 @@ flowchart TD
 
 - Not built in the first stage (decided 2026-11-25): the per-step CSVs and graphs are enough for now. May be added
   later.
-- When added, the summary is made **after all the step runs and before `plot`** (`run`: deploy → steps → summary →
-  plot → finish), from the step folders' CSVs, not by each `step`.
+- When added, the summary is made **after all the step runs and before `plot`** (`run`: deploy → steps → wait →
+  after-all-steps → summary → plot → finish), from the step folders' CSVs, not by each `step`.
 - `summary.csv` per test type, one row per step: percentiles of end-to-end latency and each stage duration (with the
   row count used), min / avg / max of per-window Tx / Rx, error and timeout counts, time to answer all N (burst),
   `cooldown_max_reached`, the derived scaling numbers (see [Scaling](#scaling)) and CPU / memory per tier per fetcher
