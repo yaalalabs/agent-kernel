@@ -21,6 +21,70 @@ Copy [ak-bench.example.yaml](ak-bench.example.yaml) to `ak-bench.yaml` and edit 
 A benchmark run is split into commands you can run one at a time (deploy once, run single steps when you choose,
 plot, tear down), or all at once with `run`.
 
+### Stages and commands
+
+The stages of a benchmark run, and the command that runs each (`run` chains 0–4):
+
+```text
+━━ ak-bench run [--host …] [--mode …] [--message-type …] [--steps …] ━━  covers 0 → 4, for each host × mode × message type
+                                                                          (5 is never part of run)
+
+0. Pre-checks
+   ▶ run: all combinations, before the first deploy
+   ▶ deploy: its own combination only, at its start
+   └─ every combination checked: host's fetcher lists valid, driver exists for mode × message type,
+      fetcher names in ak-bench.yaml known, deployment folder present → a bad one stops the run before anything is deployed
+
+1. Deploy
+   ▶ ak-bench deploy --host H --mode M --message-type T [--run-id R] [--build-ak-local]   → prints the deployment id
+   ├─ 1.1 create state.json (run_id, deployment_id, auth secret, load_steps, host_settings, deploy_started)
+   ├─ 1.2 record git state
+   ├─ 1.3 deploy.sh  → endpoint saved, deploy_finished
+   ├─ 1.4 write run metadata
+   └─ (on failure: destroy.sh runs for what was created)
+
+2. Steps  (in run: once per load step × test type, in test_types order: steady N, burst N, steady M, …)
+   ▶ ak-bench step --deployment D --test-type steady|burst --step N [--replace]   → one step, all of 2.1–2.7
+   ├─ 2.1 Connect          open N client connections
+   ├─ 2.2 Before window    before_window_s (60 s), no load; during_step fetchers start polling
+   │                       cool-down checks read their starting value at the end
+   ├─ 2.3 Load             burst or steady (load_time_s 300 s); t_load_up → t_load_down
+   ├─ 2.4 Cool-down        every 10 s: all requests answered, then each cooldown_checks fetcher settled
+   │                       for its settle_window_s (each read covers the last cooldown_lookback_s, 180 s),
+   │                       capped by max_cooldown_s (2700 s); then last during_step read, polling stops,
+   │                       connections close → `ended`
+   ├─ 2.5 After-step wait  after_step_wait_s (60 s)
+   ├─ 2.6 After-step fetch after_step fetchers once over [started, ended]
+   │                       → resource-usage.csv, scaling CSVs, stage-timestamps.csv
+   └─ 2.7 Write            step timestamps into state.json; per-request.csv, per-time-window.csv, step-metadata.json
+
+3. Plot
+   ▶ ak-bench plot --deployment D | --run-id R      (can be run any time; --run-id plots every deployment in the run)
+   ├─ 3.1 each step's graphs from its CSVs
+   └─ 3.2 cost graph (only if cost.csv exists)
+
+4. Finish
+   ▶ ak-bench finish --deployment D
+   ├─ 4.1 after_all_steps fetchers over [deploy_started, now]
+   ├─ 4.2 re-plot if 4.1 stored anything
+   ├─ 4.3 teardown: destroy.sh → teardown_at
+   └─ 4.4 prints whether post-run is needed
+
+━━ end of what ak-bench run does ━━
+
+5. Post-run  (about a day after finish; refused if not torn down)
+   ▶ ak-bench post-run --deployment D | --run-id R      (by hand only, never run by run)
+   ├─ 5.1 after_teardown fetchers over [deploy_started, teardown_at]   (AWS: cost)
+   └─ 5.2 re-plot (now with the cost graph)
+
+Extra:
+   ▶ ak-bench step --deployment D --force-unlock [--yes]   clears a stuck deployment lock, runs no step
+
+By hand, the order is: deploy → step (once per load step × test type) → plot → finish → (a day later) post-run.
+```
+
+### Command reference
+
 | Command | What it does |
 |---|---|
 | `deploy --host <h> --mode <m> --message-type <t> [--run-id <id>] [--build-ak-local]` | Deploys one host × mode × message type by running its deployment folder's `deploy.sh`. Writes `run-metadata.json` and `state.json`, and prints the **deployment id** `<run-id>-<host>-<mode>-<message-type>`. Starts a new run id unless `--run-id` is given; refuses a host × mode × message type that already has a deployment in that run. If `deploy.sh` fails, runs `destroy.sh` and exits with an error. agentkernel is the PyPI release pinned in `app/pyproject.toml`; `--build-ak-local` builds it from the `ak-py` working tree instead (a fresh `ak-py/dist` wheel). `run-metadata.json` records which (`ak_source`) and whether the git tree had uncommitted changes (`git_dirty`). |

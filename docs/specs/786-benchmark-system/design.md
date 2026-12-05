@@ -110,6 +110,8 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
 - **Every step of both test types has four parts:** `before` → `load` → `cool-down` → `wait + fetch`. The first three
   are recorded (a step's graphs span the start of `before` to the end of `cool-down`); the fourth collects the data
   with history for the step. The next step starts only after it, so it starts from the minimum workers.
+- In the stage list under [Run flow](#run-flow), connect + these four parts are stages 2.1–2.6; stage 2.7 writes the
+  step's CSVs.
 - **Clients connect before `before`** (decided 2026-11-23, #912): the load generator opens all N client connections
   first; `before` starts once every connect has finished or failed. So connect time is never in the latency, and
   `before` records the idle values with the sockets open. Connections close when the cool-down ends. Connect times
@@ -561,32 +563,103 @@ graph LR
   - Every resource the deployment folder creates carries the tag
     `ak-bench-run-id=<run-id>-<host>-<mode>-<message-type>` (one value per host × mode × message type).
 
+**Stages, and the command that runs each** (`run` chains 0–4; every stage is also its own command):
+
+```text
+━━ ak-bench run [--host …] [--mode …] [--message-type …] [--steps …] ━━  covers 0 → 4, for each host × mode × message type
+                                                                          (5 is never part of run)
+
+0. Pre-checks
+   ▶ run: all combinations, before the first deploy
+   ▶ deploy: its own combination only, at its start
+   └─ every combination checked: host's fetcher lists valid, driver exists for mode × message type,
+      fetcher names in ak-bench.yaml known, deployment folder present → a bad one stops the run before anything is deployed
+
+1. Deploy
+   ▶ ak-bench deploy --host H --mode M --message-type T [--run-id R] [--build-ak-local]   → prints the deployment id
+   ├─ 1.1 create state.json (run_id, deployment_id, auth secret, load_steps, host_settings, deploy_started)
+   ├─ 1.2 record git state
+   ├─ 1.3 deploy.sh  → endpoint saved, deploy_finished
+   ├─ 1.4 write run metadata
+   └─ (on failure: destroy.sh runs for what was created)
+
+2. Steps  (in run: once per load step × test type, in test_types order: steady N, burst N, steady M, …)
+   ▶ ak-bench step --deployment D --test-type steady|burst --step N [--replace]   → one step, all of 2.1–2.7
+   ├─ 2.1 Connect          open N client connections
+   ├─ 2.2 Before window    before_window_s (60 s), no load; during_step fetchers start polling
+   │                       cool-down checks read their starting value at the end
+   ├─ 2.3 Load             burst or steady (load_time_s 300 s); t_load_up → t_load_down
+   ├─ 2.4 Cool-down        every 10 s: all requests answered, then each cooldown_checks fetcher settled
+   │                       for its settle_window_s (each read covers the last cooldown_lookback_s, 180 s),
+   │                       capped by max_cooldown_s (2700 s); then last during_step read, polling stops,
+   │                       connections close → `ended`
+   ├─ 2.5 After-step wait  after_step_wait_s (60 s)
+   ├─ 2.6 After-step fetch after_step fetchers once over [started, ended]
+   │                       → resource-usage.csv, scaling CSVs, stage-timestamps.csv
+   └─ 2.7 Write            step timestamps into state.json; per-request.csv, per-time-window.csv, step-metadata.json
+
+3. Plot
+   ▶ ak-bench plot --deployment D | --run-id R      (can be run any time; --run-id plots every deployment in the run)
+   ├─ 3.1 each step's graphs from its CSVs
+   └─ 3.2 cost graph (only if cost.csv exists)
+
+4. Finish
+   ▶ ak-bench finish --deployment D
+   ├─ 4.1 after_all_steps fetchers over [deploy_started, now]
+   ├─ 4.2 re-plot if 4.1 stored anything
+   ├─ 4.3 teardown: destroy.sh → teardown_at
+   └─ 4.4 prints whether post-run is needed
+
+━━ end of what ak-bench run does ━━
+
+5. Post-run  (about a day after finish; refused if not torn down)
+   ▶ ak-bench post-run --deployment D | --run-id R      (by hand only, never run by run)
+   ├─ 5.1 after_teardown fetchers over [deploy_started, teardown_at]   (AWS: cost)
+   └─ 5.2 re-plot (now with the cost graph)
+
+Extra:
+   ▶ ak-bench step --deployment D --force-unlock [--yes]   clears a stuck deployment lock, runs no step
+
+By hand, the order is: deploy → step (once per load step × test type) → plot → finish → (a day later) post-run.
+```
+
 **The whole flow** (one host × mode × message type):
 
 ```mermaid
 flowchart TD
-    DEP["<b>deploy</b> (once per host × mode × message type)<br/>returns the Deployment: endpoint, resources, queues, logs<br/>+ record run metadata"]
+    subgraph RUN["ak-bench run: stages 0 → 4, for each host × mode × message type"]
+        PRE["<b>0 · Pre-checks</b> (run: every combination, before the first deploy; deploy: its own)<br/>fetcher lists, driver for mode × message type, fetcher names, deployment folder"]
+        DEP["<b>1 · Deploy</b> · ak-bench deploy (once per host × mode × message type)<br/>state.json, deploy.sh → the Deployment: endpoint, resources, queues, logs<br/>+ record run metadata"]
 
-    subgraph STEP["One step command: one test type (steady or burst) at one step number N"]
-        B["<b>1 · before</b> (no load, 1 min: default, configurable)<br/>idle baseline for the graphs<br/>at its end: read the starting worker counts (fetch only)"]
-        L["<b>2 · Send requests</b> (this run's test type only)<br/>client stores per request: id, sent, received"]
-        C["<b>3 · Check cool-down</b>: over when, in one poll, checked in order:<br/>1. all requests settled (built in, always first)<br/>2. each cooldown_checks fetcher in order: is_settled()<br/>(AWS: queues empty, then workers back)<br/>(max 45 min: default, configurable)"]
-        W["<b>4 · Wait</b> (1 min: default, configurable)<br/>logs and metrics arrive late"]
-        H["<b>5 · Fetch and store: data with history</b><br/>after_step list · once per step<br/>fetch_and_store(step start, step end)<br/>latency stages from the logs (TraceFetcher),<br/>ECS scaling activities, ConcurrentExecutions,<br/>Container / Lambda Insights, ECS service metrics"]
-        LIVE[["<b>Live fetchers, in the background</b><br/>during_step list · no history: only 'what is it now',<br/>so it has to be polled while it happens<br/>one task per fetcher, every poll_interval_s:<br/>fetch_and_store(last poll, now)<br/>ECS API worker counts,<br/>queue depth"]]
+        subgraph STEP["2 · One step · ak-bench step: one test type (steady or burst) at one step number N"]
+            CON["<b>2.1 · Connect</b><br/>open the N client connections"]
+            B["<b>2.2 · before</b> (no load, 1 min: default, configurable)<br/>idle baseline for the graphs<br/>at its end: read the starting worker counts (fetch only)"]
+            L["<b>2.3 · Send requests</b> (this run's test type only)<br/>client stores per request: id, sent, received"]
+            C["<b>2.4 · Check cool-down</b>: over when, in one poll, checked in order:<br/>1. all requests settled (built in, always first)<br/>2. each cooldown_checks fetcher in order: is_settled()<br/>(AWS: queues empty, then workers back)<br/>(max 45 min: default, configurable)"]
+            W["<b>2.5 · Wait</b> (1 min: default, configurable)<br/>logs and metrics arrive late"]
+            H["<b>2.6 · Fetch and store: data with history</b><br/>after_step list · once per step<br/>fetch_and_store(step start, step end)<br/>latency stages from the logs (TraceFetcher),<br/>ECS scaling activities, ConcurrentExecutions,<br/>Container / Lambda Insights, ECS service metrics"]
+            WR["<b>2.7 · Write</b><br/>step times into state.json;<br/>per-request.csv, per-time-window.csv, step-metadata.json"]
+            LIVE[["<b>Live fetchers, in the background</b><br/>during_step list · no history: only 'what is it now',<br/>so it has to be polled while it happens<br/>one task per fetcher, every poll_interval_s:<br/>fetch_and_store(last poll, now)<br/>ECS API worker counts,<br/>queue depth"]]
 
-        B --> L --> C
-        C -- "no: poll again in 10 s<br/>(fetch only, no store)" --> C
-        C -- "yes: step ends" --> W --> H
-        B -. "starts at the start of before" .-> LIVE
-        C -. "stops when the cool-down ends:<br/>one last fetch_and_store, cancel after 30 s" .-> LIVE
+            CON --> B --> L --> C
+            C -- "no: poll again in 10 s<br/>(fetch only, no store)" --> C
+            C -- "yes: step ends" --> W --> H --> WR
+            B -. "starts at the start of before" .-> LIVE
+            C -. "stops when the cool-down ends:<br/>one last fetch_and_store, cancel after 30 s" .-> LIVE
+        end
+
+        MORE{"More step runs?"}
+        PLOT["<b>3 · Plot</b> · ak-bench plot: graphs (PNG)<br/>(each step run already wrote its CSVs)"]
+        FIN["<b>4 · Finish</b> · ak-bench finish: after_all_steps list<br/>(empty on AWS), re-plot if it stored anything, then tear down"]
     end
 
-    DEP --> B
-    H --> MORE{"More step runs?"}
-    MORE -- "yes: next step run, from the minimum workers<br/>order: 1 steady → 1 burst → 10 steady → 10 burst → …" --> B
-    MORE -- "no" --> PLOT["<b>plot</b>: graphs (PNG)<br/>(each step run already wrote its CSVs)"] --> FIN["<b>finish</b>: after_all_steps list<br/>(empty on AWS), then tear down"]
-    FIN -.-> BILL["<b>post-run</b> (optional): after_teardown list<br/>AWS: billed cost, ~1 day later,<br/>writes cost.csv, all steps together"]
+    BILL["<b>5 · Post-run</b> · ak-bench post-run (by hand, never part of run)<br/>after_teardown list · AWS: billed cost, ~1 day later,<br/>writes cost.csv, all steps together, then re-plot"]
+
+    PRE --> DEP --> CON
+    WR --> MORE
+    MORE -- "yes: next step run, from the minimum workers<br/>order: 1 steady → 1 burst → 10 steady → 10 burst → …" --> CON
+    MORE -- "no" --> PLOT --> FIN
+    FIN -. "~1 day later" .-> BILL
 ```
 
 - **`during_step`:** sources with no history (ECS API counts, queue depth) only say "what it is

@@ -115,6 +115,8 @@ post-run -> after_teardown fetchers (on AWS: billed cost, ~1 day later) -> re-pl
 ```
 
 Each command holds the deployment's lock in `state.json`; `run` chains them per host × mode × message type.
+The numbered stage list (0 pre-checks → 5 post-run, with sub-stages and the command that runs each) is in
+`benchmark/README.md` → Stages and commands; keep it in step with any change to the flow.
 
 ## Code layout (split by role, not by topic)
 
