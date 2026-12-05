@@ -143,7 +143,7 @@ acceptance run, not in CI.
 ## Iteration 9: Billed cost (`aws.cost_explorer`)
 
 - **Goal:** `post-run` on a `lambda` deployment writes `cost.csv` (UnblendedCost per day × service, by the
-  `ak-bench-run-id` tag) and the billed cost graph; R7 answered.
+  `ak-bench-run-id` tag) and only the billed cost graph; R7 answered.
 - **Files:** new `ak_bench/fetchers/aws/cost/{__init__,cost_explorer}.py`; `ak_bench/hosts/aws.py`; new
   `tests/fetchers/aws/cost/test_aws_cost_cost_explorer.py`; `tests/hosts/test_aws_hosts.py`;
   `app/deploy/aws/lambda/async-complete/README.md`; `benchmark/README.md`; `changelog.d/914.added.md`.
@@ -157,7 +157,8 @@ acceptance run, not in CI.
        (tag key and value, metric, granularity, grouping, window), the mapping to `CostItem` rows, pagination, the
        excluded Logs Insights charges, an empty deployment record, `fetch_and_store` writing `cost.csv`; no
        `__init__.py` in the new test folder;
-     - `tests/hosts/test_aws_hosts.py`: `LAMBDA_LISTS["after_teardown"] = ["aws.cost_explorer"]`.
+     - `tests/hosts/test_aws_hosts.py`: `LAMBDA_LISTS["after_teardown"] = ["aws.cost_explorer"]`; post-run's
+       graphs for that list are `cost-by-service.png` only (#912's `FetcherGraphs`).
   4. Folder README: cost prerequisites (tag activation, `ce:GetCostAndUsage`), the `post-run` line, no-`cost.csv`
      advice, the untagged log group (spec: Folder `README.md`); `benchmark/README.md`: `ce:GetCostAndUsage` and the
      tag prerequisite; the changelog fragment mentions the billed cost.
@@ -182,7 +183,8 @@ acceptance run, not in CI.
      memory from both fetchers; CPU empty) and the cool-down check order in the run log.
   2. Tag on every resource; auth secret only in SSM; tokens accepted at `$connect`.
   3. A run with `host_settings.lambda.lambda_insights: false` (no layer, `aws.lambda_insights` empty).
-  4. After `finish`: nothing tagged with the deployment id is left (only `/aws/lambda-insights`).
+  4. The run log shows deploy → steps → after-all-steps (0 fetchers, no wait) → plot → finish, and `finish` runs
+     only `destroy.sh`. After `finish`: nothing tagged with the deployment id is left (only `/aws/lambda-insights`).
   5. Record the first-run checks (design: "Check on the first runs"): zip size with the layer (printed by `deploy.sh`), Logs Insights split
      count and time for the 1000 step, the `toMillis(@timestamp)` filter and `bin()` alignment,
      128 MB request handler, the REPORT `@memorySize` unit (÷ 10⁶), R1-R4. From R2, replace the 120 s constructor defaults of `metric_delay_s` and `log_delay_s`;
@@ -244,4 +246,4 @@ Everything in design.md "Docs, skills, changelog and config". Every #914 change 
 - `cd benchmark && uv run pytest -q && uv run ruff check . && uv run ruff format --check .`
 - Iteration 10's acceptance list holds.
 - Billed cost: `finish` printed `post-run needed: aws.cost_explorer`; `post-run` about a day later wrote `cost.csv`
-  and the cost graph for the deployment; R7 recorded.
+  and only the cost graph for the deployment; R7 recorded.

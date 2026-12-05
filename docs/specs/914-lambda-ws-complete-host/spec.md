@@ -387,9 +387,12 @@ Billed cost (added with `aws.cost_explorer`):
 - Prerequisites: `ak-bench-run-id` activated once as a cost allocation tag in the billing / management account
   (Billing console → Cost allocation tags; without it Cost Explorer's tag filter returns nothing, and costs show only
   from activation on); `ce:GetCostAndUsage` for the harness caller.
-- "Running a benchmark": the `post-run` line becomes `# about a day after finish: billed cost (cost.csv + graph)`,
-  replacing "re-plots only until cost (#916)"; a sentence says it can be run again (a later run picks up late
-  charges) and that the cost covers the whole deployment, never one step.
+- "Running a benchmark": the by-hand commands in #912's stage order (`step`s → `after-all-steps`, which reads
+  nothing on Lambda → `plot` → `finish`, `destroy.sh` only → `post-run`); the `post-run` line is
+  `# about a day after finish: billed cost (cost.csv + its graph only)`; a sentence says it can be run again (a later
+  run picks up late charges), that the cost covers the whole deployment, never one step, and that post-run draws only
+  the cost-by-service graph. The `run` paragraph says it skips the `after_all_steps_wait_s` wait on Lambda and that a
+  failed step, after-all-steps or plot leaves the deployment up and prints the `finish` command.
 - No `cost.csv` after `post-run`: check the tag activation, wait for Cost Explorer (up to a day or more), and run
   `post-run` again.
 - "Left after teardown": the `/aws/lambda-insights` log group's charges aren't in `cost.csv` (untagged, shared).
@@ -515,7 +518,7 @@ is always at least one period before `known_until`, every read returns at least 
 
 All are stateless (constructor parameters only; no per-call state on `self`) and get `AwsClients` as their first
 constructor argument. Every fetcher returns an empty result for an empty `deployment.resources` / `queues` / `logs`
-**before** reading `settings["region"]` (`finish` after a failed deploy passes `Deployment("", {}, {}, {}, {})`,
+**before** reading `settings["region"]` (`after-all-steps` or `post-run` on a deployment whose `deploy.sh` never finished passes `Deployment("", {}, {}, {}, {})`,
 `run/commands.py:52`).
 
 #### `SqsQueueDepthFetcher` (`queue_depth/sqs.py`, `name = "sqs"`)
@@ -715,7 +718,8 @@ HOSTS: dict[str, Host] = {
   - `cli.py`: one `StreamHandler` on the `ak_bench` logger (stderr, `INFO`), added once however often `run()` is
     called; only `ak_bench`, so websockets / boto `INFO` lines stay off the console.
   - `run/commands.py`: `INFO` lines around `deploy.sh` / `destroy.sh`, the step, the CSVs, the graphs, `finish`,
-    `post-run` and `run`'s deployments and steps; a step that raises is logged as `ERROR`, then re-raised.
+    `post-run` (its fetcher names) and `run`'s deployments and steps; a step that raises is logged as `ERROR`, then
+    re-raised. #912's `after-all-steps` logs its own fetcher count, so the Lambda run log shows it with 0 fetchers.
   - `run/step_runner.py`: a line per stage; during the load, the time elapsed and requests sent every
     `PROGRESS_INTERVAL_S = 10`; each cool-down poll with `LoadGenerator.summary()` and `StepEndCheck.status`.
   - `run/step_end_check.py`: `status`, what the last poll saw per check; `run/state.py`: lock taken / released;
@@ -744,8 +748,9 @@ HOSTS: dict[str, Host] = {
    in the config now deploys `lambda` (intentional: first built-in host). The unknown-host error lists `lambda`.
 2. **`ak-bench.example.yaml` no longer configures `aws.ecs_api`** (intentional: the example deploys `lambda`).
 3. **`finish` on a `lambda` deployment prints `post-run needed: aws.cost_explorer` and returns `True`** instead of
-   "post-run not needed"; `post-run` on it writes `cost.csv` and the billed cost graph (intentional: the billed cost,
-   #786 Cost). The `finish` / `post-run` code is unchanged (`run/commands.py:253-255,269-275`).
+   "post-run not needed"; `post-run` on it writes `cost.csv` and only the billed cost graph, through #912's
+   `FetcherGraphs` (intentional: the billed cost, #786 Cost). The `finish` / `post-run` code is #912's; `lambda`'s
+   empty `after_all_steps` means `run` skips the `after_all_steps_wait_s` wait and `after-all-steps` reads nothing.
 4. **Every command prints its progress lines to the console** (stderr), the same lines as in `run.log` (intentional:
    without a handler only warnings reached the console, so the `INFO` lines were invisible). Nothing else in the run changes.
 

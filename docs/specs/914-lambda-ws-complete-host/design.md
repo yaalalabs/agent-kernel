@@ -358,8 +358,8 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - Errors are raised, never swallowed (`FetcherInvoker` logs them; `cost.csv` isn't written).
 - **When it runs:** only through `ak-bench post-run`, which the person runs about a day after `finish`, once Cost
   Explorer has the bill. `finish` then says post-run is needed for the `lambda` host (`post-run needed:
-  aws.cost_explorer`). `post-run` writes `cost.csv` in the deployment folder and draws the billed cost graph; it can
-  be run again.
+  aws.cost_explorer`). `post-run` writes `cost.csv` in the deployment folder and draws only the billed cost graph
+  (`cost-by-service.png`, through #912's fetcher family → graph map); it can be run again.
 - **Whole deployment only:** every step together, never per step (one tag value per deployment, #786 Cost).
 - **Prerequisites and permissions** (in the folder README and `benchmark/README.md`):
   - `ak-bench-run-id` activated once as a cost allocation tag in the billing / management account; without it the
@@ -386,6 +386,21 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - `ConcurrentExecutions`: `CloudWatchMetricScalingInfoFetcher("AWS/Lambda", "ConcurrentExecutions", "FunctionName")`.
 - No `poll_interval_s` in the host: `sqs` takes `fetchers.sqs.poll_interval_s` (or the default) from `ak-bench.yaml`.
 - Importing `hosts/aws.py` makes no cloud call and needs no credentials or region.
+
+### Stages on this host (decided 2026-12-05)
+
+The harness stages are #912's (#786 Run flow): deploy → steps → wait (`run` only) → after-all-steps → plot → finish
+→ post-run a day later. The `lambda` lists stay as in the table above, so on this host:
+
+- **Steps:** `sqs` during the step and in the cool-down check; the trace, `ConcurrentExecutions`, `aws.lambda_insights`
+  and `aws.lambda_report_memory` reads once per step, after `after_step_wait_s` (300 s for Lambda, which covers
+  `metric_delay_s` and the Logs Insights lag).
+- **Wait and after-all-steps:** `after_all_steps` is empty, so `run` skips the `after_all_steps_wait_s` wait and
+  `after-all-steps` reads nothing (`ak-bench.yaml` keeps `after_all_steps_wait_s: 0`).
+- **Finish:** `destroy.sh` only; prints `post-run needed: aws.cost_explorer`.
+- **Post-run:** `aws.cost_explorer` writes `cost.csv` and only the cost-by-service graph is drawn.
+- A failed step, after-all-steps or plot in `run` leaves the Lambda deployment up (billing) and prints the `finish`
+  command.
 
 ### Harness changes moved to #912 (decided 2026-12-05)
 
@@ -433,7 +448,8 @@ Lambda work and progress logging only. Each is described in the #912 spec and th
     `@timestamp` filter on every sub-query, recursion, the smallest-range limit, failed status raises;
   - `AwsClients`: one client per (service, region) under concurrent calls.
 - Host: `HostRegistry.get("lambda")` passes `validate()`; the lists hold the names in the table above, in order
-  (`aws.cost_explorer` in `after_teardown`); no two distinct fetcher objects share a name.
+  (`aws.cost_explorer` in `after_teardown`); no two distinct fetcher objects share a name; post-run's graphs for the
+  `lambda` `after_teardown` list are `cost-by-service.png` only, no step graph.
 - `tests/test_registries.py`: the built-in list now includes `lambda` (`:13`, `:19`, `:28` assume none).
 - The deployment folder isn't run in CI. The by-hand check is the acceptance run below.
 
@@ -477,8 +493,9 @@ Lambda work and progress logging only. Each is described in the #912 spec and th
   metric_delay_s` (see `CloudWatchMetricScalingInfoFetcher`).
 - The folder's `README.md` prerequisites also list access to the state bucket, `OPENAI_API_KEY` in the shell for
   a real-agent run, and for the billed cost: `ak-bench-run-id` activated as a cost allocation tag and
-  `ce:GetCostAndUsage` for the caller. Its "Running a benchmark" `post-run` line says it writes the billed cost about a
-  day after `finish` (today: "re-plots only until cost (#916)").
+  `ce:GetCostAndUsage` for the caller. Its "Running a benchmark" section lists the by-hand commands in stage order
+  (`after-all-steps` between the steps and `plot`), says `finish` only runs `destroy.sh` and `post-run` writes the
+  billed cost and its graph only, about a day after `finish`, and that a failed `run` is left up.
 - `benchmark/app/README.md` / `app/deploy/README.md`: the mock delay variables go to every component that imports
   `agent`, not only the agent runner.
 
@@ -487,8 +504,9 @@ Lambda work and progress logging only. Each is described in the #912 spec and th
 - As in the issue: deploy / `finish`; tag on every resource; secret only in SSM and the tokens accepted; steady and
   burst steps fill every Lambda column (queue depth both queues, trace stages, `ConcurrentExecutions` per tier,
   memory from both fetchers; CPU empty); the cool-down check order; `lambda_insights: false` path; cloud-free tests;
-  first real run answers R1-R4; `post-run` about a day after `finish` writes `cost.csv` and the billed cost graph, and
-  answers R7.
+  first real run answers R1-R4; its run log shows deploy → steps → after-all-steps (no fetchers) → plot → finish, and
+  `finish` runs only `destroy.sh`; `post-run` about a day after `finish` writes `cost.csv` and only the billed cost
+  graph, and answers R7.
 
 ## Non-goals
 
@@ -503,7 +521,12 @@ Lambda work and progress logging only. Each is described in the #912 spec and th
 
 ## Open questions
 
-None. Decided 2026-11-27: the connection handler isn't tracked (see Functions); `metric_delay_s` starts at 120 s
+- Should any Lambda fetcher move from `after_step` (read once per step) to `after_all_steps` (read once at the end)?
+  It would save the 300 s `after_step_wait_s` on every step, but `after_all_steps` data is stored once for the whole
+  deployment, so the per-step memory, scaling and trace CSVs and graphs would lose it unless the harness splits the
+  end-of-run data back into steps (a bigger change than the new stages). Until decided, the lists stay as they are.
+
+Decided 2026-11-27: the connection handler isn't tracked (see Functions); `metric_delay_s` starts at 120 s
 until R2; FIFO queues; the OpenAI key through Terraform; Terraform state in S3; the module's network as AK deploys it.
 
 ## Check on the first runs (added by this issue)
