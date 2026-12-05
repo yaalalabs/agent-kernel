@@ -119,7 +119,7 @@ Contract (`fetchers/core/base.py`):
   sample at `end` and belongs in `during_step`.
 - **Timestamps:** timezone-aware UTC `datetime`. A value the source gives per period (a metric datapoint, a
   `bin()` row) gets `ts` = the **end** of the period, because it is only known once the period is over. Such a
-  fetcher sets `self.period_s` (an `BaseFetcher` attribute): `per-time-window.csv` then fills each sample across the
+  fetcher sets `self.period_s` (a `BaseFetcher` attribute): `per-time-window.csv` then fills each sample across the
   period **before** its `ts` (`WindowGrid.fill_periods`), however many samples there are.
 - **Late data:** a source that publishes with a delay must not report a recent period as 0. Clip the read to
   `now - <delay>` (a constructor parameter with a measured default) so a missing recent period is left out, not zero

@@ -842,7 +842,7 @@ flowchart TD
     `ak-py/build.sh` does), so no older wheel or cached build is used, and pins `agentkernel` to the built wheel's
     version, so a higher PyPI release can't win over it.
   - Every package is checked: `deploy.sh` fails if its `agentkernel` files differ from `ak-py/src/agentkernel`.
-  - The tier's extra is exported without the app's path source for ak-py (that source is what uv served from an old
+  - The app's dependencies are exported without its path source for ak-py (that source is what uv served from an old
     cached build) and `agentkernel` is added by name. `deploy` saves the flag in `state.json` (`build_ak_local`,
     read with a default) so `destroy.sh` gets the same inputs.
   - Every deploy script that installs agentkernel follows these rules.
