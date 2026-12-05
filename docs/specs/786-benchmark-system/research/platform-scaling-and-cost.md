@@ -52,7 +52,7 @@ Host (registered by built-in name, e.g. "ecs", "lambda", later "cloud_run", "aca
   | `during_step` | in the background, every `poll_interval_s`, from the start of "before" to the end of the cool-down | (last poll, now) |
   | `cooldown_checks` | every cool-down poll, in list order, after the built-in "all requests settled" check; `fetch()` + `is_settled()`, nothing stored | the latest values |
   | `after_step` | once per step, after the cool-down and the wait | (step start, step end) |
-  | `after_all_steps` | once, after the last step, before teardown | (deploy start, now) |
+  | `after_all_steps` | once, after the last step, by the `after-all-steps` command (before `plot`) | (deploy start, now) |
   | `after_teardown` | by the optional `post-run` command | (deploy start, teardown end) |
 
   - Start-up check, before anything is deployed: every fetcher in `cooldown_checks` has `is_settled()`, and a scaling
