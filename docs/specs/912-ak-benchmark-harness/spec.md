@@ -1043,12 +1043,14 @@ the driver's chain (`AGENT_FIRST_CHUNK_s` for complete) stays empty; a missing p
 
 #### Per-time-window CSV (`results/csv/per_window.py`)
 
-`WindowGrid(started, ended, time_window_s)`: window `k` covers `[started + k·w, started + (k+1)·w)`, the last window
-ends at or after `ended`. Columns:
+`WindowGrid(started, ended, time_window_s)`: a `TimeGrid` (`ak_bench/time_grid.py`) from `started`; window `k` covers
+`[started + k·w, started + (k+1)·w)`, the last window ends at or after `ended`. Columns:
 
-- `window_start, step_part` (`before` / `load` / `cooldown`: the part covering most of the window within
-  `[started, ended)`, split at `before_end` and `t_load_down`; those fall a few ms off the grid, so labelling by window
-  start would give `before` one window too many and a short burst no `load` window);
+- `window_start, step_part` (`before` / `load` / `cooldown`: the window that contains `t_load_up` is `load`; any other
+  window gets the part covering most of it within `[started, ended)`, split at `t_load_up` and `t_load_down`. Those
+  fall a few ms off the grid, so labelling by window start would give `before` one window too many and a short burst
+  no `load` window; by majority alone, a load starting late in its window would label that window, and a burst's sends
+  in it, `before`);
 - `tx_per_s, rx_per_s` (sent / `ok`-completed in the window ÷ `w`), `errors, timeouts` (by `settled` time);
 - `latency_p0 … latency_p100` over `ok` requests completed in the window;
 - per queue × fetcher: `<queue>.waiting.<fetcher>`, `<queue>.in_flight.<fetcher>` (from `queue-depth.csv`);

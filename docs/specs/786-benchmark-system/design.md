@@ -125,7 +125,10 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   1. **before** (`step_run.before_window_s`, default 1 min): no requests. Live tracking starts here: the fetchers in the host's
      `during_step` list (worker counts, queue depth) record idle values. At the end of `before` the runner calls a
      plain `fetch()` on each fetcher in `cooldown_checks` and keeps the result as that fetcher's starting value
-     (stores nothing, works on any host); the cool-down waits to get back to it.
+     (stores nothing, works on any host); the cool-down waits to get back to it. Those reads come before the first
+     send, so in `per-time-window.csv` `before` runs to the first send (`t_load_up`) and `load` starts there (decided
+     2026-12-01, run review 20261201T104947Z, H7). The window that contains the first send is `load` even when most of
+     it is before it, so a burst's sends are never labelled `before` (decided 2026-12-03).
   2. **load:** burst: send N → last response or timeout (≤ client timeout, default 5 min). Steady: first send →
      configured time is up (default 5 min; a random 1-5 s gap between a client's sends, never waiting). The client records sent /
      received per request → Tx, Rx, end-to-end latency, errors, timeouts; request ids are stored as they're sent. AK

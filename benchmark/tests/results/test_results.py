@@ -128,13 +128,17 @@ def test_per_window_client_columns(step_dir, record, config, host, deployment):
         (2.001, 12.006, 13.009, ["before", "before", *["load"] * 10, "cooldown", "cooldown"]),
         # burst: the whole load is 0.45 s inside one window, the step ends with the last response
         (2.001, 2.455, 2.455, ["before", "before", "load"]),
+        # burst starting late in its window: the window the load starts in is load, though `before` covers most of it
+        (2.6, 2.7, 3.2, ["before", "before", "load", "cooldown"]),
+        # load starting late in a window, then ending late in another: the load-end window keeps the majority rule
+        (2.6, 5.3, 6.5, ["before", "before", "load", "load", "load", "cooldown", "cooldown"]),
     ],
 )
-def test_per_window_step_part_is_the_part_covering_most_of_the_window(record, before_end, t_load_down, ended, parts):
+def test_per_window_step_part(record, before_end, t_load_down, ended, parts):
     record = StepRecord("steady", 1, at(0), at(before_end), at(before_end), at(t_load_down), at(ended), False, record.load, 0, 1)
     grid = WindowGrid(record.started, record.ended, 1)
 
-    assert [PerWindowWriter._part(start, end, record) for start, end in grid.windows] == parts
+    assert PerWindowWriter._parts(grid, record) == parts
 
 
 def test_per_window_carry_forward_limit(step_dir, record, config, host, deployment):
@@ -220,3 +224,11 @@ def test_step_folder_padding(tmp_path):
     layout = ResultsLayout(tmp_path, "run")
     assert layout.step_dir("aws", "h", "async", "complete", "steady", 1, [1, 10, 100, 1000]).name == "step-0001"
     assert layout.step_dir("aws", "h", "async", "complete", "steady", 7, [1, 7]).name == "step-7"
+
+
+def test_per_window_load_part_starts_at_the_first_send(record):
+    # starting values read from 2 s to 4 s: no load sent there, so it stays `before`
+    record = StepRecord("steady", 1, at(0), at(2.001), at(4.001), at(8.001), at(10.001), False, record.load, 0, 1)
+    grid = WindowGrid(record.started, record.ended, 1)
+
+    assert PerWindowWriter._parts(grid, record) == [*["before"] * 4, *["load"] * 4, *["cooldown"] * 3]
