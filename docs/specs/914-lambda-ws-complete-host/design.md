@@ -55,7 +55,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   (`modules/ws-connection-handler/main.tf:15`, `modules/response-handler/main.tf:65`, ...). IAM role names are at most
   64 characters ([IAM quotas](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html)). A default
   deployment id is 38 characters (`20261127T101500Z-lambda-async-complete`, run id format
-  `benchmark/ak_bench/run/commands.py:65`), so with the default `ws-connection-handler` name the role is 73
+  `benchmark/ak_bench/run/commands.py:67`), so with the default `ws-connection-handler` name the role is 73
   characters.
 - The queues are FIFO by default (`variables.tf:486`). The WebSocket path uses the session id as the message group
   (`deployment/aws/serverless/akresponsehandler.py:157`). For a FIFO event source, Lambda's concurrency is capped by
@@ -77,8 +77,8 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   so the trace read must split its time range too, not only the resource reads.
 - **Billed cost has a home but no AWS fetcher.** The `CostFetcher` family and its `store()` writing `cost.csv` exist
   (`benchmark/ak_bench/fetchers/core/cost.py:24-32`); `post-run` runs the host's `after_teardown` list for (deploy
-  start, teardown) and re-plots (`run/commands.py:269-275`); `finish` prints whether post-run is needed
-  (`:253-254`); the cost graph draws `cost.csv` (`results/graphs/cost_graph.py:10-18`). The `lambda` host's
+  start, teardown) and draws only those fetchers' graphs (`FetcherGraphs`, `run/commands.py:325-330`); `finish`
+  prints whether post-run is needed (`:307`); the cost graph draws `cost.csv` (`results/graphs/cost_graph.py:10-18`). The `lambda` host's
   `after_teardown` is empty (`hosts/aws.py:28`, "Cost Explorer comes with #916"), so a Lambda run has no billed cost.
 - The example config sets `fetchers.aws.ecs_api` (`benchmark/ak-bench.example.yaml:25`), and `deploy` refuses a
   `fetchers.<name>` key that the deployed host doesn't have, so the example can't deploy `lambda` until `ecs` exists.

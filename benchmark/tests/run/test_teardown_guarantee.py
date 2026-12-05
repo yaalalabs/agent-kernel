@@ -137,6 +137,26 @@ def test_interrupt_during_step_tears_nothing_down(cli, bench, monkeypatch):
     assert_left_deployed(bench.deployment_dir())
 
 
+def test_interrupt_during_the_after_all_steps_wait_tears_nothing_down(cli, bench, monkeypatch):
+    monkeypatch.setattr(Step, "execute", lambda *args: None)
+    monkeypatch.setattr("ak_bench.run.commands.time.sleep", interrupted)
+    bench.host.fetchers.after_all_steps.append(MockResourceFetcher("late"))
+    bench.config.step_run.after_all_steps_wait_s = 5
+    with pytest.raises(KeyboardInterrupt):
+        bench(Run).execute(None, None, None, None)
+    (out,) = bench.deployment_dirs()
+    assert_left_deployed(out)
+
+
+def test_cli_after_all_steps(cli, bench, monkeypatch):
+    monkeypatch.setattr("ak_bench.run.commands.time.sleep", lambda s: pytest.fail("the by-hand command must not wait"))
+    bench.config.step_run.after_all_steps_wait_s = 5
+    bench(Deploy).execute("mock", "async", "complete", RUN_ID)
+    assert BenchCli().run([*cli, "after-all-steps", "--deployment", DEPLOYMENT_ID]) == 0
+    bench(Finish).execute(DEPLOYMENT_ID)
+    assert BenchCli().run([*cli, "after-all-steps", "--deployment", DEPLOYMENT_ID]) == 1  # refused after teardown
+
+
 def test_interrupt_during_run_stops_without_finish(cli, bench, monkeypatch):
     monkeypatch.setattr(StepRunner, "run", interrupted_step)
     monkeypatch.setattr(Finish, "execute", lambda *args: pytest.fail("finish must not run on Ctrl-C"))

@@ -78,7 +78,7 @@ script (decided 2026-11-29): a bad input fails in Terraform or AWS, and `destroy
 #### Working files
 
 All per-deployment files live under `W = $AK_BENCH_OUTPUT/lambda/` (`AK_BENCH_OUTPUT` is the deployment's results
-directory, `results/<run-id>/aws/lambda/async/complete/`, `benchmark/ak_bench/run/commands.py:107,134`):
+directory, `results/<run-id>/aws/lambda/async/complete/`, `benchmark/ak_bench/run/commands.py:115,144`):
 
 | Path | What | Written by | Removed by |
 |---|---|---|---|
@@ -158,7 +158,7 @@ The secrets are only ever in `TF_VAR_*` of the Terraform process, never in a fil
 1. `source ./terraform_env.sh` (the same data dir and `TF_VAR_*` inputs as deploy).
 2. (No early exit: a deploy that stopped before Terraform left an empty state, whose destroy is a no-op.)
 3. `TF_VAR_auth_secret="${AK_BENCH_AUTH_SECRET:-destroy-placeholder}"` (empty after a finished teardown,
-   `run/commands.py:73`); `TF_VAR_openai_api_key="${OPENAI_API_KEY:-destroy-placeholder}"` (only read with
+   `run/commands.py:75`); `TF_VAR_openai_api_key="${OPENAI_API_KEY:-destroy-placeholder}"` (only read with
    the real agent). Destroy never writes either value anywhere.
 4. Each missing `W/dist_<entry>.zip` → an empty placeholder (the module hashes the file at plan
    time; destroy needs it to exist only).
@@ -519,7 +519,7 @@ is always at least one period before `known_until`, every read returns at least 
 All are stateless (constructor parameters only; no per-call state on `self`) and get `AwsClients` as their first
 constructor argument. Every fetcher returns an empty result for an empty `deployment.resources` / `queues` / `logs`
 **before** reading `settings["region"]` (`after-all-steps` or `post-run` on a deployment whose `deploy.sh` never finished passes `Deployment("", {}, {}, {}, {})`,
-`run/commands.py:52`).
+`run/commands.py:54`).
 
 #### `SqsQueueDepthFetcher` (`queue_depth/sqs.py`, `name = "sqs"`)
 
@@ -560,7 +560,7 @@ class CloudWatchMetricScalingInfoFetcher(ScalingInfoFetcher):
         ...
 
     @staticmethod
-    def _now() -> datetime:          # patched in tests, like run/commands.py:59
+    def _now() -> datetime:          # patched in tests, like run/commands.py:61
         return datetime.now(UTC)
 ```
 
@@ -659,7 +659,7 @@ class CostExplorerCostFetcher(CostFetcher):
 - **Request** (`get_cost_and_usage`), one per page:
   - `TimePeriod`: `Start` = `start.astimezone(UTC).date()`, `End` = `end.astimezone(UTC).date() + 1 day`, as
     `YYYY-MM-DD` (Cost Explorer's `End` is exclusive, so the teardown day is included). `start` / `end` are the
-    deploy start and teardown time `post-run` passes (`run/commands.py:272`).
+    deploy start and teardown time `post-run` passes (`run/commands.py:325`).
   - `Granularity="DAILY"`, `Metrics=["UnblendedCost"]`.
   - `Filter={"Tags": {"Key": "ak-bench-run-id", "Values": [run.deployment_id], "MatchOptions": ["EQUALS"]}}`.
   - `GroupBy=[{"Type": "DIMENSION", "Key": "SERVICE"}, {"Type": "DIMENSION", "Key": "USAGE_TYPE"}]`: grouped by
@@ -736,9 +736,9 @@ HOSTS: dict[str, Host] = {
   connection handler only (the module sets it on the other three, `modules/agent-runner/main.tf:356-357`).
   `app/config.yaml` is unchanged.
 - **`ak-bench.yaml`:** no new keys. `host_settings.lambda.lambda_insights` already passes through to `deploy.sh`
-  unchecked (`run/commands.py:108-109`); the folder now validates it.
+  unchecked (`run/commands.py:116-117`); the folder now validates it.
 - **`ak-bench.example.yaml`:** the `aws.ecs_api` block (`:25-26`) is removed; `fetchers.sqs` stays (it is a `lambda`
-  fetcher name, so `Deploy.check` accepts it, `run/commands.py:95`).
+  fetcher name, so `Deploy.check` accepts it, `run/commands.py:102`).
 - **`benchmark/pyproject.toml`:** `"boto3>=1.41.4,<2.0.0"` in `dependencies` (same range as `agentkernel[aws]`,
   `benchmark/uv.lock` shows `boto3>=1.41.4,<2.0.0` under the `aws` extra); then `uv lock`.
 
@@ -766,7 +766,7 @@ signatures; `app/` code and `config.yaml`; every `ak-py` and `ak-deployment` fil
 | Packaging fails (no wheel for the platform, `uv` missing) | `deploy.sh` exits non-zero; `destroy.sh` makes the placeholder zip and destroys an empty state |
 | `terraform apply` fails part-way | `destroy.sh` destroys what the state holds |
 | Ctrl-C during deploy | harness runs nothing; `finish` later runs `destroy.sh` with the same inputs from `state.json` |
-| `destroy.sh` fails | harness logs "resources may be left running" (`run/commands.py:80-82`) |
+| `destroy.sh` fails | harness logs "resources may be left running" (`run/commands.py:86`) |
 | Concurrent `destroy.sh` on a running `deploy.sh` | the S3 state lock (`use_lockfile`) makes the second Terraform command fail; nothing is changed twice |
 | Any SDK error in a fetcher (credentials, throttling, missing permission) | raised; `FetcherInvoker` logs `fetcher <name> in <list> failed: ...` and the columns stay empty (`run/fetcher_invoker.py:19-39`) |
 | Logs Insights query `Failed` / `Cancelled` / `Timeout` | `RuntimeError` → same as above |
