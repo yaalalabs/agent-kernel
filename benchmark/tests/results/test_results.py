@@ -232,3 +232,11 @@ def test_per_window_load_part_starts_at_the_first_send(record):
     grid = WindowGrid(record.started, record.ended, 1)
 
     assert PerWindowWriter._parts(grid, record) == [*["before"] * 4, *["load"] * 4, *["cooldown"] * 3]
+
+
+def test_window_grid_polled_series_carries_past_a_slow_read_but_not_a_missed_poll():
+    grid = WindowGrid(at(0), at(20), 1)
+    # readings 5.7 s apart with a 5 s interval (5 s + read time): no gap
+    assert None not in grid.fill([(at(0), 1), (at(5.7), 2), (at(11.4), 3)], 5)[:12]
+    # a missed poll (10 s gap) still leaves a gap
+    assert None in grid.fill([(at(0), 1), (at(10), 2)], 5)[:10]

@@ -188,7 +188,8 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   1. **Live, from the start of `before` until the cool-down ends** (background tasks, every poll stored):
      - client: scheduled send, sent, first chunk, complete and status per request → end-to-end latency, Tx / Rx,
        errors, timeouts;
-     - the `during_step` list, each fetcher polled at its own `poll_interval_s`: worker counts from `aws.ecs_api`
+     - the `during_step` list, each fetcher polled at its own `poll_interval_s`, start to start (the read's own time
+       counts towards the interval; decided 2026-12-01, H3): worker counts from `aws.ecs_api`
        (`ecs`; none on `lambda`) and queue depth from `SqsQueueDepthFetcher` (both hosts). No CPU / memory fetcher:
        every AWS CPU / memory source has history, so it's in `after_step`.
   2. **Cool-down only:** the built-in client check, then the `cooldown_checks` list through `fetch()` and
@@ -965,9 +966,10 @@ flowchart TD
   - `graphs/`.
 - **How samples fill the time windows** (decided 2026-11-05, PR #893 review): windows start at the step start. Each window takes, for
   each series (tier, worker, metric, stat, fetcher), that series' last sample at or before the window's end, so a
-  series from a fetcher polled every 60 s with 1 s windows fills 60 rows with the same value until its next sample. A sample is carried forward for at most its fetcher's poll interval (or
-  the source's sample period, e.g. a Lambda Logs Insights bin); after that the window stays empty (e.g. a Lambda
-  window with no invocations).
+  series from a fetcher polled every 60 s with 1 s windows fills 60 rows with the same value until its next sample. A sample is carried forward for at most 1.5 × its fetcher's poll interval (a
+  reading can land a read's time late; a missed poll still leaves a gap; decided 2026-12-01, H3), or the series'
+  sample period for a non-polled series; after that the window stays empty (e.g. a Lambda window with no
+  invocations).
 - How each measurement is summarized:
   - per-request times, per-worker CPU / memory: p0 / p25 / p50 / p75 / p99 / p100. No avg column.
   - ECS service metrics: min / avg / max (all AWS gives).

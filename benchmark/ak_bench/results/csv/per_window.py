@@ -39,14 +39,13 @@ class WindowGrid(TimeGrid):
                 out[k].append(item)
         return out
 
-    def fill(self, samples: list[tuple[datetime, Any]], poll_interval_s: float | None) -> list[Any]:
-        """Per window, the last sample at or before its end, if no older than the carry limit; else None.
+    # A live reading is kept 1.5 × its poll interval: a slow read no longer breaks the line, a missed poll still shows a gap
+    POLL_CARRY = 1.5
 
-        Carry limit: the poll interval for a polled (during_step) series, else the series' smallest positive sample gap; a
-        series of one sample fills only the window it falls in.
-        """
+    def fill(self, samples: list[tuple[datetime, Any]], poll_interval_s: float | None) -> list[Any]:
+        """Per window, the newest sample at or before its end, kept only while still fresh; else None."""
         samples = sorted(samples, key=lambda s: s[0])
-        carry = poll_interval_s if poll_interval_s is not None else self.sample_period([ts for ts, _ in samples])
+        carry = poll_interval_s * self.POLL_CARRY if poll_interval_s is not None else self.sample_period([ts for ts, _ in samples])
         out, last, i = [], None, 0
         for start, end in self.windows:
             while i < len(samples) and samples[i][0] <= end:
