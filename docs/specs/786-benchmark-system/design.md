@@ -4,14 +4,15 @@ A benchmark runner that deploys Agent Kernel in queue mode on each host, drives 
 open load, and records **throughput, latency (with per-stage traces), scaling, worker CPU / memory and cost** to CSVs
 and graphs. Phase 1 only records and reports; phase 2 adds SLA thresholds and an after-run pass/fail check. The runner
 is pluggable in two directions: one **client driver** per execution mode and message type, and per platform a **host**
-composed from small reusable implementations (a deployer, and fetchers placed in lists that say where in the
-run each one runs). The only change to AK itself is a `TRACE` log level with per-stage trace points on the request
-path.
+composed from small reusable implementations (fetchers placed in lists that say where in the run each one runs),
+deployed by a deployment folder (Terraform + `deploy.sh` / `destroy.sh`) per host × mode × message type. The only
+change to AK itself is a `TRACE` log level with per-stage trace points on the request path.
 
 ## Terminology
 
-- **Load:** what the benchmark controls: the number of concurrent clients. Each client is its own user, with its own
-  user identity and session. Throughput, latency, scaling, resource usage and cost are the outputs.
+- **Load:** what the benchmark controls: the number of concurrent clients. Each client is one simulated user with its
+  own WebSocket connection, user identity and session; not a process (one load-generator process runs all N).
+  Throughput, latency, scaling, resource usage and cost are the outputs.
 - **Load step N:** N clients (N users) start at the same moment. Steps are set in config before a run (`load_steps`); default
   `1, 10, 100, 1000`. N is never requests per second.
 - **Open load:** a client never waits for a response before sending its next request.
@@ -71,7 +72,7 @@ path.
 - The benchmark **records** results (CSVs) and **reports** them (graphs). People read the graphs and decide.
 - Phase 1 doesn't flag or judge results: no warnings like "Rx below Tx", no thresholds, alerts or pass/fail.
 - It doesn't act on results: no early stop, no load, deployment or scaling changes mid-run.
-- The only actions are the planned steps of a run: deploy → run → plot → tear down, then the optional `post-run` for
+- The only actions are the planned steps of a run: deploy → run the steps → after-all-steps → plot → tear down, then the optional `post-run` for
   data that's only ready later (AWS: the bill, about a day later).
 - The run flow may read recorded data to know where it is (e.g. the [step-end rule](#step-timeline)). That's flow
   control, not judging.
@@ -95,8 +96,8 @@ path.
 
   | Host | Platform | Deploy source | Transport | Log backend |
   |---|---|---|---|---|
-  | `ecs` | `aws` | Terraform `ak-aws/containerized` | SQS | CloudWatch Logs |
-  | `lambda` | `aws` | Terraform `ak-aws/serverless` | SQS | CloudWatch Logs |
+  | `ecs` | `aws` | deployment folder `aws/ecs/async-complete/` (Terraform `ak-aws/containerized`) | SQS | CloudWatch Logs |
+  | `lambda` | `aws` | deployment folder `aws/lambda/async-complete/` (Terraform `ak-aws/serverless`) | SQS | CloudWatch Logs |
 
 - Kubernetes, GCP, Azure and NATS are out of scope, but the interfaces must allow them.
 - Build order: AWS with WebSocket complete comes first.
@@ -109,6 +110,12 @@ path.
 - **Every step of both test types has four parts:** `before` → `load` → `cool-down` → `wait + fetch`. The first three
   are recorded (a step's graphs span the start of `before` to the end of `cool-down`); the fourth collects the data
   with history for the step. The next step starts only after it, so it starts from the minimum workers.
+- In the stage list under [Run flow](#run-flow), connect + these four parts are stages 2.1–2.6; stage 2.7 writes the
+  step's CSVs.
+- **Clients connect before `before`** (decided 2026-11-23, #912): the load generator opens all N client connections
+  first; `before` starts once every connect has finished or failed. So connect time is never in the latency, and
+  `before` records the idle values with the sockets open. Connections close when the cool-down ends. Connect times
+  aren't recorded (later, with the front door).
 
   ```text
   One step (not to scale; ┄ = a wait):
@@ -120,7 +127,10 @@ path.
   1. **before** (`step_run.before_window_s`, default 1 min): no requests. Live tracking starts here: the fetchers in the host's
      `during_step` list (worker counts, queue depth) record idle values. At the end of `before` the runner calls a
      plain `fetch()` on each fetcher in `cooldown_checks` and keeps the result as that fetcher's starting value
-     (stores nothing, works on any host); the cool-down waits to get back to it.
+     (stores nothing, works on any host); the cool-down waits to get back to it. Those reads come before the first
+     send, so in `per-time-window.csv` `before` runs to the first send (`t_load_up`) and `load` starts there (decided
+     2026-12-01, run review 20261201T104947Z, H7). The window that contains the first send is `load` even when most of
+     it is before it, so a burst's sends are never labelled `before` (decided 2026-12-03).
   2. **load:** burst: send N → last response or timeout (≤ client timeout, default 5 min). Steady: first send →
      configured time is up (default 5 min; a random 1-5 s gap between a client's sends, never waiting). The client records sent /
      received per request → Tx, Rx, end-to-end latency, errors, timeouts; request ids are stored as they're sent. AK
@@ -141,7 +151,7 @@ path.
      the next step.
   6. Waits the configured time for log ingestion.
   7. Calls `fetch_and_store` once on each fetcher in `after_step`, for (step start, step end).
-  8. Writes the step's row of `summary.csv` and its `step-metadata.json`, releases the step lock; the `step` command
+  8. Writes the step's CSVs and its `step-metadata.json`, releases the deployment lock; the `step` command
      ends (`run` then starts the next step).
 - **The step ends when every check holds in the same cool-down poll,** in this order (decided 2026-11-03, PR #877
   review; checks come from the host's `cooldown_checks` list since 2026-11-06). A later check only runs once the
@@ -152,9 +162,15 @@ path.
      (reads, stores nothing) and passes the result and the starting value from the end of `before` to the fetcher's
      `is_settled(now, start) -> bool`. `is_settled()` is written once in each family base (like `store()`), so the
      harness never reads a fetcher's result type:
-     - `TransportCollector.is_settled`: both queues hold nothing, counting in-flight messages (0 waiting and 0 in
-       flight); the starting value isn't used.
+     - `QueueDepthFetcher.is_settled`: both queues hold nothing, counting in-flight messages (0 waiting and 0 in
+       flight); a queue of the starting read missing from this read counts as not settled (a queue depth fetcher
+       returns a sample for every queue on every read).
      - `ScalingInfoFetcher.is_settled`: every tier's running count is back at its starting count.
+     - **A read must have data from after the load ended** (decided 2026-12-01, run review 20261201T104947Z, H2): before
+       `is_settled()`, the runner asks the fetcher's `has_data_after(result, t_load_down)`. `ScalingInfoFetcher.has_data_after`: every
+       tier's newest `running` sample is at or after `t_load_down` (a per-minute sample is stamped at the minute's
+       end). Otherwise the poll is not met. A late source (CloudWatch, about 2 min) can otherwise compare two minutes
+       from before the load and pass without seeing it. Other families always return true (their reads are live).
      - Both AWS hosts list the queue fetcher first, then the worker fetcher, so the order stays requests → queues →
        workers.
   - **`settle_window_s`** (constructor parameter of every fetcher, default 0): `is_settled()` must hold in every poll
@@ -163,7 +179,7 @@ path.
     `ApproximateNumberOfMessagesNotVisible` are both approximate, so one poll reading 0 isn't enough (decided
     2026-11-03).
   - **Start-up checks** (before anything is deployed): every fetcher in `cooldown_checks` has `is_settled()` (the
-    scaling and transport families do; resource usage, trace and cost don't), and a scaling fetcher there must give a
+    scaling and queue depth families do; resource usage, trace and cost don't), and a scaling fetcher there must give a
     `running` count (its `count_types`, decided 2026-11-05). The runner refuses the host otherwise, naming the host and
     the fetcher. A `desired`-only fetcher (e.g. `aws.ecs_scaling_activities`) would leave the check nothing to compare.
   - A host with an empty `cooldown_checks` list ends the step once every request is settled.
@@ -179,36 +195,38 @@ path.
   1. **Live, from the start of `before` until the cool-down ends** (background tasks, every poll stored):
      - client: scheduled send, sent, first chunk, complete and status per request → end-to-end latency, Tx / Rx,
        errors, timeouts;
-     - the `during_step` list, each fetcher polled at its own `poll_interval_s`: worker counts from `aws.ecs_api`
-       (`ecs`; none on `lambda`) and queue depth from `SqsTransportCollector` (both hosts). No CPU / memory fetcher:
+     - the `during_step` list, each fetcher polled at its own `poll_interval_s`, start to start (the read's own time
+       counts towards the interval; decided 2026-12-01, H3): worker counts from `aws.ecs_api`
+       (`ecs`; none on `lambda`) and queue depth from `SqsQueueDepthFetcher` (both hosts). No CPU / memory fetcher:
        every AWS CPU / memory source has history, so it's in `after_step`.
   2. **Cool-down only:** the built-in client check, then the `cooldown_checks` list through `fetch()` and
      `is_settled()`; it only decides when the step ends.
   3. **After each step's cool-down,** after the wait, the `after_step` list for (step start, step end):
-     - `TraceCollector` → stage timestamps per request, joined to the client rows by `request_id` → stage durations;
+     - `TraceFetcher` → stage timestamps per request, joined to the client rows by `request_id` → stage durations;
      - the other scaling fetchers (`aws.ecs_scaling_activities`, `aws.cloudwatch_metric.ConcurrentExecutions`);
      - the other resource usage fetchers (`aws.ecs_service_metrics`, `aws.ecs_container_insights`,
        `aws.lambda_insights`, `aws.lambda_report_memory`).
-  4. **Outside the steps:** the `after_all_steps` list once after the last step, before teardown (empty on both AWS
-     hosts); the `after_teardown` list by the optional `post-run` command (AWS: billed cost, ~1 day after).
+  4. **Outside the steps:** the `after_all_steps` list once after the last step, by the `after-all-steps` command,
+     before `plot` (empty on both AWS hosts); the `after_teardown` list by the optional `post-run` command (AWS: billed cost, ~1 day after).
 - **Run timeline (one host × mode × message type):**
 
   ```text
-  |= 1 deploy =|======== 2 step, step, ... ========|= 3 plot =|= 4 finish =|┄ ~1 day ┄|= 5 post-run =|
+  |= 1 deploy =|======== 2 step, step, ... ========⏸|= 3 after-all-steps =|= 4 plot =|= 5 finish =|┄ ~1 day ┄|= 6 post-run =|
   ```
 
-  Each part is its own command (see [Selecting what to run](#selecting-what-to-run-cli)); `ak-bench run` chains 1–4.
+  Each part is its own command (see [Selecting what to run](#selecting-what-to-run-cli)); `ak-bench run` chains 1–5 (⏸ is its wait).
   1. **`deploy`** (minutes): deploy with every resource tagged
      `ak-bench-run-id=<run-id>-<host>-<mode>-<message-type>`, record the run metadata, print the deployment id.
   2. **`step`, once per step run:** one test type at one step number. `run` uses the default order: step numbers
      1 → 10 → 100 → 1000; for each, a steady step run, then a burst step run. Every step run is the four-part step
-     above, with its own live tracking and its own after-step fetch, and writes its own CSVs and its row of
-     `summary.csv`.
-  3. **`plot`:** draw the graphs from the CSVs so far (any time, as often as needed).
-  4. **`finish`:** run the `after_all_steps` list (and re-plot if it stored anything), then tear the deployment down.
-  5. **`post-run`** (optional, only for a host with an `after_teardown` list), once the data is ready: AWS runs Cost
+     above, with its own live tracking and its own after-step fetch, and writes its own CSVs.
+  3. **`after-all-steps`:** run the `after_all_steps` list once (`run` first waits `after_all_steps_wait_s`, default 0,
+     unless the list is empty).
+  4. **`plot`:** draw the graphs from the CSVs so far (any time, as often as needed).
+  5. **`finish`:** tear the deployment down; it reads no data and draws no graphs.
+  6. **`post-run`** (optional, only for a host with an `after_teardown` list), once the data is ready: AWS runs Cost
      Explorer for each host × mode × message type's tag value (~1 day after teardown); writes its `cost.csv` and draws
-     the billed cost graph.
+     only the billed cost graph.
 
 ### Throughput and latency
 
@@ -217,9 +235,9 @@ path.
   it.
 - **Latency traces:** per request, the AK stage timestamps from the trace logs, joined to the client times by
   `request_id`.
-  - A `TraceCollector` per log backend (not per host) fetches the step's trace lines after its cool-down and returns
+  - A `TraceFetcher` per log backend (not per host) fetches the step's trace lines after its cool-down and returns
     a `TraceInfo` (`{request_id: {stage: ts}}`). Parsing is shared and lives in AK. It extends
-    `InfoFetcher[TraceInfo]` and sits in the host's `after_step` list (logs have history; see [Hosts](#hosts)).
+    `BaseFetcher[TraceInfo]` and sits in the host's `after_step` list (logs have history; see [Hosts](#hosts)).
   - Per request, one duration per request-path `TraceStage` value (previous stage → this stage), plus `CLIENT_RECEIVED`
     (`RESPONSE_DELIVERED` → client received). Empty when either point is missing. `AGENT_DONE` follows
     `AGENT_FIRST_CHUNK` in delta and `AGENT_START` in complete (`AGENT_FIRST_CHUNK` is delta only), so a stage that
@@ -235,19 +253,19 @@ path.
 - `ScalingInfoFetcher` ABC: one class per **way** of reading worker counts on one platform (not one per cloud, not one
   per deployment type).
   - `name` (registry name, used in CSV columns) and `count_types` (the counts it gives, e.g. `{"desired",
-    "running"}`), plus the `InfoFetcher` constructor parameters `poll_interval_s` and `settle_window_s` (see
+    "running"}`), plus the `BaseFetcher` constructor parameters `poll_interval_s` and `settle_window_s` (see
     [Hosts](#hosts)).
-  - Extends `InfoFetcher[ScalingInfo]` (see [Hosts](#hosts)): `fetch(run, deployment, start, end) -> ScalingInfo` is
+  - Extends `BaseFetcher[ScalingInfo]` (see [Hosts](#hosts)): `fetch(run, deployment, start, end) -> ScalingInfo` is
     the only method a subclass writes (reads, stores nothing). `store()` and `is_settled()` are written once in
-    `ScalingInfoFetcher`; `fetch_and_store()` (calls `fetch()`, then `store()`) once in `InfoFetcher`.
+    `ScalingInfoFetcher`; `fetch_and_store()` (calls `fetch()`, then `store()`) once in `BaseFetcher`.
   - Where it runs is set by which of the host's lists it's in, not by the fetcher: `during_step` = a background task
     calls `fetch_and_store` every `poll_interval_s` with (last poll, now), from the start of `before` until the
     cool-down ends; `after_step` = `fetch_and_store` once per step for (step start, step end), after the cool-down
     and the configured wait; `cooldown_checks` = `fetch()` + `is_settled()`.
   - `ScalingInfo` = count samples `(ts, tier, count_type, value)` + optional worker spans
     `(tier, worker, started, stopped, extra)`.
-  - Loops over the deployer's `Deployment.resources` (tier → resource ids), so adding a tier changes only the
-    deployer.
+  - Loops over the `Deployment.resources` (tier → resource ids) from `deployment.json`, so adding a tier changes
+    only the deployment folders.
   - Generic fetchers take constructor parameters (e.g. one CloudWatch metric fetcher given namespace, metric,
     dimension).
 - A host can bind several scaling fetchers. Every bound fetcher runs; there is no config switch for fetchers. All
@@ -283,18 +301,18 @@ path.
   that finished an invocation in the period, so `period_s` stays at 1 min or more (invocations last up to the 60 s
   agent runner timeout). Same missing-period rule as above, with its own `log_delay_s` (log ingestion delay).
 
-- Queue depth per window (input and output separately) from a `TransportCollector`, chosen by transport (`sqs`). It
-  extends `InfoFetcher[QueueInfo]`; `QueueInfo` = samples `(ts, queue, waiting, in_flight)`. SQS only gives the
-  current depth, so `SqsTransportCollector` is in `during_step` and in `cooldown_checks` with
+- Queue depth per window (input and output separately) from a `QueueDepthFetcher`, chosen by transport (`sqs`). It
+  extends `BaseFetcher[QueueInfo]`; `QueueInfo` = samples `(ts, queue, waiting, in_flight)`. SQS only gives the
+  current depth, so `SqsQueueDepthFetcher` is in `during_step` and in `cooldown_checks` with
   `settle_window_s = 60`.
-- Derived per step, per tier and per fetcher (summary CSV), from `t_load_up` (first send) and `t_load_down` (end of
-  load):
+- **Later** (with the summary CSV, see [Later: summary CSV and graphs comparing the steps](#later-summary-csv-and-graphs-comparing-the-steps)):
+  derived per step, per tier and per fetcher, from `t_load_up` (first send) and `t_load_down` (end of load):
   - scale up: decision delay, first new worker, scale-up done, backlog drained;
   - scale down: scale-down start, scale-down done;
   - counts: `workers_before_up`, `workers_peak`, `workers_before_down`, `workers_after_down`;
   - rate in workers / min: workers added ÷ (scale-up done − `t_load_up`), workers removed ÷ (scale-down done −
     `t_load_down`); never divides by 0, empty for a step that didn't scale (decided 2026-11-03);
-  - a 1-minute value (Lambda's metric) is already stored at the end of its minute (see `InfoFetcher` under Hosts):
+  - a 1-minute value (Lambda's metric) is already stored at the end of its minute (see `BaseFetcher` under Hosts):
     "10:01 → 61" = reached by 10:02:00;
   - a count with no source stays empty; a step that didn't scale records e.g. 1 → 1.
 
@@ -304,7 +322,7 @@ path.
   the platform gives it, otherwise per tier.
 - `ResourceUsageFetcher` ABC, separate from `ScalingInfoFetcher` (different sources and delays; scaling must work with
   no resource usage fetcher).
-  - Extends `InfoFetcher[ResourceUsage]`, so the same methods and parameters as `ScalingInfoFetcher`: `name`,
+  - Extends `BaseFetcher[ResourceUsage]`, so the same methods and parameters as `ScalingInfoFetcher`: `name`,
     `poll_interval_s`, `fetch(run, deployment, start, end) -> ResourceUsage` (the only one a subclass writes),
     `store()` (once in `ResourceUsageFetcher`), `fetch_and_store()`. It has no `is_settled()`, so it can't be in
     `cooldown_checks`.
@@ -321,13 +339,13 @@ path.
   - **`ResourceUsage`: everything one `fetch()` call returns**: a list of `ResourceSample`s across every tier, worker,
     metric and time in `[start, end]`. A wrapper rather than a bare list so per-fetch details (e.g. what the source
     was missing) can be added later without changing the signature, same as `ScalingInfo`.
-  - The shared resource collector turns the samples into the per-window percentile columns, the summary columns and
+  - The shared resource collector turns the samples into the per-window percentile columns and
     `resource-usage.csv`. Fetchers never compute percentiles; the only reduction inside a fetcher is the Lambda
     query's per log stream × window step, to stay under the Logs Insights row limit.
   - Units: CPU as % of one worker's allocation; memory in MiB and as %.
   - **No CPU on Lambda:** AWS gives no Lambda CPU utilization (Lambda Insights only has CPU time), so Lambda records
     memory only and its CPU columns stay empty.
-  - Shares the CloudWatch metric / Logs Insights helpers with the scaling fetchers and TraceCollector.
+  - Shares the CloudWatch metric / Logs Insights helpers with the scaling fetchers and TraceFetcher.
 - Phase 1 fetchers:
 
   | Fetcher | Gives | Host and list |
@@ -337,14 +355,14 @@ path.
   | `aws.lambda_report_memory` (`REPORT` `Max Memory Used`) | memory per environment | `lambda`: `after_step` |
   | `aws.lambda_insights` (Lambda Insights extension) | memory per environment | `lambda`: `after_step`, on by default |
 
-- Lambda Insights: the deployer adds the layer when on (the `layers` variable exists on every function,
-  `ak-aws/serverless/variables.tf:309,328,349`, ...); `host_settings.lambda.lambda_insights: false` switches it off (applied at `deploy`).
+- Lambda Insights: the `lambda-*` deployment folders add the layer when on (the `layers` variable exists on every
+  function, `ak-aws/serverless/variables.tf:309,328,349`, ...); `host_settings.lambda.lambda_insights: false` switches it off (applied at `deploy`).
 - Lambda Logs Insights queries reduce in the query (per log stream × window), not by fetching raw invocations.
 
 ### Cost
 
 - **Read by a `CostFetcher`** (decided 2026-11-06, replaces the separate `BillingReader`): it extends
-  `InfoFetcher[CostInfo]` like every other fetcher (`fetch(run, deployment, start, end) -> CostInfo`, `store()`
+  `BaseFetcher[CostInfo]` like every other fetcher (`fetch(run, deployment, start, end) -> CostInfo`, `store()`
   writes `cost.csv`). `CostInfo` = rows of `CostItem(period_start, period_end, service, usd, metric)`; empty where a
   platform has no bill.
   - Where it runs is the host's choice. A platform whose bill can be read per step can put it in `after_step` (each
@@ -357,8 +375,8 @@ path.
     built from `deployment`), grouped by service. Whole run only.
     - Metric: **`UnblendedCost`**, the usage at the rate AWS charged, **without discounts and credits** (those are
       separate line items; `NetUnblendedCost` is the after-discount view, not used). Recorded with the billed cost.
-    - The tag is set **at deploy time**: the deployer puts `ak-bench-run-id=<run-id>-<host>-<mode>-<message-type>` on
-      every resource it creates (Terraform `default_tags`). The value is unique per host × mode × message type (decided
+    - The tag is set **at deploy time**: the deployment folder's Terraform puts
+      `ak-bench-run-id=<run-id>-<host>-<mode>-<message-type>` on every resource it creates (Terraform `default_tags`). The value is unique per host × mode × message type (decided
       2026-11-04, PR #893 review; message type added 2026-11-05), so each host × mode × message type's `cost.csv` holds
       only its own deployment's bill. A new run gets new values.
     - **All the steps together, never per step:** one deployment, tagged once, serves every step of both test types,
@@ -380,10 +398,25 @@ path.
 
 ### Benchmark project
 
-- A standalone project in a new top-level `benchmarks/` directory with its own `pyproject.toml` (uv), like `e2e/`.
+- A standalone project in a new top-level `benchmark/` directory with its own `pyproject.toml` (uv), like `e2e/`.
   Not part of the `agentkernel` package.
   - Depends on `agentkernel` for `TraceStage` and the trace-line parser, and for the benchmarked app.
+  - The harness and the app use only AK's public API (`agentkernel.core`, `agentkernel.identity`,
+    `agentkernel.secret`, `agentkernel.<framework>`), never AK internals such as `core/util/` or private config
+    classes (decided 2026-11-24, #912).
+  - The benchmarked app (mock agent) is `benchmark/app/`, its own uv project like `e2e/app/`, since it is deployed
+    and the harness isn't (decided 2026-11-23, #912).
+  - The cloud-free tests of the harness (decided 2026-11-23, #912) and of the app in `benchmark/app/` (decided
+    2026-11-25, #912) run in the repo's test workflow.
   - Cloud SDKs (`boto3`), data and plotting libraries are dependencies of this project only.
+  - Code split by role, not by topic (decided 2026-11-24, #912):
+    - `fetchers/`: the only code that calls a cloud or platform SDK. `fetchers/core/` holds the `BaseFetcher`
+      contracts; then one folder per platform called (`aws/`, later `gcp/`, `kubernetes/`, ...), each with one
+      subfolder per fetcher family (`scaling/`, `resources/`, `trace/`, `queue_depth/`, `cost/`).
+    - `hosts/`: the host bundles and the registry; `load/`: talks to the deployed app; `run/`: the commands and the
+      step; `results/`: the CSVs, metadata and graphs, from the stored files only.
+    - A `core/` folder only where there are contracts, a `common/` folder for shared helpers that aren't contracts
+      (e.g. `fetchers/aws/common/`); neither is created empty.
 - Components are classes with one responsibility each.
 - **Its own config file**, `ak-bench.yaml`, not `AKConfig`. Departure from the "reuse existing configuration" house
   pattern, because these are benchmark settings, not AK runtime config. Example with every key (decided 2026-11-06;
@@ -400,8 +433,11 @@ path.
     before_window_s: 60
     max_cooldown_s: 2700           # 45 min
     after_step_wait_s: 60          # wait before the after-step fetch
+    after_all_steps_wait_s: 0      # run only: wait after the last step, before after-all-steps
     client_timeout_s: 300
     time_window_s: 1               # no default
+    cooldown_poll_interval_s: 10   # time between two cool-down polls (step-end check)
+    cooldown_lookback_s: 180       # how far back each cooldown_checks fetch() reads
 
   steady_traffic:
     min_send_interval_s: 1
@@ -426,18 +462,23 @@ path.
     max_delay: 5                   # no default (seconds)
   ```
 
-  - The other fetcher settings (`settle_window_s`, `metric_delay_s`) stay in the host code: they follow how that
-    host's source behaves. See [Mock agent](#mock-agent) for the `mock_agent` rules.
+  - Loaded with pydantic-settings' own YAML source, not AK's internal config loader (decided 2026-11-24, #912).
+  - The other fetcher settings (`settle_window_s`, `metric_delay_s`, `period_s`) stay in the host code: they follow how
+    that host's source behaves. See [Mock agent](#mock-agent) for the `mock_agent` rules.
   - `hosts`, `modes`, `message_types`, `test_types` and `load_steps` are also CLI arguments; see L3.
-- Registries follow AK's factory shape: built-in short names, dotted-path bring-your-own, unknown name → error naming
-  the built-ins.
+- The host registry and the driver factory have built-in short names only, no dotted-path bring-your-own: only the AK
+  team runs the benchmark, so a new host or driver is a new built-in (decided 2026-11-23, #912). An unknown name →
+  error naming the built-ins.
+- A `fetchers.<name>` key that no fetcher of any registered host has (e.g. a typo) is refused before anything is
+  deployed, naming the key and the known fetcher names (decided 2026-11-23, #912; checked against every host so one
+  `ak-bench.yaml` serves them all).
 
 ```mermaid
 graph LR
     CLI["CLI"] --> ORCH["Run orchestrator<br/>(per host × mode × message type)"]
     ORCH --> HOST["Host bundle<br/>(host registry)"]
-    HOST --> DEP["Deployer"]
-    HOST --> IF["InfoFetchers (one base class)<br/>scaling, resource usage, trace,<br/>transport, cost"]
+    ORCH --> DEP["Deployment folder<br/>(deploy.sh / destroy.sh)"]
+    HOST --> IF["Fetchers (one base class, BaseFetcher)<br/>scaling, resource usage, trace,<br/>queue depth, cost"]
     ORCH --> SR["Step runner (per step)"]
     SR -->|"during_step: background,<br/>before → end of cool-down"| IF
     SR -->|"cooldown_checks: fetch() + is_settled()"| IF
@@ -446,39 +487,68 @@ graph LR
     SR --> LG["Load generator"]
     LG --> DRV["ClientDriver"]
     DRV -->|WebSocket| AK["AK app<br/>(mock runner, in_memory sessions, TRACE on)"]
-    ORCH --> SHARED["Shared: collectors, step-end check,<br/>derived numbers, CSVs, plots"]
+    ORCH --> SHARED["Shared: collectors, step-end check,<br/>CSVs, plots"]
 ```
 
 ### Selecting what to run (CLI)
 
 - One CLI, `ak-bench`. **The run is split into commands that can be run one at a time** (decided 2026-11-06), so a
-  person can deploy once, run single steps when they choose, plot, and tear down. `ak-bench run` chains them.
+  person can deploy once, run single steps when they choose, read the after-all-steps data, plot, and tear down.
+  `ak-bench run` chains them.
 
   | Command | What it does |
   |---|---|
-  | `deploy --host <h> --mode <m> --message-type <t> [--run-id <id>]` | Deploys one host × mode × message type, tags every resource, writes `run-metadata.json` and the deployment's `state.json` (the saved `Deployment`, the load steps from `ak-bench.yaml`, step windows, teardown time). Prints the **deployment id**: the tag value `<run-id>-<host>-<mode>-<message-type>`. Starts a new run id unless `--run-id` is given (to put several deployments in one run folder); refuses a host × mode × message type that already has a deployment in that run, since the tag value and folder would clash. |
-  | `step --deployment <id> --test-type steady\|burst --step <N> [--warm-up] [--replace]` | Runs **one** step run (the four parts of the [step timeline](#step-timeline)) with the host's `during_step`, `cooldown_checks` and `after_step` lists. `--step` is one number, not a list, and must be one of the load steps in `ak-bench.yaml`. Writes `step-<N>/` and its row of the test type's `summary.csv`. |
+  | `deploy --host <h> --mode <m> --message-type <t> [--run-id <id>] [--build-ak-local]` | Deploys one host × mode × message type (runs its deployment folder's `deploy.sh`), tags every resource, writes `run-metadata.json` and the deployment's `state.json` (the saved `Deployment`, the load steps from `ak-bench.yaml`, step windows, teardown time). Prints the **deployment id**: the tag value `<run-id>-<host>-<mode>-<message-type>`. Starts a new run id unless `--run-id` is given (to put several deployments in one run folder); refuses a host × mode × message type that already has a deployment in that run, since the tag value and folder would clash. `--build-ak-local` deploys agentkernel built from the ak-py working tree instead of PyPI (see [Deployment folders](#deployment-folders)). |
+  | `step --deployment <id> --test-type steady\|burst --step <N> [--replace]` | Runs **one** step run (the four parts of the [step timeline](#step-timeline)) with the host's `during_step`, `cooldown_checks` and `after_step` lists. `--step` is one number, not a list, and must be one of the load steps in the deployment's `state.json`. Writes `step-<N>/`. |
+  | `step --deployment <id> --force-unlock [--yes]` | Clears a deployment lock held from another machine and runs no step (see the lock rules below). `--yes` skips the confirmation. |
   | `plot --deployment <id>` or `--run-id <id>` | Draws every graph from the CSVs of the steps run so far, written into the same `graphs/` folders. Any time, as often as needed. |
-  | `finish --deployment <id>` | Runs the `after_all_steps` list (and re-plots if it stored anything, so its data is in the graphs), tears down, records the teardown time. Says whether `post-run` is needed (an `after_teardown` list that isn't empty). |
-  | `post-run --deployment <id>` or `--run-id <id>` (optional) | Runs the `after_teardown` list (AWS: the billed cost); fills its CSVs, re-plots. The person decides when to run it (AWS: about a day after teardown, once Cost Explorer has the bill). Can be run again. |
-  | `run [--host] [--mode] [--message-type] [--steps]` | For each selected host × mode × message type: `deploy` → `step` for every configured step in the default order → `plot` → `finish`. |
+  | `after-all-steps --deployment <id>` | Runs the `after_all_steps` list once over (deploy start, now) and stores what it returns. Refuses a deployment already torn down. Can be run again: it reads the whole window again and replaces what it stored. |
+  | `finish --deployment <id>` | Tears down (`destroy.sh`), records the teardown time; refuses a deployment already torn down. Says whether `post-run` is needed (an `after_teardown` list that isn't empty). |
+  | `post-run --deployment <id>` or `--run-id <id>` (optional) | Runs the `after_teardown` list (AWS: the billed cost); fills its CSVs, draws only those fetchers' graphs (cost → the cost-by-service graph). The person decides when to run it (AWS: about a day after teardown, once Cost Explorer has the bill). Can be run again. |
+  | `run [--host] [--mode] [--message-type] [--steps] [--build-ak-local]` | For each selected host × mode × message type: `deploy` (with `--build-ak-local` passed on) → `step` for every configured step in the default order → wait `after_all_steps_wait_s` → `after-all-steps` → `plot` → `finish`. A failed step, `after-all-steps` or `plot` stops it and leaves the deployment up; the error prints the `finish` command. |
 
-- `run`'s `--host <name>`, `--mode <name>` and `--message-type <name>` are each repeatable (default: all). Covers all ×
-  all, one host, one mode on one host, one mode on all hosts, one message type of a mode. `--steps` picks a subset of the
-  load steps in `ak-bench.yaml`; every value is checked before anything is deployed and a value not in that list is
-  refused (PR #893 review). Test types from config (default both).
+- Every command also takes the global options `--config <file>` (default: `$AK_BENCH_CONFIG_PATH_OVERRIDE`, else
+  `./ak-bench.yaml`), `--results-dir <dir>` (default: `benchmark/results/`, git-ignored) and `--deploy-root <dir>` (the folder holding the
+  deployment folders, default: `benchmark/app/deploy/`), given before the command name.
+
+- **Failures never leave a deployment running unnoticed** (decided 2026-11-23, #912):
+  - a failed step, `after-all-steps` or `plot` stops `run` and leaves the deployment up, so someone can look at it;
+    the error prints `ak-bench finish --deployment <id>` to tear it down;
+  - a failed `deploy.sh` is followed by `destroy.sh` for what it may have created, and `deploy` exits with an error;
+  - every command releases the deployment lock on every exit (done, error, Ctrl-C);
+  - a failed `destroy.sh` is logged in the run log and `finish` exits with an error, so the person knows resources
+    may be left running;
+  - **Ctrl-C ends only the current command** (decided 2026-11-26, #912): it tears nothing down (`destroy.sh` is not
+    started, the teardown time stays unset), releases the deployment lock, leaves `state.json` whole, writes a run-log
+    `WARNING` naming the deployment id, saying its resources may still be running and that
+    `ak-bench finish --deployment <id>` tears them down (not for a deployment already torn down), and exits with 130. `run` stops at once and runs
+    `finish` for no deployment. Ctrl-C during `deploy.sh` still leaves the deployment in `state.json` (id, auth secret,
+    deploy inputs), so a later `finish` runs `destroy.sh` for it.
+
+- `run`'s `--host <name>`, `--mode <name>` and `--message-type <name>` are each repeatable (default: the `hosts`,
+  `modes` and `message_types` lists in `ak-bench.yaml`, else all). Covers all × all, one host, one mode on one host,
+  one mode on all hosts, one message type of a mode. `--steps` picks a subset of the load steps in `ak-bench.yaml`;
+  every value is checked before anything is deployed and a value not in that list is refused (PR #893 review). Test types from config (default both).
 - `--mode` and `--message-type` take AK's config values (e.g. `--mode async --message-type complete`), the same names
   used in the results folders. `--test-type` takes `steady` or `burst`.
-- **`step` rules:**
-  - Refuses to start while another step is running on the same deployment (a lock in `state.json`), so two loads never
-    mix. The lock records the process id and machine; a lock whose process is no longer running (a step that was
+- **One command at a time per deployment** (decided 2026-11-25, #912): `deploy`, `step`, `after-all-steps`, `plot`,
+  `finish` and `post-run` each hold a lock in `state.json` while they work, and another command on the same deployment is refused
+  until it ends. So two loads never mix, `finish` can't tear down under a running step, and a step can't start on a
+  deployment being torn down. `run` takes no lock of its own; each command it calls takes and releases it.
+  - The lock records the process id and machine; a lock whose process is no longer running (a command that was
     killed) counts as stale and is taken over, with a run-log entry.
+  - A lock held from another machine can't be checked, so `step --deployment <id> --force-unlock` clears it after a
+    confirmation, with a run-log entry; it's documented in `--help` and the testing checklist (decided 2026-11-23,
+    #912).
+- **`step` rules:**
   - Refuses a step whose folder already exists, unless `--replace` is given.
   - `--step` must be one of the deployment's load steps, the list `deploy` stored in `state.json` (the list the step
     folders are padded to). Changing the load steps in `ak-bench.yaml` takes a new `deploy` (PR #893 review).
   - Order is the person's choice; the default order (steady N, then burst N, then the next N) is what `run` uses and
     what the testing checklist recommends.
-  - `--warm-up`: runs the step as normal but writes it to `warm-up/`, left out of `summary.csv` and the graphs.
+  - **No warm-up step** (decided 2026-11-23): `step` has no warm-up option and `run` runs none,
+    since every step starts from the minimum workers on purpose and a one-request warm-up warms only one worker.
+    If a run needs one, it's added by hand to the run script.
   - Records the benchmark settings it ran with in `step-<N>/step-metadata.json`, since `ak-bench.yaml` can change
     between commands.
   - Starts from wherever the deployment is. Normally that's the minimum workers, because the previous step's
@@ -489,41 +559,124 @@ graph LR
 
 ### Run flow
 
-- For each selected host × mode × message type: **`deploy` (+ run metadata) → `step` per step run → `plot` →
-  `finish` (`after_all_steps` list, tear down)**; later, the optional `post-run` runs the `after_teardown` list. Each
-  step writes its own CSVs and its row of `summary.csv`, so there's no separate "write run-level CSVs" stage.
+- For each selected host × mode × message type: **`deploy` (+ run metadata) → `step` per step run → wait →
+  `after-all-steps` → `plot` → `finish` (tear down)**; later, the optional `post-run` runs the `after_teardown` list. Each
+  step writes its own CSVs, so there's no separate "write run-level CSVs" stage (the summary CSV, when it's added, is
+  one: see [Later](#later-summary-csv-and-graphs-comparing-the-steps)).
   - **Run test types:** every step stores its own data: live tracking from the start of `before` to the end of the
     cool-down, then the data with history after the cool-down and the configured wait (see
     [Step timeline](#step-timeline)).
-  - Every resource the deployer creates carries the tag `ak-bench-run-id=<run-id>-<host>-<mode>-<message-type>` (one
-    value per host × mode × message type).
+  - Every resource the deployment folder creates carries the tag
+    `ak-bench-run-id=<run-id>-<host>-<mode>-<message-type>` (one value per host × mode × message type).
+
+**Stages, and the command that runs each** (`run` chains 0–5; every stage is also its own command):
+
+```text
+━━ ak-bench run [--host …] [--mode …] [--message-type …] [--steps …] ━━  covers 0 → 5, for each host × mode × message type
+                                                                          (6 is never part of run)
+
+0. Pre-checks
+   ▶ run: all combinations, before the first deploy
+   ▶ deploy: its own combination only, at its start
+   └─ every combination checked: host's fetcher lists valid, driver exists for mode × message type,
+      fetcher names in ak-bench.yaml known, deployment folder present → a bad one stops the run before anything is deployed
+
+1. Deploy
+   ▶ ak-bench deploy --host H --mode M --message-type T [--run-id R] [--build-ak-local]   → prints the deployment id
+   ├─ 1.1 create state.json (run_id, deployment_id, auth secret, load_steps, host_settings, deploy_started)
+   ├─ 1.2 record git state
+   ├─ 1.3 deploy.sh  → endpoint saved, deploy_finished
+   ├─ 1.4 write run metadata
+   └─ (on failure: destroy.sh runs for what was created)
+
+2. Steps  (in run: once per load step × test type, in test_types order: steady N, burst N, steady M, …)
+   ▶ ak-bench step --deployment D --test-type steady|burst --step N [--replace]   → one step, all of 2.1–2.7
+   ├─ 2.1 Connect          open N client connections
+   ├─ 2.2 Before window    before_window_s (60 s), no load; during_step fetchers start polling
+   │                       cool-down checks read their starting value at the end
+   ├─ 2.3 Load             burst or steady (load_time_s 300 s); t_load_up → t_load_down
+   ├─ 2.4 Cool-down        every 10 s: all requests answered, then each cooldown_checks fetcher settled
+   │                       for its settle_window_s (each read covers the last cooldown_lookback_s, 180 s),
+   │                       capped by max_cooldown_s (2700 s); then last during_step read, polling stops,
+   │                       connections close → `ended`
+   ├─ 2.5 After-step wait  after_step_wait_s (60 s)
+   ├─ 2.6 After-step fetch after_step fetchers once over [started, ended]
+   │                       → resource-usage.csv, scaling CSVs, stage-timestamps.csv
+   └─ 2.7 Write            step timestamps into state.json; per-request.csv, per-time-window.csv, step-metadata.json
+
+   ⏸ Wait  after_all_steps_wait_s (0 s), once per deployment, only in run
+           (skipped when the host has no after_all_steps fetchers; by hand you choose when to go on)
+
+3. After all steps
+   ▶ ak-bench after-all-steps --deployment D      (refused after teardown; can be run again: re-reads, replaces)
+   └─ after_all_steps fetchers once over [deploy_started, now] → stored for the deployment
+
+4. Plot
+   ▶ ak-bench plot --deployment D | --run-id R      (can be run any time; --run-id plots every deployment in the run)
+   ├─ 4.1 each step's graphs from its CSVs
+   └─ 4.2 cost graph (only if cost.csv exists); no built-in graph reads the stage 3 data yet
+
+5. Finish
+   ▶ ak-bench finish --deployment D
+   ├─ 5.1 teardown: destroy.sh → teardown_at
+   └─ 5.2 prints whether post-run is needed
+   (reads no data, draws no graphs)
+
+━━ end of what ak-bench run does ━━
+   (a failed step, after-all-steps or plot stops run and leaves the deployment up;
+    the error prints `ak-bench finish --deployment D` to delete it)
+
+6. Post-run  (about a day after finish; refused if not torn down)
+   ▶ ak-bench post-run --deployment D | --run-id R      (by hand only, never run by run)
+   ├─ 6.1 after_teardown fetchers over [deploy_started, teardown_at]   (AWS: cost)
+   └─ 6.2 draws only those fetchers' graphs (cost → cost-by-service); a fetcher with no graph is logged, not drawn
+
+Extra:
+   ▶ ak-bench step --deployment D --force-unlock [--yes]   clears a stuck deployment lock, runs no step
+
+By hand, the order is: deploy → step (once per load step × test type) → after-all-steps → plot → finish
+→ (a day later) post-run.
+```
 
 **The whole flow** (one host × mode × message type):
 
 ```mermaid
 flowchart TD
-    DEP["<b>deploy</b> (once per host × mode × message type)<br/>returns the Deployment: endpoint, resources, queues, logs<br/>+ record run metadata"]
+    subgraph RUN["ak-bench run: stages 0 → 5, for each host × mode × message type"]
+        PRE["<b>0 · Pre-checks</b> (run: every combination, before the first deploy; deploy: its own)<br/>fetcher lists, driver for mode × message type, fetcher names, deployment folder"]
+        DEP["<b>1 · Deploy</b> · ak-bench deploy (once per host × mode × message type)<br/>state.json, deploy.sh → the Deployment: endpoint, resources, queues, logs<br/>+ record run metadata"]
 
-    subgraph STEP["One step command: one test type (steady or burst) at one step number N"]
-        B["<b>1 · before</b> (no load, 1 min: default, configurable)<br/>idle baseline for the graphs<br/>at its end: read the starting worker counts (fetch only)"]
-        L["<b>2 · Send requests</b> (this run's test type only)<br/>client stores per request: id, sent, received"]
-        C["<b>3 · Check cool-down</b>: over when, in one poll, checked in order:<br/>1. all requests settled (built in, always first)<br/>2. each cooldown_checks fetcher in order: is_settled()<br/>(AWS: queues empty, then workers back)<br/>(max 45 min: default, configurable)"]
-        W["<b>4 · Wait</b> (1 min: default, configurable)<br/>logs and metrics arrive late"]
-        H["<b>5 · Fetch and store: data with history</b><br/>after_step list · once per step<br/>fetch_and_store(step start, step end)<br/>latency stages from the logs (TraceCollector),<br/>ECS scaling activities, ConcurrentExecutions,<br/>Container / Lambda Insights, ECS service metrics"]
-        LIVE[["<b>Live InfoFetchers, in the background</b><br/>during_step list · no history: only 'what is it now',<br/>so it has to be polled while it happens<br/>one task per fetcher, every poll_interval_s:<br/>fetch_and_store(last poll, now)<br/>ECS API worker counts,<br/>queue depth"]]
+        subgraph STEP["2 · One step · ak-bench step: one test type (steady or burst) at one step number N"]
+            CON["<b>2.1 · Connect</b><br/>open the N client connections"]
+            B["<b>2.2 · before</b> (no load, 1 min: default, configurable)<br/>idle baseline for the graphs<br/>at its end: read the starting worker counts (fetch only)"]
+            L["<b>2.3 · Send requests</b> (this run's test type only)<br/>client stores per request: id, sent, received"]
+            C["<b>2.4 · Check cool-down</b>: over when, in one poll, checked in order:<br/>1. all requests settled (built in, always first)<br/>2. each cooldown_checks fetcher in order: is_settled()<br/>(AWS: queues empty, then workers back)<br/>(max 45 min: default, configurable)"]
+            W["<b>2.5 · Wait</b> (1 min: default, configurable)<br/>logs and metrics arrive late"]
+            H["<b>2.6 · Fetch and store: data with history</b><br/>after_step list · once per step<br/>fetch_and_store(step start, step end)<br/>latency stages from the logs (TraceFetcher),<br/>ECS scaling activities, ConcurrentExecutions,<br/>Container / Lambda Insights, ECS service metrics"]
+            WR["<b>2.7 · Write</b><br/>step times into state.json;<br/>per-request.csv, per-time-window.csv, step-metadata.json"]
+            LIVE[["<b>Live fetchers, in the background</b><br/>during_step list · no history: only 'what is it now',<br/>so it has to be polled while it happens<br/>one task per fetcher, every poll_interval_s:<br/>fetch_and_store(last poll, now)<br/>ECS API worker counts,<br/>queue depth"]]
 
-        B --> L --> C
-        C -- "no: poll again in 10 s<br/>(fetch only, no store)" --> C
-        C -- "yes: step ends" --> W --> H
-        B -. "starts at the start of before" .-> LIVE
-        C -. "stops when the cool-down ends:<br/>one last fetch_and_store, cancel after 30 s" .-> LIVE
+            CON --> B --> L --> C
+            C -- "no: poll again in 10 s<br/>(fetch only, no store)" --> C
+            C -- "yes: step ends" --> W --> H --> WR
+            B -. "starts at the start of before" .-> LIVE
+            C -. "stops when the cool-down ends:<br/>one last fetch_and_store, cancel after 30 s" .-> LIVE
+        end
+
+        MORE{"More step runs?"}
+        WAIT["<b>⏸ Wait</b> · after_all_steps_wait_s (default 0), only in run<br/>skipped when the host has no after_all_steps fetchers"]
+        AAS["<b>3 · After all steps</b> · ak-bench after-all-steps<br/>after_all_steps list once over [deploy start, now] (empty on AWS)"]
+        PLOT["<b>4 · Plot</b> · ak-bench plot: graphs (PNG)<br/>(each step run already wrote its CSVs)"]
+        FIN["<b>5 · Finish</b> · ak-bench finish: tear down (destroy.sh)<br/>prints whether post-run is needed; reads no data, draws nothing"]
     end
 
-    DEP --> B
-    H --> MORE{"More step runs?"}
-    MORE -- "yes: next step run, from the minimum workers<br/>order: 1 steady → 1 burst → 10 steady → 10 burst → …" --> B
-    MORE -- "no" --> PLOT["<b>plot</b>: graphs (PNG)<br/>(each step run already wrote its CSVs<br/>and its summary.csv row)"] --> FIN["<b>finish</b>: after_all_steps list<br/>(empty on AWS), then tear down"]
-    FIN -.-> BILL["<b>post-run</b> (optional): after_teardown list<br/>AWS: billed cost, ~1 day later,<br/>writes cost.csv, all steps together"]
+    BILL["<b>6 · Post-run</b> · ak-bench post-run (by hand, never part of run)<br/>after_teardown list · AWS: billed cost, ~1 day later,<br/>writes cost.csv, all steps together, draws only the cost graph"]
+
+    PRE --> DEP --> CON
+    WR --> MORE
+    MORE -- "yes: next step run, from the minimum workers<br/>order: 1 steady → 1 burst → 10 steady → 10 burst → …" --> CON
+    MORE -- "no" --> WAIT --> AAS --> PLOT --> FIN
+    FIN -. "~1 day later" .-> BILL
 ```
 
 - **`during_step`:** sources with no history (ECS API counts, queue depth) only say "what it is
@@ -537,31 +690,47 @@ flowchart TD
 
 - **Run metadata** (`run-metadata.json`), recorded by `deploy`. Recorded only, never compared:
   - run: run id, start time, host, platform, execution mode and message type, region, AK version and git commit;
+    the AK version is the one deployed (the app's pinned release, or ak-py's version with `--build-ak-local`);
+    `ak_source` (`local` with `--build-ak-local`, else `pypi`); `git_dirty` (the working tree had uncommitted or
+    untracked changes when the deploy started, so the code may differ from the commit; `null` when git can't tell);
   - per tier: worker size, min / max workers, autoscaling settings (target, cooldowns, Lambda event source
     mapping mode / max concurrency);
   - transport type and settings (batch size); session store type and capacity;
   - resource usage sources: which fetchers ran, Container Insights (standard / enhanced), Lambda Insights on / off;
   - front door (API Gateway WebSocket);
   - agent: mock or real; for the mock agent, min / max agent delay (set at deploy, see [Mock agent](#mock-agent));
+  - `after_all_steps_wait_s` as configured: the wait `run` makes before `after-all-steps` when the host has
+    `after_all_steps` fetchers (the by-hand commands never wait);
   - the benchmark settings are recorded **per step**, in `step-<N>/step-metadata.json`, since `ak-bench.yaml` can
     change between step commands: test type and step number, min / max send interval, steady
     load time, before window, maximum cool-down, wait before the after-step fetch, poll intervals, client timeout,
-    time window size, percentile method, warm-up or not.
-  - Host-side values come from the deployer; a value a host doesn't have stays empty.
+    time window size, percentile method.
+  - Host-side values come from the `settings` in `deployment.json`; a value a host doesn't have stays empty.
 
 ### Load generation
 
 - One shared, mode-independent **load generator** (Python asyncio). It:
-  - starts N clients at the same moment, each with its own user identity and session. Clients never share a user:
+  - starts N clients at the same moment, each with its own user identity and session, and exactly one auth token per user (one user per token, decided
+    2026-11-23, #912). The token is signed: `<user>.<HMAC-SHA256 of the user with a per-deployment secret>`,
+    checked by the benchmarked app's own identity provider, so one secret covers any number of users (the secret is
+    kept in the cloud's secret store, see [Deployment folders](#deployment-folders)). A client is one simulated user
+    with its own WebSocket connection; one load-generator process runs all N clients; each client's user id is `bench-<N>`
+    (decided 2026-11-23, #912). Clients never share a user:
     AK pushes a WebSocket reply to every connection of the reply's `user_id` (`pipeline/response_handler.py:279-287`);
   - sends on a schedule (burst: once; steady: a random gap between sends) and **never waits for a response before
     sending**;
-    receiving runs separately and matches responses to requests by `request_id`;
+    receiving runs separately and matches responses to requests by `request_id` (a reply without one by the id in
+    its text; an id-less error reply, which carries neither, by the connection's only in-flight request; with several
+    in flight, as in steady steps, it can't be attributed and those requests show as `timeout`);
   - sets the `request_id` itself (the WS handler accepts a client id, `pipeline/ws/handler.py:228`; the Lambda WS
     path requires one, `deployment/aws/serverless/core/router/ws_lambda.py:386-387`);
-  - records scheduled send, sent, first chunk and complete times per request from the client clock;
+  - records scheduled send, sent (taken just before the send, like AK's trace lines; decided 2026-11-26), first chunk
+    and complete times per request from the client clock: timestamps are
+    UTC wall-clock time (to line up with AK's UTC trace lines); latency and other client-side durations come from a
+    monotonic clock (decided 2026-11-23, #912);
   - stops waiting for a request after the client timeout and records `status = timeout`.
-- Burst steps also record the **time to answer all N** (first send → last response or timeout).
+- **Later** (with the summary CSV): burst steps also record the **time to answer all N** (first send → last response
+  or timeout).
 - The load generator's own health (CPU, event-loop lag) is not recorded (decided).
 
 ### Client drivers (pluggable execution modes)
@@ -569,8 +738,12 @@ flowchart TD
 - `ClientDriver` ABC: connect → send → receive response events → close.
 - Every driver reports the same timing events (sent, first chunk, complete), so every mode has the same columns. For a
   mode with no chunks, first chunk = complete.
-- Driver factory: built-in short name for WebSocket complete (phase 1), dotted-path bring-your-own. The mode and the
-  message type are config values (`async` + `complete` in phase 1).
+- WebSocket frames carry `"route": "chat"` (AK's default chat route): API Gateway selects the route by
+  `$request.body.route`, and a frame without it goes to `$default`, which doesn't enqueue it. The shared WebSocket
+  handler reads a missing route and `chat` the same way, so one frame works on every host (decided 2026-11-27, #914).
+- Driver factory: built-in short names only, WebSocket complete in phase 1. No bring-your-own: only the AK team runs
+  the benchmark, so a new driver is a new built-in (decided 2026-11-23, #912). The mode and the message type are
+  config values (`async` + `complete` in phase 1).
 - Later drivers (WebSocket delta with time to first chunk, `rest_async`) are new classes plus a factory branch, with
   no harness change.
 
@@ -595,8 +768,8 @@ flowchart TD
 
 ### Hosts
 
-- A `Host` is a bundle: platform name, deployer, and `fetchers`: a `Fetchers` object with five lists that say where
-  each fetcher runs (decided 2026-11-06, replaces the `live_track` parameter, the "first scaling fetcher is the
+- A `Host` is a bundle: platform name and `fetchers` (no deployer, see [Deployment folders](#deployment-folders)): a
+  `FetcherSchedule` object with five lists that say where each fetcher runs (decided 2026-11-06, replaces the `live_track` parameter, the "first scaling fetcher is the
   primary" rule and the separate billing reader):
 
   | List | When it runs | Time window passed to `fetch()` |
@@ -604,30 +777,30 @@ flowchart TD
   | `during_step` | in the background, every `poll_interval_s`, from the start of `before` to the end of the cool-down | (last poll, now) |
   | `cooldown_checks` | every cool-down poll, in list order, after the built-in "all requests settled" check; `fetch()` + `is_settled()`, nothing stored | the latest values |
   | `after_step` | once per step, after the cool-down and the wait ("Fetch & Store") | (step start, step end) |
-  | `after_all_steps` | once, after the last step, before teardown | (deploy start, now) |
+  | `after_all_steps` | once, after the last step, by the `after-all-steps` command (before `plot`) | (deploy start, now) |
   | `after_teardown` | by the optional `post-run` command | (deploy start, teardown end) |
 
   - A fetcher never knows which list it's in; the list picks the time window. One fetcher object can be in several
     lists (e.g. `aws.ecs_api` in `during_step` and `cooldown_checks`); fetchers are stateless, so that's safe.
   - Moving a fetcher to another part of the run is a one-line move between lists.
-  - Summary CSVs and graphs aren't in the lists: they don't read the platform, and they're the same shared code for
+  - CSVs and graphs aren't in the lists: they don't read the platform, and they're the same shared code for
     every host.
   - **Start-up check** (when the host is loaded, before anything is deployed): every fetcher in `cooldown_checks` has
     `is_settled()`, and a scaling fetcher there gives `running`.
 - A host registry maps names to bundles; a new host or platform is a registration, not a harness change.
-- Code is grouped in folders by cloud (`platforms/aws/`, later `platforms/gcp/`, ...), one file per implementation. No
-  per-cloud "benchmarker" classes (`AWSBenchmarker`, `GCPBenchmarker`), because cloud, compute type and
-  transport vary independently:
+- Fetchers are grouped in folders by the platform they call (`fetchers/aws/`, later `fetchers/gcp/`, ...), one file
+  per implementation. No per-cloud "benchmarker" classes (`AWSBenchmarker`, `GCPBenchmarker`), because cloud, compute
+  type and transport vary independently:
   - `lambda` and `ecs` are both AWS but read worker counts from different places; one AWS class would fill up with
     `if variant == ...` branches.
   - A later Kubernetes host on EKS would read worker counts from Kubernetes but its bill from AWS, so it would belong
     in both classes.
   - Queue depth depends on the transport (SQS today), not the cloud.
-  - Example: each host picks its parts; `lambda` and `ecs` share the AWS ones (trace collector, SQS, Cost Explorer):
+  - Example: each host picks its parts; `lambda` and `ecs` share the AWS ones (trace fetcher, SQS, Cost Explorer):
 
     ```python
-    sqs = SqsTransportCollector(settle_window_s=60)        # chosen by transport, not cloud; shared by both hosts
-    traces = CloudWatchLogsTraceCollector()
+    sqs = SqsQueueDepthFetcher(settle_window_s=60)        # chosen by transport, not cloud; shared by both hosts
+    traces = CloudWatchLogsTraceFetcher()
     cost = CostExplorerCostFetcher()
     concurrent = CloudWatchMetricScalingInfoFetcher("AWS/Lambda", "ConcurrentExecutions", "FunctionName")
     ecs_api = EcsApiScalingInfoFetcher()
@@ -635,8 +808,7 @@ flowchart TD
     HOSTS = {
         "lambda": Host(
             platform="aws",
-            deployer=TerraformDeployer("ak-aws/serverless"),
-            fetchers=Fetchers(
+            fetchers=FetcherSchedule(
                 during_step=[sqs],
                 cooldown_checks=[sqs, concurrent],             # after the built-in "all requests settled"
                 after_step=[traces, concurrent, LambdaInsightsResourceFetcher(),
@@ -647,8 +819,7 @@ flowchart TD
         ),
         "ecs": Host(
             platform="aws",
-            deployer=TerraformDeployer("ak-aws/containerized"),
-            fetchers=Fetchers(
+            fetchers=FetcherSchedule(
                 during_step=[ecs_api, sqs],
                 cooldown_checks=[sqs, ecs_api],
                 after_step=[traces, EcsScalingActivitiesScalingInfoFetcher(),
@@ -664,46 +835,49 @@ flowchart TD
   implementations, not a class with its own code. A class per host would copy the shared parts into every host:
   - `lambda` and `ecs` would each carry their own SQS queue depth and Cost Explorer code.
   - A new host would be a new class; as a bundle it's one registry entry built from existing parts.
-- The harness (load generator, timing, CSVs, derived numbers, plots) never calls a cloud API; it only sees the ABCs
+- The harness (load generator, timing, CSVs, plots) never calls a cloud API; it only sees the ABCs
   and their common return types.
-- `Deployer`: `deploy() -> Deployment`, `teardown()`, `deployed_settings() -> dict` (for the run metadata).
-  `Deployment` has four fields, all filled from the Terraform outputs (Q9, decided 2026-11-01):
-  - `endpoint(url, auth)`: where the load generator sends.
+- `Deployment`: read from the `deployment.json` that `deploy.sh` writes (filled from the Terraform outputs; Q9,
+  decided 2026-11-01; read from `deployment.json` decided 2026-11-23, #912):
+  - `endpoint`: the URL the load generator sends to (URL only; tokens come from the load generator, see
+    [Load generation](#load-generation)).
   - `resources: {tier: resource ids}`: what each tier runs on (scaling and resource usage fetchers).
-  - `queues: {"input": ids, "output": ids}`: the two pipeline queues for the `TransportCollector` (e.g. an SQS queue
+  - `queues: {"input": ids, "output": ids}`: the two pipeline queues for the `QueueDepthFetcher` (e.g. an SQS queue
     URL).
-  - `logs: {component: log source}`: where each component logs, for the `TraceCollector` and log-based fetchers. Read
+  - `logs: {component: log source}`: where each component logs, for the `TraceFetcher` and log-based fetchers. Read
     from the deployment, not built from tier names (ECS log groups come from the task definitions).
-  - Saved in the deployment's `state.json`, so `step`, `finish` and `post-run` rebuild it without deploying.
-- **`InfoFetcher[T]`: one generic base for everything read from the platform.** `ScalingInfoFetcher`,
-  `ResourceUsageFetcher`, `TraceCollector`, `TransportCollector` and `CostFetcher` all extend it:
-  - constructor parameters `poll_interval_s` (used in `during_step`; from `fetchers.<name>.poll_interval_s`, else
-    `fetchers.default.poll_interval_s` in `ak-bench.yaml`) and
+  - `settings`: the host values for `run-metadata.json`.
+  - Saved in the deployment's `state.json`, so `step`, `after-all-steps`, `plot` and `post-run` rebuild it
+    without deploying.
+- **`BaseFetcher[T]`: one generic base for everything read from the platform.** `ScalingInfoFetcher`,
+  `ResourceUsageFetcher`, `TraceFetcher`, `QueueDepthFetcher` and `CostFetcher` all extend it:
+  - constructor parameters `poll_interval_s` (used in `during_step`; `fetchers.<name>.poll_interval_s` in `ak-bench.yaml`
+    wins when set, then the constructor value, then `fetchers.default.poll_interval_s`) and
     `settle_window_s` (used in `cooldown_checks`; default 0);
   - `fetch(run, deployment, start, end) -> T`: abstract, the only method a platform subclass writes. `run` and
     `deployment` are parameters, not instance variables: the fetchers are created in the host registry before anything
-    is deployed, one bundle serves a separate deployment per execution mode and message type, and the re-collect
-    commands deploy nothing. So a fetcher stays stateless and works for any deployment;
+    is deployed, one bundle serves a separate deployment per execution mode and message type, and the later
+    commands (`step`, `after-all-steps`, `post-run`) deploy nothing. So a fetcher stays stateless and works for any deployment;
   - a value the source gives per period (CloudWatch metrics, Logs Insights `bin()` rows) gets `ts` = the **end** of
     that period, set in `fetch()` (CloudWatch's 10:01 datapoint is stored as 10:02:00: it's the maximum over that
-    minute, known only once the minute is over). Window fill and derived times then both use `ts` as stored
+    minute, known only once the minute is over). Window fill (and the later derived times) then use `ts` as stored
     (decided 2026-11-05, PR #893 review);
   - `store(result: T, results)`: abstract, written once in each family base for its type; `results` is the step's
     folder in the step lists, the host × mode × message type folder in `after_all_steps` / `after_teardown`;
   - `is_settled(now: T, start: T) -> bool`: written once in the family bases that can answer it (`ScalingInfoFetcher`,
-    `TransportCollector`); the others don't have it, so they can't be in `cooldown_checks`;
+    `QueueDepthFetcher`); the others don't have it, so they can't be in `cooldown_checks`;
   - **No duplicate rows** (decided 2026-11-03, PR #877 review): before writing a row, `store()` checks whether a row
     with the same timestamp and key is already stored (resource usage: `ts, tier, worker, metric, stat, fetcher`;
     worker counts: `ts, tier, count type, fetcher`; spans: `tier, worker, fetcher`). If so, the new row replaces it
     instead of being added again. So a row written twice (e.g. a fetcher in more than one storing list, such as
     `after_step` and `after_all_steps`) is stored once, and the later read (e.g. a Logs Insights window that got more
     events) updates that window's value.;
-  - `fetch_and_store(...)`: written once in `InfoFetcher`; calls `fetch()`, then `store()`, and raises a clear error
+  - `fetch_and_store(...)`: written once in `BaseFetcher`; calls `fetch()`, then `store()`, and raises a clear error
     if `fetch()` returned another type.
   - Each family base fixes `T` (a dataclass): `ScalingInfo`, `ResourceUsage`, `TraceInfo`, `QueueInfo`, `CostInfo`.
     A type checker flags a subclass whose `fetch()` returns anything else.
   - So the runner calls them all the same way, through `fetch_and_store()` (or `fetch()` + `is_settled()` in the
-    cool-down), and never reads a result type itself. The `Deployer` doesn't extend it: it deploys and tears down.
+    cool-down), and never reads a result type itself. Deploying isn't a fetcher's job: the deployment folders do it.
 - Built-in bundles:
 
   | Host | `during_step` | `cooldown_checks` (after "all requests settled") | `after_step` | `after_all_steps` | `after_teardown` |
@@ -711,7 +885,7 @@ flowchart TD
   | `ecs` | `aws.ecs_api`, `sqs` | `sqs`, `aws.ecs_api` | trace lines, `aws.ecs_scaling_activities`, `aws.ecs_container_insights`, `aws.ecs_service_metrics` | – | Cost Explorer |
   | `lambda` | `sqs` | `sqs`, `aws.cloudwatch_metric.ConcurrentExecutions` | trace lines, `aws.cloudwatch_metric.ConcurrentExecutions`, `aws.lambda_insights`, `aws.lambda_report_memory` | – | Cost Explorer |
 
-- Benchmark deployment settings, applied by the deployers and recorded in the metadata:
+- Benchmark deployment settings, applied by the deployment folders and recorded in the metadata:
   - `ecs`: `scaling_config.enabled = true`, `min_count >= 1`.
   - `lambda`: zip packaging (Lambda Insights layer); agent runner timeout **60 s** (AK default 45 s, but 10 messages ×
     the 5 s max agent delay = 50 s); `batch_size × max agent delay` stays under the agent runner timeout (decided
@@ -731,6 +905,43 @@ flowchart TD
     `in_memory` (`session.type`, AK's default; the Terraform `create_redis_cluster`, `create_valkey_cluster` and
     `create_dynamodb_memory_table` stay `false`, their default).
 
+### Deployment folders
+
+- **No deployer class** (decided 2026-11-23, #912; replaces the `Deployer` ABC and `TerraformDeployer`): each host ×
+  mode × message type has a deployment folder, `benchmark/app/deploy/<platform>/<host>/<mode>-<message-type>/`
+  (e.g. `aws/lambda/async-complete/`; decided 2026-12-01), with its Terraform files, `deploy.sh` and `destroy.sh`.
+  - `deploy` runs the folder's `deploy.sh`; `finish` runs its `destroy.sh`. A missing folder or script is refused
+    before anything runs, naming the path.
+- Script contract, the same for every folder:
+  - inputs as environment variables of the script process: `AK_BENCH_DEPLOYMENT_ID` (the tag value
+    `<run-id>-<host>-<mode>-<message-type>`), `AK_BENCH_AUTH_SECRET`, `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` /
+    `AK_BENCH_MOCK_AGENT_MAX_DELAY_S` (mock agent only), `AK_BENCH_HOST_SETTINGS` (JSON of `host_settings.<host>`'s extra keys, without `max_cooldown_s`),
+    `AK_BENCH_OUTPUT` (where `deploy.sh` writes its result), `AK_BENCH_BUILD_AK_LOCAL` (`true` / `false`, see below);
+  - `deploy.sh` writes `deployment.json`: `endpoint` (URL only), `resources`, `queues`, `logs`, `settings` (the host
+    values for `run-metadata.json`);
+  - exit code 0 = done; anything else = failed;
+  - Terraform state is kept per deployment id, so two deployments of the same folder never share state.
+- **Auth signing secret** (decided 2026-11-23, #912): stored in the cloud's secret store, never as an environment
+  variable on the deployed components. AWS: the folder's Terraform creates an SSM Parameter Store `SecureString` and
+  gives every component read access; the app reads it through AK's secret capability (`secret.provider.type:
+  aws_ssm`).
+- **Where agentkernel comes from** (decided 2026-12-03, after run `20261202T045707Z` deployed an older uv-cached build
+  of ak-py than its recorded git commit):
+  - Installed the way the repo's examples do: by default the PyPI release `benchmark/app/pyproject.toml` pins
+    (`agentkernel==<version>` in `dependencies`; the app's path source for tests ignores it, decided 2026-12-03); with `--build-ak-local` on `deploy` or `run`
+    (`AK_BENCH_BUILD_AK_LOCAL=true`) from the wheel in `ak-py/dist`, with the examples' `local` flags
+    (`--find-links ak-py/dist --upgrade-package agentkernel --reinstall-package agentkernel`).
+  - With the flag, `deploy.sh` first rebuilds `ak-py/dist` from the working tree (`rm -rf dist && uv build`, as
+    `ak-py/build.sh` does), so no older wheel or cached build is used, and pins `agentkernel` to the built wheel's
+    version, so a higher PyPI release can't win over it.
+  - Every package is checked: `deploy.sh` fails if its `agentkernel` files differ from `ak-py/src/agentkernel`.
+  - The app's dependencies are exported without its path source for ak-py (that source is what uv served from an old
+    cached build) and `agentkernel` is added by name. `deploy` saves the flag in `state.json` (`build_ak_local`,
+    read with a default) so `destroy.sh` gets the same inputs.
+  - Every deploy script that installs agentkernel follows these rules.
+  - To benchmark the branch's code, pass `--build-ak-local` and commit first, so `git_dirty` is `false`.
+- The harness imports no cloud SDK for deploying; it only runs the scripts and reads `deployment.json`.
+
 ### Mock agent
 
 - **A mock `Runner` in the benchmarked app** (decided 2026-11-06, replaces the earlier pre-hook that replied before
@@ -739,9 +950,9 @@ flowchart TD
   - `run()` waits a random delay per request, `await asyncio.sleep(random.uniform(min_delay, max_delay))` (min / max
     are `mock_agent.min_delay` / `max_delay`, recorded; no defaults; min = max gives a fixed delay), where the LLM
     call would be.
-  - **Delay set at deploy** (decided 2026-11-06): `deploy` reads min / max from `ak-bench.yaml` and sets them as
-    environment variables on the agent runner (`AK_BENCH_MOCK_AGENT_MIN_DELAY_S`, `AK_BENCH_MOCK_AGENT_MAX_DELAY_S`), through
-    the `agent_runner.environment_variables` input both Terraform modules already have
+  - **Delay set at deploy** (decided 2026-11-06): `deploy` reads min / max from `ak-bench.yaml` and passes them to
+    `deploy.sh`, which sets them as environment variables on the agent runner (`AK_BENCH_MOCK_AGENT_MIN_DELAY_S`,
+    `AK_BENCH_MOCK_AGENT_MAX_DELAY_S`), through the `agent_runner.environment_variables` input both Terraform modules already have
     (`ak-aws/serverless/variables.tf:398`, `ak-aws/containerized/variables.tf:387`). The runner reads them once when
     it's created. Fixed for the deployment: changing them takes a new `deploy`, so they're in `run-metadata.json`,
     not `step-metadata.json`.
@@ -794,7 +1005,8 @@ flowchart TD
     `AGENT_RECEIVED`, client sent → `REQUEST_HANDLER_START`, and `CLIENT_RECEIVED`) includes the clock offset between
     them. It isn't corrected; the load-generator machine must have clock sync (NTP) on. Durations inside one component
     and end-to-end latency use one clock and aren't affected (PR #893 review).
-- **Parser** in `core/logger.py` next to `TraceStage`, so format and parser change together. The benchmark imports it.
+- **Parser** in `core/logger.py` next to `TraceStage`, so format and parser change together. The benchmark imports it through
+  `agentkernel.core` (`TraceLine`, `TraceStage`).
 - **Trace points on every code path a phase-1 host runs:** shared `pipeline/` (request handler, WS handler, agent
   runner, response handler), ECS containerized handlers, and the Lambda serverless handlers.
   - Each stage is logged exactly where named (e.g. `AGENT_DONE` before the output send, `AGENT_RECEIVED` at
@@ -810,6 +1022,10 @@ flowchart TD
     - **Auth is not traced.** `REQUEST_HANDLER_START` (renamed from `REQUEST_RECEIVED`, PR #1002 review) marks the start
       of AK's handler, not the request's arrival: the identity dependency, an API Gateway authorizer and FastAPI's body
       parsing and validation run before it and have no trace line.
+    - The send call's own time is in the next stage: the input-queue send in `AGENT_RECEIVED`, the output-queue send
+      in `OUTPUT_RECEIVED` (so `OUTPUT_ENQUEUED` is about 0 in complete mode), the WebSocket broadcast (connection
+      lookup and push) in `CLIENT_RECEIVED`. If the AWS runs show these calls matter, a trace point after the call is
+      added (e.g. `OUTPUT_SEND_DONE`) rather than moving the existing one back.
 - **Trace lines are added next to the existing stage-style INFO lines, not in place of them:**
   - The INFO lines on the request path stay at `INFO` with their text but **drop their `[...]` tag** (e.g.
     `[AGENT DONE] request_id=...` → `Agent done: request_id=...`), so normal logs still show them.
@@ -829,54 +1045,57 @@ flowchart TD
     `deploy`), so a step's folder name stays the same for the whole deployment even if `ak-bench.yaml` changes (a
     single `step` command doesn't know which steps will follow; PR #893 review).
   - Only what ran gets a folder.
-  - Warm-up steps (`--warm-up`) go to `<message type>/warm-up/`, outside the test type folders.
 - Per run: `run.log` (incl. the missing-responses warnings); every command appends to it.
 - Per host × mode × message type: `run-metadata.json`, `state.json` (the deployment and what has run on it, read by
   the separate commands), `cost.csv` (AWS: whole-run billed cost by service, written by
   `post-run`). A host whose cost fetcher is in `after_step` writes a `cost.csv` per step instead.
-- Per test type: `summary.csv` (one row per step; each `step` writes or replaces its own row), `graphs/`.
+- Per test type: its step folders (no `summary.csv` or `graphs/` yet: see
+  [Later](#later-summary-csv-and-graphs-comparing-the-steps)).
 - Per step:
-  - `per-request.csv`: request id, session id, client id, scheduled send, sent, first chunk, complete, latency, status,
+  - `per-request.csv`: request id, session id, user id, scheduled send, sent, first chunk, complete, latency, status,
     raw stage timestamps, and one `<STAGE>_s` duration column per request-path `TraceStage` value (not the
     `rest_sync`-only ones) plus `CLIENT_RECEIVED_s`.
   - `per-time-window.csv`: step part, Tx, Rx, errors, timeouts, latency percentiles, each queue's depth, worker counts
     per tier × count type × fetcher (e.g. `runner.running.aws.ecs_api`), CPU / memory per tier × metric × stat ×
     fetcher.
   - `resource-usage.csv`: raw per-worker samples in long form (`ts, tier, worker, metric, stat, value, fetcher`).
+  - Raw files the other fetcher families store into, read by the collectors (decided 2026-11-23, #912):
+    `scaling-samples.csv` (`ts, tier, count_type, value, fetcher`), `worker-spans.csv`
+    (`tier, worker, started, stopped, extra, fetcher`), `queue-depth.csv` (`ts, queue, waiting, in_flight, fetcher`),
+    `stage-timestamps.csv` (`request_id, stage, ts`).
   - `step-metadata.json`: the benchmark settings this step ran with.
   - `graphs/`.
 - **How samples fill the time windows** (decided 2026-11-05, PR #893 review): windows start at the step start. Each window takes, for
   each series (tier, worker, metric, stat, fetcher), that series' last sample at or before the window's end, so a
-  series from a fetcher polled every 60 s with 1 s windows fills 60 rows with the same value until its next sample. A sample is carried forward for at most its fetcher's poll interval (or
-  the source's sample period, e.g. a Lambda Logs Insights bin); after that the window stays empty (e.g. a Lambda
-  window with no invocations). Derived scaling times (summary) use the raw sample times, not the windows.
-- Summary per step: percentiles of end-to-end latency and each stage duration (with the row count used), min / avg /
-  max of per-window Tx / Rx, error and timeout counts, time to answer all N (burst), `cooldown_max_reached`, scaling
-  numbers and CPU / memory per tier per fetcher (fetcher named).
+  series from a fetcher polled every 60 s with 1 s windows fills 60 rows with the same value until its next sample. A sample is carried forward for at most 1.5 × its fetcher's poll interval (a
+  reading can land a read's time late; a missed poll still leaves a gap; decided 2026-12-01, H3), or the series'
+  sample period for a non-polled series; after that the window stays empty (e.g. a Lambda window with no
+  invocations).
+  - **Per-period series** (decided 2026-12-01, run review 20261201T104947Z, H1 / H4): a fetcher whose each sample sums
+    up a period and is stamped at the period's end (CloudWatch `ConcurrentExecutions` per minute, the Lambda memory
+    bins, the Lambda log-stream counts) sets `period_s`. Each sample fills the minute it describes, the one before its
+    time, not the one after: "11:02, 5 workers" fills 11:01 to 11:02. A series of one sample fills its whole minute.
 - How each measurement is summarized:
   - per-request times, per-worker CPU / memory: p0 / p25 / p50 / p75 / p99 / p100. No avg column.
   - ECS service metrics: min / avg / max (all AWS gives).
-  - Tx / Rx: min / avg / max of per-window values.
   - counts, times, costs: the value itself.
 
 ### Graphs (PNG)
 
-- Comparing the steps of one host × mode × message type × test type (`<test type>/graphs/`):
-  1. `01-latency-per-step.png`: end-to-end latency percentiles per step, timeouts counted under each step.
-  2. `02-stage-times-per-step.png`: the per-step stage-times graph for every step, one panel per step, same y scale.
-  3. `03-resource-usage-per-step.png`: CPU % and memory percentiles per step, one row of panels per tier
-     (Lambda: memory only).
 - One step (`step-<N>/graphs/`):
   1. `01-stage-times.png`: one box per stage (p25-p75, line at p50, whiskers p0 / p100, marker at p99).
   2. `02-stage-breakdown.png`: stacked stage times for the fastest, average and slowest real request (completed
-     requests only).
+     requests only). The average is over the requests with every stage, so its bar adds up (per stage only when no
+     request has them all; decided 2026-12-01, H6).
   3. `03-timeline.png`: before → load → cool-down on one time axis, one panel each. Steady: Tx / Rx, latency
-     percentiles per window, input queue, output queue, workers per tier. Burst: responses received so far, workers per
-     tier.
+     percentiles per window, input queue, output queue, workers per tier. Burst: responses received so far, input queue,
+     output queue, workers per tier (queues added 2026-12-01, H5). The graph's note says a queue's in flight counts
+     messages received and not yet deleted: Lambda deletes a batch only when all of it is done (notes, K2).
   4. `04-every-request.png` (steady only): every request's latency vs send time, per-window percentiles, timeouts on
      the timeout line.
   5. `05-resource-usage.png`: CPU % and memory percentiles per window, one row of panels per tier (Lambda:
-     memory only).
+     memory only). Y-axes start at 0 with headroom for a one-column legend; each fetcher has its own line style, so
+     two fetchers giving the same values both stay visible (2026-12-01, H8).
 - Rules:
   - every aggregate of a per-request measurement shows all six percentiles; box with whiskers to p0 / p100
     (`whis=(0, 100)`) and a p99 marker on category axes, bands (p0-p100 light, p25-p75 dark), a p50 line and a dashed
@@ -886,6 +1105,22 @@ flowchart TD
   - separate panels, never two y-axes; no threshold or pass/fail lines;
   - billed cost per run by service, drawn when the cost is written (AWS: by `post-run`).
 - No cross-host or cross-mode comparison graphs.
+
+### Later: summary CSV and graphs comparing the steps
+
+- Not built in the first stage (decided 2026-11-25): the per-step CSVs and graphs are enough for now. May be added
+  later.
+- When added, the summary is made **after all the step runs and before `plot`** (`run`: deploy → steps → wait →
+  after-all-steps → summary → plot → finish), from the step folders' CSVs, not by each `step`.
+- `summary.csv` per test type, one row per step: percentiles of end-to-end latency and each stage duration (with the
+  row count used), min / avg / max of per-window Tx / Rx, error and timeout counts, time to answer all N (burst),
+  `cooldown_max_reached`, the derived scaling numbers (see [Scaling](#scaling)) and CPU / memory per tier per fetcher
+  (fetcher named) over the step's raw samples. Derived scaling times use the raw sample times, not the windows.
+- Graphs comparing the steps of one host × mode × message type × test type (`<test type>/graphs/`):
+  1. `01-latency-per-step.png`: end-to-end latency percentiles per step, timeouts counted under each step.
+  2. `02-stage-times-per-step.png`: the per-step stage-times graph for every step, one panel per step, same y scale.
+  3. `03-resource-usage-per-step.png`: CPU % and memory percentiles per step, one row of panels per tier
+     (Lambda: memory only).
 
 ### Phase 2: SLA numbers and tuning
 
@@ -904,8 +1139,11 @@ flowchart TD
 - Comparing hosts with each other (no cross-host graphs).
 - Non-queue execution; `rest_sync` in any round.
 - WebSocket delta and `rest_async` drivers in phase 1 (designed for, added later).
-- WebSocket connect part and front-door scaling (later).
+- Recording WebSocket connect times and front-door scaling (later; phase 1 only opens the connections before
+  `before`).
 - Repeated runs with spread across runs (later).
+- The summary CSV and the graphs comparing the steps in the first stage (may be added later; see
+  [Later](#later-summary-csv-and-graphs-comparing-the-steps)).
 - Kubernetes hosts (EKS, then bare metal) with Kafka: right after the AWS hosts; designed when they're built.
 - GCP, Azure and NATS hosts (interfaces allow them; nothing built).
 - Vertical scaling.
@@ -916,8 +1154,9 @@ flowchart TD
 
 Q1-Q8 were resolved on 2026-10-30 and Q9 on 2026-11-01. None are open.
 
-- **Q9 (resolved).** Where the `TransportCollector` finds the queue ids and the `TraceCollector` the log sources:
-  two more `Deployment` fields, `queues` and `logs`, filled by the deployer (see [Hosts](#hosts)).
+- **Q9 (resolved).** Where the `QueueDepthFetcher` finds the queue ids and the `TraceFetcher` the log sources:
+  two more `Deployment` fields, `queues` and `logs`, filled by the deployer (see [Hosts](#hosts)). (2026-11-23,
+  #912: now written by the deployment folder's `deploy.sh` into `deployment.json`; there is no deployer class.)
 
 ## Decided later
 
