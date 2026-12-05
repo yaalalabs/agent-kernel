@@ -843,10 +843,11 @@ class ClientDriver(ABC):
   `connect()` waits `AUTH_GRACE_S = 0.5` s for that close and raises if it comes. So every connect takes at least
   0.5 s, and a refusal that arrives later counts as connected: that client's requests then end as `error`.
 - `send()`: one text frame, AK's chat frame (`pipeline/ws/handler.py:228-252`, `_dispatch`):
-  `{"request_id": <id>, "body": {"session_id": <session id>, "prompt": <prompt>}}`. No `route` key: the default chat
-  route is taken when `route` is absent (`:241-242`); on API Gateway the frame goes to the `$default` route
-  (`route_selection_expression = "$request.body.route"`, `ak-deployment/ak-aws/serverless/modules/websocket-api-gateway/main.tf:15`),
-  which the AWS deployment folders wire to the chat handler.
+  `{"route": "chat", "request_id": <id>, "body": {"session_id": <session id>, "prompt": <prompt>}}`. `chat` is AK's
+  default chat route (`ws_chat_route`), which AK's handler also takes when `route` is absent (`:241-242`); API Gateway
+  selects the route by `$request.body.route`
+  (`ak-deployment/ak-aws/serverless/modules/websocket-api-gateway/main.tf:15`), and a frame without it goes to
+  `$default`, which doesn't enqueue it. So one frame works on every host that keeps the default `ws_chat_route`.
 - Receive task, per JSON frame (only reply frames count, so an unexpected frame ends as `timeout`, never as a false `ok`):
   - `type == "CHAT_QUEUED"`: ignored; it carries the request id but is the acknowledgement (`pipeline/ws/handler.py:293-301`, end of `_handle_chat`).
   - `type == "CHAT_RESPONSE"`: emits `first_chunk` + `complete`, or `error` (with the frame's `error` text) when the

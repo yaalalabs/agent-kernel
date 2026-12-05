@@ -21,6 +21,8 @@ class WebSocketCompleteDriver(ClientDriver):
     trace_stages = tuple(s for s in TraceStage if s not in (TraceStage.AGENT_FIRST_CHUNK, TraceStage.RESPONSE_POLL_START, TraceStage.RESPONSE_FOUND))
     # AK accepts the socket, then closes it on a refused token; a close within this time counts as a refused connect.
     AUTH_GRACE_S = 0.5
+    # API Gateway routes on $request.body.route; every deployment folder keeps AK's default ws_chat_route.
+    CHAT_ROUTE = "chat"
 
     def __init__(self, endpoint, token, on_event):
         super().__init__(endpoint, token, on_event)
@@ -45,7 +47,9 @@ class WebSocketCompleteDriver(ClientDriver):
     async def send(self, request_id: str, session_id: str, prompt: str) -> None:
         self._in_flight[request_id] = None
         try:
-            await self._ws.send(json.dumps({"request_id": request_id, "body": {"session_id": session_id, "prompt": prompt}}))
+            await self._ws.send(
+                json.dumps({"route": self.CHAT_ROUTE, "request_id": request_id, "body": {"session_id": session_id, "prompt": prompt}})
+            )
         except BaseException:
             self._in_flight.pop(request_id, None)
             raise

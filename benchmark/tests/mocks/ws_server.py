@@ -18,7 +18,8 @@ class MockWsServer:
     Like AK, a bad token (or a user in fail_connect_for) is accepted and then closed with 1008. Requests in `drop` are never
     answered, requests in `fail` get AK's enqueue-failure SYSTEM_RESPONSE FAILED and requests in `agent_error` its agent-error
     CHAT_RESPONSE {"error": ...}, both without request id or prompt as AK sends them (all three take request ids or users), and
-    `duplicate` sends every reply twice.
+    `duplicate` sends every reply twice. Like API Gateway, a frame whose route isn't "chat" gets the $default
+    route's answer and no CHAT_QUEUED or reply, and is counted in `misrouted`.
     """
 
     def __init__(self, secret: str, delay_s: float = 0.0, drop=(), fail=(), agent_error=(), fail_connect_for=(), duplicate: bool = False):
@@ -28,6 +29,7 @@ class MockWsServer:
         self.duplicate = duplicate
         self.connections: Counter[str] = Counter()  # accepted connections per user
         self.frames: Counter[str] = Counter()  # chat frames per user
+        self.misrouted = 0
         self.received: list[tuple[str, dict, float]] = []  # (user, frame, monotonic arrival)
         self.paths: list[str] = []
         self._replies: set[asyncio.Task] = set()
@@ -55,6 +57,10 @@ class MockWsServer:
         self.connections[user] += 1
         async for raw in ws:
             frame = json.loads(raw)
+            if frame.get("route") != "chat":
+                self.misrouted += 1
+                await ws.send(json.dumps({"status": "FAILED", "message": f"Route '{frame.get('route')}' not found", "type": "SYSTEM_RESPONSE"}))
+                continue
             self.frames[user] += 1
             self.received.append((user, frame, time.monotonic()))
             request_id = frame["request_id"]

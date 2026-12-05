@@ -646,6 +646,9 @@ flowchart TD
 - `ClientDriver` ABC: connect → send → receive response events → close.
 - Every driver reports the same timing events (sent, first chunk, complete), so every mode has the same columns. For a
   mode with no chunks, first chunk = complete.
+- WebSocket frames carry `"route": "chat"` (AK's default chat route): API Gateway selects the route by
+  `$request.body.route`, and a frame without it goes to `$default`, which doesn't enqueue it. The shared WebSocket
+  handler reads a missing route and `chat` the same way, so one frame works on every host (decided 2026-11-27, #914).
 - Driver factory: built-in short names only, WebSocket complete in phase 1. No bring-your-own: only the AK team runs
   the benchmark, so a new driver is a new built-in (decided 2026-11-23, #912). The mode and the message type are
   config values (`async` + `complete` in phase 1).
