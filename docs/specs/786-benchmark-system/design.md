@@ -992,14 +992,17 @@ flowchart TD
 - One step (`step-<N>/graphs/`):
   1. `01-stage-times.png`: one box per stage (p25-p75, line at p50, whiskers p0 / p100, marker at p99).
   2. `02-stage-breakdown.png`: stacked stage times for the fastest, average and slowest real request (completed
-     requests only).
+     requests only). The average is over the requests with every stage, so its bar adds up (per stage only when no
+     request has them all; decided 2026-12-01, H6).
   3. `03-timeline.png`: before → load → cool-down on one time axis, one panel each. Steady: Tx / Rx, latency
-     percentiles per window, input queue, output queue, workers per tier. Burst: responses received so far, workers per
-     tier.
+     percentiles per window, input queue, output queue, workers per tier. Burst: responses received so far, input queue,
+     output queue, workers per tier (queues added 2026-12-01, H5). The graph's note says a queue's in flight counts
+     messages received and not yet deleted: Lambda deletes a batch only when all of it is done (notes, K2).
   4. `04-every-request.png` (steady only): every request's latency vs send time, per-window percentiles, timeouts on
      the timeout line.
   5. `05-resource-usage.png`: CPU % and memory percentiles per window, one row of panels per tier (Lambda:
-     memory only).
+     memory only). Y-axes start at 0 with headroom for a one-column legend; each fetcher has its own line style, so
+     two fetchers giving the same values both stay visible (2026-12-01, H8).
 - Rules:
   - every aggregate of a per-request measurement shows all six percentiles; box with whiskers to p0 / p100
     (`whis=(0, 100)`) and a p99 marker on category axes, bands (p0-p100 light, p25-p75 dark), a p50 line and a dashed
