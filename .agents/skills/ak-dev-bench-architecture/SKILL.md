@@ -104,7 +104,7 @@ and analysis read the files by name:
 ```
 deploy   -> FetcherSchedule.validate checks the host's fetcher lists (also before each step; never on teardown), DriverFactory checks mode x message type,
             fetchers.<name> keys are checked, the deployment folder must exist  (all before any script runs)
-         -> app/deploy/<host>-<mode>-<message-type>/deploy.sh writes deployment.json -> Deployment, saved in state.json
+         -> app/deploy/<platform>/<host>/<mode>-<message-type>/deploy.sh writes deployment.json -> Deployment, saved in state.json
 step     -> StepRunner: every client's ClientDriver connects -> before window (during_step fetchers start polling)
             -> cooldown_checks read their starting values -> LoadGenerator sends load through the drivers
             -> cool-down: every request settled, then each cooldown_checks fetcher settled for its settle_window_s
@@ -134,7 +134,7 @@ ak_bench/
   run/                      commands, state.json + lock, deployment-folder scripts, StepRunner, StepEndCheck; no SDK
   results/                  reads stored files, writes CSVs / graphs / metadata; no SDK
 app/                        the benchmarked AK app (mock agent, token identity), its own uv project
-  deploy/<host>-<mode>-<message-type>/   deploy.sh, destroy.sh, Terraform, entry files
+  deploy/<platform>/<host>/<mode>-<message-type>/   deploy.sh, destroy.sh, Terraform, entry files
 tests/                      mirrors ak_bench/, plus mocks/ (mock fetchers, mock host, MockWsServer, mock deploy folder)
 ```
 

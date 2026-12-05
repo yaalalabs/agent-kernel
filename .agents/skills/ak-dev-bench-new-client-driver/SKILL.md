@@ -24,7 +24,7 @@ A new mode × message type is:
 
 1. one driver class in `load/driver/<transport>_<message-type>.py` (e.g. `ws_delta.py`, `rest_async.py`);
 2. one branch and one `BUILTINS` tuple in `DriverFactory`;
-3. a deployment folder `app/deploy/<host>-<mode>-<message-type>/` for every host that should run it
+3. a deployment folder `app/deploy/<platform>/<host>/<mode>-<message-type>/` for every host that should run it
    (see `ak-dev-bench-new-host`, Step 2).
 
 Names: `mode` and `message_type` are lowercase with **no `-`** (they are parts of the `-`-split deployment id and of
@@ -161,7 +161,7 @@ def driver_class(mode: str, message_type: str) -> type[ClientDriver]:
 
 ## Step 4: Deployment folders
 
-For each host that should run the mode, add `app/deploy/<host>-<mode>-<message-type>/` following
+For each host that should run the mode, add `app/deploy/<platform>/<host>/<mode>-<message-type>/` following
 `ak-dev-bench-new-host` Step 2 and `benchmark/app/deploy/README.md`. Mode-specific app config (streaming on, the
 REST route, the API front door) lives in the folder, not in `app/config.yaml`. `deployment.json`'s `endpoint` must
 be what this driver connects to.

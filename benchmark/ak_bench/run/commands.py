@@ -75,8 +75,9 @@ class Command:
             data.get("host_settings") or {},
             state.path.parent,
         )
+        folder = DeploymentFolder(self.deploy_root, data["platform"], data["host"], data["mode"], data["message_type"])
         try:
-            DeploymentFolder(self.deploy_root, data["host"], data["mode"], data["message_type"]).destroy(env)
+            folder.destroy(env)
         except ScriptFailed as e:
             run_log.error(f"{e}: resources may be left running")
             raise
@@ -96,7 +97,7 @@ class Deploy(Command):
         # Every host's names, so one ak-bench.yaml can hold the keys of all hosts
         self.config.fetchers.check_names({f.name for name in HostRegistry.names() for f in HostRegistry.get(name).fetchers.all()})
         delays = self.config.mock_agent.delays() if self.config.mock_agent else None
-        folder = DeploymentFolder(self.deploy_root, host, mode, message_type)
+        folder = DeploymentFolder(self.deploy_root, host_obj.platform, host, mode, message_type)
         folder.check()
         return host_obj, delays, folder
 

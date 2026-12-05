@@ -183,7 +183,7 @@ def test_unknown_fetcher_name_and_missing_folder_refused_before_any_script(bench
         bench(Run).execute(None, None, None, None)
 
     bench.config.fetchers = FetchersConfig.model_validate({"default": {"poll_interval_s": 1}})
-    with pytest.raises(BenchConfigError, match="mock-async-complete"):
+    with pytest.raises(BenchConfigError, match="mock/mock/async-complete"):
         bench(Deploy, deploy_root=tmp_path / "empty").execute("mock", "async", "complete", None)
     assert not bench.results.exists()
 

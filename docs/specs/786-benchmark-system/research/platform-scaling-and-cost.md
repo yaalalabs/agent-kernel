@@ -12,7 +12,7 @@ Azure Monitor; AWS Cost Explorer vs. GCP BigQuery billing export vs. Azure Cost 
 are coming later, so the platform-specific parts are kept behind interfaces and everything else is shared:
 
 Deploying isn't part of the host: each host × mode × message type has a deployment folder
-(`benchmark/app/deploy/<host>-<mode>-<message-type>/`, Terraform + `deploy.sh` / `destroy.sh`; no `Deployer` class,
+(`benchmark/app/deploy/<platform>/<host>/<mode>-<message-type>/`, Terraform + `deploy.sh` / `destroy.sh`; no `Deployer` class,
 decided 2026-11-23, #912). `deploy.sh` writes `deployment.json`, read into the `Deployment` the fetchers get:
 `endpoint` (URL only), `resources: {tier: resource id}`, `queues: {"input": ids, "output": ids}`,
 `logs: {component: log source}`, `settings` (autoscaling settings + worker size, saved in run metadata).

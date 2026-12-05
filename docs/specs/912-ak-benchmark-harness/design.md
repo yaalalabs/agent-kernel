@@ -65,8 +65,8 @@ of restating them, and only adds what the harness build needs to pin down. Part 
       `metadata.py`; `graphs/` (step and cost graphs).
     - `app/`: the benchmarked AK app with the mock agent, a separate uv project with its own `pyproject.toml`
       (like `e2e/app/`), since it is deployed and the harness is not. One Python code base for every host.
-    - `app/deploy/<host>-<mode>-<message-type>/`: one deployment folder per host × mode × message type (e.g.
-      `lambda-async-complete/`), holding its Terraform files, `deploy.sh` and `destroy.sh` (see Deployment folders).
+    - `app/deploy/<platform>/<host>/<mode>-<message-type>/`: one deployment folder per host × mode × message type (e.g.
+      `aws/lambda/async-complete/`), holding its Terraform files, `deploy.sh` and `destroy.sh` (see Deployment folders).
       The real folders come with the AWS issues; this issue adds a mock one for the tests.
     - `tests/`: mirrors `ak_bench/`; plus the mock host, mock fetchers, mock deployment folder, local mock WebSocket
       server and recorded CSV fixtures.
@@ -243,7 +243,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
 ### Deployment folders, deployment and hosts
 
 - **No deployer class** (decided 2026-11-23, replaces #786's `Deployer` ABC): deploying is the job of the deployment
-  folder's scripts. `deploy` picks `app/deploy/<host>-<mode>-<message-type>/` and runs its `deploy.sh`; `finish`
+  folder's scripts. `deploy` picks `app/deploy/<platform>/<host>/<mode>-<message-type>/` and runs its `deploy.sh`; `finish`
   runs its `destroy.sh`. A missing folder or script is refused before anything runs, naming the path.
 - Script contract, the same for every folder:
   - inputs as environment variables of the script process: `AK_BENCH_DEPLOYMENT_ID` (the tag value

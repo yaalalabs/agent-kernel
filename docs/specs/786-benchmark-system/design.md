@@ -96,8 +96,8 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
 
   | Host | Platform | Deploy source | Transport | Log backend |
   |---|---|---|---|---|
-  | `ecs` | `aws` | deployment folder `ecs-async-complete/` (Terraform `ak-aws/containerized`) | SQS | CloudWatch Logs |
-  | `lambda` | `aws` | deployment folder `lambda-async-complete/` (Terraform `ak-aws/serverless`) | SQS | CloudWatch Logs |
+  | `ecs` | `aws` | deployment folder `aws/ecs/async-complete/` (Terraform `ak-aws/containerized`) | SQS | CloudWatch Logs |
+  | `lambda` | `aws` | deployment folder `aws/lambda/async-complete/` (Terraform `ak-aws/serverless`) | SQS | CloudWatch Logs |
 
 - Kubernetes, GCP, Azure and NATS are out of scope, but the interfaces must allow them.
 - Build order: AWS with WebSocket complete comes first.
@@ -795,8 +795,8 @@ flowchart TD
 ### Deployment folders
 
 - **No deployer class** (decided 2026-11-23, #912; replaces the `Deployer` ABC and `TerraformDeployer`): each host ×
-  mode × message type has a deployment folder, `benchmark/app/deploy/<host>-<mode>-<message-type>/` (e.g.
-  `lambda-async-complete/`), with its Terraform files, `deploy.sh` and `destroy.sh`.
+  mode × message type has a deployment folder, `benchmark/app/deploy/<platform>/<host>/<mode>-<message-type>/`
+  (e.g. `aws/lambda/async-complete/`; decided 2026-12-01), with its Terraform files, `deploy.sh` and `destroy.sh`.
   - `deploy` runs the folder's `deploy.sh`; `finish` runs its `destroy.sh`. A missing folder or script is refused
     before anything runs, naming the path.
 - Script contract, the same for every folder:

@@ -23,7 +23,7 @@ A host is three things:
 
 1. the fetchers it needs (existing ones, or new ones via `ak-dev-bench-new-fetcher`);
 2. its bundle in `benchmark/ak_bench/hosts/<platform>.py`, registered in `HostRegistry`;
-3. one deployment folder per mode × message type in `benchmark/app/deploy/<host>-<mode>-<message-type>/`.
+3. one deployment folder per mode × message type in `benchmark/app/deploy/<platform>/<host>/<mode>-<message-type>/`.
 
 ## Step 0: Research the platform (before any code)
 
@@ -64,7 +64,7 @@ platform's official docs):
 | How many workers per tier are running / desired, and when did each start and stop? | scaling | `during_step` if only current values, `after_step` if history |
 | CPU and memory per worker or tier? | resources | `after_step` |
 | Where do the app's `TRACE` lines go? | trace | `after_step` |
-| What is the transport, and how is queue depth read? | transport | `during_step` + `cooldown_checks` |
+| What is the transport, and how is queue depth read? | queue_depth | `during_step` + `cooldown_checks` |
 | How is cost read, and when is it final? | cost | `after_teardown` (billed later) or `after_all_steps` |
 | Which fetcher tells the cool-down the workers are back to their starting count? | scaling with `"running"` | `cooldown_checks` |
 
@@ -131,9 +131,11 @@ Rules:
   still be a check (it is asked for the latest minutes); give it a delay-clipped read (see the fetcher skill).
 - A fetcher that's written but not yet trusted can stay out of every list; leave a one-line comment in the bundle.
 
-## Step 2: The deployment folder (`app/deploy/<host>-<mode>-<message-type>/`)
+## Step 2: The deployment folder (`app/deploy/<platform>/<host>/<mode>-<message-type>/`)
 
-One folder per host × mode × message type, e.g. `ecs-async-complete/`. Without it, `deploy` is refused before
+One folder per host × mode × message type, e.g. `aws/ecs/async-complete/` (`<platform>` is the `Host`'s `platform`). Files
+shared by a host's folders go in `<platform>/<host>/`, files shared by every
+host on a platform in `<platform>/modules/`. Without the folder, `deploy` is refused before
 anything runs. The full contract is `benchmark/app/deploy/README.md`; follow it exactly.
 
 | File | Purpose |

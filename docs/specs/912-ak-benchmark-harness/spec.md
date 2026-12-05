@@ -88,7 +88,7 @@ benchmark/
     │   │                       # MockQueueDepthFetcher, MockCostFetcher, RaisingFetcher, WrongTypeFetcher
     │   ├── host.py             # mock_host(): a Host built from the mock fetchers
     │   ├── ws_server.py        # MockWsServer: local echo server
-    │   └── deploy/mock-async-complete/   # deploy.sh / destroy.sh writing a deployment.json for MockWsServer
+    │   └── deploy/mock/mock/async-complete/   # deploy.sh / destroy.sh writing a deployment.json for MockWsServer
     ├── fetchers/core/          # mirrors ak_bench/; test files: see Testing
     ├── load/
     ├── run/
@@ -487,8 +487,8 @@ class ResultsLayout:
 
 ```python
 class DeploymentFolder:
-    def __init__(self, root: Path, host: str, mode: str, message_type: str): ...
-    path: Path                                   # <root>/<host>-<mode>-<message-type>/
+    def __init__(self, root: Path, platform: str, host: str, mode: str, message_type: str): ...
+    path: Path                                   # <root>/<platform>/<host>/<mode>-<message-type>/
     def check(self) -> None: ...                 # folder, deploy.sh, destroy.sh exist → else BenchConfigError naming the path
     def deploy(self, env: ScriptEnv) -> Deployment: ...   # runs deploy.sh, reads <AK_BENCH_OUTPUT>/deployment.json
     def destroy(self, env: ScriptEnv) -> None: ...        # runs destroy.sh
@@ -1223,7 +1223,7 @@ All tests run without a cloud account or network beyond `127.0.0.1`. Async tests
 - `mock_host()`: `during_step=[scaling, transport]`, `cooldown_checks=[transport, scaling]`,
   `after_step=[trace, resource]`, `after_all_steps=[]`, `after_teardown=[cost]`; registered with
   `monkeypatch.setitem(HostRegistry._BUILTINS, "mock", ...)`.
-- `tests/mocks/deploy/mock-async-complete/`: `deploy.sh` writes `deployment.json` with
+- `tests/mocks/deploy/mock/mock/async-complete/`: `deploy.sh` writes `deployment.json` with
   `endpoint=$MOCK_WS_URL` and fixed `resources` / `queues` / `logs` / `settings`, and records its env to a file;
   `destroy.sh` records that it ran. `MOCK_DEPLOY_EXIT` / `MOCK_DESTROY_EXIT` make either fail.
 - `fast_config`: a `BenchConfig` with all waits scaled to tenths of a second (`before_window_s=0.2`,

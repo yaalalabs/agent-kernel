@@ -1,8 +1,21 @@
 # Deployment folders
 
-One folder per host × mode × message type, named `<host>-<mode>-<message-type>/` (for example
-`lambda-async-complete/`). `ak-bench deploy` picks the folder and runs its scripts; the harness does not check what a
-script does inside. There are none yet: they come with the host issues.
+One folder per host × mode × message type, at `<platform>/<host>/<mode>-<message-type>/` (for example
+`aws/lambda/async-complete/`), where `<platform>` is the host's `platform` in its `HostRegistry` entry.
+`ak-bench deploy` picks the folder and runs its scripts; the harness does not check what a script does inside.
+
+```
+deploy/
+├── aws/
+│   ├── modules/                 # Terraform modules shared by every AWS host (when one exists)
+│   └── lambda/
+│       └── async-complete/      # a deployment folder
+├── gcp/
+└── azure/
+```
+
+Files a host's folders share go in that host's folder (`aws/lambda/`); files every host on a platform shares go in
+`<platform>/modules/`. Only the `<mode>-<message-type>/` folders are deployment folders.
 
 ## Files
 

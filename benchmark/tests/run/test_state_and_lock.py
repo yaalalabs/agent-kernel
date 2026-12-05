@@ -75,18 +75,18 @@ def test_layout_paths_and_step_padding(layout):
 
 
 def test_check_names_missing_folder_and_script(tmp_path):
-    with pytest.raises(BenchConfigError, match="nope-async-complete"):
-        DeploymentFolder(tmp_path, "nope", "async", "complete").check()
-    (tmp_path / "half-async-complete").mkdir()
-    (tmp_path / "half-async-complete" / "deploy.sh").touch()
+    with pytest.raises(BenchConfigError, match="nope/async-complete"):
+        DeploymentFolder(tmp_path, "mock", "nope", "async", "complete").check()
+    (tmp_path / "mock" / "half" / "async-complete").mkdir(parents=True)
+    (tmp_path / "mock" / "half" / "async-complete" / "deploy.sh").touch()
     with pytest.raises(BenchConfigError, match="destroy.sh"):
-        DeploymentFolder(tmp_path, "half", "async", "complete").check()
+        DeploymentFolder(tmp_path, "mock", "half", "async", "complete").check()
 
 
 def test_deploy_and_destroy_through_scripts(tmp_path, monkeypatch):
     monkeypatch.setenv("MOCK_WS_URL", "ws://127.0.0.1:9999")
     monkeypatch.setenv("AK_BENCH_MOCK_AGENT_MIN_DELAY_S", "7")  # stale shell variable: must not reach the script
-    folder = DeploymentFolder(DEPLOY_ROOT, "mock", "async", "complete")
+    folder = DeploymentFolder(DEPLOY_ROOT, "mock", "mock", "async", "complete")
     folder.check()
 
     deployment = folder.deploy(env_for(tmp_path / "out"))
@@ -105,14 +105,14 @@ def test_deploy_and_destroy_through_scripts(tmp_path, monkeypatch):
 
 
 def test_mock_delays_passed_only_for_mock_agent(tmp_path):
-    DeploymentFolder(DEPLOY_ROOT, "mock", "async", "complete").deploy(env_for(tmp_path, (0.5, 2.0)))
+    DeploymentFolder(DEPLOY_ROOT, "mock", "mock", "async", "complete").deploy(env_for(tmp_path, (0.5, 2.0)))
     env = read_env(tmp_path / "deploy-env.txt")
     assert env["AK_BENCH_MOCK_AGENT_MIN_DELAY_S"] == "0.5"
     assert env["AK_BENCH_MOCK_AGENT_MAX_DELAY_S"] == "2.0"
 
 
 def test_failing_scripts_raise_script_failed(tmp_path, monkeypatch):
-    folder = DeploymentFolder(DEPLOY_ROOT, "mock", "async", "complete")
+    folder = DeploymentFolder(DEPLOY_ROOT, "mock", "mock", "async", "complete")
     monkeypatch.setenv("MOCK_DEPLOY_EXIT", "3")
     with pytest.raises(ScriptFailed, match=r"deploy.sh .* failed \(exit 3\)"):
         folder.deploy(env_for(tmp_path))
@@ -122,18 +122,18 @@ def test_failing_scripts_raise_script_failed(tmp_path, monkeypatch):
 
 
 def test_deploy_without_deployment_json_fails_even_with_a_leftover_one(tmp_path):
-    folder_path = tmp_path / "bare-async-complete"
-    folder_path.mkdir()
+    folder_path = tmp_path / "mock" / "bare" / "async-complete"
+    folder_path.mkdir(parents=True)
     (folder_path / "deploy.sh").write_text("exit 0\n")
     (tmp_path / "out").mkdir()
     (tmp_path / "out" / "deployment.json").write_text('{"endpoint": "stale"}')
     with pytest.raises(ScriptFailed, match="no readable .*deployment.json"):
-        DeploymentFolder(tmp_path, "bare", "async", "complete").deploy(env_for(tmp_path / "out"))
+        DeploymentFolder(tmp_path, "mock", "bare", "async", "complete").deploy(env_for(tmp_path / "out"))
 
 
 def test_relative_output_dir_is_resolved_before_the_script_runs(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    deployment = DeploymentFolder(DEPLOY_ROOT, "mock", "async", "complete").deploy(env_for(Path("results") / "out"))
+    deployment = DeploymentFolder(DEPLOY_ROOT, "mock", "mock", "async", "complete").deploy(env_for(Path("results") / "out"))
     assert deployment.endpoint
     assert read_env(tmp_path / "results" / "out" / "deploy-env.txt")["AK_BENCH_OUTPUT"] == str(tmp_path / "results" / "out")
 
@@ -152,7 +152,7 @@ def test_state_file_is_private_and_create_refuses_existing(state):
 
 
 def test_state_round_trips_deployment_and_run_info(state, tmp_path):
-    deployment = DeploymentFolder(DEPLOY_ROOT, "mock", "async", "complete").deploy(env_for(tmp_path))
+    deployment = DeploymentFolder(DEPLOY_ROOT, "mock", "mock", "async", "complete").deploy(env_for(tmp_path))
     with state.update() as data:
         data["deployment"] = deployment.to_json()
     assert state.deployment() == deployment
