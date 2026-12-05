@@ -88,7 +88,7 @@ benchmark/
     │   │                       # MockQueueDepthFetcher, MockCostFetcher, RaisingFetcher, WrongTypeFetcher
     │   ├── host.py             # mock_host(): a Host built from the mock fetchers
     │   ├── ws_server.py        # MockWsServer: local echo server
-    │   └── deploy/mock-async-complete/   # deploy.sh / destroy.sh writing a deployment.json for MockWsServer
+    │   └── deploy/mock/mock/async-complete/   # deploy.sh / destroy.sh writing a deployment.json for MockWsServer
     ├── fetchers/core/          # mirrors ak_bench/; test files: see Testing
     ├── load/
     ├── run/
@@ -146,8 +146,10 @@ line-length = 150
   in CI.
 
 `benchmark/app/pyproject.toml`: like `e2e/app/pyproject.toml` (`package = false`, `requires-python = ">=3.12"`), with
-`agentkernel[api,openai]` from the path source `../../ak-py` (the real agent is an OpenAI agent, see
-[Mock agent app](#mock-agent-app-benchmarkapp)); dev group `pytest`, `pytest-asyncio`. The AWS issues add the extras their
+`dependencies = ["agentkernel==<version>"]`, the release a deployment installs without `--build-ak-local` (read by
+`RunMetadataWriter.pinned_ak_version()`), and the path source `../../ak-py`, which tests and local runs use (it ignores
+the pin); dev group `agentkernel[api,openai]` (the real agent is an OpenAI agent, see
+[Mock agent app](#mock-agent-app-benchmarkapp)), `pytest`, `pytest-asyncio`. The AWS issues add the extras their
 packaging needs (`aws`, ...).
 
 ### Errors (`errors.py`)
@@ -347,6 +349,7 @@ class CostInfo:       items: list[CostItem] = ...
 class BaseFetcher(ABC, Generic[T]):
     name: str                                   # registered name; class attribute or set in __init__
     result_type: ClassVar[type]                 # set once per family base
+    period_s: float | None = None               # seconds each sample covers, ending at its ts; None = a reading at ts
 
     def __init__(self, poll_interval_s: float | None = None, settle_window_s: float = 0): ...
 
@@ -360,6 +363,9 @@ class BaseFetcher(ABC, Generic[T]):
 
     def has_value(self, result: T) -> bool:
         return True                             # overridden by the two cooldown families
+
+    def has_data_after(self, result: T, t: datetime) -> bool:
+        return True                             # ScalingInfoFetcher: every tier's newest running sample is at or after t
 
     def fetch_and_store(self, run, deployment, start, end, results: Path) -> None:
         result = self.fetch(run, deployment, start, end)
@@ -382,6 +388,10 @@ class BaseFetcher(ABC, Generic[T]):
   `ScalingInfoFetcher` does for its tiers.
 - `has_value(result)` exists so `StepEndCheck` can tell "read returned no value" (not met + run-log entry) apart from
   "read returned a value that is not settled" without reading the result type itself.
+- `has_data_after(result, t_load_down)` keeps a late source (CloudWatch publishes a minute about 2 min late) from
+  passing the cool-down on data from before the load ended. A live reading always has it.
+- `period_s`: a fetcher whose samples each sum up a period stamped at its end sets it, and `per-time-window.csv`
+  fills each sample across the period before its `ts` (`WindowGrid.fill_periods`).
 
 **Family bases** (each sets `result_type` and writes `store()` once through `KeyedCsv`):
 
@@ -487,8 +497,8 @@ class ResultsLayout:
 
 ```python
 class DeploymentFolder:
-    def __init__(self, root: Path, host: str, mode: str, message_type: str): ...
-    path: Path                                   # <root>/<host>-<mode>-<message-type>/
+    def __init__(self, root: Path, platform: str, host: str, mode: str, message_type: str): ...
+    path: Path                                   # <root>/<platform>/<host>/<mode>-<message-type>/
     def check(self) -> None: ...                 # folder, deploy.sh, destroy.sh exist → else BenchConfigError naming the path
     def deploy(self, env: ScriptEnv) -> Deployment: ...   # runs deploy.sh, reads <AK_BENCH_OUTPUT>/deployment.json
     def destroy(self, env: ScriptEnv) -> None: ...        # runs destroy.sh
@@ -833,10 +843,11 @@ class ClientDriver(ABC):
   `connect()` waits `AUTH_GRACE_S = 0.5` s for that close and raises if it comes. So every connect takes at least
   0.5 s, and a refusal that arrives later counts as connected: that client's requests then end as `error`.
 - `send()`: one text frame, AK's chat frame (`pipeline/ws/handler.py:228-252`, `_dispatch`):
-  `{"request_id": <id>, "body": {"session_id": <session id>, "prompt": <prompt>}}`. No `route` key: the default chat
-  route is taken when `route` is absent (`:241-242`); on API Gateway the frame goes to the `$default` route
-  (`route_selection_expression = "$request.body.route"`, `ak-deployment/ak-aws/serverless/modules/websocket-api-gateway/main.tf:15`),
-  which the AWS deployment folders wire to the chat handler.
+  `{"route": "chat", "request_id": <id>, "body": {"session_id": <session id>, "prompt": <prompt>}}`. `chat` is AK's
+  default chat route (`ws_chat_route`), which AK's handler also takes when `route` is absent (`:241-242`); API Gateway
+  selects the route by `$request.body.route`
+  (`ak-deployment/ak-aws/serverless/modules/websocket-api-gateway/main.tf:15`), and a frame without it goes to
+  `$default`, which doesn't enqueue it. So one frame works on every host that keeps the default `ws_chat_route`.
 - Receive task, per JSON frame (only reply frames count, so an unexpected frame ends as `timeout`, never as a false `ok`):
   - `type == "CHAT_QUEUED"`: ignored; it carries the request id but is the acknowledgement (`pipeline/ws/handler.py:293-301`, end of `_handle_chat`).
   - `type == "CHAT_RESPONSE"`: emits `first_chunk` + `complete`, or `error` (with the frame's `error` text) when the
@@ -1003,7 +1014,8 @@ class StepEndCheck:
      step even while a check keeps failing);
   2. `all_settled()` (built in);
   3. each check in list order: fetch for `(now - lookback_s, now)`; raises or `not f.has_value(result)` → not met,
-     run-log `WARNING`, settle run reset; else `ok = f.is_settled(result, start[f])`.
+     run-log `WARNING`, settle run reset; `not f.has_data_after(result, t_load_down)` → not met, settle run reset;
+     else `ok = f.is_settled(result, start[f])`.
   4. **Settle window:** per fetcher, `since[f]` = time of the first poll of the current unbroken run of `ok` polls
      (reset to `None` by a failed, empty or not-settled poll). The check holds when `ok` and
      `now - since[f] >= f.settle_window_s` (`settle_window_s = 0` → this poll alone).
@@ -1232,7 +1244,7 @@ All tests run without a cloud account or network beyond `127.0.0.1`. Async tests
 - `mock_host()`: `during_step=[scaling, transport]`, `cooldown_checks=[transport, scaling]`,
   `after_step=[trace, resource]`, `after_all_steps=[]`, `after_teardown=[cost]`; registered with
   `monkeypatch.setitem(HostRegistry._BUILTINS, "mock", ...)`.
-- `tests/mocks/deploy/mock-async-complete/`: `deploy.sh` writes `deployment.json` with
+- `tests/mocks/deploy/mock/mock/async-complete/`: `deploy.sh` writes `deployment.json` with
   `endpoint=$MOCK_WS_URL` and fixed `resources` / `queues` / `logs` / `settings`, and records its env to a file;
   `destroy.sh` records that it ran. `MOCK_DEPLOY_EXIT` / `MOCK_DESTROY_EXIT` make either fail.
 - `fast_config`: a `BenchConfig` with all waits scaled to tenths of a second (`before_window_s=0.2`,

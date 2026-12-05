@@ -65,8 +65,8 @@ of restating them, and only adds what the harness build needs to pin down. Part 
       `metadata.py`; `graphs/` (step and cost graphs).
     - `app/`: the benchmarked AK app with the mock agent, a separate uv project with its own `pyproject.toml`
       (like `e2e/app/`), since it is deployed and the harness is not. One Python code base for every host.
-    - `app/deploy/<host>-<mode>-<message-type>/`: one deployment folder per host × mode × message type (e.g.
-      `lambda-async-complete/`), holding its Terraform files, `deploy.sh` and `destroy.sh` (see Deployment folders).
+    - `app/deploy/<platform>/<host>/<mode>-<message-type>/`: one deployment folder per host × mode × message type (e.g.
+      `aws/lambda/async-complete/`), holding its Terraform files, `deploy.sh` and `destroy.sh` (see Deployment folders).
       The real folders come with the AWS issues; this issue adds a mock one for the tests.
     - `tests/`: mirrors `ak_bench/`; plus the mock host, mock fetchers, mock deployment folder, local mock WebSocket
       server and recorded CSV fixtures.
@@ -243,7 +243,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
 ### Deployment folders, deployment and hosts
 
 - **No deployer class** (decided 2026-11-23, replaces #786's `Deployer` ABC): deploying is the job of the deployment
-  folder's scripts. `deploy` picks `app/deploy/<host>-<mode>-<message-type>/` and runs its `deploy.sh`; `finish`
+  folder's scripts. `deploy` picks `app/deploy/<platform>/<host>/<mode>-<message-type>/` and runs its `deploy.sh`; `finish`
   runs its `destroy.sh`. A missing folder or script is refused before anything runs, naming the path.
 - Script contract, the same for every folder:
   - inputs as environment variables of the script process: `AK_BENCH_DEPLOYMENT_ID` (the tag value
@@ -268,8 +268,8 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   connections opened first; see Load generator). The step start (and its graphs' time axis) is the start of `before`.
 - `before` lasts `before_window_s`; live tracking starts at its start.
 - Live tracking: one background task per `during_step` fetcher, from the start of `before`:
-  - `fetch_and_store(last successful poll, now)` every `poll_interval_s`, each in a worker thread (a failed poll's
-    interval is read again by the next one);
+  - `fetch_and_store(last successful poll, now)` every `poll_interval_s`, start to start (the read's own time counts towards the
+    interval), each in a worker thread (a failed poll's interval is read again by the next one);
   - at step end: stop flag, one last `fetch_and_store`, then any task not done within 30 s is cancelled.
 - Starting values: at the end of `before`, one plain `fetch()` per `cooldown_checks` fetcher, kept in memory, nothing
   stored. A failed read here = no starting value; that fetcher's check is not met until the maximum cool-down.
@@ -364,8 +364,8 @@ of restating them, and only adds what the harness build needs to pin down. Part 
 - `per-time-window.csv`, windows of `time_window_s` from the step start: step part, Tx, Rx, errors, timeouts,
   latency percentiles of requests completed in the window, each queue's depth, worker counts per
   tier × count type × fetcher (e.g. `runner.running.aws.ecs_api`), CPU / memory per tier × metric × stat × fetcher.
-  - Each window takes each series' last sample at or before the window's end, carried forward for at most the
-    fetcher's poll interval (or the source's sample period); after that the window is empty.
+  - Each window takes each series' last sample at or before the window's end, carried forward for at most 1.5 ×
+    the fetcher's poll interval (a slow read doesn't leave a gap, a missed poll does), or the source's sample period; after that the window is empty.
 - Raw fetcher files in the step folder, written by the family `store()` and read by the collectors:
   - `scaling-samples.csv` (`ts, tier, count_type, value, fetcher`);
   - `worker-spans.csv` (`tier, worker, started, stopped, extra, fetcher`);
