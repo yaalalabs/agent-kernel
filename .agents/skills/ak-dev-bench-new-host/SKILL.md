@@ -205,7 +205,7 @@ and in `benchmark/ak-bench.example.yaml`. No harness change is needed.
 - The deployment folder is not run in CI (no cloud). Test it by hand: copy `ak-bench.example.yaml` to
   `ak-bench.yaml` (`step_run.time_window_s` and `fetchers.default.poll_interval_s` are required; keep only
   `fetchers.<name>` keys this host has, see below), then `uv run ak-bench deploy --host <h> --mode async
-  --message-type complete`, one `step`, `plot`, `finish`; then check that nothing tagged with the deployment id
+  --message-type complete`, one `step`, `after-all-steps`, `plot`, `finish`; then check that nothing tagged with the deployment id
   is left in the account.
 - `(cd benchmark && uv run pytest -q)` and `make lint-benchmark-check` must pass.
 

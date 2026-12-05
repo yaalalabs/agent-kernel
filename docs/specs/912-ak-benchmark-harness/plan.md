@@ -135,16 +135,19 @@ Independent of Iterations 1–2; can be built in parallel.
 
 ## Iteration 9: Commands and the teardown rules
 
-- **Goal:** `deploy`, `step`, `plot`, `finish`, `post-run` and `run` work end to end against the mock host, and
-  teardown runs after every failure; Ctrl-C tears nothing down and leaves the deployment for `finish`.
+- **Goal:** `deploy`, `step`, `after-all-steps`, `plot`, `finish`, `post-run` and `run` work end to end against the
+  mock host; a failed `deploy.sh` is cleaned up, a failed `run` is left up with the `finish` command in its error;
+  Ctrl-C tears nothing down and leaves the deployment for `finish`.
 - **Files:** `ak_bench/run/commands.py`, `cli.py` (wire each sub-command to its class, `--force-unlock` help text),
   `README.md` (command reference), `tests/run/test_commands.py`, `tests/run/test_teardown_guarantee.py`
 - **Steps:**
   1. Add `Deploy` (checks 1–6 before any script, cleanup on `ScriptFailed`) (Commands).
   2. Add `Step` and `Step.force_unlock` (deployment lock held for the whole command, `--replace`); every other
      command on a deployment holds the same lock.
-  3. Add `Plot`, `Finish` (deletes `auth_secret` after a good teardown), `PostRun`.
-  4. Add `Run` (dry check of every combination, step order, `Finish` after a failed step or plot, none on Ctrl-C).
+  3. Add `AfterAllSteps`, `Plot`, `Finish` (teardown only; deletes `auth_secret` after a good teardown), `PostRun`
+     (draws only its fetchers' graphs through `FetcherGraphs`).
+  4. Add `Run` (dry check of every combination, step order, the `after_all_steps_wait_s` wait, no `Finish` after a
+     failed step, after-all-steps or plot: `RunStopped` names the `finish` command; none on Ctrl-C).
   5. Wire the CLI: `BenchError` → exit 1, `KeyboardInterrupt` → exit 130; `DeploymentLock` logs the Ctrl-C `WARNING`.
   6. Finish `benchmark/README.md`: commands, `ak-bench.yaml` reference, when to use `--force-unlock`.
 - **Verify:** `uv run pytest tests/run/test_commands.py tests/run/test_teardown_guarantee.py -q` (the mock host exists only

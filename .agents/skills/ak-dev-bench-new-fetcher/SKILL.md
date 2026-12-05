@@ -133,8 +133,8 @@ Contract (`fetchers/core/base.py`):
   out makes gaps show as empty cells. Without `period_s`, a non-polled series carries each value forward only for its
   smallest gap between samples (`WindowGrid.fill`), and a series of one sample fills only its own window. A polled
   (`during_step`) series carries for 1.5 × its poll interval instead (polls run start to start).
-- **Outside the steps the deployment can be empty.** `finish` after a failed `deploy.sh` passes
-  `Deployment("", {}, {}, {}, {})`. A fetcher meant for `after_all_steps` / `after_teardown` (cost) should work from
+- **Outside the steps the deployment can be empty.** `after-all-steps` or `post-run` on a deployment whose
+  `deploy.sh` never finished passes `Deployment("", {}, {}, {}, {})`. A fetcher meant for `after_all_steps` / `after_teardown` (cost) should work from
   `run.deployment_id` alone, and every fetcher must cope with empty `resources` / `queues` / `logs` (return an empty
   result). See the
   `CloudWatchMetricScalingInfoFetcher` sketch in `docs/specs/786-benchmark-system/design.md`.

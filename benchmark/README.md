@@ -68,7 +68,7 @@ The stages of a benchmark run, and the command that runs each (`run` chains 0–
 4. Plot
    ▶ ak-bench plot --deployment D | --run-id R      (can be run any time; --run-id plots every deployment in the run)
    ├─ 4.1 each step's graphs from its CSVs
-   └─ 4.2 graphs of the stage 3 data, and the cost graph if cost.csv exists
+   └─ 4.2 cost graph (only if cost.csv exists); no built-in graph reads the stage 3 data yet
 
 5. Finish
    ▶ ak-bench finish --deployment D

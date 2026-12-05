@@ -1,7 +1,7 @@
 ---
 name: ak-dev-bench-architecture
 description: >
-  Map of the ak-bench benchmark harness (benchmark/): how a run flows (deploy, step, plot, finish, post-run),
+  Map of the ak-bench benchmark harness (benchmark/): how a run flows (deploy, step, after-all-steps, plot, finish, post-run),
   where each piece of code lives (fetchers/, hosts/, load/, run/, results/, app/deploy/), the extension seams
   (fetchers, hosts, deployment folders, client drivers) and the rules every change to the harness follows
   (record and report only, the harness never calls a cloud API, built-ins only, stateless fetchers). Use this
@@ -96,7 +96,7 @@ and analysis read the files by name:
   name (it keys CSV columns and `fetchers.<name>`), a host name, a mode or message type, or a CLI flag. Add new ones
   next to them.
 - Read new `state.json` keys with `.get()` and a default, so a deployment created before the change still works
-  with `step`, `plot`, `finish` and `post-run`.
+  with `step`, `after-all-steps`, `plot`, `finish` and `post-run`.
 - A new `ak-bench.yaml` key gets a default unless the design says it's required.
 
 ## Run flow
@@ -111,7 +111,7 @@ step     -> StepRunner: every client's ClientDriver connects -> before window (d
             -> wait after_step_wait_s -> after_step fetchers once -> per-request.csv, per-time-window.csv, metadata
 (run only: wait after_all_steps_wait_s, skipped when the host has no after_all_steps fetchers)
 after-all-steps -> after_all_steps fetchers once over [deploy_started, now]
-plot     -> graphs from the step CSVs (and the after_all_steps data, and cost.csv)
+plot     -> graphs from the step CSVs (and cost.csv)
 finish   -> destroy.sh only, prints whether post-run is needed
 post-run -> after_teardown fetchers (on AWS: billed cost, ~1 day later) -> only those fetchers' graphs
 ```

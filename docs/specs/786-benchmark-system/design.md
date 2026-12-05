@@ -206,8 +206,8 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
      - the other scaling fetchers (`aws.ecs_scaling_activities`, `aws.cloudwatch_metric.ConcurrentExecutions`);
      - the other resource usage fetchers (`aws.ecs_service_metrics`, `aws.ecs_container_insights`,
        `aws.lambda_insights`, `aws.lambda_report_memory`).
-  4. **Outside the steps:** the `after_all_steps` list once after the last step, before teardown (empty on both AWS
-     hosts); the `after_teardown` list by the optional `post-run` command (AWS: billed cost, ~1 day after).
+  4. **Outside the steps:** the `after_all_steps` list once after the last step, by the `after-all-steps` command,
+     before `plot` (empty on both AWS hosts); the `after_teardown` list by the optional `post-run` command (AWS: billed cost, ~1 day after).
 - **Run timeline (one host × mode × message type):**
 
   ```text
@@ -613,7 +613,7 @@ graph LR
 4. Plot
    ▶ ak-bench plot --deployment D | --run-id R      (can be run any time; --run-id plots every deployment in the run)
    ├─ 4.1 each step's graphs from its CSVs
-   └─ 4.2 graphs of the stage 3 data, and the cost graph if cost.csv exists
+   └─ 4.2 cost graph (only if cost.csv exists); no built-in graph reads the stage 3 data yet
 
 5. Finish
    ▶ ak-bench finish --deployment D
@@ -665,7 +665,7 @@ flowchart TD
         MORE{"More step runs?"}
         WAIT["<b>⏸ Wait</b> · after_all_steps_wait_s (default 0), only in run<br/>skipped when the host has no after_all_steps fetchers"]
         AAS["<b>3 · After all steps</b> · ak-bench after-all-steps<br/>after_all_steps list once over [deploy start, now] (empty on AWS)"]
-        PLOT["<b>4 · Plot</b> · ak-bench plot: graphs (PNG)<br/>(each step run already wrote its CSVs; stage 3 data included)"]
+        PLOT["<b>4 · Plot</b> · ak-bench plot: graphs (PNG)<br/>(each step run already wrote its CSVs)"]
         FIN["<b>5 · Finish</b> · ak-bench finish: tear down (destroy.sh)<br/>prints whether post-run is needed; reads no data, draws nothing"]
     end
 
@@ -698,6 +698,7 @@ flowchart TD
   - resource usage sources: which fetchers ran, Container Insights (standard / enhanced), Lambda Insights on / off;
   - front door (API Gateway WebSocket);
   - agent: mock or real; for the mock agent, min / max agent delay (set at deploy, see [Mock agent](#mock-agent));
+  - `after_all_steps_wait_s`: the wait `run` makes before `after-all-steps` (the by-hand commands never wait);
   - the benchmark settings are recorded **per step**, in `step-<N>/step-metadata.json`, since `ak-bench.yaml` can
     change between step commands: test type and step number, min / max send interval, steady
     load time, before window, maximum cool-down, wait before the after-step fetch, poll intervals, client timeout,
@@ -774,7 +775,7 @@ flowchart TD
   | `during_step` | in the background, every `poll_interval_s`, from the start of `before` to the end of the cool-down | (last poll, now) |
   | `cooldown_checks` | every cool-down poll, in list order, after the built-in "all requests settled" check; `fetch()` + `is_settled()`, nothing stored | the latest values |
   | `after_step` | once per step, after the cool-down and the wait ("Fetch & Store") | (step start, step end) |
-  | `after_all_steps` | once, after the last step, before teardown | (deploy start, now) |
+  | `after_all_steps` | once, after the last step, by the `after-all-steps` command (before `plot`) | (deploy start, now) |
   | `after_teardown` | by the optional `post-run` command | (deploy start, teardown end) |
 
   - A fetcher never knows which list it's in; the list picks the time window. One fetcher object can be in several
