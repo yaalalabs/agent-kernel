@@ -109,13 +109,16 @@ step     -> StepRunner: every client's ClientDriver connects -> before window (d
             -> cooldown_checks read their starting values -> LoadGenerator sends load through the drivers
             -> cool-down: every request settled, then each cooldown_checks fetcher settled for its settle_window_s
             -> wait after_step_wait_s -> after_step fetchers once -> per-request.csv, per-time-window.csv, metadata
-plot     -> graphs from the step CSVs (and cost.csv)
-finish   -> after_all_steps fetchers -> destroy.sh
-post-run -> after_teardown fetchers (on AWS: billed cost, ~1 day later) -> re-plot
+(run only: wait after_all_steps_wait_s, skipped when the host has no after_all_steps fetchers)
+after-all-steps -> after_all_steps fetchers once over [deploy_started, now]
+plot     -> graphs from the step CSVs (and the after_all_steps data, and cost.csv)
+finish   -> destroy.sh only, prints whether post-run is needed
+post-run -> after_teardown fetchers (on AWS: billed cost, ~1 day later) -> only those fetchers' graphs
 ```
 
 Each command holds the deployment's lock in `state.json`; `run` chains them per host × mode × message type.
-The numbered stage list (0 pre-checks → 5 post-run, with sub-stages and the command that runs each) is in
+A failed step, after-all-steps or plot stops `run` and leaves the deployment up (it prints the `finish` command).
+The numbered stage list (0 pre-checks → 6 post-run, with sub-stages and the command that runs each) is in
 `benchmark/README.md` → Stages and commands; keep it in step with any change to the flow.
 
 ## Code layout (split by role, not by topic)
@@ -165,7 +168,7 @@ it can, `is_settled()`. A platform subclass writes `fetch()` only. Only families
 | `during_step` | background, every `poll_interval_s`, start of before → end of cool-down | (last poll, now) | step folder |
 | `cooldown_checks` | each cool-down poll, in order; `fetch()` + `is_settled()`, nothing stored | (now − `cooldown_lookback_s`, now) | – |
 | `after_step` | once per step, after the cool-down and `after_step_wait_s` | (step start, step end) | step folder |
-| `after_all_steps` | `finish`, before teardown | (deploy start, now) | deployment folder |
+| `after_all_steps` | `after-all-steps`, before plot | (deploy start, now) | deployment folder |
 | `after_teardown` | `post-run` | (deploy start, teardown end) | deployment folder |
 
 The list picks the window; the fetcher never knows which list it is in. One object can be in several lists.

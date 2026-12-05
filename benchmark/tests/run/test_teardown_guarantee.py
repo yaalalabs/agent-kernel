@@ -7,8 +7,8 @@ from mocks.fetchers import MockResourceFetcher
 
 from ak_bench.cli import BenchCli
 from ak_bench.config import BenchConfig
-from ak_bench.errors import HostRefused, ScriptFailed, StepRefused
-from ak_bench.run.commands import Deploy, Finish, Plot, Run, Step
+from ak_bench.errors import HostRefused, RunStopped, ScriptFailed, StepRefused
+from ak_bench.run.commands import AfterAllSteps, Deploy, Finish, Plot, Run, Step
 from ak_bench.run.deployment_folder import DeploymentFolder
 from ak_bench.run.step_runner import StepRunner
 
@@ -26,29 +26,24 @@ def run_log_of(deployment_dir) -> str:
     return (deployment_dir.parents[3] / "run.log").read_text()
 
 
-def failing_step(error: BaseException):
+def failing(error: BaseException):
     def execute(self, *args):
         raise error
 
     return execute
 
 
-def test_run_tears_down_when_a_step_fails(bench, monkeypatch):
-    monkeypatch.setattr(Step, "execute", failing_step(RuntimeError("step broke")))
-    with pytest.raises(RuntimeError):
+@pytest.mark.parametrize("command", [Step, AfterAllSteps, Plot])
+def test_a_failed_run_leaves_the_deployment_up_and_names_the_finish_command(bench, monkeypatch, command):
+    monkeypatch.setattr(Step, "execute", lambda *args: None)
+    monkeypatch.setattr(command, "execute", failing(RuntimeError(f"{command.__name__} broke")))
+    monkeypatch.setattr(Finish, "execute", lambda *args: pytest.fail("finish must not run after an error"))
+    with pytest.raises(RunStopped, match=rf"{command.__name__} broke; .* is still deployed: `ak-bench finish --deployment .*`") as e:
         bench(Run).execute(None, None, None, None)
+    assert isinstance(e.value.__cause__, RuntimeError)
     (out,) = bench.deployment_dirs()
-    assert destroy_runs(out) == 1
-    assert json.loads((out / "state.json").read_text())["teardown_at"]
-
-
-def test_step_error_wins_over_a_failed_teardown(bench, monkeypatch):
-    monkeypatch.setattr(Step, "execute", failing_step(RuntimeError("step broke")))
-    monkeypatch.setenv("MOCK_DESTROY_EXIT", "4")
-    with pytest.raises(RuntimeError, match="step broke"):
-        bench(Run).execute(None, None, None, None)
-    (out,) = bench.deployment_dirs()
-    assert "resources may be left running" in run_log_of(out)
+    assert destroy_runs(out) == 0 and json.loads((out / "state.json").read_text())["teardown_at"] is None
+    assert "ERROR run run stopped" in run_log_of(out)
 
 
 def test_deploy_failure_runs_destroy(bench, monkeypatch):
@@ -82,36 +77,6 @@ def test_finish_on_a_torn_down_deployment_is_refused(bench):
     with pytest.raises(StepRefused, match=f"{DEPLOYMENT_ID} was torn down at"):
         bench(Finish).execute(DEPLOYMENT_ID)
     assert destroy_runs(bench.deployment_dir()) == 1 and bench.state()["teardown_at"] == teardown_at  # post-run's cost window unchanged
-
-
-def test_finish_tears_down_when_plotting_fails(bench, monkeypatch, capsys):
-    bench.host.fetchers.after_all_steps.append(MockResourceFetcher("extra"))  # stores, so finish plots
-
-    def broken_draw(self, state):
-        raise OSError("can't read per-request.csv")
-
-    monkeypatch.setattr(Plot, "draw", broken_draw)
-    bench(Deploy).execute("mock", "async", "complete", RUN_ID)
-    with pytest.raises(OSError):
-        bench(Finish).execute(DEPLOYMENT_ID)
-    assert destroy_runs(bench.deployment_dir()) == 1 and bench.state()["teardown_at"]
-    assert "post-run needed: cost" in capsys.readouterr().out
-    assert "re-plot failed: OSError: can't read per-request.csv" in run_log_of(bench.deployment_dir())
-
-
-def test_interrupt_during_finish_plot_tears_nothing_down(bench, monkeypatch):
-    bench.host.fetchers.after_all_steps.append(MockResourceFetcher("extra"))
-
-    def interrupted_draw(self, state):
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(Plot, "draw", interrupted_draw)
-    bench(Deploy).execute("mock", "async", "complete", RUN_ID)
-    with pytest.raises(KeyboardInterrupt):
-        bench(Finish).execute(DEPLOYMENT_ID)
-    state = bench.state()
-    assert destroy_runs(bench.deployment_dir()) == 0 and state["lock"] is None and not state["teardown_at"]
-    assert f"ak-bench finish --deployment {DEPLOYMENT_ID}" in run_log_of(bench.deployment_dir())
 
 
 def test_finish_tears_down_after_the_host_fetchers_became_invalid(bench):

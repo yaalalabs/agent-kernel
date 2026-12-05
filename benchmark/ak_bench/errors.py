@@ -24,3 +24,7 @@ class ScriptFailed(BenchError):
 
 class FetcherTypeError(BenchError):
     """fetch() returned another type than the family's."""
+
+
+class RunStopped(BenchError):
+    """A step, after-all-steps or plot failed during `run`; the deployment is left up."""

@@ -2,12 +2,13 @@ import asyncio
 import re
 import secrets
 import shutil
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from ak_bench.config import BenchConfig, TestType
-from ak_bench.errors import BenchConfigError, ScriptFailed, StepRefused
+from ak_bench.errors import BenchConfigError, RunStopped, ScriptFailed, StepRefused
 from ak_bench.hosts.host import Deployment, Host
 from ak_bench.hosts.registry import HostRegistry
 from ak_bench.load.driver.factory import DriverFactory
@@ -16,6 +17,7 @@ from ak_bench.results.common.layout import ResultsLayout
 from ak_bench.results.csv.per_request import PerRequestWriter
 from ak_bench.results.csv.per_window import PerWindowWriter
 from ak_bench.results.graphs.cost_graph import CostReport
+from ak_bench.results.graphs.fetcher_graphs import FetcherGraphs
 from ak_bench.results.graphs.step_graphs import StepPlots
 from ak_bench.results.metadata import RunMetadataWriter, StepMetadataWriter
 from ak_bench.run.deployment_folder import DeploymentFolder, ScriptEnv
@@ -152,7 +154,9 @@ class Deploy(Command):
             with state.update() as d:
                 d["deployment"] = deployment.to_json()
                 d["deploy_finished"] = KeyedCsv.cell(self._now())
-            RunMetadataWriter().write(state.path.parent, state.run_info(), started, deployment, delays, git, env.build_ak_local)
+            RunMetadataWriter().write(
+                state.path.parent, state.run_info(), started, deployment, delays, git, env.build_ak_local, self.config.step_run.after_all_steps_wait_s
+            )
         except Exception as e:  # not on Ctrl-C: state.json already holds what `finish` needs to run destroy.sh
             run_log.error(f"deploy failed: {type(e).__name__}: {e}; running destroy.sh for what it may have created")
             try:
@@ -221,6 +225,26 @@ class Step(Command):
             return False
 
 
+class AfterAllSteps(Command):
+    def execute(self, deployment_id: str) -> None:
+        state = DeploymentState.locate(self.results_root, deployment_id)
+        run_log = self._run_log(state.read()["run_id"], "after-all-steps")
+        with DeploymentLock(state, run_log, "after-all-steps"):
+            self._fetch(state, run_log)
+
+    def _fetch(self, state: DeploymentState, run_log: RunLog) -> None:
+        """The after_all_steps fetchers once over (deploy start, now); a re-run re-reads the window and replaces the stored rows."""
+        data = state.read()
+        if data["teardown_at"]:
+            raise StepRefused(f"{data['deployment_id']} was torn down at {data['teardown_at']}")
+        fetchers = HostRegistry.get(data["host"]).fetchers.after_all_steps
+        invoker = FetcherInvoker(state.run_info(), self._deployment(data), run_log)
+        start, end = self._time(data["deploy_started"]), self._now()
+        run_log.info(f"after-all-steps of {data['deployment_id']}: {len(fetchers)} after_all_steps fetchers")
+        for f in fetchers:
+            invoker.fetch_and_store(f, "after_all_steps", start, end, state.path.parent)
+
+
 class Plot(Command):
     def execute(self, deployment_id: str | None, run_id: str | None) -> None:
         for state in self._states(deployment_id, run_id):
@@ -251,20 +275,8 @@ class Finish(Command):
         data = state.read()
         if data["teardown_at"]:  # set only by a successful destroy, so a failed teardown can still be retried
             raise StepRefused(f"{data['deployment_id']} was torn down at {data['teardown_at']}")
-        host = HostRegistry.get(data["host"])
-        invoker = FetcherInvoker(state.run_info(), self._deployment(data), run_log)
-        start, end = self._time(data["deploy_started"]), self._now()
-        stored = [invoker.fetch_and_store(f, "after_all_steps", start, end, state.path.parent) for f in host.fetchers.after_all_steps]
-        try:
-            if any(stored):
-                Plot(self.config, self.results_root, self.deploy_root).draw(state)
-        except Exception as e:  # not on Ctrl-C, which tears nothing down
-            run_log.error(f"re-plot failed: {type(e).__name__}: {e}; tearing down anyway")
-            self._destroy(state, run_log)
-            self._torn_down(data, host, run_log)
-            raise
         self._destroy(state, run_log)
-        return self._torn_down(data, host, run_log)
+        return self._torn_down(data, HostRegistry.get(data["host"]), run_log)
 
     @staticmethod
     def _torn_down(data: dict[str, Any], host: Host, run_log: RunLog) -> bool:
@@ -289,9 +301,10 @@ class PostRun(Command):
         data = state.read()
         invoker = FetcherInvoker(state.run_info(), self._deployment(data), run_log)
         start, end = self._time(data["deploy_started"]), self._time(data["teardown_at"])
-        for f in HostRegistry.get(data["host"]).fetchers.after_teardown:
+        fetchers = HostRegistry.get(data["host"]).fetchers.after_teardown
+        for f in fetchers:
             invoker.fetch_and_store(f, "after_teardown", start, end, state.path.parent)
-        Plot(self.config, self.results_root, self.deploy_root).draw(state)
+        FetcherGraphs(run_log).draw(fetchers, state.path.parent)
 
 
 class Run(Command):
@@ -299,6 +312,7 @@ class Run(Command):
         super().__init__(config, results_root, deploy_root)
         self.deploy = Deploy(config, results_root, deploy_root)
         self.step = Step(config, results_root, deploy_root)
+        self.after_all_steps = AfterAllSteps(config, results_root, deploy_root)
         self.plot = Plot(config, results_root, deploy_root)
         self.finish = Finish(config, results_root, deploy_root)
 
@@ -326,15 +340,18 @@ class Run(Command):
                 for n in selected:
                     for test_type in self.config.test_types:
                         self.step.execute(deployment_id, test_type, n, False)
+                self._wait(deployment_id, combination[0], run_log)
+                self.after_all_steps.execute(deployment_id)
                 self.plot.execute(deployment_id, None)
-            except Exception:  # Ctrl-C stops the run at once and tears nothing down
-                self._finish_after_error(deployment_id, run_log)
-                raise
+            except Exception as e:  # Ctrl-C stops the run at once, also without this message
+                message = f"{type(e).__name__}: {e}; {deployment_id} is still deployed: `ak-bench finish --deployment {deployment_id}` tears it down"
+                run_log.error(f"run stopped: {message}")
+                raise RunStopped(message) from e
             self.finish.execute(deployment_id)
 
-    def _finish_after_error(self, deployment_id: str, run_log: RunLog) -> None:
-        """Tears down after a failed step or plot; the step's or plot's error is the one raised."""
-        try:
-            self.finish.execute(deployment_id)
-        except Exception as e:  # noqa: BLE001 - logged; the earlier error is the one raised
-            run_log.error(f"finish of {deployment_id} failed after an earlier error: {type(e).__name__}: {e}")
+    def _wait(self, deployment_id: str, host: str, run_log: RunLog) -> None:
+        """after_all_steps_wait_s, so late cloud data is in; nothing to wait for when the host has no after_all_steps fetchers."""
+        wait_s = self.config.step_run.after_all_steps_wait_s
+        if wait_s and HostRegistry.get(host).fetchers.after_all_steps:
+            run_log.info(f"waiting {wait_s:g} s (after_all_steps_wait_s) before after-all-steps of {deployment_id}")
+            time.sleep(wait_s)

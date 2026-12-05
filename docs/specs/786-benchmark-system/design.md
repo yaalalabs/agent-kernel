@@ -211,20 +211,22 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
 - **Run timeline (one host × mode × message type):**
 
   ```text
-  |= 1 deploy =|======== 2 step, step, ... ========|= 3 plot =|= 4 finish =|┄ ~1 day ┄|= 5 post-run =|
+  |= 1 deploy =|======== 2 step, step, ... ========⏸|= 3 after-all-steps =|= 4 plot =|= 5 finish =|┄ ~1 day ┄|= 6 post-run =|
   ```
 
-  Each part is its own command (see [Selecting what to run](#selecting-what-to-run-cli)); `ak-bench run` chains 1–4.
+  Each part is its own command (see [Selecting what to run](#selecting-what-to-run-cli)); `ak-bench run` chains 1–5 (⏸ is its wait).
   1. **`deploy`** (minutes): deploy with every resource tagged
      `ak-bench-run-id=<run-id>-<host>-<mode>-<message-type>`, record the run metadata, print the deployment id.
   2. **`step`, once per step run:** one test type at one step number. `run` uses the default order: step numbers
      1 → 10 → 100 → 1000; for each, a steady step run, then a burst step run. Every step run is the four-part step
      above, with its own live tracking and its own after-step fetch, and writes its own CSVs.
-  3. **`plot`:** draw the graphs from the CSVs so far (any time, as often as needed).
-  4. **`finish`:** run the `after_all_steps` list (and re-plot if it stored anything), then tear the deployment down.
-  5. **`post-run`** (optional, only for a host with an `after_teardown` list), once the data is ready: AWS runs Cost
+  3. **`after-all-steps`:** run the `after_all_steps` list once (`run` first waits `after_all_steps_wait_s`, default 0,
+     unless the list is empty).
+  4. **`plot`:** draw the graphs from the CSVs so far (any time, as often as needed).
+  5. **`finish`:** tear the deployment down; it reads no data and draws no graphs.
+  6. **`post-run`** (optional, only for a host with an `after_teardown` list), once the data is ready: AWS runs Cost
      Explorer for each host × mode × message type's tag value (~1 day after teardown); writes its `cost.csv` and draws
-     the billed cost graph.
+     only the billed cost graph.
 
 ### Throughput and latency
 
@@ -431,6 +433,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
     before_window_s: 60
     max_cooldown_s: 2700           # 45 min
     after_step_wait_s: 60          # wait before the after-step fetch
+    after_all_steps_wait_s: 0      # run only: wait after the last step, before after-all-steps
     client_timeout_s: 300
     time_window_s: 1               # no default
     cooldown_poll_interval_s: 10   # time between two cool-down polls (step-end check)
@@ -498,16 +501,18 @@ graph LR
   | `step --deployment <id> --test-type steady\|burst --step <N> [--replace]` | Runs **one** step run (the four parts of the [step timeline](#step-timeline)) with the host's `during_step`, `cooldown_checks` and `after_step` lists. `--step` is one number, not a list, and must be one of the load steps in the deployment's `state.json`. Writes `step-<N>/`. |
   | `step --deployment <id> --force-unlock [--yes]` | Clears a deployment lock held from another machine and runs no step (see the lock rules below). `--yes` skips the confirmation. |
   | `plot --deployment <id>` or `--run-id <id>` | Draws every graph from the CSVs of the steps run so far, written into the same `graphs/` folders. Any time, as often as needed. |
-  | `finish --deployment <id>` | Runs the `after_all_steps` list (and re-plots if it stored anything, so its data is in the graphs), tears down (`destroy.sh`), records the teardown time; refuses a deployment already torn down. Says whether `post-run` is needed (an `after_teardown` list that isn't empty). |
-  | `post-run --deployment <id>` or `--run-id <id>` (optional) | Runs the `after_teardown` list (AWS: the billed cost); fills its CSVs, re-plots. The person decides when to run it (AWS: about a day after teardown, once Cost Explorer has the bill). Can be run again. |
-  | `run [--host] [--mode] [--message-type] [--steps] [--build-ak-local]` | For each selected host × mode × message type: `deploy` (with `--build-ak-local` passed on) → `step` for every configured step in the default order → `plot` → `finish`. |
+  | `after-all-steps --deployment <id>` | Runs the `after_all_steps` list once over (deploy start, now) and stores what it returns. Refuses a deployment already torn down. Can be run again: it reads the whole window again and replaces what it stored. |
+  | `finish --deployment <id>` | Tears down (`destroy.sh`), records the teardown time; refuses a deployment already torn down. Says whether `post-run` is needed (an `after_teardown` list that isn't empty). |
+  | `post-run --deployment <id>` or `--run-id <id>` (optional) | Runs the `after_teardown` list (AWS: the billed cost); fills its CSVs, draws only those fetchers' graphs (cost → the cost-by-service graph). The person decides when to run it (AWS: about a day after teardown, once Cost Explorer has the bill). Can be run again. |
+  | `run [--host] [--mode] [--message-type] [--steps] [--build-ak-local]` | For each selected host × mode × message type: `deploy` (with `--build-ak-local` passed on) → `step` for every configured step in the default order → wait `after_all_steps_wait_s` → `after-all-steps` → `plot` → `finish`. A failed step, `after-all-steps` or `plot` stops it and leaves the deployment up; the error prints the `finish` command. |
 
 - Every command also takes the global options `--config <file>` (default: `$AK_BENCH_CONFIG_PATH_OVERRIDE`, else
   `./ak-bench.yaml`), `--results-dir <dir>` (default: `benchmark/results/`, git-ignored) and `--deploy-root <dir>` (the folder holding the
   deployment folders, default: `benchmark/app/deploy/`), given before the command name.
 
 - **Failures never leave a deployment running unnoticed** (decided 2026-11-23, #912):
-  - `run` still runs `finish` (teardown) when a step fails;
+  - a failed step, `after-all-steps` or `plot` stops `run` and leaves the deployment up, so someone can look at it;
+    the error prints `ak-bench finish --deployment <id>` to tear it down;
   - a failed `deploy.sh` is followed by `destroy.sh` for what it may have created, and `deploy` exits with an error;
   - every command releases the deployment lock on every exit (done, error, Ctrl-C);
   - a failed `destroy.sh` is logged in the run log and `finish` exits with an error, so the person knows resources
@@ -525,8 +530,8 @@ graph LR
   every value is checked before anything is deployed and a value not in that list is refused (PR #893 review). Test types from config (default both).
 - `--mode` and `--message-type` take AK's config values (e.g. `--mode async --message-type complete`), the same names
   used in the results folders. `--test-type` takes `steady` or `burst`.
-- **One command at a time per deployment** (decided 2026-11-25, #912): `deploy`, `step`, `plot`, `finish` and
-  `post-run` each hold a lock in `state.json` while they work, and another command on the same deployment is refused
+- **One command at a time per deployment** (decided 2026-11-25, #912): `deploy`, `step`, `after-all-steps`, `plot`,
+  `finish` and `post-run` each hold a lock in `state.json` while they work, and another command on the same deployment is refused
   until it ends. So two loads never mix, `finish` can't tear down under a running step, and a step can't start on a
   deployment being torn down. `run` takes no lock of its own; each command it calls takes and releases it.
   - The lock records the process id and machine; a lock whose process is no longer running (a command that was
@@ -553,8 +558,8 @@ graph LR
 
 ### Run flow
 
-- For each selected host × mode × message type: **`deploy` (+ run metadata) → `step` per step run → `plot` →
-  `finish` (`after_all_steps` list, tear down)**; later, the optional `post-run` runs the `after_teardown` list. Each
+- For each selected host × mode × message type: **`deploy` (+ run metadata) → `step` per step run → wait →
+  `after-all-steps` → `plot` → `finish` (tear down)**; later, the optional `post-run` runs the `after_teardown` list. Each
   step writes its own CSVs, so there's no separate "write run-level CSVs" stage (the summary CSV, when it's added, is
   one: see [Later](#later-summary-csv-and-graphs-comparing-the-steps)).
   - **Run test types:** every step stores its own data: live tracking from the start of `before` to the end of the
@@ -563,11 +568,11 @@ graph LR
   - Every resource the deployment folder creates carries the tag
     `ak-bench-run-id=<run-id>-<host>-<mode>-<message-type>` (one value per host × mode × message type).
 
-**Stages, and the command that runs each** (`run` chains 0–4; every stage is also its own command):
+**Stages, and the command that runs each** (`run` chains 0–5; every stage is also its own command):
 
 ```text
-━━ ak-bench run [--host …] [--mode …] [--message-type …] [--steps …] ━━  covers 0 → 4, for each host × mode × message type
-                                                                          (5 is never part of run)
+━━ ak-bench run [--host …] [--mode …] [--message-type …] [--steps …] ━━  covers 0 → 5, for each host × mode × message type
+                                                                          (6 is never part of run)
 
 0. Pre-checks
    ▶ run: all combinations, before the first deploy
@@ -598,36 +603,45 @@ graph LR
    │                       → resource-usage.csv, scaling CSVs, stage-timestamps.csv
    └─ 2.7 Write            step timestamps into state.json; per-request.csv, per-time-window.csv, step-metadata.json
 
-3. Plot
-   ▶ ak-bench plot --deployment D | --run-id R      (can be run any time; --run-id plots every deployment in the run)
-   ├─ 3.1 each step's graphs from its CSVs
-   └─ 3.2 cost graph (only if cost.csv exists)
+   ⏸ Wait  after_all_steps_wait_s (0 s), once per deployment, only in run
+           (skipped when the host has no after_all_steps fetchers; by hand you choose when to go on)
 
-4. Finish
+3. After all steps
+   ▶ ak-bench after-all-steps --deployment D      (refused after teardown; can be run again: re-reads, replaces)
+   └─ after_all_steps fetchers once over [deploy_started, now] → stored for the deployment
+
+4. Plot
+   ▶ ak-bench plot --deployment D | --run-id R      (can be run any time; --run-id plots every deployment in the run)
+   ├─ 4.1 each step's graphs from its CSVs
+   └─ 4.2 graphs of the stage 3 data, and the cost graph if cost.csv exists
+
+5. Finish
    ▶ ak-bench finish --deployment D
-   ├─ 4.1 after_all_steps fetchers over [deploy_started, now]
-   ├─ 4.2 re-plot if 4.1 stored anything
-   ├─ 4.3 teardown: destroy.sh → teardown_at
-   └─ 4.4 prints whether post-run is needed
+   ├─ 5.1 teardown: destroy.sh → teardown_at
+   └─ 5.2 prints whether post-run is needed
+   (reads no data, draws no graphs)
 
 ━━ end of what ak-bench run does ━━
+   (a failed step, after-all-steps or plot stops run and leaves the deployment up;
+    the error prints `ak-bench finish --deployment D` to delete it)
 
-5. Post-run  (about a day after finish; refused if not torn down)
+6. Post-run  (about a day after finish; refused if not torn down)
    ▶ ak-bench post-run --deployment D | --run-id R      (by hand only, never run by run)
-   ├─ 5.1 after_teardown fetchers over [deploy_started, teardown_at]   (AWS: cost)
-   └─ 5.2 re-plot (now with the cost graph)
+   ├─ 6.1 after_teardown fetchers over [deploy_started, teardown_at]   (AWS: cost)
+   └─ 6.2 draws only those fetchers' graphs (cost → cost-by-service); a fetcher with no graph is logged, not drawn
 
 Extra:
    ▶ ak-bench step --deployment D --force-unlock [--yes]   clears a stuck deployment lock, runs no step
 
-By hand, the order is: deploy → step (once per load step × test type) → plot → finish → (a day later) post-run.
+By hand, the order is: deploy → step (once per load step × test type) → after-all-steps → plot → finish
+→ (a day later) post-run.
 ```
 
 **The whole flow** (one host × mode × message type):
 
 ```mermaid
 flowchart TD
-    subgraph RUN["ak-bench run: stages 0 → 4, for each host × mode × message type"]
+    subgraph RUN["ak-bench run: stages 0 → 5, for each host × mode × message type"]
         PRE["<b>0 · Pre-checks</b> (run: every combination, before the first deploy; deploy: its own)<br/>fetcher lists, driver for mode × message type, fetcher names, deployment folder"]
         DEP["<b>1 · Deploy</b> · ak-bench deploy (once per host × mode × message type)<br/>state.json, deploy.sh → the Deployment: endpoint, resources, queues, logs<br/>+ record run metadata"]
 
@@ -649,16 +663,18 @@ flowchart TD
         end
 
         MORE{"More step runs?"}
-        PLOT["<b>3 · Plot</b> · ak-bench plot: graphs (PNG)<br/>(each step run already wrote its CSVs)"]
-        FIN["<b>4 · Finish</b> · ak-bench finish: after_all_steps list<br/>(empty on AWS), re-plot if it stored anything, then tear down"]
+        WAIT["<b>⏸ Wait</b> · after_all_steps_wait_s (default 0), only in run<br/>skipped when the host has no after_all_steps fetchers"]
+        AAS["<b>3 · After all steps</b> · ak-bench after-all-steps<br/>after_all_steps list once over [deploy start, now] (empty on AWS)"]
+        PLOT["<b>4 · Plot</b> · ak-bench plot: graphs (PNG)<br/>(each step run already wrote its CSVs; stage 3 data included)"]
+        FIN["<b>5 · Finish</b> · ak-bench finish: tear down (destroy.sh)<br/>prints whether post-run is needed; reads no data, draws nothing"]
     end
 
-    BILL["<b>5 · Post-run</b> · ak-bench post-run (by hand, never part of run)<br/>after_teardown list · AWS: billed cost, ~1 day later,<br/>writes cost.csv, all steps together, then re-plot"]
+    BILL["<b>6 · Post-run</b> · ak-bench post-run (by hand, never part of run)<br/>after_teardown list · AWS: billed cost, ~1 day later,<br/>writes cost.csv, all steps together, draws only the cost graph"]
 
     PRE --> DEP --> CON
     WR --> MORE
     MORE -- "yes: next step run, from the minimum workers<br/>order: 1 steady → 1 burst → 10 steady → 10 burst → …" --> CON
-    MORE -- "no" --> PLOT --> FIN
+    MORE -- "no" --> WAIT --> AAS --> PLOT --> FIN
     FIN -. "~1 day later" .-> BILL
 ```
 
