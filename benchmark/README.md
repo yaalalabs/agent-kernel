@@ -60,7 +60,8 @@ The stages of a benchmark run, and the command that runs each (`run` chains 0–
    ├─ 2.5 After-step wait  after_step_wait_s (60 s default, 300 s for Lambda)
    ├─ 2.6 After-step fetch after_step fetchers once over [started, ended]
    │                       (lambda: traces, concurrent, lambda_insights, report_memory) → resource-usage.csv, scaling CSVs, stage-timestamps.csv
-   └─ 2.7 Write            step timestamps into state.json; per-request.csv, per-time-window.csv, step-metadata.json
+   └─ 2.7 Write            step timestamps into state.json; client-requests.csv (one row per request, as the
+                           client saw it), step-metadata.json; the step CSVs are built by plot (4.1)
 
    ⏸ Wait  after_all_steps_wait_s (0 s), once per deployment, only in run
            (skipped when the host has no after_all_steps fetchers, lambda: skipped; by hand you choose when to go on)
@@ -71,7 +72,9 @@ The stages of a benchmark run, and the command that runs each (`run` chains 0–
 
 4. Plot
    ▶ ak-bench plot --deployment D | --run-id R      (can be run any time; --run-id plots every deployment in the run)
-   ├─ 4.1 each step's graphs from its CSVs
+   ├─ 4.1 each step: per-request.csv and per-time-window.csv built from client-requests.csv, step-metadata.json
+   │      and the raw fetcher files in its folder (replaced on every plot, so late data fills in), then its graphs
+   │      (a step folder from before plot built them is drawn from its CSVs; one without its files is skipped)
    └─ 4.2 cost graph (only if cost.csv exists); no built-in graph reads the stage 3 data yet
 
 5. Finish
@@ -101,10 +104,10 @@ By hand, the order is: deploy → step (once per load step × test type) → aft
 | Command | What it does |
 |---|---|
 | `deploy --host <h> --mode <m> --message-type <t> [--run-id <id>] [--build-ak-local]` | Deploys one host × mode × message type by running its deployment folder's `deploy.sh`. Writes `run-metadata.json` and `state.json`, and prints the **deployment id** `<run-id>-<host>-<mode>-<message-type>`. Starts a new run id unless `--run-id` is given; refuses a host × mode × message type that already has a deployment in that run. If `deploy.sh` fails, runs `destroy.sh` and exits with an error. agentkernel is the PyPI release pinned in `app/pyproject.toml`; `--build-ak-local` builds it from the `ak-py` working tree instead (a fresh `ak-py/dist` wheel). `run-metadata.json` records which (`ak_source`) and whether the git tree had uncommitted changes (`git_dirty`). |
-| `step --deployment <id> --test-type steady\|burst --step <N> [--replace]` | Runs one step: before window → load → cool-down → wait and fetch. `--step` must be one of the load steps saved at deploy. Writes `step-<N>/`. Refuses an existing step folder unless `--replace` is given. |
+| `step --deployment <id> --test-type steady\|burst --step <N> [--replace]` | Runs one step: before window → load → cool-down → wait and fetch. `--step` must be one of the load steps saved at deploy. Writes `step-<N>/`: the fetchers' raw files, `client-requests.csv` (what the client saw of each request) and `step-metadata.json`; `plot` builds the step CSVs from them. Refuses an existing step folder unless `--replace` is given. |
 | `step --deployment <id> --force-unlock [--yes]` | Clears a deployment lock held from **another machine** and runs no step. Use it only once the command on that machine is known to be dead. Prints who held the lock and since when, and asks for confirmation (`--yes` skips the prompt). |
 | `after-all-steps --deployment <id>` | Runs the host's after-all-steps fetchers once, over the time from the deploy until now, and stores what they return. A deployment already torn down is refused. Safe to run again: it replaces what it stored. |
-| `plot --deployment <id>` or `--run-id <id>` | Draws every graph from the CSVs of the steps run so far. Run it any time, as often as you like. |
+| `plot --deployment <id>` or `--run-id <id>` | For each step run so far, builds `per-request.csv` and `per-time-window.csv` from the files in its folder (using the settings in its `step-metadata.json`, not the current `ak-bench.yaml`), then draws its graphs. Run it any time, as often as you like: each run rebuilds the CSVs with whatever data is in by then. A step whose CSVs fail to build is logged and the others go on. |
 | `finish --deployment <id>` | Tears down (`destroy.sh`), records the teardown time and says whether `post-run` is needed. If `destroy.sh` fails, exits with an error: resources may be left running, and `finish` can be run again. A deployment already torn down is refused. |
 | `post-run --deployment <id>` or `--run-id <id>` | Runs the after-teardown fetchers (on AWS: the billed cost, about a day after teardown) and draws only those fetchers' graphs (cost → cost-by-service). Safe to run again. |
 | `run [--host <h>]... [--mode <m>]... [--message-type <t>]... [--steps <N>]... [--build-ak-local]` | For each selected host × mode × message type: `deploy` → every step (steady N, then burst N, then the next N) → wait `step_run.after_all_steps_wait_s` (default 0; skipped when the host has no after-all-steps fetchers) → `after-all-steps` → `plot` → `finish`. Each flag can be repeated; leaving one out means the config's list, else all built-ins. Every `--steps` value must be in `load_steps`. `--build-ak-local` is passed to every `deploy`. If a step, `after-all-steps` or `plot` fails, the run stops and leaves the deployment up; the error prints the `ak-bench finish --deployment <id>` command to delete it. Ctrl-C stops the run at once without `finish` (see below). |

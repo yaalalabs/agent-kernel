@@ -323,9 +323,17 @@ of restating them, and only adds what the harness build needs to pin down. Part 
     prompt), clears it, writes a run-log entry, and runs no step. Documented in the command's `--help` and in
     `benchmark/README.md` (when to use it: only once the command on the other machine is known to be dead);
   - refuses an existing step folder unless `--replace` (which replaces the folder);
+  - writes the fetchers' raw files, `client-requests.csv` and `step-metadata.json`, not the step CSVs (decided
+    2026-12-06: `plot` builds them; see Results and graphs);
   - no warm-up option, and `run` runs no warm-up step (decided 2026-11-23); if a run needs one, it's added by hand
     to the run script (#786 Selecting what to run).
-- `plot --deployment` or `--run-id`: draws every graph from the CSVs so far into the same `graphs/` folders.
+- `plot --deployment` or `--run-id`: for each step so far, builds `per-request.csv` and `per-time-window.csv` from
+  the files in its folder, then draws its graphs into the same `graphs/` folders (decided 2026-12-06):
+  - a step folder with `client-requests.csv` and `step-metadata.json` gets its CSVs built (replaced, never merged,
+    so a rebuild keeps no row or column of an earlier one); one with only `per-request.csv` (made before this
+    change) is drawn from the CSVs it has; any other is skipped with a run-log line;
+  - a step whose CSVs fail to build is logged as an `ERROR` naming the step, and the other steps go on (as a
+    failing graph does).
 - `after-all-steps --deployment` (decided 2026-12-05): runs `after_all_steps` once for (deploy start, now) and
   stores what it returns in the deployment folder; refuses a deployment already torn down; can be run again (it
   re-reads the whole window, rows replace by key). Runs before `plot`, so a graph of its data can be drawn. The
@@ -367,6 +375,17 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   - only what ran gets a folder.
 - Percentiles: p0 / p25 / p50 / p75 / p99 / p100 only, numpy `method='linear'`, over requests (never per worker
   first).
+- Every source writes only its own raw file as soon as it has its data; only `plot` joins them into the step CSVs
+  (decided 2026-12-06), so it doesn't matter when a fetcher's data arrives, and `plot` run again rebuilds the CSVs
+  with any newer data.
+  - `client-requests.csv`, written by `step`, one row per request: request id, session id, user id, scheduled send,
+    sent, first chunk, complete, latency (worked out by the step from the monotonic clock), status, settled (when it
+    ended as an error or timeout), error text.
+  - `plot` lays out the windows from the step's own `step-metadata.json` (step times, `time_window_s`, poll
+    intervals), not from the current `ak-bench.yaml`, which can change between steps.
+  - The client times in `client-requests.csv` and the step times in `step-metadata.json` are saved to the
+    microsecond (every other file keeps milliseconds), so `plot` puts each request in the same window as the step's
+    own clock would, and the client-side stage durations keep the client's precision.
 - `per-request.csv`: request id, session id, user id, scheduled send, sent, first chunk, complete, latency
   (`complete − sent`), status, raw stage timestamps, one `<STAGE>_s` per request-path `TraceStage` (not
   `RESPONSE_POLL_START` / `RESPONSE_FOUND`) plus `CLIENT_RECEIVED_s`.

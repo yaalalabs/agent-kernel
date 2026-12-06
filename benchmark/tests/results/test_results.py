@@ -3,6 +3,7 @@ import shutil
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import numpy
 import pytest
@@ -17,12 +18,13 @@ from ak_bench.load.records import RequestRecord, RequestStatus
 from ak_bench.results.common.keyed_csv import KeyedCsv
 from ak_bench.results.common.layout import ResultsLayout
 from ak_bench.results.common.percentiles import PERCENTILES, percentiles
-from ak_bench.results.csv.per_request import PerRequestWriter
+from ak_bench.results.csv.per_request import ClientRequests, PerRequestWriter
 from ak_bench.results.csv.per_window import PerWindowWriter, WindowGrid
 from ak_bench.results.metadata import APP_PYPROJECT, RunMetadataWriter, StepMetadataWriter
 from ak_bench.run.step_runner import StepRecord
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "step"
+STEP_CSVS = Path(__file__).parent.parent / "fixtures" / "step-csvs"  # what `step` built from FIXTURES before `plot` built the CSVs
 T = datetime(2026, 11, 24, 10, tzinfo=UTC)
 
 
@@ -91,8 +93,8 @@ def test_percentiles_match_numpy_linear_and_are_empty_for_no_data():
     assert percentiles([]) == {"p0": None, "p25": None, "p50": None, "p75": None, "p99": None, "p100": None}
 
 
-def test_per_request_durations(step_dir, record):
-    rows = {r["request_id"]: r for r in PerRequestWriter(WebSocketCompleteDriver).write(step_dir, record.load.records)}
+def test_per_request_durations(step_dir):
+    rows = {r["request_id"]: r for r in PerRequestWriter(WebSocketCompleteDriver).write(step_dir)}
 
     r1 = rows["r1"]
     assert r1["latency_s"] == 3
@@ -109,8 +111,8 @@ def test_per_request_durations(step_dir, record):
     assert "RESPONSE_FOUND_ts" not in written[0] and "RESPONSE_POLL_START_s" not in written[0]
 
 
-def test_per_window_client_columns(step_dir, record, config, host, deployment):
-    rows = PerWindowWriter(config, host, deployment).write(step_dir, record)
+def test_per_window_client_columns(step_dir, host, deployment):
+    rows = PerWindowWriter(host, deployment).write(step_dir)
 
     assert [r["step_part"] for r in rows] == ["before", "load", "load", "load", "cooldown", "cooldown"]
     assert [r["tx_per_s"] for r in rows] == pytest.approx([0, 0.3, 0.1, 0, 0, 0])
@@ -134,15 +136,14 @@ def test_per_window_client_columns(step_dir, record, config, host, deployment):
         (2.6, 5.3, 6.5, ["before", "before", "load", "load", "load", "cooldown", "cooldown"]),
     ],
 )
-def test_per_window_step_part(record, before_end, t_load_down, ended, parts):
-    record = StepRecord("steady", 1, at(0), at(before_end), at(before_end), at(t_load_down), at(ended), False, record.load, 0, 1)
-    grid = WindowGrid(record.started, record.ended, 1)
+def test_per_window_step_part(before_end, t_load_down, ended, parts):
+    grid = WindowGrid(at(0), at(ended), 1)
 
-    assert PerWindowWriter._parts(grid, record) == parts
+    assert PerWindowWriter._parts(grid, at(0), at(before_end), at(t_load_down), at(ended)) == parts
 
 
-def test_per_window_carry_forward_limit(step_dir, record, config, host, deployment):
-    rows = PerWindowWriter(config, host, deployment).write(step_dir, record)
+def test_per_window_carry_forward_limit(step_dir, host, deployment):
+    rows = PerWindowWriter(host, deployment).write(step_dir)
 
     # during_step series: carried for at most the poll interval (5 s)
     assert [r["runner.running.scaling"] for r in rows] == [1, 2, 3, 3, 2, 1]
@@ -154,13 +155,78 @@ def test_per_window_carry_forward_limit(step_dir, record, config, host, deployme
     assert [r["runner.mem_pct.max.resource"] for r in rows] == [None, None, None, 40, None, None]
 
 
-def test_per_window_declares_empty_columns_for_a_fetcher_that_stored_nothing(step_dir, record, config, host, deployment):
-    rows = PerWindowWriter(config, host, deployment).write(step_dir, record)
+def test_per_window_declares_empty_columns_for_a_fetcher_that_stored_nothing(step_dir, host, deployment):
+    rows = PerWindowWriter(host, deployment).write(step_dir)
 
     for column in ("runner.cpu_pct.max.resource2", "api.cpu_pct.max.resource2", "api.cpu_pct.p50.resource", "api.desired.scaling"):
         assert [r[column] for r in rows] == [None] * 6
     header = KeyedCsv(step_dir / "per-time-window.csv", [], []).read()[0]
     assert {"runner.cpu_pct.max.resource2", "output.in_flight.transport"} <= set(header)
+
+
+def numbers(rows: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """CSV rows with number cells as floats, so 3 and 3.0 compare equal."""
+
+    def value(cell: str) -> Any:
+        try:
+            return float(cell)
+        except ValueError:
+            return cell
+
+    return [{c: value(v) for c, v in row.items()} for row in rows]
+
+
+def build(step_dir: Path, host: Host, deployment: Deployment) -> None:
+    """What `plot` builds before it draws: the step CSVs, from the files `step` and the fetchers wrote."""
+    PerRequestWriter(WebSocketCompleteDriver).write(step_dir)
+    PerWindowWriter(host, deployment).write(step_dir)
+
+
+def test_client_requests_keep_the_step_clock_to_the_microsecond(tmp_path):
+    # sent 0.2 ms before the window edge at 1.0005 s: read back to the millisecond, it would fall in the next window
+    record = request("r1", RequestStatus.OK, 1.0003, 1.5)
+    record.sent, record.complete = at(1.0003), at(1.0007)
+    ClientRequests.write(tmp_path, [record])
+
+    [row] = ClientRequests.read(tmp_path)
+
+    assert (row["sent"], row["complete"], row["settled"]) == (at(1.0003), at(1.0007), at(1.5))
+    assert row["latency_s"] == record.latency_s and row["status"] == "ok"
+    grid = WindowGrid(at(0.0005), at(3), 1)
+    assert grid.index(row["sent"]) == 0 and grid.index(row["complete"]) == 1
+
+
+def test_built_csvs_hold_what_the_step_built_before(step_dir, host, deployment):
+    build(step_dir, host, deployment)
+
+    for name in ("per-request.csv", "per-time-window.csv"):
+        built, before = (KeyedCsv(d / name, [], []).read() for d in (step_dir, STEP_CSVS))
+        assert list(built[0]) == list(before[0]) and numbers(built) == numbers(before), name
+
+
+def test_a_rebuild_gives_the_same_files_and_drops_stale_rows_and_columns(step_dir, host, deployment):
+    build(step_dir, host, deployment)
+    first = {name: (step_dir / name).read_text() for name in ("per-request.csv", "per-time-window.csv")}
+    # an earlier build with a window and a column the data no longer gives, and a request no longer in client-requests.csv
+    windows = KeyedCsv(step_dir / "per-time-window.csv", [], []).read()
+    KeyedCsv(step_dir / "per-time-window.csv", [*windows[0], "gone.running.old"], ["window_start"]).upsert(
+        [*windows, {"window_start": "2026-11-24T09:00:00.000Z", "gone.running.old": "1"}]
+    )
+    KeyedCsv(step_dir / "per-request.csv", PerRequestWriter.COLUMNS, ["request_id"]).upsert([{"request_id": "r9"}])
+
+    build(step_dir, host, deployment)
+
+    assert {name: (step_dir / name).read_text() for name in first} == first
+
+
+def test_per_window_uses_the_time_window_of_the_step_not_the_config(step_dir, host, deployment):
+    metadata = json.loads((step_dir / "step-metadata.json").read_text())
+    (step_dir / "step-metadata.json").write_text(json.dumps(metadata | {"time_window_s": 20}))
+
+    rows = PerWindowWriter(host, deployment).write(step_dir)
+
+    assert [r["window_start"] for r in rows] == [at(0), at(20), at(40)]
+    assert [r["tx_per_s"] for r in rows] == pytest.approx([0.15, 0.05, 0])
 
 
 def test_window_grid_last_window_covers_the_end():
@@ -213,7 +279,7 @@ def test_step_metadata(tmp_path, config, host, run_info, record):
     assert data["max_cooldown_s"] == 600  # host override
     assert data["poll_intervals_s"] == {"scaling": 2, "transport": 5, "trace": 5, "resource": 5, "resource2": 5}
     assert data["percentile_method"] == "linear" and data["time_window_s"] == 10
-    assert data["t_load_down"] == "2026-11-24T10:00:40.000Z"
+    assert data["t_load_down"] == "2026-11-24T10:00:40.000000Z"  # step times to the microsecond, as client-requests.csv
     assert data["min_send_interval_s"] == config.steady_traffic.min_send_interval_s and data["load_time_s"] == config.steady_traffic.load_time_s
 
     StepMetadataWriter().write(tmp_path, config, host, run_info, replace(record, test_type="burst", seed=None))
@@ -244,9 +310,8 @@ def test_window_grid_polled_series_carries_past_a_slow_read_but_not_a_missed_pol
     assert None in grid.fill([(at(0), 1), (at(10), 2)], 5)[:10]
 
 
-def test_per_window_load_part_starts_at_the_first_send(record):
+def test_per_window_load_part_starts_at_the_first_send():
     # starting values read from 2 s to 4 s: no load sent there, so it stays `before`
-    record = StepRecord("steady", 1, at(0), at(2.001), at(4.001), at(8.001), at(10.001), False, record.load, 0, 1)
-    grid = WindowGrid(record.started, record.ended, 1)
+    grid = WindowGrid(at(0), at(10.001), 1)
 
-    assert PerWindowWriter._parts(grid, record) == [*["before"] * 4, *["load"] * 4, *["cooldown"] * 3]
+    assert PerWindowWriter._parts(grid, at(0), at(4.001), at(8.001), at(10.001)) == [*["before"] * 4, *["load"] * 4, *["cooldown"] * 3]

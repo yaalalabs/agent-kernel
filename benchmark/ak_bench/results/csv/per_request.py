@@ -14,8 +14,44 @@ CLIENT_RECEIVED = "CLIENT_RECEIVED"
 DURATION_STAGES = [*(s.value for s in REQUEST_PATH_STAGES), CLIENT_RECEIVED]  # the <STAGE>_s columns, in order
 
 
+class ClientRequests:
+    """client-requests.csv: what the client saw of each request, written by `step`, read by the CSV writers in `plot`."""
+
+    FILE = "client-requests.csv"
+    COLUMNS: ClassVar[list[str]] = [
+        "request_id",
+        "session_id",
+        "user_id",
+        "scheduled_send",
+        "sent",
+        "first_chunk",
+        "complete",
+        "latency_s",
+        "status",
+        "settled",
+        "error",
+    ]
+    TIMES = ("scheduled_send", "sent", "first_chunk", "complete", "settled")
+
+    @classmethod
+    def write(cls, step_dir: Path, records: list[RequestRecord]) -> None:
+        """Replaces client-requests.csv with one row per request."""
+        # Microseconds, so `plot` puts each request in the same time window the step's own clock would
+        rows = ({c: KeyedCsv.cell(getattr(r, c), "microseconds") for c in cls.COLUMNS} for r in records)
+        KeyedCsv(step_dir / cls.FILE, cls.COLUMNS, ["request_id"]).replace(rows)
+
+    @classmethod
+    def read(cls, step_dir: Path) -> list[dict[str, Any]]:
+        """The rows with times as datetimes and latency_s as a float (None when empty)."""
+        rows = KeyedCsv(step_dir / cls.FILE, [], []).read()
+        for row in rows:
+            row |= {c: KeyedCsv.parse_ts(row[c]) for c in cls.TIMES}
+            row["latency_s"] = float(row["latency_s"]) if row["latency_s"] else None
+        return rows
+
+
 class PerRequestWriter:
-    """Joins the client records to stage-timestamps.csv by request id and writes per-request.csv."""
+    """Joins client-requests.csv to stage-timestamps.csv by request id and writes per-request.csv."""
 
     COLUMNS: ClassVar[list[str]] = [
         "request_id",
@@ -34,31 +70,23 @@ class PerRequestWriter:
     def __init__(self, driver_cls: type[ClientDriver]):
         self.chain = driver_cls.trace_stages
 
-    def write(self, step_dir: Path, records: list[RequestRecord]) -> list[dict[str, Any]]:
-        """Writes per-request.csv and returns its rows (datetimes and floats, not CSV cells)."""
+    def write(self, step_dir: Path) -> list[dict[str, Any]]:
+        """Replaces per-request.csv and returns its rows (datetimes and floats, not CSV cells)."""
         stages: dict[str, dict[str, datetime]] = defaultdict(dict)
         for row in KeyedCsv(step_dir / "stage-timestamps.csv", [], []).read():
             stages[row["request_id"]][row["stage"]] = KeyedCsv.parse_ts(row["ts"])
-        rows = [self._row(r, stages.get(r.request_id, {})) for r in records]
-        KeyedCsv(step_dir / "per-request.csv", self.COLUMNS, ["request_id"]).upsert(rows)
+        rows = [self._row(r, stages.get(r["request_id"], {})) for r in ClientRequests.read(step_dir)]
+        KeyedCsv(step_dir / "per-request.csv", self.COLUMNS, ["request_id"]).replace(rows)
         return rows
 
-    def _row(self, r: RequestRecord, ts: dict[str, datetime]) -> dict[str, Any]:
+    def _row(self, r: dict[str, Any], ts: dict[str, datetime]) -> dict[str, Any]:
         row = {
-            "request_id": r.request_id,
-            "session_id": r.session_id,
-            "user_id": r.user_id,
-            "scheduled_send": r.scheduled_send,
-            "sent": r.sent,
-            "first_chunk": r.first_chunk,
-            "complete": r.complete,
-            "latency_s": r.latency_s,
-            "status": r.status,
+            **r,  # the client columns; replace() writes only COLUMNS, so settled and error stay out of the file
             **{f"{s}_ts": ts.get(s) for s in REQUEST_PATH_STAGES},
             **{f"{s}_s": None for s in DURATION_STAGES},
         }
         # Each duration is previous point -> this point along [client sent] + the driver's stages + [client complete]
-        points = [r.sent, *(ts.get(s) for s in self.chain), r.complete]
+        points = [r["sent"], *(ts.get(s) for s in self.chain), r["complete"]]
         names = [*self.chain, CLIENT_RECEIVED]
         for name, before, after in zip(names, points, points[1:], strict=False):
             if before is not None and after is not None:

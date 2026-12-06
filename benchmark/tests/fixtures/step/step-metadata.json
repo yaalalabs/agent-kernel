@@ -1,0 +1,28 @@
+{
+  "test_type": "steady",
+  "step": 1,
+  "min_send_interval_s": 1.0,
+  "max_send_interval_s": 5.0,
+  "load_time_s": 300.0,
+  "before_window_s": 30.0,
+  "max_cooldown_s": 600.0,
+  "after_step_wait_s": 300.0,
+  "cooldown_poll_interval_s": 10.0,
+  "cooldown_lookback_s": 180.0,
+  "poll_intervals_s": {
+    "scaling": 5.0,
+    "transport": 5.0,
+    "trace": 5.0,
+    "resource": 5.0,
+    "resource2": 5.0
+  },
+  "client_timeout_s": 300.0,
+  "time_window_s": 10.0,
+  "percentile_method": "linear",
+  "seed": 42,
+  "started": "2026-11-24T10:00:00.000Z",
+  "before_end": "2026-11-24T10:00:10.000Z",
+  "t_load_up": "2026-11-24T10:00:10.000Z",
+  "t_load_down": "2026-11-24T10:00:40.000Z",
+  "ended": "2026-11-24T10:01:00.000Z"
+}

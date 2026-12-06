@@ -108,15 +108,19 @@ deploy   -> FetcherSchedule.validate checks the host's fetcher lists (also befor
 step     -> StepRunner: every client's ClientDriver connects -> before window (during_step fetchers start polling)
             -> cooldown_checks read their starting values -> LoadGenerator sends load through the drivers
             -> cool-down: every request settled, then each cooldown_checks fetcher settled for its settle_window_s
-            -> wait after_step_wait_s -> after_step fetchers once -> per-request.csv, per-time-window.csv, metadata
+            -> wait after_step_wait_s -> after_step fetchers once -> client-requests.csv (what the client saw), step-metadata.json
 (run only: wait after_all_steps_wait_s, skipped when the host has no after_all_steps fetchers)
 after-all-steps -> after_all_steps fetchers once over [deploy_started, now]
-plot     -> graphs from the step CSVs (and cost.csv)
+plot     -> per step: per-request.csv + per-time-window.csv built from client-requests.csv, step-metadata.json and the
+            raw fetcher files (replaced each time, so late data fills in), then its graphs; then the cost graph (cost.csv)
 finish   -> destroy.sh only, prints whether post-run is needed
 post-run -> after_teardown fetchers (on AWS: billed cost, ~1 day later) -> only those fetchers' graphs
 ```
 
 Each command holds the deployment's lock in `state.json`; `run` chains them per host × mode × message type.
+Every source writes only its own raw file (the client `client-requests.csv`, each fetcher its family's file) and only
+`plot` joins them, so it doesn't matter when a fetcher's data arrives. `plot` lays out the windows from the step's own
+`step-metadata.json` (times, `time_window_s`, poll intervals), never from the current `ak-bench.yaml`.
 A failed step, after-all-steps or plot stops `run` and leaves the deployment up (it prints the `finish` command).
 The numbered stage list (0 pre-checks → 6 post-run, with sub-stages and the command that runs each) is in
 `benchmark/README.md` → Stages and commands; keep it in step with any change to the flow.
