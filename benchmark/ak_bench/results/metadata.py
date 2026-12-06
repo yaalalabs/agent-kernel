@@ -107,10 +107,7 @@ class StepMetadataWriter:
                 "time_window_s": cfg.time_window_s,
                 "percentile_method": METHOD,
                 "seed": record.seed,
-                "started": record.started,
-                "before_end": record.before_end,
-                "t_load_up": record.t_load_up,
-                "t_load_down": record.t_load_down,
-                "ended": record.ended,
+                # Microseconds, so `plot` lays the windows out on the step's own clock (client-requests.csv matches)
+                **{k: KeyedCsv.cell(getattr(record, k), "microseconds") for k in ("started", "before_end", "t_load_up", "t_load_down", "ended")},
             },
         )

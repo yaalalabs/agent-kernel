@@ -14,7 +14,7 @@ from ak_bench.hosts.registry import HostRegistry
 from ak_bench.load.driver.factory import DriverFactory
 from ak_bench.results.common.keyed_csv import KeyedCsv
 from ak_bench.results.common.layout import ResultsLayout
-from ak_bench.results.csv.per_request import PerRequestWriter
+from ak_bench.results.csv.per_request import ClientRequests, PerRequestWriter
 from ak_bench.results.csv.per_window import PerWindowWriter
 from ak_bench.results.graphs.cost_graph import CostReport
 from ak_bench.results.graphs.fetcher_graphs import FetcherGraphs
@@ -207,8 +207,7 @@ class Step(Command):
                 "ended": KeyedCsv.cell(record.ended),
                 "cooldown_max_reached": record.cooldown_max_reached,
             }
-        PerRequestWriter(DriverFactory.driver_class(run.mode, run.message_type)).write(step_dir, record.load.records)
-        PerWindowWriter(self.config, host, deployment).write(step_dir, record)
+        ClientRequests.write(step_dir, record.load.records)  # `plot` builds the step CSVs from it and the raw fetcher files
         StepMetadataWriter().write(step_dir, self.config, host, run, record)
         run_log.info(f"step {test_type} {step} of {run.deployment_id} done")
 
@@ -256,14 +255,24 @@ class Plot(Command):
                 self.draw(state)
 
     def draw(self, state: DeploymentState) -> None:
-        """Every step's graphs from its CSVs, and the cost graph when cost.csv exists. The caller holds the lock."""
+        """Builds every step's CSVs, draws its graphs from them, then the cost graph when cost.csv exists. The caller holds the lock."""
         data = state.read()
         run_log = self._run_log(data["run_id"], "plot")
         host, deployment, deployment_dir = HostRegistry.get(data["host"]), self._deployment(data), state.path.parent
+        per_request = PerRequestWriter(DriverFactory.driver_class(data["mode"], data["message_type"]))
         for test_type in TestType:
             for step_dir in sorted((deployment_dir / test_type).glob("step-*")):
-                if (step_dir / "per-request.csv").exists():  # a step stopped before its CSVs has nothing to draw
-                    StepPlots(run_log).draw(step_dir, test_type, host, deployment)
+                if (step_dir / ClientRequests.FILE).exists() and (step_dir / "step-metadata.json").exists():
+                    try:
+                        per_request.write(step_dir)
+                        PerWindowWriter(host, deployment).write(step_dir)
+                    except Exception as e:  # noqa: BLE001 - one bad step is logged, the others are still built and drawn
+                        run_log.error(f"building the CSVs of {step_dir} failed: {type(e).__name__}: {e}")
+                        continue
+                elif not (step_dir / "per-request.csv").exists():  # a folder made before `plot` built the CSVs is drawn as it is
+                    run_log.info(f"skipped {step_dir}: the step stopped before writing its files")
+                    continue
+                StepPlots(run_log).draw(step_dir, test_type, host, deployment)
         CostReport(run_log).draw(deployment_dir)
 
 

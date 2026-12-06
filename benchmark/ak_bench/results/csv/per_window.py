@@ -1,18 +1,18 @@
+import json
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
-from ak_bench.config import BenchConfig
 from ak_bench.fetchers.core.queue_depth import QueueDepthFetcher
 from ak_bench.hosts.host import Deployment, Host
 from ak_bench.load.records import RequestStatus
 from ak_bench.results.common.keyed_csv import KeyedCsv
 from ak_bench.results.common.percentiles import percentiles
+from ak_bench.results.csv.per_request import ClientRequests
 from ak_bench.results.csv.resource_columns import ResourceCollector
 from ak_bench.results.csv.scaling_columns import ScalingCollector
-from ak_bench.run.step_runner import StepRecord
 from ak_bench.time_grid import TimeGrid
 
 
@@ -76,37 +76,44 @@ class WindowGrid(TimeGrid):
 
 
 class PerWindowWriter:
-    """Writes per-time-window.csv from the step's records and its raw fetcher files."""
+    """Writes per-time-window.csv from client-requests.csv, step-metadata.json and the step's raw fetcher files."""
 
-    def __init__(self, config: BenchConfig, host: Host, deployment: Deployment):
-        self.config = config
+    TIMES = ("started", "t_load_up", "t_load_down", "ended")
+
+    def __init__(self, host: Host, deployment: Deployment):
         self.host = host
         self.deployment = deployment
-        # Carry limit of a polled series: the fetcher's resolved poll interval
-        self.polled = {f.name: config.fetchers.poll_interval_for(f.name, f.poll_interval_s) for f in host.fetchers.during_step}
         self.periods = {f.name: f.period_s for f in host.fetchers.all() if f.period_s}  # fetchers whose samples are per-period
 
-    def write(self, step_dir: Path, record: StepRecord) -> list[dict[str, Any]]:
-        """Writes the file and returns its rows (values, not CSV cells)."""
-        grid = WindowGrid(record.started, record.ended, self.config.step_run.time_window_s)
-        columns = self._client_columns(grid, record)
-        columns |= self._queue_columns(step_dir, grid)
-        columns |= ScalingCollector(self.host, self.deployment, self.polled, self.periods).columns(step_dir, grid)
-        columns |= ResourceCollector(self.host, self.deployment, self.polled, self.periods).columns(step_dir, grid)
+    def write(self, step_dir: Path) -> list[dict[str, Any]]:
+        """Replaces the file and returns its rows (values, not CSV cells)."""
+        # The step's own settings, not the current ak-bench.yaml's, which can change between steps
+        metadata = json.loads((step_dir / "step-metadata.json").read_text())
+        started, t_load_up, t_load_down, ended = (KeyedCsv.parse_ts(metadata[k]) for k in self.TIMES)
+        # Carry limit of a polled series: the fetcher's poll interval in the step
+        polled = {f.name: metadata["poll_intervals_s"].get(f.name) for f in self.host.fetchers.during_step}
+        grid = WindowGrid(started, ended, metadata["time_window_s"])
+        columns = {
+            "window_start": [start for start, _ in grid.windows],
+            "step_part": self._parts(grid, started, t_load_up, t_load_down, ended),
+            **self._client_columns(grid, ClientRequests.read(step_dir)),
+        }
+        columns |= self._queue_columns(step_dir, grid, polled)
+        columns |= ScalingCollector(self.host, self.deployment, polled, self.periods).columns(step_dir, grid)
+        columns |= ResourceCollector(self.host, self.deployment, polled, self.periods).columns(step_dir, grid)
         rows = [{c: values[k] for c, values in columns.items()} for k in range(len(grid.windows))]
-        KeyedCsv(step_dir / "per-time-window.csv", list(columns), ["window_start"]).upsert(rows)
+        KeyedCsv(step_dir / "per-time-window.csv", list(columns), ["window_start"]).replace(rows)
         return rows
 
-    def _client_columns(self, grid: WindowGrid, record: StepRecord) -> dict[str, list[Any]]:
-        records, w = record.load.records, grid.w
-        sent = grid.bucket((r.sent, r) for r in records)
-        ok = grid.bucket((r.complete, r.latency_s) for r in records if r.status == RequestStatus.OK)
-        errors = grid.bucket((r.settled, r) for r in records if r.status == RequestStatus.ERROR)
-        timeouts = grid.bucket((r.settled, r) for r in records if r.status == RequestStatus.TIMEOUT)
+    @staticmethod
+    def _client_columns(grid: WindowGrid, requests: list[dict[str, Any]]) -> dict[str, list[Any]]:
+        w = grid.w
+        sent = grid.bucket((r["sent"], r) for r in requests)
+        ok = grid.bucket((r["complete"], r["latency_s"]) for r in requests if r["status"] == RequestStatus.OK)
+        errors = grid.bucket((r["settled"], r) for r in requests if r["status"] == RequestStatus.ERROR)
+        timeouts = grid.bucket((r["settled"], r) for r in requests if r["status"] == RequestStatus.TIMEOUT)
         latency = [percentiles(latencies) for latencies in ok]
         return {
-            "window_start": [start for start, _ in grid.windows],
-            "step_part": self._parts(grid, record),
             "tx_per_s": [len(b) / w for b in sent],
             "rx_per_s": [len(b) / w for b in ok],
             "errors": [len(b) for b in errors],
@@ -114,7 +121,7 @@ class PerWindowWriter:
             **{f"latency_{p}": [pct[p] for pct in latency] for p in latency[0]},
         }
 
-    def _queue_columns(self, step_dir: Path, grid: WindowGrid) -> dict[str, list[Any]]:
+    def _queue_columns(self, step_dir: Path, grid: WindowGrid, polled: dict[str, float | None]) -> dict[str, list[Any]]:
         fetchers = [f.name for f in self.host.fetchers.in_step_lists(QueueDepthFetcher)]
         columns: dict[str, list[Any]] = {}
         for queue in self.deployment.queues:
@@ -124,20 +131,20 @@ class PerWindowWriter:
             lambda r: (r["queue"], r["fetcher"]), lambda r: (int(r["waiting"]), int(r["in_flight"]))
         )
         for (queue, fetcher), samples in series.items():
-            filled = grid.fill(samples, self.polled.get(fetcher), self.periods.get(fetcher))
+            filled = grid.fill(samples, polled.get(fetcher), self.periods.get(fetcher))
             columns[f"{queue}.waiting.{fetcher}"] = [v and v[0] for v in filled]
             columns[f"{queue}.in_flight.{fetcher}"] = [v and v[1] for v in filled]
         return columns
 
     @staticmethod
-    def _parts(grid: WindowGrid, record: StepRecord) -> list[str]:
+    def _parts(grid: WindowGrid, started: datetime, t_load_up: datetime, t_load_down: datetime, ended: datetime) -> list[str]:
         """Per window, its step part (before / load / cooldown): the one that covers most of it, but the window the load starts in is load."""
         parts = {
-            "before": (record.started, record.t_load_up),  # load starts at the first send, not where the before window ends
-            "load": (record.t_load_up, record.t_load_down),
-            "cooldown": (record.t_load_down, record.ended),
+            "before": (started, t_load_up),  # load starts at the first send, not where the before window ends
+            "load": (t_load_up, t_load_down),
+            "cooldown": (t_load_down, ended),
         }
-        load_start = grid.slot_start(record.t_load_up)
+        load_start = grid.slot_start(t_load_up)
         out = []
         for start, end in grid.windows:
             overlap = {part: min(end, b) - max(start, a) for part, (a, b) in parts.items()}

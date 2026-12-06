@@ -111,7 +111,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   are recorded (a step's graphs span the start of `before` to the end of `cool-down`); the fourth collects the data
   with history for the step. The next step starts only after it, so it starts from the minimum workers.
 - In the stage list under [Run flow](#run-flow), connect + these four parts are stages 2.1–2.6; stage 2.7 writes the
-  step's CSVs.
+  step times, `client-requests.csv` and `step-metadata.json`. The step's CSVs are built by `plot` (stage 4.1).
 - **Clients connect before `before`** (decided 2026-11-23, #912): the load generator opens all N client connections
   first; `before` starts once every connect has finished or failed. So connect time is never in the latency, and
   `before` records the idle values with the sockets open. Connections close when the cool-down ends. Connect times
@@ -151,8 +151,8 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
      the next step.
   6. Waits the configured time for log ingestion.
   7. Calls `fetch_and_store` once on each fetcher in `after_step`, for (step start, step end).
-  8. Writes the step's CSVs and its `step-metadata.json`, releases the deployment lock; the `step` command
-     ends (`run` then starts the next step).
+  8. Writes `client-requests.csv` and its `step-metadata.json` (`plot` builds the step's CSVs), releases the
+     deployment lock; the `step` command ends (`run` then starts the next step).
 - **The step ends when every check holds in the same cool-down poll,** in this order (decided 2026-11-03, PR #877
   review; checks come from the host's `cooldown_checks` list since 2026-11-06). A later check only runs once the
   earlier ones hold:
@@ -219,10 +219,12 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
      `ak-bench-run-id=<run-id>-<host>-<mode>-<message-type>`, record the run metadata, print the deployment id.
   2. **`step`, once per step run:** one test type at one step number. `run` uses the default order: step numbers
      1 → 10 → 100 → 1000; for each, a steady step run, then a burst step run. Every step run is the four-part step
-     above, with its own live tracking and its own after-step fetch, and writes its own CSVs.
+     above, with its own live tracking and its own after-step fetch, and writes its own raw files (the client's
+     `client-requests.csv` and each fetcher's file) and `step-metadata.json`.
   3. **`after-all-steps`:** run the `after_all_steps` list once (`run` first waits `after_all_steps_wait_s`, default 0,
      unless the list is empty).
-  4. **`plot`:** draw the graphs from the CSVs so far (any time, as often as needed).
+  4. **`plot`:** build each step's CSVs from its raw files, then draw the graphs (any time, as often as needed; each
+     time rebuilds the CSVs with whatever data is in by then).
   5. **`finish`:** tear the deployment down; it reads no data and draws no graphs.
   6. **`post-run`** (optional, only for a host with an `after_teardown` list), once the data is ready: AWS runs Cost
      Explorer for each host × mode × message type's tag value (~1 day after teardown); writes its `cost.csv` and draws
@@ -499,9 +501,9 @@ graph LR
   | Command | What it does |
   |---|---|
   | `deploy --host <h> --mode <m> --message-type <t> [--run-id <id>] [--build-ak-local]` | Deploys one host × mode × message type (runs its deployment folder's `deploy.sh`), tags every resource, writes `run-metadata.json` and the deployment's `state.json` (the saved `Deployment`, the load steps from `ak-bench.yaml`, step windows, teardown time). Prints the **deployment id**: the tag value `<run-id>-<host>-<mode>-<message-type>`. Starts a new run id unless `--run-id` is given (to put several deployments in one run folder); refuses a host × mode × message type that already has a deployment in that run, since the tag value and folder would clash. `--build-ak-local` deploys agentkernel built from the ak-py working tree instead of PyPI (see [Deployment folders](#deployment-folders)). |
-  | `step --deployment <id> --test-type steady\|burst --step <N> [--replace]` | Runs **one** step run (the four parts of the [step timeline](#step-timeline)) with the host's `during_step`, `cooldown_checks` and `after_step` lists. `--step` is one number, not a list, and must be one of the load steps in the deployment's `state.json`. Writes `step-<N>/`. |
+  | `step --deployment <id> --test-type steady\|burst --step <N> [--replace]` | Runs **one** step run (the four parts of the [step timeline](#step-timeline)) with the host's `during_step`, `cooldown_checks` and `after_step` lists. `--step` is one number, not a list, and must be one of the load steps in the deployment's `state.json`. Writes `step-<N>/`: the raw files, `client-requests.csv` and `step-metadata.json` (the step CSVs are built by `plot`). |
   | `step --deployment <id> --force-unlock [--yes]` | Clears a deployment lock held from another machine and runs no step (see the lock rules below). `--yes` skips the confirmation. |
-  | `plot --deployment <id>` or `--run-id <id>` | Draws every graph from the CSVs of the steps run so far, written into the same `graphs/` folders. Any time, as often as needed. |
+  | `plot --deployment <id>` or `--run-id <id>` | For each step run so far, builds `per-request.csv` and `per-time-window.csv` from the files in its folder, then draws its graphs into the same `graphs/` folders. Any time, as often as needed: each time rebuilds the CSVs with whatever data is in by then. |
   | `after-all-steps --deployment <id>` | Runs the `after_all_steps` list once over (deploy start, now) and stores what it returns. Refuses a deployment already torn down. Can be run again: it reads the whole window again and replaces what it stored. |
   | `finish --deployment <id>` | Tears down (`destroy.sh`), records the teardown time; refuses a deployment already torn down. Says whether `post-run` is needed (an `after_teardown` list that isn't empty). |
   | `post-run --deployment <id>` or `--run-id <id>` (optional) | Runs the `after_teardown` list (AWS: the billed cost); fills its CSVs, draws only those fetchers' graphs (cost → the cost-by-service graph). The person decides when to run it (AWS: about a day after teardown, once Cost Explorer has the bill). Can be run again. |
@@ -560,9 +562,9 @@ graph LR
 ### Run flow
 
 - For each selected host × mode × message type: **`deploy` (+ run metadata) → `step` per step run → wait →
-  `after-all-steps` → `plot` → `finish` (tear down)**; later, the optional `post-run` runs the `after_teardown` list. Each
-  step writes its own CSVs, so there's no separate "write run-level CSVs" stage (the summary CSV, when it's added, is
-  one: see [Later](#later-summary-csv-and-graphs-comparing-the-steps)).
+  `after-all-steps` → `plot` → `finish` (tear down)**; later, the optional `post-run` runs the `after_teardown` list. `plot`
+  builds each step's CSVs from its folder, so there's no separate "write run-level CSVs" stage (the summary CSV, when
+  it's added, is one: see [Later](#later-summary-csv-and-graphs-comparing-the-steps)).
   - **Run test types:** every step stores its own data: live tracking from the start of `before` to the end of the
     cool-down, then the data with history after the cool-down and the configured wait (see
     [Step timeline](#step-timeline)).
@@ -602,7 +604,8 @@ graph LR
    ├─ 2.5 After-step wait  after_step_wait_s (60 s)
    ├─ 2.6 After-step fetch after_step fetchers once over [started, ended]
    │                       → resource-usage.csv, scaling CSVs, stage-timestamps.csv
-   └─ 2.7 Write            step timestamps into state.json; per-request.csv, per-time-window.csv, step-metadata.json
+   └─ 2.7 Write            step timestamps into state.json; client-requests.csv (one row per request, as the
+                           client saw it), step-metadata.json; the step CSVs are built by plot (4.1)
 
    ⏸ Wait  after_all_steps_wait_s (0 s), once per deployment, only in run
            (skipped when the host has no after_all_steps fetchers; by hand you choose when to go on)
@@ -613,7 +616,9 @@ graph LR
 
 4. Plot
    ▶ ak-bench plot --deployment D | --run-id R      (can be run any time; --run-id plots every deployment in the run)
-   ├─ 4.1 each step's graphs from its CSVs
+   ├─ 4.1 each step: per-request.csv and per-time-window.csv built from client-requests.csv, step-metadata.json
+   │      and the raw fetcher files in its folder (replaced on every plot, so late data fills in), then its graphs
+   │      (a step folder from before plot built them is drawn from its CSVs; one without its files is skipped)
    └─ 4.2 cost graph (only if cost.csv exists); no built-in graph reads the stage 3 data yet
 
 5. Finish
@@ -653,7 +658,7 @@ flowchart TD
             C["<b>2.4 · Check cool-down</b>: over when, in one poll, checked in order:<br/>1. all requests settled (built in, always first)<br/>2. each cooldown_checks fetcher in order: is_settled()<br/>(AWS: queues empty, then workers back)<br/>(max 45 min: default, configurable)"]
             W["<b>2.5 · Wait</b> (1 min: default, configurable)<br/>logs and metrics arrive late"]
             H["<b>2.6 · Fetch and store: data with history</b><br/>after_step list · once per step<br/>fetch_and_store(step start, step end)<br/>latency stages from the logs (TraceFetcher),<br/>ECS scaling activities, ConcurrentExecutions,<br/>Container / Lambda Insights, ECS service metrics"]
-            WR["<b>2.7 · Write</b><br/>step times into state.json;<br/>per-request.csv, per-time-window.csv, step-metadata.json"]
+            WR["<b>2.7 · Write</b><br/>step times into state.json;<br/>client-requests.csv, step-metadata.json"]
             LIVE[["<b>Live fetchers, in the background</b><br/>during_step list · no history: only 'what is it now',<br/>so it has to be polled while it happens<br/>one task per fetcher, every poll_interval_s:<br/>fetch_and_store(last poll, now)<br/>ECS API worker counts,<br/>queue depth"]]
 
             CON --> B --> L --> C
@@ -666,7 +671,7 @@ flowchart TD
         MORE{"More step runs?"}
         WAIT["<b>⏸ Wait</b> · after_all_steps_wait_s (default 0), only in run<br/>skipped when the host has no after_all_steps fetchers"]
         AAS["<b>3 · After all steps</b> · ak-bench after-all-steps<br/>after_all_steps list once over [deploy start, now] (empty on AWS)"]
-        PLOT["<b>4 · Plot</b> · ak-bench plot: graphs (PNG)<br/>(each step run already wrote its CSVs)"]
+        PLOT["<b>4 · Plot</b> · ak-bench plot: each step's CSVs<br/>from its raw files, then graphs (PNG)"]
         FIN["<b>5 · Finish</b> · ak-bench finish: tear down (destroy.sh)<br/>prints whether post-run is needed; reads no data, draws nothing"]
     end
 
@@ -1052,10 +1057,19 @@ flowchart TD
 - Per test type: its step folders (no `summary.csv` or `graphs/` yet: see
   [Later](#later-summary-csv-and-graphs-comparing-the-steps)).
 - Per step:
-  - `per-request.csv`: request id, session id, user id, scheduled send, sent, first chunk, complete, latency, status,
+  - Every source writes only its own raw file as soon as it has its data; only `plot` joins them into
+    `per-request.csv` and `per-time-window.csv` (decided 2026-12-06). So it doesn't matter when a fetcher's data
+    arrives (during the step, after it, or at the end of the run): `plot` uses whatever is in the step folder, and
+    running it again rebuilds the two CSVs (replaced, not merged) with any newer data.
+  - `client-requests.csv` (written by `step`): one row per request: request id, session id, user id, scheduled send,
+    sent, first chunk, complete, latency (`complete − sent`, worked out by the step from the monotonic clock, so it
+    keeps full precision), status, settled (when it ended as an error or timeout: errors and timeouts are counted by
+    it), error text. Its times, and the step times in `step-metadata.json`, are saved to the microsecond (every other
+    file keeps milliseconds), so `plot` puts each request in the same time window as the step's own clock would.
+  - `per-request.csv` (built by `plot`): request id, session id, user id, scheduled send, sent, first chunk, complete, latency, status,
     raw stage timestamps, and one `<STAGE>_s` duration column per request-path `TraceStage` value (not the
     `rest_sync`-only ones) plus `CLIENT_RECEIVED_s`.
-  - `per-time-window.csv`: step part, Tx, Rx, errors, timeouts, latency percentiles, each queue's depth, worker counts
+  - `per-time-window.csv` (built by `plot`): step part, Tx, Rx, errors, timeouts, latency percentiles, each queue's depth, worker counts
     per tier × count type × fetcher (e.g. `runner.running.aws.ecs_api`), CPU / memory per tier × metric × stat ×
     fetcher.
   - `resource-usage.csv`: raw per-worker samples in long form (`ts, tier, worker, metric, stat, value, fetcher`).
@@ -1063,7 +1077,8 @@ flowchart TD
     `scaling-samples.csv` (`ts, tier, count_type, value, fetcher`), `worker-spans.csv`
     (`tier, worker, started, stopped, extra, fetcher`), `queue-depth.csv` (`ts, queue, waiting, in_flight, fetcher`),
     `stage-timestamps.csv` (`request_id, stage, ts`).
-  - `step-metadata.json`: the benchmark settings this step ran with.
+  - `step-metadata.json`: the benchmark settings this step ran with. `plot` takes the step times, `time_window_s` and
+    the poll intervals from it, not from the current `ak-bench.yaml`, which can change between steps.
   - `graphs/`.
 - **How samples fill the time windows** (decided 2026-11-05, PR #893 review): windows start at the step start. Each window takes, for
   each series (tier, worker, metric, stat, fetcher), that series' last sample at or before the window's end, so a
@@ -1082,7 +1097,8 @@ flowchart TD
 
 ### Graphs (PNG)
 
-- One step (`step-<N>/graphs/`):
+- One step (`step-<N>/graphs/`), drawn by `plot` from the step's `per-request.csv`, `per-time-window.csv` (built
+  first, from the raw files) and `step-metadata.json`:
   1. `01-stage-times.png`: one box per stage (p25-p75, line at p50, whiskers p0 / p100, marker at p99).
   2. `02-stage-breakdown.png`: stacked stage times for the fastest, average and slowest real request (completed
      requests only). The average is over the requests with every stage, so its bar adds up (per stage only when no
@@ -1110,8 +1126,8 @@ flowchart TD
 
 - Not built in the first stage (decided 2026-11-25): the per-step CSVs and graphs are enough for now. May be added
   later.
-- When added, the summary is made **after all the step runs and before `plot`** (`run`: deploy → steps → wait →
-  after-all-steps → summary → plot → finish), from the step folders' CSVs, not by each `step`.
+- When added, the summary is made **after all the step runs** (`run`: deploy → steps → wait → after-all-steps →
+  plot → finish), from the step folders' CSVs once `plot` has built them, not by each `step`.
 - `summary.csv` per test type, one row per step: percentiles of end-to-end latency and each stage duration (with the
   row count used), min / avg / max of per-window Tx / Rx, error and timeout counts, time to answer all N (burst),
   `cooldown_max_reached`, the derived scaling numbers (see [Scaling](#scaling)) and CPU / memory per tier per fetcher

@@ -21,12 +21,12 @@ class KeyedCsv:
         self.key = key
 
     @staticmethod
-    def cell(value: Any) -> str:
-        """Datetimes as ISO 8601 UTC with milliseconds and Z, None as empty, dicts as compact JSON."""
+    def cell(value: Any, timespec: str = "milliseconds") -> str:
+        """Datetimes as ISO 8601 UTC with milliseconds (or the given timespec) and Z, None as empty, dicts as compact JSON."""
         if value is None:
             return ""
         if isinstance(value, datetime):
-            return value.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+            return value.astimezone(UTC).isoformat(timespec=timespec).replace("+00:00", "Z")
         if isinstance(value, dict):
             return json.dumps(value, sort_keys=True, separators=(",", ":"))
         return str(value)
@@ -41,6 +41,12 @@ class KeyedCsv:
             for row in new:
                 merged[self._key_of(row)] = row  # dict keeps first-insert order on replace
             self._write(merged.values())
+
+    def replace(self, rows: Iterable[dict[str, Any]]) -> None:
+        """Writes exactly these rows (the header even with none), dropping whatever the file held."""
+        new = [{c: self.cell(row.get(c)) for c in self.columns} for row in rows]
+        with self._lock():
+            self._write(new)
 
     def read(self) -> list[dict[str, str]]:
         if not self.path.exists():

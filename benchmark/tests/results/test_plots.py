@@ -1,20 +1,14 @@
-from dataclasses import replace
 from datetime import UTC, datetime
-from pathlib import Path
 
 import numpy
 import pytest
 from mocks.fetchers import MockCostFetcher
-from test_results import at, config, deployment, host, record, step_dir  # noqa: F401  (fixtures shared with the CSV tests)
+from test_results import at, build, deployment, host, step_dir  # noqa: F401  (fixtures shared with the CSV tests)
 
 from ak_bench.fetchers.core.cost import CostInfo, CostItem
-from ak_bench.load.driver.ws_complete import WebSocketCompleteDriver
-from ak_bench.results.csv.per_request import PerRequestWriter
-from ak_bench.results.csv.per_window import PerWindowWriter
 from ak_bench.results.graphs.cost_graph import CostReport
 from ak_bench.results.graphs.plots import Plots
 from ak_bench.results.graphs.step_graphs import StepPlots
-from ak_bench.results.metadata import StepMetadataWriter
 from ak_bench.run.run_log import RunLog
 
 STEP_GRAPHS = ["01-stage-times.png", "02-stage-breakdown.png", "03-timeline.png", "04-every-request.png", "05-resource-usage.png"]
@@ -29,15 +23,8 @@ def errors(run_log: RunLog) -> list[str]:
     return [line for line in run_log.path.read_text().splitlines() if " ERROR " in line] if run_log.path.exists() else []
 
 
-def write_step_csvs(step_dir: Path, record, config, host, deployment, run_info) -> None:  # noqa: F811
-    """What `step` writes before it plots: the step CSVs and step-metadata.json."""
-    PerRequestWriter(WebSocketCompleteDriver).write(step_dir, record.load.records)
-    PerWindowWriter(config, host, deployment).write(step_dir, record)
-    StepMetadataWriter().write(step_dir, config, host, run_info, record)
-
-
-def test_every_steady_graph_from_recorded_data(step_dir, record, config, host, deployment, run_info, run_log):  # noqa: F811
-    write_step_csvs(step_dir, record, config, host, deployment, run_info)
+def test_every_steady_graph_from_recorded_data(step_dir, host, deployment, run_log):  # noqa: F811
+    build(step_dir, host, deployment)
 
     StepPlots(run_log).draw(step_dir, "steady", host, deployment)
 
@@ -46,10 +33,9 @@ def test_every_steady_graph_from_recorded_data(step_dir, record, config, host, d
     assert errors(run_log) == []
 
 
-def test_burst_with_all_empty_resource_data_still_draws_every_panel(step_dir, record, config, host, deployment, run_info, run_log):  # noqa: F811
+def test_burst_with_all_empty_resource_data_still_draws_every_panel(step_dir, host, deployment, run_log):  # noqa: F811
     (step_dir / "resource-usage.csv").unlink()
-    record = replace(record, test_type="burst")
-    write_step_csvs(step_dir, record, config, host, deployment, run_info)
+    build(step_dir, host, deployment)
     second = step_dir.parent / "step-2"
     second.mkdir()  # a step with no data at all
 
@@ -77,8 +63,8 @@ def test_every_request_bands_group_requests_by_send_window():
     assert numpy.isnan(StepPlots.by_send_window(windows, [])["p50"]).all()
 
 
-def test_a_failing_graph_is_logged_and_the_others_still_draw(step_dir, record, config, host, deployment, run_info, run_log, monkeypatch):  # noqa: F811
-    write_step_csvs(step_dir, record, config, host, deployment, run_info)
+def test_a_failing_graph_is_logged_and_the_others_still_draw(step_dir, host, deployment, run_log, monkeypatch):  # noqa: F811
+    build(step_dir, host, deployment)
 
     def broken(*_):
         raise ValueError("bad data")

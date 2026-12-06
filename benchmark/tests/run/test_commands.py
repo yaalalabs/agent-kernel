@@ -1,8 +1,10 @@
 import asyncio
 import json
 import os
+import shutil
 import socket
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from mocks.fetchers import MockResourceFetcher
@@ -14,13 +16,18 @@ from ak_bench.fetchers.core.fetcher_schedule import FetcherSchedule
 from ak_bench.fetchers.core.resources import ResourceSample, ResourceUsage
 from ak_bench.hosts.host import Host
 from ak_bench.hosts.registry import HostRegistry
+from ak_bench.results.common.keyed_csv import KeyedCsv
+from ak_bench.results.csv.per_request import ClientRequests
+from ak_bench.results.csv.per_window import PerWindowWriter
 from ak_bench.results.graphs.step_graphs import StepPlots
 from ak_bench.run.commands import AfterAllSteps, Deploy, Finish, Plot, PostRun, Run, Step
 
 RUN_ID = "20261124T100000Z"
 DEPLOYMENT_ID = f"{RUN_ID}-mock-async-complete"
 SECRET = "ab" * 32
-STEP_FILES = ["per-request.csv", "per-time-window.csv", "step-metadata.json"]
+FIXTURES = Path(__file__).parent.parent / "fixtures"
+STEP_FILES = ["client-requests.csv", "step-metadata.json"]  # written by `step`
+PLOT_FILES = ["per-request.csv", "per-time-window.csv"]  # built by `plot`
 STEADY_GRAPHS = ["01-stage-times.png", "02-stage-breakdown.png", "03-timeline.png", "04-every-request.png", "05-resource-usage.png"]
 
 
@@ -51,7 +58,7 @@ async def test_deploy_step_after_all_steps_plot_finish_post_run(bench, monkeypat
         ("burst", "step-2", [g for g in STEADY_GRAPHS if g != "04-every-request.png"]),
     ):
         step_dir = out / test_type / step
-        assert all((step_dir / f).exists() for f in STEP_FILES)
+        assert all((step_dir / f).exists() for f in STEP_FILES + PLOT_FILES)
         assert sorted(p.name for p in (step_dir / "graphs").iterdir()) == graphs
     assert (out / "run-metadata.json").exists() and (out / "cost.csv").exists()
     assert (out / "graphs" / "cost-by-service.png").exists()
@@ -115,9 +122,82 @@ async def test_existing_step_folder_needs_replace(bench, monkeypatch):
         assert marker.exists()
 
         await asyncio.to_thread(bench(Step).execute, DEPLOYMENT_ID, "burst", 1, True)
-    assert not marker.exists() and (marker.parent / "per-request.csv").exists()
+    assert not marker.exists() and (marker.parent / ClientRequests.FILE).exists()
     assert bench.state()["steps"]["burst/1"]["started"] > first["started"]
     assert bench.state()["lock"] is None
+
+
+@pytest.mark.asyncio
+async def test_step_writes_client_requests_and_metadata_but_not_the_step_csvs(bench, monkeypatch):
+    async with MockWsServer(SECRET, delay_s=0.02) as server:
+        monkeypatch.setenv("MOCK_WS_URL", server.url)
+        deploy(bench)
+        await asyncio.to_thread(bench(Step).execute, DEPLOYMENT_ID, "burst", 2, False)
+
+    step_dir = bench.deployment_dir() / "burst" / "step-2"
+    rows = KeyedCsv(step_dir / ClientRequests.FILE, [], []).read()
+    assert list(rows[0]) == ClientRequests.COLUMNS
+    assert len(rows) == len(server.received) == len({r["request_id"] for r in rows}) > 0
+    assert all(r["status"] == "ok" and r["latency_s"] and r["sent"] and r["complete"] and r["settled"] and not r["error"] for r in rows)
+    assert (step_dir / "step-metadata.json").exists()
+    assert not any((step_dir / f).exists() for f in PLOT_FILES)
+
+
+def step_folder(bench, step: int, *files: str) -> Path:
+    """A steady step folder holding the recorded fixtures: its raw files, plus the named files of tests/fixtures/step-csvs."""
+    step_dir = bench.deployment_dir() / "steady" / f"step-{step}"
+    shutil.copytree(FIXTURES / "step", step_dir)
+    for name in files:
+        shutil.copy(FIXTURES / "step-csvs" / name, step_dir)
+    return step_dir
+
+
+def test_plot_builds_the_step_csvs_then_draws(bench):
+    deploy(bench)
+    step_dir = step_folder(bench, 1)
+    bench.config.step_run.time_window_s = 1  # the step's own time window (10 s) is used
+
+    bench(Plot).execute(DEPLOYMENT_ID, None)
+
+    assert len(KeyedCsv(step_dir / "per-time-window.csv", [], []).read()) == 6
+    assert len(KeyedCsv(step_dir / "per-request.csv", [], []).read()) == 4
+    assert sorted(p.name for p in (step_dir / "graphs").iterdir()) == STEADY_GRAPHS
+    assert " ERROR " not in bench.run_log()
+
+
+def test_plot_draws_an_old_folder_and_skips_one_without_files(bench):
+    deploy(bench)
+    old = step_folder(bench, 1, *PLOT_FILES)
+    (old / ClientRequests.FILE).unlink()  # made before `plot` built the step CSVs
+    before = (old / "per-time-window.csv").read_text()
+    stopped = bench.deployment_dir() / "steady" / "step-2"
+    stopped.mkdir()
+
+    bench(Plot).execute(DEPLOYMENT_ID, None)
+
+    assert (old / "per-time-window.csv").read_text() == before and (old / "graphs").exists()
+    assert not (stopped / "graphs").exists()
+    assert f"skipped {stopped}: the step stopped before writing its files" in bench.run_log()
+
+
+def test_plot_logs_a_step_whose_csvs_fail_and_builds_the_others(bench, monkeypatch):
+    deploy(bench)
+    broken, good = step_folder(bench, 1), step_folder(bench, 2)
+    original = PerWindowWriter.write
+
+    def write(self, step_dir):
+        """Fails on the broken step only."""
+        if step_dir == broken:
+            raise ValueError("bad data")
+        return original(self, step_dir)
+
+    monkeypatch.setattr(PerWindowWriter, "write", write)
+
+    bench(Plot).execute(DEPLOYMENT_ID, None)
+
+    assert f"ERROR plot building the CSVs of {broken} failed: ValueError: bad data" in bench.run_log()
+    assert not (broken / "graphs").exists()
+    assert (good / "per-time-window.csv").exists() and (good / "graphs").exists()
 
 
 def test_step_refusals(bench):

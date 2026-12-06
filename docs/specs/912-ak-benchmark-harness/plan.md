@@ -1,6 +1,6 @@
 # #912: Benchmark harness (`ak-bench` core) — Implementation Plan
 
-Builds [spec.md](spec.md) in eleven iterations. Section names below are `spec.md` sections. Each iteration adds its own
+Builds [spec.md](spec.md) in twelve iterations. Section names below are `spec.md` sections. Each iteration adds its own
 tests and leaves both projects green:
 
 - harness: `cd benchmark && uv run pytest -q`
@@ -184,3 +184,25 @@ Independent of Iterations 1–2; can be built in parallel.
     feature.
   - `benchmark/README.md` and #786 `design.md` already cover `--force-unlock`.
 - Run the `ak-dev-sync-docs-from-branch` and `ak-dev-sync-skills-from-branch` flows before merge to confirm.
+
+## Iteration 12: `plot` builds the step CSVs
+
+- **Goal:** `step` writes only `client-requests.csv` and `step-metadata.json` (besides the fetchers' raw files);
+  `plot` builds `per-request.csv` and `per-time-window.csv` from them, so a fetcher whose data arrives after the step
+  still lands in the CSVs on the next `plot` (decided 2026-12-06). Same file names, columns and graphs as before.
+- **Files:** `ak_bench/results/common/keyed_csv.py`, `results/csv/{per_request,per_window}.py`, `run/commands.py`,
+  `tests/fixtures/step/{client-requests.csv,step-metadata.json}`, `tests/fixtures/step-csvs/`,
+  `tests/results/{test_results,test_plots}.py`, `tests/run/test_commands.py`
+- **Steps:**
+  1. Add `KeyedCsv.replace()` (write exactly these rows, header even with none), and a `timespec` to
+     `KeyedCsv.cell()`: the client times in `client-requests.csv` and the step times in `step-metadata.json` are
+     written to the microsecond, so `plot` puts each request in the window the step's own clock would.
+  2. Add `ClientRequests` next to `PerRequestWriter` (Client requests); `Step` writes it after saving the step times,
+     then `step-metadata.json`, and no longer builds the CSVs.
+  3. `PerRequestWriter.write(step_dir)` reads `client-requests.csv`; `PerWindowWriter(host, deployment).write(step_dir)`
+     reads it and the step times, `time_window_s` and poll intervals from `step-metadata.json`. Both replace their file.
+  4. `Plot.draw`: build then draw a step with both files; draw an old folder with only `per-request.csv`; skip any
+     other with a run-log line; a step whose CSVs fail is logged and the others go on.
+  5. Record the CSVs the old code built from the fixtures in `tests/fixtures/step-csvs/` and check the new build
+     against them.
+- **Verify:** `cd benchmark && uv run pytest -q`
