@@ -787,8 +787,9 @@ A `during_step` poll of `sqs` and the cool-down's `sqs` / `concurrent` reads can
 per-call state in locals only. `LogsInsights` / `MetricData` objects are created per `fetch()` call.
 
 **Per-operation cost:** `sqs` makes 2 `GetQueueAttributes` per poll (each `poll_interval_s`, default 5 s) and per
-cool-down poll. Each after-step read runs one Logs Insights query for traces, 3 for REPORT memory and 1 for Lambda
-Insights (more when split), billed per GB scanned; one `GetMetricData` per `concurrent` read. Accepted: record and
+cool-down poll. after-all-steps runs, per step, one Logs Insights query for traces, 3 for REPORT memory and 1 for
+Lambda Insights (more when split), billed per GB scanned; the Lambda Insights one searches from the step's start to
+the time of the read, so an early step read at the end of the run scans the later steps' events too; one `GetMetricData` per `concurrent` read. Accepted: record and
 report only; the first-run check measures the trace split for the 1000 step. `aws.cost_explorer`: one
 `GetCostAndUsage` per page, $0.01 each, once per `post-run` (one or two pages per deployment); not on any step path.
 

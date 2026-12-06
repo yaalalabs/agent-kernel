@@ -290,7 +290,8 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
     code starts with **120 s** and R2 replaces it. `log_delay_s` of `aws.lambda_log_streams`: the same.
   - Side effect to know: a read only returns minutes older than `metric_delay_s`, so if `after_all_steps_wait_s`
     (counted from the last step's end) is shorter, the last minute or so of the last step's cool-down is never stored
-    and its worker-count graph ends early. Lambda runs set `after_all_steps_wait_s` to 300 s (`ak-bench.example.yaml`).
+    and its worker-count graph ends early. Lambda runs set `after_all_steps_wait_s` to 300 s (testing checklist; the example config keeps the default 0 and
+    names 300 s in its comment).
     Earlier steps are read long after they ended, so every minute of them is known.
 - **Run-log on failure, never a fallback value:** every fetcher lets SDK errors raise; `FetcherInvoker` logs them and
   the columns stay empty (`benchmark/ak_bench/run/fetcher_invoker.py:19-35`).

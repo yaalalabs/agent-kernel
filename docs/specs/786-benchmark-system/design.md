@@ -1313,7 +1313,7 @@ Answered by looking at real data, not by a decision. Each has a fallback already
 - **R1.** Scaling fetchers: ECS keeps `aws.ecs_api` alone or adds `aws.ecs_scaling_activities` (and whether its
   "Setting desired count to N" wording is stable enough to parse); Lambda stays on `ConcurrentExecutions` or binds
   `aws.lambda_log_streams`.
-- **R2.** Lambda metric delay: the delay the after-step read allows for (`ConcurrentExecutions` has no datapoint in idle minutes,
+- **R2.** Lambda metric delay: the delay the after-all-steps read allows for (`ConcurrentExecutions` has no datapoint in idle minutes,
   verified 2026-11-04), and `aws.lambda_log_streams`' `log_delay_s` if it gets bound.
 - **R3.** Whether the 1-min default wait before the after-step fetch is enough for each log backend (ingestion delay).
   CloudWatch: no (2026-12-01 run, 60 s lost two trace lines that were ingested 2 min before the query); Lambda runs
