@@ -1,10 +1,11 @@
 from datetime import UTC, datetime
 
 import pytest
-from mocks.fetchers import MockResourceFetcher, MockScalingFetcher, MockTraceFetcher, RaisingFetcher, WrongTypeFetcher
+from mocks.fetchers import MockCostFetcher, MockResourceFetcher, MockScalingFetcher, MockTraceFetcher, RaisingFetcher, WrongTypeFetcher
 
 from ak_bench.errors import FetcherTypeError, HostRefused, ScriptFailed
 from ak_bench.fetchers.core.fetcher_schedule import FetcherSchedule
+from ak_bench.fetchers.core.resources import ResourceUsageFetcher
 from ak_bench.hosts.host import Deployment
 from ak_bench.run.fetcher_invoker import FetcherInvoker
 from ak_bench.run.run_log import RunLog
@@ -23,6 +24,26 @@ def test_validate_refuses_scaling_cooldown_fetcher_without_running():
     scaling.count_types = frozenset({"desired"})
     with pytest.raises(HostRefused, match="host 'h'.*'scaling'.*running"):
         FetcherSchedule(cooldown_checks=[scaling]).validate("h")
+
+
+def test_per_step_is_the_default_and_cost_is_whole_run():
+    assert MockResourceFetcher("r").per_step and not MockCostFetcher("c").per_step
+
+
+@pytest.mark.parametrize("list_name", ["during_step", "cooldown_checks", "after_step"])
+def test_validate_refuses_a_whole_run_fetcher_in_a_step_list(list_name):
+    with pytest.raises(HostRefused, match=f"host 'h': {list_name} fetcher 'c' is not per step"):
+        FetcherSchedule(**{list_name: [MockCostFetcher("c")]}).validate("h")
+
+
+def test_validate_accepts_a_whole_run_fetcher_in_after_all_steps_and_after_teardown():
+    FetcherSchedule(after_all_steps=[MockCostFetcher("a")], after_teardown=[MockCostFetcher("b")]).validate("h")
+
+
+def test_in_step_lists_finds_per_step_fetchers_in_after_all_steps():
+    during, late = MockResourceFetcher("during"), MockResourceFetcher("late")
+    schedule = FetcherSchedule(during_step=[during], after_all_steps=[late, MockCostFetcher("cost")], after_teardown=[MockResourceFetcher("post")])
+    assert schedule.in_step_lists(ResourceUsageFetcher) == [during, late]
 
 
 def test_validate_refuses_nameless_fetcher():

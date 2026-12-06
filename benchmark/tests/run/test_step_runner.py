@@ -1,3 +1,4 @@
+import asyncio
 import threading
 from datetime import UTC, datetime, timedelta
 
@@ -84,6 +85,13 @@ async def test_steady_step_timeline(fast_config, run_info, run_log, tmp_path, mo
     # after_step: (step start, step end), after the wait
     assert trace.calls == [(record.started, record.ended)]
     assert trace.called_at - record.ended >= timedelta(seconds=fast_config.step_run.after_step_wait_s)
+
+
+@pytest.mark.asyncio
+async def test_step_without_after_step_fetchers_does_not_wait(fast_config, run_info, run_log, tmp_path):
+    fast_config.step_run.after_step_wait_s = 60
+    record = await asyncio.wait_for(run_step(fast_config, run_info, run_log, tmp_path, FetcherSchedule(), test_type="burst"), 30)
+    assert datetime.now(UTC) - record.ended < timedelta(seconds=30)
 
 
 @pytest.mark.asyncio

@@ -66,6 +66,13 @@ class Command:
         """No '-' in it, so a deployment id splits into run id, host, mode and message type (DeploymentState.locate)."""
         return cls._now().strftime("%Y%m%dT%H%M%SZ")
 
+    @staticmethod
+    def _warn_not_read(state: DeploymentState, host: Host, run_log: RunLog, consequence: str) -> None:
+        """Warns about steps after-all-steps hasn't read yet, when the host has per-step after_all_steps fetchers."""
+        steps = state.steps_not_read() if any(f.per_step for f in host.fetchers.after_all_steps) else []
+        if steps:
+            run_log.warning(f"steps {', '.join(steps)} have no after-all-steps data yet: {consequence}")
+
     def _destroy(self, state: DeploymentState, run_log: RunLog) -> None:
         """Runs destroy.sh with the deploy inputs; on success records teardown_at and drops the auth secret."""
         data = state.read()
@@ -225,27 +232,47 @@ class Step(Command):
 
 
 class AfterAllSteps(Command):
-    def execute(self, deployment_id: str, wait_s: float = 0) -> None:
-        """wait_s: only `run` passes after_all_steps_wait_s; the by-hand command never waits."""
+    def execute(self, deployment_id: str) -> None:
         state = DeploymentState.locate(self.results_root, deployment_id)
         run_log = self._run_log(state.read()["run_id"], "after-all-steps")
         with DeploymentLock(state, run_log, "after-all-steps"):  # held through the wait, so Ctrl-C there is logged like any other
-            self._fetch(state, run_log, wait_s)
+            self._fetch(state, run_log)
 
-    def _fetch(self, state: DeploymentState, run_log: RunLog, wait_s: float) -> None:
-        """The after_all_steps fetchers once over (deploy start, now); a re-run re-reads the window and replaces the stored rows."""
+    def _fetch(self, state: DeploymentState, run_log: RunLog) -> None:
+        """Per-step fetchers over each step's range into its folder, whole-run ones over (deploy start, now); a re-run replaces the rows."""
         data = state.read()
         if data["teardown_at"]:
             raise StepRefused(f"{data['deployment_id']} was torn down at {data['teardown_at']}")
         fetchers = HostRegistry.get(data["host"]).fetchers.after_all_steps
-        if wait_s and fetchers:  # nothing to wait for without after_all_steps fetchers
-            run_log.info(f"waiting {wait_s:g} s (after_all_steps_wait_s) for late cloud data")
-            time.sleep(wait_s)
-        invoker = FetcherInvoker(state.run_info(), self._deployment(data), run_log)
-        start, end = self._time(data["deploy_started"]), self._now()
+        if fetchers:  # nothing to wait for without after_all_steps fetchers
+            self._wait(data, run_log)
+        run, end = state.run_info(), self._now()
+        invoker = FetcherInvoker(run, self._deployment(data), run_log)
         run_log.info(f"after-all-steps of {data['deployment_id']}: {len(fetchers)} after_all_steps fetchers")
+        per_step = [f for f in fetchers if f.per_step]
+        layout = ResultsLayout(self.results_root, run.run_id)
+        for key, times in data["steps"].items() if per_step else ():
+            test_type, step = key.split("/")
+            step_dir = layout.step_dir(run.platform, run.host, run.mode, run.message_type, test_type, int(step), data["load_steps"])
+            if not (step_dir / ClientRequests.FILE).exists():
+                run_log.info(f"skipped step {key}: the step stopped before writing its files")
+                continue
+            for f in per_step:
+                invoker.fetch_and_store(f, "after_all_steps", self._time(times["started"]), self._time(times["ended"]), step_dir)
         for f in fetchers:
-            invoker.fetch_and_store(f, "after_all_steps", start, end, state.path.parent)
+            if not f.per_step:
+                invoker.fetch_and_store(f, "after_all_steps", self._time(data["deploy_started"]), end, state.path.parent)
+        with state.update() as d:
+            d["after_all_steps_at"] = KeyedCsv.cell(end)
+
+    def _wait(self, data: dict[str, Any], run_log: RunLog) -> None:
+        """Waits what is left of after_all_steps_wait_s since the last step ended (since the deploy started, if no step ran)."""
+        wait_s = self.config.step_run.after_all_steps_wait_s
+        last = max((self._time(s["ended"]) for s in data["steps"].values()), default=self._time(data["deploy_started"]))
+        left = wait_s - (self._now() - last).total_seconds()
+        if left > 0:
+            run_log.info(f"waiting {left:g} s (after_all_steps_wait_s {wait_s:g} s since the last step ended) for late cloud data")
+            time.sleep(left)
 
 
 class Plot(Command):
@@ -259,6 +286,7 @@ class Plot(Command):
         data = state.read()
         run_log = self._run_log(data["run_id"], "plot")
         host, deployment, deployment_dir = HostRegistry.get(data["host"]), self._deployment(data), state.path.parent
+        self._warn_not_read(state, host, run_log, "their cloud columns are empty until `after-all-steps`, then `plot`")
         per_request = PerRequestWriter(DriverFactory.driver_class(data["mode"], data["message_type"]))
         for test_type in TestType:
             for step_dir in sorted((deployment_dir / test_type).glob("step-*")):
@@ -288,6 +316,7 @@ class Finish(Command):
         data = state.read()
         if data["teardown_at"]:  # set only by a successful destroy, so a failed teardown can still be retried
             raise StepRefused(f"{data['deployment_id']} was torn down at {data['teardown_at']}")
+        self._warn_not_read(state, HostRegistry.get(data["host"]), run_log, "teardown can delete what `after-all-steps` reads; tearing down anyway")
         self._destroy(state, run_log)
         return self._torn_down(data, HostRegistry.get(data["host"]), run_log)
 
@@ -353,7 +382,7 @@ class Run(Command):
                 for n in selected:
                     for test_type in self.config.test_types:
                         self.step.execute(deployment_id, test_type, n, False)
-                self.after_all_steps.execute(deployment_id, self.config.step_run.after_all_steps_wait_s)
+                self.after_all_steps.execute(deployment_id)
                 self.plot.execute(deployment_id, None)
             except Exception as e:  # Ctrl-C stops the run at once, also without this message
                 message = f"{type(e).__name__}: {e}; {deployment_id} is still deployed: `ak-bench finish --deployment {deployment_id}` tears it down"

@@ -230,13 +230,22 @@ of restating them, and only adds what the harness build needs to pin down. Part 
 - `FetcherSchedule`: the five lists `during_step`, `cooldown_checks`, `after_step`, `after_all_steps`, `after_teardown`; one
   fetcher object can be in several. Each list passes its own window to `fetch()`:
   - `during_step`: (last poll, now); `cooldown_checks`: (now − `cooldown_lookback_s`, now);
-  - `after_step`: (step start, step end); `after_all_steps`: (deploy start, now);
-    `after_teardown`: (deploy start, teardown end).
+  - `after_step`: (step start, step end); `after_all_steps`: each step's (start, end) for a per-step fetcher,
+    (deploy start, now) for a whole-run one; `after_teardown`: (deploy start, teardown end).
+- `BaseFetcher.per_step` (decided 2026-12-06): a class flag, `True` by default, set by the family (`CostFetcher`:
+  `False`); whether a fetcher's data belongs to one step or to the whole run. `fetch()` doesn't change.
+- Which list a fetcher goes in: current value only → `during_step`; history kept longer than the run, arriving
+  within minutes → `after_all_steps` (one wait for the whole run instead of one per step); arriving in hours (cost)
+  → `after_teardown`; arriving late and deleted quickly (sub-minute CloudWatch metrics) → `after_step`.
+- `FetcherSchedule.in_step_lists(family)`: the per-step fetchers of a family in the step lists and
+  `after_all_steps`, so the step CSVs and graphs lay out columns for fetchers read at the end of the run.
 - `FetcherSchedule.validate(host)`, run before anything is deployed and before each step (not on teardown, so a changed
   host never blocks `finish`); refuses the host, naming the host and the fetcher, when:
   - a fetcher in `cooldown_checks` doesn't override `is_settled()`;
   - a `ScalingInfoFetcher` in `cooldown_checks` doesn't have `"running"` in `count_types`;
-  - two distinct fetchers share a `name` (rows are keyed by name).
+  - two distinct fetchers share a `name` (rows are keyed by name);
+  - a whole-run fetcher (`per_step = False`) is in `during_step`, `cooldown_checks` or `after_step`, which only get
+    one step's range.
 - A fetcher that raises in a storing list leaves its columns empty, writes a run-log entry (fetcher, list, error),
   and the run carries on. This includes the wrong-type error from `fetch_and_store()`.
 
@@ -276,8 +285,8 @@ of restating them, and only adds what the harness build needs to pin down. Part 
 - `load`: the load generator runs the test type. `t_load_up` = first send; `t_load_down` = end of load (steady: when
   `load_time_s` is up, i.e. `t_load_up` + `load_time_s`; burst: last response or timeout).
 - `cool-down`: runs `StepEndCheck` every poll until it passes or the maximum is reached.
-- After the step: wait `after_step_wait_s`, then `fetch_and_store(step start, step end)` once per `after_step`
-  fetcher.
+- After the step, only when `after_step` has fetchers: wait `after_step_wait_s`, then
+  `fetch_and_store(step start, step end)` once per `after_step` fetcher.
 - At the end of each step with at least one timed-out request, a `WARNING` in the run log: "responses for `<count>`
   requests were not received within the timeout of `<client timeout>`". Log only.
 - Then writes the step's CSVs and `step-metadata.json`, and releases the deployment lock.
@@ -334,11 +343,20 @@ of restating them, and only adds what the harness build needs to pin down. Part 
     change) is drawn from the CSVs it has; any other is skipped with a run-log line;
   - a step whose CSVs fail to build is logged as an `ERROR` naming the step, and the other steps go on (as a
     failing graph does).
-- `after-all-steps --deployment` (decided 2026-12-05): runs `after_all_steps` once for (deploy start, now) and
-  stores what it returns in the deployment folder; refuses a deployment already torn down; can be run again (it
-  re-reads the whole window, rows replace by key). Runs before `plot`, so a graph of its data can be drawn. The
-  wait `run` passes it happens inside it, under the deployment lock, so Ctrl-C during the wait is handled like any
-  other Ctrl-C (`WARNING` with the `finish` command, lock released).
+- `after-all-steps --deployment` (decided 2026-12-05, per-step reads 2026-12-06); refuses a deployment already torn
+  down, then:
+  1. waits what is left of `after_all_steps_wait_s` since the last step ended (since the deploy started if no step
+     ran), in `run` and by hand alike; no wait without `after_all_steps` fetchers. The wait runs under the deployment
+     lock, so Ctrl-C during it is handled like any other Ctrl-C (`WARNING` with the `finish` command, lock released);
+  2. for each step in `state.json`, runs every per-step `after_all_steps` fetcher over that step's (started, ended)
+     into its step folder, so the next `plot` fills the step CSVs; a step folder without `client-requests.csv` is
+     skipped with a run-log line;
+  3. runs every whole-run fetcher once over (deploy start, now) into the deployment folder;
+  4. records `after_all_steps_at` in `state.json`.
+  Can be run again (after `step --replace`, say): it re-reads every step, rows replace by key. Runs before `plot`.
+- `plot` and `finish` warn, never refuse, naming the steps `after-all-steps` hasn't read yet (ended after
+  `after_all_steps_at`, or all of them when it isn't set), only when the host has per-step `after_all_steps`
+  fetchers. `finish` warns before tearing down, since teardown can delete what `after-all-steps` reads.
 - `finish --deployment`: runs `destroy.sh`, records the teardown time, prints whether `post-run` is needed
   (non-empty `after_teardown`). It reads no data and draws no graphs. A `destroy.sh` failure is recorded in the run
   log and `finish` exits with an error, so the person knows resources may be left running.
@@ -348,9 +366,8 @@ of restating them, and only adds what the harness build needs to pin down. Part 
 - `run [--host] [--mode] [--message-type] [--steps] [--build-ak-local]`: each list flag repeatable, default the config's
   list, else all; every `--steps` value checked
   against `load_steps` before anything is deployed; then per host × mode × message type: deploy → steps in the default
-  order (steady N, then burst N, then the next N, for the configured test types) → wait
-  `step_run.after_all_steps_wait_s` (default 0; skipped when the host has no `after_all_steps` fetchers; once per
-  deployment; the by-hand commands never wait) → after-all-steps → plot → finish.
+  order (steady N, then burst N, then the next N, for the configured test types) → after-all-steps (with its wait)
+  → plot → finish.
 - **Failures never leave a deployment running unnoticed** (decided 2026-11-23):
   - `run` (decided 2026-12-05): a failed step, after-all-steps or plot stops the run and tears nothing down, so the
     deployment can be looked at; the error (`RunStopped`) and a run-log `ERROR` print

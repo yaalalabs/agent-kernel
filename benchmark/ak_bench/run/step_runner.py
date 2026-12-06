@@ -77,9 +77,10 @@ class StepRunner:
             await asyncio.gather(*trackers, return_exceptions=True)
             await gen.close()
 
-        await asyncio.sleep(cfg.after_step_wait_s)
-        for f in fetchers.after_step:
-            await asyncio.to_thread(self.invoker.fetch_and_store, f, "after_step", started, end.at, step_dir)
+        if fetchers.after_step:  # nothing to wait for without after_step fetchers
+            await asyncio.sleep(cfg.after_step_wait_s)
+            for f in fetchers.after_step:
+                await asyncio.to_thread(self.invoker.fetch_and_store, f, "after_step", started, end.at, step_dir)
 
         timed_out = sum(r.status == RequestStatus.TIMEOUT for r in load.records)
         if timed_out:

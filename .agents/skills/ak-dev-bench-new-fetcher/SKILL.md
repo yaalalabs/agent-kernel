@@ -39,7 +39,8 @@ fetcher, find out and compare, from the platform's official docs:
 - **Time behaviour**: resolution (1 s, 60 s, ...), publish delay (how long until a period is complete), history and
   retention (can it be read after the step, or only live?), whether idle periods are missing or zero, whether
   values are approximate (SQS counts are).
-  This decides the list (`during_step` vs `after_step`), `settle_window_s`, and the late-data clipping.
+  This decides the list (`during_step`, `after_all_steps`, `after_step` or `after_teardown`; see Step 5),
+  `settle_window_s`, and the late-data clipping.
 - **Limits and cost**: rate limits / quotas per call, page size and max ids per call, cost per call or per query
   (Logs Insights bills per GB scanned, metrics APIs per metric), so a 5 s poll over a long run stays affordable and
   under the quota.
@@ -187,12 +188,20 @@ Family-specific fields:
 Add the object to one or more of the host's `FetcherSchedule` lists in `hosts/<platform>.py` (see
 `ak-dev-bench-new-host`). Place it where its data exists:
 
-- current-value-only source → `during_step` (and `cooldown_checks` if it can say "settled");
-- history with ingestion delay (logs, metrics) → `after_step`;
-- cost / billing → `after_teardown` (billed, a day later) or `after_all_steps`;
+- current value only, no history (queue depth, running count) → `during_step` (and `cooldown_checks` if it can say "settled");
+- history kept longer than the run, arriving within minutes (logs, most metrics) → `after_all_steps`: one wait at the end
+  of the run instead of one per step; the fetcher's `per_step` flag says whether it is read per step or once;
+- arrives in hours (cost, billing) → `after_teardown`, run by `post-run`;
+- arrives late and is deleted quickly (sub-minute CloudWatch metrics, kept 3 h) → `after_step`;
 - scaling or queue depth fetcher that should end the cool-down → `cooldown_checks` (scaling needs `"running"`).
 
 Results need no change: columns and graphs are laid out from the host's lists by family.
+
+`per_step` (a `BaseFetcher` class flag) says whether the data belongs to one step (`True`, the default) or the whole
+run (`False`). The family sets it (only `CostFetcher` is `False`); override it in the subclass only if this fetcher's
+data differs from its family's. A whole-run fetcher can't sit in `during_step`, `cooldown_checks` or `after_step`
+(`validate()` refuses it). In `after_all_steps` a per-step fetcher is called once per step over that step's range,
+long after the step ended, so its late-data clipping must count everything that old as known.
 
 ## Step 6: Tests (cloud-free)
 

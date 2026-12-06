@@ -69,6 +69,12 @@ class DeploymentState:
     def deployment(self) -> Deployment:
         return Deployment.from_json(self.read()["deployment"])
 
+    def steps_not_read(self) -> list[str]:
+        """Steps whose per-step data after-all-steps hasn't read: those that ended after after_all_steps_at, or all of them."""
+        data = self.read()
+        read_at = data.get("after_all_steps_at")
+        return [k for k, s in data["steps"].items() if not read_at or datetime.fromisoformat(s["ended"]) > datetime.fromisoformat(read_at)]
+
     def run_info(self) -> RunInfo:
         data = self.read()
         return RunInfo(data["run_id"], data["deployment_id"], data["host"], data["platform"], data["mode"], data["message_type"])

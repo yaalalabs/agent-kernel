@@ -14,6 +14,8 @@ class BaseFetcher[T](ABC):
     result_type: ClassVar[type]
     # Seconds each sample describes, ending at its ts (CloudWatch: 60, "11:01-11:02" saved as 11:02); None = a reading at ts itself
     period_s: float | None = None
+    # True: its data belongs to one step, read over that step's range; False: to the whole run (cost)
+    per_step: ClassVar[bool] = True
 
     def __init__(self, poll_interval_s: float | None = None, settle_window_s: float = 0):
         self.poll_interval_s = poll_interval_s
