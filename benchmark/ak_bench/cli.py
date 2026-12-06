@@ -102,7 +102,9 @@ class BenchCli:
         step.add_argument("--force-unlock", action="store_true", help=FORCE_UNLOCK_HELP)
         step.add_argument("--yes", action="store_true", help="with --force-unlock: skip the confirmation prompt")
 
-        after_all_steps = sub.add_parser("after-all-steps", help="run the after_all_steps fetchers once over (deploy start, now)")
+        after_all_steps = sub.add_parser(
+            "after-all-steps", help="run the after_all_steps fetchers: per-step ones over each step, whole-run ones over (deploy start, now)"
+        )
         after_all_steps.add_argument("--deployment", required=True)
 
         for name, help_text in (

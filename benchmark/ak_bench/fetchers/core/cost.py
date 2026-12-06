@@ -22,6 +22,7 @@ class CostInfo:
 
 class CostFetcher(BaseFetcher[CostInfo]):
     result_type = CostInfo
+    per_step = False
 
     def store(self, result: CostInfo, results: Path) -> None:
         KeyedCsv(

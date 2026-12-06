@@ -1,3 +1,4 @@
+import asyncio
 import threading
 from datetime import UTC, datetime, timedelta
 
@@ -87,6 +88,13 @@ async def test_steady_step_timeline(fast_config, run_info, run_log, tmp_path, mo
 
 
 @pytest.mark.asyncio
+async def test_step_without_after_step_fetchers_does_not_wait(fast_config, run_info, run_log, tmp_path):
+    fast_config.step_run.after_step_wait_s = 60
+    record = await asyncio.wait_for(run_step(fast_config, run_info, run_log, tmp_path, FetcherSchedule(), test_type="burst"), 30)
+    assert datetime.now(UTC) - record.ended < timedelta(seconds=30)
+
+
+@pytest.mark.asyncio
 async def test_burst_step_has_no_seed(fast_config, run_info, run_log, tmp_path):
     record = await run_step(fast_config, run_info, run_log, tmp_path, FetcherSchedule(), test_type="burst", step=3)
     assert record.seed is None and len(record.load.records) == 3
@@ -145,10 +153,10 @@ async def test_progress_lines_in_order(fast_config, run_info, run_log, tmp_path,
         "load: ",
         "load done: ",
         "cool-down done: ",
-        "waiting ",
     ]
     found = [next(i for i, line in enumerate(lines) if line.startswith(w)) for w in wanted]
     assert found == sorted(found), lines
+    assert not any(line.startswith("waiting ") for line in lines)  # no after_step fetchers: no after-step wait
     done = next(line for line in lines if line.startswith("cool-down done: "))
     sent = int(done.removeprefix("cool-down done: ").split(" ", 1)[0])
     assert sent > 0

@@ -19,9 +19,9 @@ class FetcherSchedule:
         return list({id(f): f for fetchers in lists for f in fetchers}.values())
 
     def in_step_lists(self, family: type) -> list[BaseFetcher]:
-        """Distinct fetchers of this family in during_step, cooldown_checks or after_step, first-seen order."""
-        lists = (self.during_step, self.cooldown_checks, self.after_step)
-        return list({id(f): f for fetchers in lists for f in fetchers if isinstance(f, family)}.values())
+        """Distinct per-step fetchers of this family that write into a step folder (the step lists and after_all_steps), first-seen order."""
+        lists = (self.during_step, self.cooldown_checks, self.after_step, self.after_all_steps)
+        return list({id(f): f for fetchers in lists for f in fetchers if isinstance(f, family) and f.per_step}.values())
 
     def validate(self, host: str) -> None:
         seen: dict[str, BaseFetcher] = {}
@@ -31,6 +31,10 @@ class FetcherSchedule:
             if f.name in seen:  # result rows are keyed by name, so one would overwrite the other
                 raise HostRefused(f"host '{host}': fetchers {type(seen[f.name]).__name__} and {type(f).__name__} both have the name '{f.name}'")
             seen[f.name] = f
+        for list_name in ("during_step", "cooldown_checks", "after_step"):
+            for f in getattr(self, list_name):
+                if not f.per_step:  # these lists only get one step's range
+                    raise HostRefused(f"host '{host}': {list_name} fetcher '{f.name}' is not per step (per_step = False)")
         for f in self.cooldown_checks:
             if type(f).is_settled is BaseFetcher.is_settled:
                 raise HostRefused(f"host '{host}': cooldown_checks fetcher '{f.name}' does not implement is_settled()")

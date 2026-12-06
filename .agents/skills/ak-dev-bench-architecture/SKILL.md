@@ -108,12 +108,15 @@ deploy   -> FetcherSchedule.validate checks the host's fetcher lists (also befor
 step     -> StepRunner: every client's ClientDriver connects -> before window (during_step fetchers start polling)
             -> cooldown_checks read their starting values -> LoadGenerator sends load through the drivers
             -> cool-down: every request settled, then each cooldown_checks fetcher settled for its settle_window_s
-            -> wait after_step_wait_s -> after_step fetchers once -> client-requests.csv (what the client saw), step-metadata.json
-(run only: wait after_all_steps_wait_s, skipped when the host has no after_all_steps fetchers)
-after-all-steps -> after_all_steps fetchers once over [deploy_started, now]
+            -> only with after_step fetchers: wait after_step_wait_s -> after_step fetchers once
+            -> client-requests.csv (what the client saw), step-metadata.json
+after-all-steps -> wait what is left of after_all_steps_wait_s since the last step ended (skipped without after_all_steps fetchers)
+            -> per_step fetchers over each step's [started, ended] into its folder (a step without client-requests.csv is skipped)
+            -> whole-run fetchers (per_step = False) once over [deploy_started, now] -> after_all_steps_at in state.json
 plot     -> per step: per-request.csv + per-time-window.csv built from client-requests.csv, step-metadata.json and the
             raw fetcher files (replaced each time, so late data fills in), then its graphs; then the cost graph (cost.csv)
 finish   -> destroy.sh only, prints whether post-run is needed
+(plot and finish warn, never refuse, about steps after-all-steps hasn't read when the host has per-step after_all_steps fetchers)
 post-run -> after_teardown fetchers (on AWS: billed cost, ~1 day later) -> only those fetchers' graphs
 ```
 
@@ -171,11 +174,21 @@ it can, `is_settled()`. A platform subclass writes `fetch()` only. Only families
 |---|---|---|---|
 | `during_step` | background, every `poll_interval_s`, start of before → end of cool-down | (last poll, now) | step folder |
 | `cooldown_checks` | each cool-down poll, in order; `fetch()` + `is_settled()`, nothing stored | (now − `cooldown_lookback_s`, now) | – |
-| `after_step` | once per step, after the cool-down and `after_step_wait_s` | (step start, step end) | step folder |
-| `after_all_steps` | `after-all-steps`, before plot | (deploy start, now) | deployment folder |
+| `after_step` | once per step, after the cool-down and `after_step_wait_s` (no wait when the list is empty) | (step start, step end) | step folder |
+| `after_all_steps` | `after-all-steps`, before plot, after one wait from the last step's end | per-step fetcher: each step's (start, end); whole-run fetcher: (deploy start, now) | step folder; deployment folder |
 | `after_teardown` | `post-run` | (deploy start, teardown end) | deployment folder |
 
 The list picks the window; the fetcher never knows which list it is in. One object can be in several lists.
+`BaseFetcher.per_step` (class flag, default `True`; the family sets it, `CostFetcher` is `False`) says whether a
+fetcher's data belongs to one step or the whole run; `validate()` refuses a whole-run fetcher in `during_step`,
+`cooldown_checks` or `after_step`, and `in_step_lists()` (what the step CSVs and graphs lay out) includes the per-step
+fetchers in `after_all_steps`. Which list a fetcher goes in:
+
+- current value only, no history (queue depth, running count) → `during_step`;
+- history kept longer than the run, arriving within minutes (logs, most metrics) → `after_all_steps`: one wait at the end
+  of the run instead of one per step; the fetcher's `per_step` flag says whether it is read per step or once;
+- arrives in hours (cost, billing) → `after_teardown`, run by `post-run`;
+- arrives late and is deleted quickly (sub-minute CloudWatch metrics, kept 3 h) → `after_step`;
 
 ## Rules every change follows
 

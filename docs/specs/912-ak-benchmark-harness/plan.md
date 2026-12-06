@@ -206,3 +206,23 @@ Independent of Iterations 1–2; can be built in parallel.
   5. Record the CSVs the old code built from the fixtures in `tests/fixtures/step-csvs/` and check the new build
      against them.
 - **Verify:** `cd benchmark && uv run pytest -q`
+
+## Iteration 13: Fetch the cloud data once, after all steps
+
+- **Goal:** a run waits once for late cloud data instead of once per step: `after-all-steps` reads each step's
+  per-step data over that step's own range, after one wait from the last step's end (decided 2026-12-06). Same
+  files and columns as before.
+- **Files:** `ak_bench/fetchers/core/{base,cost,fetcher_schedule}.py`, `run/{step_runner,commands,state}.py`,
+  `config.py`, `results/metadata.py`, `cli.py`, `ak-bench.example.yaml`, `tests/mocks/host.py`,
+  `tests/fetchers/core/test_fetcher_schedule.py`, `tests/run/{test_commands,test_step_runner,test_teardown_guarantee}.py`
+- **Steps:**
+  1. Add `BaseFetcher.per_step` (`True`; `CostFetcher`: `False`); `validate()` refuses a whole-run fetcher in a step
+     list; `in_step_lists()` includes the per-step `after_all_steps` fetchers.
+  2. `StepRunner`: wait `after_step_wait_s` and fetch only when `after_step` has fetchers.
+  3. `AfterAllSteps`: wait what is left since the last step ended, per-step fetchers over each step into its folder
+     (skip a step without `client-requests.csv`), whole-run fetchers once into the deployment folder, save
+     `after_all_steps_at`; `Run` no longer passes a wait.
+  4. `DeploymentState.steps_not_read()`; `plot` and `finish` warn about those steps when the host has per-step
+     `after_all_steps` fetchers.
+  5. Move the mock host's `trace` and `resource` to `after_all_steps`.
+- **Verify:** `cd benchmark && uv run pytest -q`

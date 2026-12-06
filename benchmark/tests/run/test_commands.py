@@ -3,15 +3,16 @@ import json
 import os
 import shutil
 import socket
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from mocks.fetchers import MockResourceFetcher
+from mocks.fetchers import MockCostFetcher, MockResourceFetcher, MockTraceFetcher
 from mocks.ws_server import MockWsServer
 
 from ak_bench.config import FetchersConfig, HostSettings, MockAgentConfig
 from ak_bench.errors import BenchConfigError, DeploymentLocked, StepRefused
+from ak_bench.fetchers.core.cost import CostInfo, CostItem
 from ak_bench.fetchers.core.fetcher_schedule import FetcherSchedule
 from ak_bench.fetchers.core.resources import ResourceSample, ResourceUsage
 from ak_bench.hosts.host import Host
@@ -20,7 +21,8 @@ from ak_bench.results.common.keyed_csv import KeyedCsv
 from ak_bench.results.csv.per_request import ClientRequests
 from ak_bench.results.csv.per_window import PerWindowWriter
 from ak_bench.results.graphs.step_graphs import StepPlots
-from ak_bench.run.commands import AfterAllSteps, Deploy, Finish, Plot, PostRun, Run, Step
+from ak_bench.run.commands import AfterAllSteps, Command, Deploy, Finish, Plot, PostRun, Run, Step
+from ak_bench.run.state import DeploymentState
 
 RUN_ID = "20261124T100000Z"
 DEPLOYMENT_ID = f"{RUN_ID}-mock-async-complete"
@@ -28,6 +30,7 @@ SECRET = "ab" * 32
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 STEP_FILES = ["client-requests.csv", "step-metadata.json"]  # written by `step`
 PLOT_FILES = ["per-request.csv", "per-time-window.csv"]  # built by `plot`
+T0 = datetime(2026, 11, 24, 10, tzinfo=UTC)
 STEADY_GRAPHS = ["01-stage-times.png", "02-stage-breakdown.png", "03-timeline.png", "04-every-request.png", "05-resource-usage.png"]
 
 
@@ -316,16 +319,98 @@ def usage(value: float) -> ResourceUsage:
     return ResourceUsage([ResourceSample(datetime(2026, 11, 24, 10, tzinfo=UTC), "agent", None, "cpu_pct", "max", value)])
 
 
-def test_after_all_steps_stores_and_a_rerun_replaces(bench):
-    fetcher = MockResourceFetcher("late", [usage(10), usage(20)])
-    bench.host.fetchers.after_all_steps.append(fetcher)
+def add_step(bench, key: str, ended: datetime, files: bool = True) -> Path:
+    """Records a finished step in state.json; with files, its folder holds client-requests.csv."""
+    test_type, step = key.split("/")
+    step_dir = bench.deployment_dir() / test_type / f"step-{step}"
+    step_dir.mkdir(parents=True)
+    if files:
+        (step_dir / ClientRequests.FILE).write_text(",".join(ClientRequests.COLUMNS) + "\n")
+    times = {"started": KeyedCsv.cell(ended - timedelta(minutes=5)), "ended": KeyedCsv.cell(ended)}
+    data = json.loads((bench.deployment_dir() / "state.json").read_text())
+    data["steps"][key] = times
+    (bench.deployment_dir() / "state.json").write_text(json.dumps(data))
+    return step_dir
+
+
+def test_after_all_steps_reads_each_step_over_its_range_and_whole_run_fetchers_once(bench):
+    whole_run = MockCostFetcher("run-cost", [CostInfo([CostItem(T0, T0, "ecs", 1.0, "unblended")])])
+    bench.host.fetchers.after_all_steps.append(whole_run)
+    resource = bench.host.fetchers.after_all_steps[1]
+    resource.script.append(usage(10))
     deploy(bench)
+    steady = add_step(bench, "steady/1", T0)
+    burst = add_step(bench, "burst/1", T0 + timedelta(minutes=10))
+    stopped = add_step(bench, "steady/2", T0 + timedelta(minutes=20), files=False)
+
+    bench(AfterAllSteps).execute(DEPLOYMENT_ID)
+
+    state = bench.state()
+    assert resource.calls == [
+        (Command._time(state["steps"][k]["started"]), Command._time(state["steps"][k]["ended"])) for k in ("steady/1", "burst/1")
+    ]
+    assert (steady / "resource-usage.csv").exists() and not (burst / "resource-usage.csv").exists()  # empty results store no rows
+    assert not any(stopped.iterdir()) and "skipped step steady/2: the step stopped before writing its files" in bench.run_log()
+    assert [start for start, _ in whole_run.calls] == [Command._time(state["deploy_started"])]
+    assert (bench.deployment_dir() / "cost.csv").exists() and not (bench.deployment_dir() / "resource-usage.csv").exists()
+    assert state["after_all_steps_at"] == KeyedCsv.cell(whole_run.calls[0][1])
+
+
+def test_after_all_steps_rerun_replaces(bench):
+    bench.host.fetchers.after_all_steps[1].script.extend([usage(10), usage(20)])
+    deploy(bench)
+    step_dir = add_step(bench, "steady/1", T0)
     bench(AfterAllSteps).execute(DEPLOYMENT_ID)
     bench(AfterAllSteps).execute(DEPLOYMENT_ID)
-    rows = (bench.deployment_dir() / "resource-usage.csv").read_text().splitlines()
+    rows = (step_dir / "resource-usage.csv").read_text().splitlines()
     assert len(rows) == 2 and rows[1].split(",")[5] == "20"  # header and the re-read row
-    deploy_started = datetime.fromisoformat(bench.state()["deploy_started"])
-    assert all(start == deploy_started for start, _ in fetcher.calls) and fetcher.calls[1][1] > fetcher.calls[0][1]
+
+
+def test_plot_after_after_all_steps_has_the_per_step_fetchers_data(bench, monkeypatch):
+    deploy(bench)
+    step_dir = step_folder(bench, 1)
+    raw = {name: (step_dir / name).read_text() for name in ("resource-usage.csv", "stage-timestamps.csv")}
+    for name in raw:
+        (step_dir / name).unlink()
+    metadata = json.loads((step_dir / "step-metadata.json").read_text())
+    with DeploymentState(bench.deployment_dir() / "state.json").update() as d:
+        d["steps"]["steady/1"] = {k: metadata[k] for k in ("started", "ended")}
+    # The mock fetchers store the recorded files, as a real fetcher reading the step's range would
+    monkeypatch.setattr(
+        MockResourceFetcher, "store", lambda self, result, results: (results / "resource-usage.csv").write_text(raw["resource-usage.csv"])
+    )
+    monkeypatch.setattr(
+        MockTraceFetcher, "store", lambda self, result, results: (results / "stage-timestamps.csv").write_text(raw["stage-timestamps.csv"])
+    )
+
+    bench(Plot).execute(DEPLOYMENT_ID, None)
+    assert not any(r.get("runner.mem_pct.max.resource") for r in KeyedCsv(step_dir / "per-time-window.csv", [], []).read())
+    assert not any(r.get("AGENT_START_ts") for r in KeyedCsv(step_dir / "per-request.csv", [], []).read())
+
+    bench(AfterAllSteps).execute(DEPLOYMENT_ID)
+    bench(Plot).execute(DEPLOYMENT_ID, None)
+    assert any(r.get("runner.mem_pct.max.resource") for r in KeyedCsv(step_dir / "per-time-window.csv", [], []).read())
+    assert any(r.get("AGENT_START_ts") for r in KeyedCsv(step_dir / "per-request.csv", [], []).read())
+
+
+def test_plot_and_finish_warn_about_steps_after_all_steps_has_not_read(bench):
+    deploy(bench)
+    add_step(bench, "steady/1", T0)
+    bench(Plot).execute(DEPLOYMENT_ID, None)
+    assert "WARNING plot steps steady/1 have no after-all-steps data yet" in bench.run_log()
+    bench(AfterAllSteps).execute(DEPLOYMENT_ID)
+    add_step(bench, "burst/1", datetime.now(UTC) + timedelta(minutes=1))  # ended after after-all-steps read
+    bench(Finish).execute(DEPLOYMENT_ID)
+    assert "WARNING finish steps burst/1 have no after-all-steps data yet: teardown can delete" in bench.run_log()
+    assert bench.state()["teardown_at"]
+
+
+def test_plot_does_not_warn_without_per_step_after_all_steps_fetchers(bench):
+    bench.host.fetchers.after_all_steps.clear()
+    deploy(bench)
+    add_step(bench, "steady/1", T0)
+    bench(Plot).execute(DEPLOYMENT_ID, None)
+    assert "no after-all-steps data yet" not in bench.run_log()
 
 
 def test_after_all_steps_is_refused_after_teardown(bench):
@@ -354,25 +439,31 @@ def test_post_run_draws_only_its_fetchers_graphs(bench, monkeypatch):
     assert "fetcher no-graph has no graph; nothing drawn for it" in bench.run_log()
 
 
-@pytest.mark.parametrize("after_all_steps, slept", [(True, [5.0]), (False, [])])
+@pytest.mark.parametrize("after_all_steps, slept", [(True, True), (False, False)])
 def test_run_waits_before_after_all_steps_only_when_the_host_has_its_fetchers(bench, monkeypatch, after_all_steps, slept):
     sleeps = []
     monkeypatch.setattr("ak_bench.run.commands.time.sleep", sleeps.append)
     monkeypatch.setattr(Step, "execute", lambda *args: None)
-    if after_all_steps:
-        bench.host.fetchers.after_all_steps.append(MockResourceFetcher("late"))
+    if not after_all_steps:
+        bench.host.fetchers.after_all_steps.clear()
     bench.config.step_run.after_all_steps_wait_s = 5
     bench(Run).execute(None, None, None, None)
-    assert sleeps == slept
-    assert ("waiting 5 s (after_all_steps_wait_s)" in bench.run_log(bench.deployment_dirs()[0].parents[3].name)) == after_all_steps
+    assert bool(sleeps) == slept and all(0 < s < 5 for s in sleeps)  # no step ran: counted from the deploy start, so less than 5
+    assert ("(after_all_steps_wait_s 5 s since the last step ended)" in bench.run_log(bench.deployment_dirs()[0].parents[3].name)) == slept
 
 
-def test_after_all_steps_by_hand_never_waits(bench, monkeypatch):
-    monkeypatch.setattr("ak_bench.run.commands.time.sleep", lambda s: pytest.fail("the by-hand command must not wait"))
-    bench.host.fetchers.after_all_steps.append(MockResourceFetcher("late"))
+@pytest.mark.parametrize("ended_s_ago, slept", [(2, [3.0]), (10, [])])
+def test_after_all_steps_by_hand_waits_what_is_left_since_the_last_step_ended(bench, monkeypatch, ended_s_ago, slept):
     bench.config.step_run.after_all_steps_wait_s = 5
     deploy(bench)
+    sleeps = []
+    monkeypatch.setattr("ak_bench.run.commands.time.sleep", sleeps.append)  # after the deploy, whose script wait sleeps too
+    now = datetime.now(UTC)
+    add_step(bench, "steady/1", now - timedelta(seconds=60))
+    add_step(bench, "burst/1", now - timedelta(seconds=ended_s_ago))
+    monkeypatch.setattr(Command, "_now", staticmethod(lambda: now))
     bench(AfterAllSteps).execute(DEPLOYMENT_ID)
+    assert sleeps == pytest.approx(slept, abs=0.01)  # step times are stored to the millisecond
 
 
 def test_repeated_run_flags_deploy_once(bench, monkeypatch):

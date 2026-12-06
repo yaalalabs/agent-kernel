@@ -56,7 +56,7 @@ class RunMetadataWriter:
             "agent": "real" if mock_delays is None else "mock",
             "mock_agent_min_delay_s": mock_delays and mock_delays[0],
             "mock_agent_max_delay_s": mock_delays and mock_delays[1],
-            "after_all_steps_wait_s": after_all_steps_wait_s,  # as configured at deploy; only `run` waits, and only for after_all_steps fetchers
+            "after_all_steps_wait_s": after_all_steps_wait_s,  # as configured at deploy; counted from the last step's end, only with after_all_steps fetchers
         }
         # A host setting never replaces a field the harness records itself
         host_values = {**dict.fromkeys(self.HOST_FIELDS), **deployment.settings}
@@ -99,7 +99,9 @@ class StepMetadataWriter:
                 "load_time_s": traffic.load_time_s if steady else None,
                 "before_window_s": cfg.before_window_s,
                 "max_cooldown_s": config.max_cooldown_for(run.host),
-                "after_step_wait_s": cfg.after_step_wait_s,
+                "after_step_wait_s": cfg.after_step_wait_s
+                if host.fetchers.after_step
+                else 0,  # the wait the step made: none without after_step fetchers
                 "cooldown_poll_interval_s": cfg.cooldown_poll_interval_s,
                 "cooldown_lookback_s": cfg.cooldown_lookback_s,
                 "poll_intervals_s": {f.name: config.fetchers.poll_interval_for(f.name, f.poll_interval_s) for f in host.fetchers.all()},

@@ -12,8 +12,8 @@ def mock_host() -> Host:
         fetchers=FetcherSchedule(
             during_step=[scaling, transport],
             cooldown_checks=[transport, scaling],
-            after_step=[MockTraceFetcher("trace"), MockResourceFetcher("resource")],
-            after_all_steps=[],
+            after_step=[],
+            after_all_steps=[MockTraceFetcher("trace"), MockResourceFetcher("resource")],
             after_teardown=[MockCostFetcher("cost")],
         ),
     )

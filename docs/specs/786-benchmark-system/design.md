@@ -141,8 +141,9 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
      writes trace lines, read after the step. Live tracking keeps polling; workers scale up.
   3. **cool-down:** no new requests; late replies are still recorded; workers scale down. Every poll runs the step-end
      check (below). When it passes (or the maximum is reached) the step ends and live tracking stops.
-  4. **wait + fetch:** wait for log ingestion (`step_run.after_step_wait_s`, default 1 min), then run the host's `after_step` list for
-     (step start, step end): trace lines → stage durations, the other scaling and CPU / memory fetchers.
+  4. **wait + fetch:** only when the host has `after_step` fetchers: wait for log ingestion (`step_run.after_step_wait_s`,
+     default 1 min), then run the host's `after_step` list for (step start, step end): trace lines → stage durations,
+     the other scaling and CPU / memory fetchers. With no `after_step` fetchers the step ends right after the cool-down.
 - **What the runner does in one step:**
   1. Takes the host's step lists (see [Hosts](#hosts)): `during_step`, `cooldown_checks`, `after_step`.
   2. Starts one background task per fetcher in `during_step` at the start of `before`. Each calls `fetch_and_store` every
@@ -153,7 +154,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   5. When the step ends, stops live tracking: a stop flag, then one last `fetch_and_store` per task so the end of the
      cool-down is recorded; a task that hasn't finished within a fixed stop timeout (30 s, internal) is cancelled. Tracking always stops before
      the next step.
-  6. Waits the configured time for log ingestion.
+  6. Only when `after_step` has fetchers: waits the configured time for log ingestion.
   7. Calls `fetch_and_store` once on each fetcher in `after_step`, for (step start, step end).
   8. Writes `client-requests.csv` and its `step-metadata.json` (`plot` builds the step's CSVs), releases the
      deployment lock; the `step` command ends (`run` then starts the next step).
@@ -219,8 +220,9 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
      - the other scaling fetchers (`aws.ecs_scaling_activities`, `aws.cloudwatch_metric.ConcurrentExecutions`);
      - the other resource usage fetchers (`aws.ecs_service_metrics`, `aws.ecs_container_insights`,
        `aws.lambda_insights`, `aws.lambda_report_memory`).
-  4. **Outside the steps:** the `after_all_steps` list once after the last step, by the `after-all-steps` command,
-     before `plot` (empty on both AWS hosts); the `after_teardown` list by the optional `post-run` command (AWS: billed cost, ~1 day after).
+  4. **Outside the steps:** the `after_all_steps` list after the last step, by the `after-all-steps` command, before
+     `plot` (empty on both AWS hosts): each per-step fetcher once per step over that step's own time range, each
+     whole-run fetcher once; the `after_teardown` list by the optional `post-run` command (AWS: billed cost, ~1 day after).
 - **Run timeline (one host × mode × message type):**
 
   ```text
@@ -232,10 +234,12 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
      `ak-bench-run-id=<run-id>-<host>-<mode>-<message-type>`, record the run metadata, print the deployment id.
   2. **`step`, once per step run:** one test type at one step number. `run` uses the default order: step numbers
      1 → 10 → 100 → 1000; for each, a steady step run, then a burst step run. Every step run is the four-part step
-     above, with its own live tracking and its own after-step fetch, and writes its own raw files (the client's
+     above, with its own live tracking and its own after-step fetch (when the host has `after_step` fetchers), and writes its own raw files (the client's
      `client-requests.csv` and each fetcher's file) and `step-metadata.json`.
-  3. **`after-all-steps`:** run the `after_all_steps` list once (`run` first waits `after_all_steps_wait_s`, default 0,
-     unless the list is empty).
+  3. **`after-all-steps`:** wait what's left of `after_all_steps_wait_s` (default 0) since the last step ended (the
+     deploy start if no step ran; skipped when the list is empty; the same from `run` and by hand), then run each
+     per-step fetcher of the `after_all_steps` list over every step's own range into its step folder, and each
+     whole-run fetcher once over (deploy start, now) into the deployment folder.
   4. **`plot`:** build each step's CSVs from its raw files, then draw the graphs (any time, as often as needed; each
      time rebuilds the CSVs with whatever data is in by then).
   5. **`finish`:** tear the deployment down; it reads no data and draws no graphs.
@@ -472,7 +476,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
     before_window_s: 60
     max_cooldown_s: 2700           # 45 min
     after_step_wait_s: 60          # wait before the after-step fetch
-    after_all_steps_wait_s: 0      # run only: wait after the last step, before after-all-steps
+    after_all_steps_wait_s: 0      # after-all-steps waits this long after the last step ended; at least the slowest fetcher's data delay
     client_timeout_s: 300
     time_window_s: 1               # no default
     cooldown_poll_interval_s: 10   # time between two cool-down polls (step-end check)
@@ -552,11 +556,11 @@ graph LR
   | `deploy --host <h> --mode <m> --message-type <t> [--run-id <id>] [--build-ak-local]` | Deploys one host × mode × message type (runs its deployment folder's `deploy.sh`), tags every resource, writes `run-metadata.json` and the deployment's `state.json` (the saved `Deployment`, the load steps from `ak-bench.yaml`, step windows, teardown time). Prints the **deployment id**: the tag value `<run-id>-<host>-<mode>-<message-type>`. Starts a new run id unless `--run-id` is given (to put several deployments in one run folder); refuses a host × mode × message type that already has a deployment in that run, since the tag value and folder would clash. `--build-ak-local` deploys agentkernel built from the ak-py working tree instead of PyPI (see [Deployment folders](#deployment-folders)). |
   | `step --deployment <id> --test-type steady\|burst --step <N> [--replace]` | Runs **one** step run (the four parts of the [step timeline](#step-timeline)) with the host's `during_step`, `cooldown_checks` and `after_step` lists. `--step` is one number, not a list, and must be one of the load steps in the deployment's `state.json`. Writes `step-<N>/`: the raw files, `client-requests.csv` and `step-metadata.json` (the step CSVs are built by `plot`). |
   | `step --deployment <id> --force-unlock [--yes]` | Clears a deployment lock held from another machine and runs no step (see the lock rules below). `--yes` skips the confirmation. |
-  | `plot --deployment <id>` or `--run-id <id>` | For each step run so far, builds `per-request.csv` and `per-time-window.csv` from the files in its folder, then draws its graphs into the same `graphs/` folders. Any time, as often as needed: each time rebuilds the CSVs with whatever data is in by then. |
-  | `after-all-steps --deployment <id>` | Runs the `after_all_steps` list once over (deploy start, now) and stores what it returns. Refuses a deployment already torn down. Can be run again: it reads the whole window again and replaces what it stored. |
-  | `finish --deployment <id>` | Tears down (`destroy.sh`), records the teardown time; refuses a deployment already torn down. Says whether `post-run` is needed (an `after_teardown` list that isn't empty). |
+  | `plot --deployment <id>` or `--run-id <id>` | For each step run so far, builds `per-request.csv` and `per-time-window.csv` from the files in its folder, then draws its graphs into the same `graphs/` folders. Any time, as often as needed: each time rebuilds the CSVs with whatever data is in by then. Logs a `WARNING` naming the steps whose per-step after-all-steps data isn't read yet (only with per-step `after_all_steps` fetchers). |
+  | `after-all-steps --deployment <id>` | Waits what's left of `after_all_steps_wait_s` since the last step ended (skipped with an empty `after_all_steps` list), then runs each per-step `after_all_steps` fetcher over every step's own (start, end) into its step folder (a step folder without `client-requests.csv` is skipped with a run-log line), then each whole-run fetcher once over (deploy start, now) into the deployment folder, and records `after_all_steps_at` in `state.json`. Refuses a deployment already torn down. Can be run again: it reads every range again and replaces what it stored. |
+  | `finish --deployment <id>` | Logs the same `WARNING` as `plot` (teardown can delete what `after-all-steps` reads), then tears down (`destroy.sh`), records the teardown time; refuses a deployment already torn down. Says whether `post-run` is needed (an `after_teardown` list that isn't empty). |
   | `post-run --deployment <id>` or `--run-id <id>` (optional) | Runs the `after_teardown` list (AWS: the billed cost); fills its CSVs, draws only those fetchers' graphs (cost → the cost-by-service graph). The person decides when to run it (AWS: about a day after teardown, once Cost Explorer has the bill). Can be run again. |
-  | `run [--host] [--mode] [--message-type] [--steps] [--build-ak-local]` | For each selected host × mode × message type: `deploy` (with `--build-ak-local` passed on) → `step` for every configured step in the default order → wait `after_all_steps_wait_s` → `after-all-steps` → `plot` → `finish`. A failed step, `after-all-steps` or `plot` stops it and leaves the deployment up; the error prints the `finish` command. |
+  | `run [--host] [--mode] [--message-type] [--steps] [--build-ak-local]` | For each selected host × mode × message type: `deploy` (with `--build-ak-local` passed on) → `step` for every configured step in the default order → `after-all-steps` (with its wait) → `plot` → `finish`. A failed step, `after-all-steps` or `plot` stops it and leaves the deployment up; the error prints the `finish` command. |
 
 - Every command also takes the global options `--config <file>` (default: `$AK_BENCH_CONFIG_PATH_OVERRIDE`, else
   `./ak-bench.yaml`), `--results-dir <dir>` (default: `benchmark/results/`, git-ignored) and `--deploy-root <dir>` (the folder holding the
@@ -650,28 +654,37 @@ graph LR
    │                       for its settle_window_s (lambda: sqs, 60 s; each read covers the last cooldown_lookback_s, 180 s),
    │                       capped by max_cooldown_s (2700 s); then last during_step read, polling stops,
    │                       connections close → `ended`
-   ├─ 2.5 After-step wait  after_step_wait_s (60 s default, 300 s for Lambda)
+   ├─ 2.5 After-step wait  after_step_wait_s (60 s); only when the host has after_step fetchers (lambda: none, skipped)
    ├─ 2.6 After-step fetch after_step fetchers once over [started, ended]
-   │                       (lambda: traces, concurrent, lambda_insights, report_memory) → resource-usage.csv, scaling CSVs, stage-timestamps.csv
+   │                       → resource-usage.csv, scaling CSVs, stage-timestamps.csv
    └─ 2.7 Write            step timestamps into state.json; client-requests.csv (one row per request, as the
                            client saw it), step-metadata.json; the step CSVs are built by plot (4.1)
-
-   ⏸ Wait  after_all_steps_wait_s (0 s), once per deployment, only in run
-           (skipped when the host has no after_all_steps fetchers, lambda: skipped; by hand you choose when to go on)
+   (no after_step fetchers: the next step starts right after the cool-down; before_window_s is the only gap)
 
 3. After all steps
    ▶ ak-bench after-all-steps --deployment D      (refused after teardown; can be run again: re-reads, replaces)
-   └─ after_all_steps fetchers once over [deploy_started, now] → stored for the deployment   (lambda: none)
+   ├─ 3.1 Wait       until after_all_steps_wait_s (0 s; Lambda: 300 s) since the latest step's `ended` (deploy start
+   │                 if no step ran), only what's left (in run: the full wait; by hand: usually none);
+   │                 skipped when the host has no after_all_steps fetchers
+   ├─ 3.2 Per step   only with per-step after_all_steps fetchers; for each step in state.json: each per_step = True
+   │                 fetcher once over its [started, ended] → stored in its step folder (plot builds the
+   │                 step CSVs from it); a step without client-requests.csv (it stopped before its files)
+   │                 is skipped with a run-log line (lambda: traces, concurrent, lambda_insights, report_memory)
+   ├─ 3.3 Whole run  each per_step = False fetcher once over [deploy_started, now] → the deployment folder
+   └─ 3.4 after_all_steps_at → state.json
+   (a failing fetcher is logged and the stage carries on)
 
 4. Plot
    ▶ ak-bench plot --deployment D | --run-id R      (can be run any time; --run-id plots every deployment in the run)
+   ├─ 4.0 WARNING naming steps whose per-step after-all-steps data isn't read yet (only with per-step after_all_steps fetchers)
    ├─ 4.1 each step: per-request.csv and per-time-window.csv built from client-requests.csv, step-metadata.json
    │      and the raw fetcher files in its folder (replaced on every plot, so late data fills in), then its graphs
    │      (a step folder from before plot built them is drawn from its CSVs; one without its files is skipped)
-   └─ 4.2 cost graph (only if cost.csv exists); no built-in graph reads the stage 3 data yet
+   └─ 4.2 cost graph (only if cost.csv exists); no built-in graph reads the stage 3.3 data yet
 
 5. Finish
    ▶ ak-bench finish --deployment D
+   ├─ 5.0 WARNING naming steps whose per-step after-all-steps data isn't read yet (only with per-step after_all_steps fetchers)
    ├─ 5.1 teardown: destroy.sh → teardown_at
    └─ 5.2 prints whether post-run is needed
    (reads no data, draws no graphs)
@@ -705,7 +718,7 @@ flowchart TD
             B["<b>2.2 · before</b> (no load, 1 min: default, configurable)<br/>idle baseline for the graphs<br/>at its end: read the starting worker counts (fetch only)"]
             L["<b>2.3 · Send requests</b> (this run's test type only)<br/>client stores per request: id, sent, received"]
             C["<b>2.4 · Check cool-down</b>: over when, in one poll, checked in order:<br/>1. all requests settled (built in, always first)<br/>2. each cooldown_checks fetcher in order: is_settled()<br/>(ECS: queues empty, then workers back; Lambda: queues empty)<br/>(max 45 min: default, configurable)"]
-            W["<b>2.5 · Wait</b> (1 min: default, configurable)<br/>logs and metrics arrive late"]
+            W["<b>2.5 · Wait</b> (1 min: default, configurable)<br/>logs and metrics arrive late<br/>only when the host has after_step fetchers"]
             H["<b>2.6 · Fetch and store: data with history</b><br/>after_step list · once per step<br/>fetch_and_store(step start, step end)<br/>latency stages from the logs (TraceFetcher),<br/>ECS scaling activities, ConcurrentExecutions,<br/>Container / Lambda Insights, ECS service metrics"]
             WR["<b>2.7 · Write</b><br/>step times into state.json;<br/>client-requests.csv, step-metadata.json"]
             LIVE[["<b>Live fetchers, in the background</b><br/>during_step list · no history: only 'what is it now',<br/>so it has to be polled while it happens<br/>one task per fetcher, every poll_interval_s:<br/>fetch_and_store(last poll, now)<br/>ECS API worker counts,<br/>queue depth"]]
@@ -718,8 +731,8 @@ flowchart TD
         end
 
         MORE{"More step runs?"}
-        WAIT["<b>⏸ Wait</b> · after_all_steps_wait_s (default 0), only in run<br/>skipped when the host has no after_all_steps fetchers"]
-        AAS["<b>3 · After all steps</b> · ak-bench after-all-steps<br/>after_all_steps list once over [deploy start, now] (empty on AWS)"]
+        WAIT["<b>3.1 · Wait</b> · until after_all_steps_wait_s (default 0) since the last step ended, only what's left<br/>skipped when the host has no after_all_steps fetchers"]
+        AAS["<b>3 · After all steps</b> · ak-bench after-all-steps<br/>per step: per-step fetchers over [step start, step end], into its step folder;<br/>whole run: per_step = False fetchers over [deploy start, now] (empty on AWS)"]
         PLOT["<b>4 · Plot</b> · ak-bench plot: each step's CSVs<br/>from its raw files, then graphs (PNG)"]
         FIN["<b>5 · Finish</b> · ak-bench finish: tear down (destroy.sh)<br/>prints whether post-run is needed; reads no data, draws nothing"]
     end
@@ -753,11 +766,12 @@ flowchart TD
   - resource usage sources: which fetchers ran, Container Insights (standard / enhanced), Lambda Insights on / off;
   - front door (API Gateway WebSocket);
   - agent: mock or real; for the mock agent, min / max agent delay (set at deploy, see [Mock agent](#mock-agent));
-  - `after_all_steps_wait_s` as configured: the wait `run` makes before `after-all-steps` when the host has
-    `after_all_steps` fetchers (the by-hand commands never wait);
+  - `after_all_steps_wait_s` as configured: counted from the latest step's end, waited by `after-all-steps` (from
+    `run` and by hand) when the host has `after_all_steps` fetchers; it must be at least the slowest
+    `after_all_steps` fetcher's data delay;
   - the benchmark settings are recorded **per step**, in `step-<N>/step-metadata.json`, since `ak-bench.yaml` can
     change between step commands: test type and step number, min / max send interval, steady
-    load time, before window, maximum cool-down, wait before the after-step fetch, poll intervals, client timeout,
+    load time, before window, maximum cool-down, wait before the after-step fetch (0 when the host has no `after_step` fetchers), poll intervals, client timeout,
     time window size, percentile method.
   - Host-side values come from the `settings` in `deployment.json`; a value a host doesn't have stays empty.
 
@@ -831,7 +845,7 @@ flowchart TD
   | `during_step` | in the background, every `poll_interval_s`, from the start of `before` to the end of the cool-down | (last poll, now) |
   | `cooldown_checks` | every cool-down poll, in list order, after the built-in "all requests settled" check; `fetch()` + `is_settled()`, nothing stored | the latest values |
   | `after_step` | once per step, after the cool-down and the wait ("Fetch & Store") | (step start, step end) |
-  | `after_all_steps` | once, after the last step, by the `after-all-steps` command (before `plot`) | (deploy start, now) |
+  | `after_all_steps` | after the last step, by the `after-all-steps` command (before `plot`) | per-step fetcher: each step's (start, end), once per step; whole-run fetcher: (deploy start, now), once |
   | `after_teardown` | by the optional `post-run` command | (deploy start, teardown end) |
 
   - A fetcher never knows which list it's in; the list picks the time window. One fetcher object can be in several
@@ -840,7 +854,26 @@ flowchart TD
   - CSVs and graphs aren't in the lists: they don't read the platform, and they're the same shared code for
     every host.
   - **Start-up check** (when the host is loaded, before anything is deployed): every fetcher in `cooldown_checks` has
-    `is_settled()`, and a scaling fetcher there gives `running`.
+    `is_settled()`, a scaling fetcher there gives `running`, and no whole-run fetcher (`per_step = False`) is in
+    `during_step`, `cooldown_checks` or `after_step` (they only get one step's range).
+  - **`per_step`** (decided 2026-12-06): a class flag on `BaseFetcher`, `True` (its data belongs to one step) by
+    default. The fetcher family sets it (`CostFetcher.per_step = False`: the bill belongs to the whole run); a single
+    fetcher can change it in its subclass. `fetch()` doesn't change. The step CSVs and graphs lay out the columns of
+    every per-step fetcher in the step lists and in `after_all_steps`.
+  - **Which list a fetcher goes in:**
+
+    | The data… | List |
+    |-----------|------|
+    | is only a current value, no history (queue depth, running count) | `during_step` (and also `cooldown_checks` if it decides when the cool-down ends) |
+    | has history kept longer than the run, and arrives within minutes | `after_all_steps` (per step or whole run, set by the fetcher's `per_step` flag) |
+    | arrives late and is deleted quickly (e.g. sub-minute CloudWatch metrics, kept 3 hours) | `after_step` |
+    | arrives hours later (cost, billing) | `after_teardown` (`post-run`) |
+
+  - **Steps whose per-step after-all-steps data hasn't been read:** when the host has per-step `after_all_steps`
+    fetchers, `plot` and `finish` log a `WARNING` naming them, and never refuse (`finish` warns, then tears down, since
+    teardown can delete what `after-all-steps` reads, e.g. log groups). A step counts when `after-all-steps` never ran
+    (no `after_all_steps_at` in `state.json`, also an older `state.json` without it), or when the step ended after
+    `after_all_steps_at`. `run` never warns, since it always runs `after-all-steps` first.
 - A host registry maps names to bundles; a new host or platform is a registration, not a harness change.
 - Fetchers are grouped in folders by the platform they call (`fetchers/aws/`, later `fetchers/gcp/`, ...), one file
   per implementation. No per-cloud "benchmarker" classes (`AWSBenchmarker`, `GCPBenchmarker`), because cloud, compute
@@ -917,7 +950,8 @@ flowchart TD
     minute, known only once the minute is over). Window fill (and the later derived times) then use `ts` as stored
     (decided 2026-11-05, PR #893 review);
   - `store(result: T, results)`: abstract, written once in each family base for its type; `results` is the step's
-    folder in the step lists, the host × mode × message type folder in `after_all_steps` / `after_teardown`;
+    folder in the step lists and for a per-step fetcher in `after_all_steps`, the host × mode × message type folder
+    for a whole-run fetcher in `after_all_steps` and in `after_teardown`;
   - `is_settled(now: T, start: T) -> bool`: written once in the family bases that can answer it (`ScalingInfoFetcher`,
     `QueueDepthFetcher`); the others don't have it, so they can't be in `cooldown_checks`;
   - **No duplicate rows** (decided 2026-11-03, PR #877 review): before writing a row, `store()` checks whether a row
@@ -1207,7 +1241,7 @@ flowchart TD
 
 - Not built in the first stage (decided 2026-11-25): the per-step CSVs and graphs are enough for now. May be added
   later.
-- When added, the summary is made **after all the step runs** (`run`: deploy → steps → wait → after-all-steps →
+- When added, the summary is made **after all the step runs** (`run`: deploy → steps → after-all-steps (with its wait) →
   plot → finish), from the step folders' CSVs once `plot` has built them, not by each `step`.
 - `summary.csv` per test type, one row per step: percentiles of end-to-end latency and each stage duration (with the
   row count used), min / avg / max of per-window Tx / Rx, error and timeout counts, time to answer all N (burst),

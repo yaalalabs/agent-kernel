@@ -287,6 +287,16 @@ def test_step_metadata(tmp_path, config, host, run_info, record):
     assert [data[k] for k in ("min_send_interval_s", "max_send_interval_s", "load_time_s", "seed")] == [None] * 4  # steady only
 
 
+def test_step_metadata_after_step_wait_is_0_without_after_step_fetchers(tmp_path, config, host, run_info, record):
+    config.step_run.after_step_wait_s = 60
+    host.fetchers.after_step[:] = []
+    StepMetadataWriter().write(tmp_path, config, host, run_info, record)
+    assert json.loads((tmp_path / "step-metadata.json").read_text())["after_step_wait_s"] == 0
+    host.fetchers.after_step.append(MockTraceFetcher("late-trace"))
+    StepMetadataWriter().write(tmp_path, config, host, run_info, record)
+    assert json.loads((tmp_path / "step-metadata.json").read_text())["after_step_wait_s"] == 60
+
+
 def test_step_folder_padding(tmp_path):
     layout = ResultsLayout(tmp_path, "run")
     assert layout.step_dir("aws", "h", "async", "complete", "steady", 1, [1, 10, 100, 1000]).name == "step-0001"
