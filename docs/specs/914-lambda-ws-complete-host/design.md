@@ -288,9 +288,10 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   - returns no samples (poll not met) only when no period is old enough; a failed read raises;
   - `metric_delay_s` (not in `ak-bench.yaml`): the design leaves its default to the first Lambda runs (R2), so the
     code starts with **120 s** and R2 replaces it. `log_delay_s` of `aws.lambda_log_streams`: the same.
-  - Side effect to know: the after-step read only returns minutes older than `metric_delay_s`, so if
-    `after_step_wait_s` (default 60 s) is shorter, the last minute or so of the cool-down is never stored and the
-    worker-count graph ends early. Lambda runs set `after_step_wait_s ≥ metric_delay_s` (testing checklist; no code).
+  - Side effect to know: a read only returns minutes older than `metric_delay_s`, so if `after_all_steps_wait_s`
+    (counted from the last step's end) is shorter, the last minute or so of the last step's cool-down is never stored
+    and its worker-count graph ends early. Lambda runs set `after_all_steps_wait_s` to 300 s (`ak-bench.example.yaml`).
+    Earlier steps are read long after they ended, so every minute of them is known.
 - **Run-log on failure, never a fallback value:** every fetcher lets SDK errors raise; `FetcherInvoker` logs them and
   the columns stay empty (`benchmark/ak_bench/run/fetcher_invoker.py:19-35`).
 
@@ -378,8 +379,8 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   |---|---|
   | `during_step` | `sqs` |
   | `cooldown_checks` | `sqs` (`settle_window_s = 60`), `aws.cloudwatch_metric.ConcurrentExecutions` |
-  | `after_step` | trace fetcher, `aws.cloudwatch_metric.ConcurrentExecutions`, `aws.lambda_insights`, `aws.lambda_report_memory` |
-  | `after_all_steps` | none |
+  | `after_step` | none |
+  | `after_all_steps` | trace fetcher, `aws.cloudwatch_metric.ConcurrentExecutions`, `aws.lambda_insights`, `aws.lambda_report_memory` (all per step) |
   | `after_teardown` | `aws.cost_explorer` |
 
 - `aws.lambda_insights` before `aws.lambda_report_memory`, so the resource graph draws it first.
@@ -389,15 +390,17 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 
 ### Stages on this host (decided 2026-12-05)
 
-The harness stages are #912's (#786 Run flow): deploy → steps → wait (`run` only) → after-all-steps → plot → finish
-→ post-run a day later. The `lambda` lists stay as in the table above, so on this host:
+The harness stages are #912's (#786 Run flow): deploy → steps → after-all-steps → plot → finish → post-run a day
+later. On this host (fetchers moved to `after_all_steps` 2026-12-06, so a run waits once instead of once per step):
 
-- **Steps:** `sqs` during the step and in the cool-down check; the trace, `ConcurrentExecutions`, `aws.lambda_insights`
-  and `aws.lambda_report_memory` reads once per step, after `after_step_wait_s` (300 s for Lambda, which covers
-  `metric_delay_s` and the Logs Insights lag).
-- **Wait and after-all-steps:** `after_all_steps` is empty, so `run` skips the `after_all_steps_wait_s` wait and
-  `after-all-steps` reads nothing (`ak-bench.yaml` keeps `after_all_steps_wait_s: 0`).
-- **Finish:** `destroy.sh` only; prints `post-run needed: aws.cost_explorer`.
+- **Steps:** `sqs` during the step and in the cool-down check only. `after_step` is empty, so a step has no
+  after-step wait: the next step starts right after the cool-down.
+- **After-all-steps:** waits what is left of `after_all_steps_wait_s` (300 s for Lambda: covers `metric_delay_s`,
+  Lambda Insights and the Logs Insights lag of the `REPORT` and trace lines) since the last step ended, then reads the
+  trace, `ConcurrentExecutions`, `aws.lambda_insights` and `aws.lambda_report_memory` once per step, over that step's
+  `[started, ended]`, into its step folder; the next `plot` builds the step CSVs from them.
+- **Finish:** `destroy.sh` only; prints `post-run needed: aws.cost_explorer`. `terraform destroy` deletes the
+  functions' log groups, which `after-all-steps` reads, so it runs before `finish` (as `run` does).
 - **Post-run:** `aws.cost_explorer` writes `cost.csv` and only the cost-by-service graph is drawn.
 - A failed step, after-all-steps or plot in `run` leaves the Lambda deployment up (billing) and prints the `finish`
   command.
@@ -489,8 +492,8 @@ Lambda work and progress logging only. Each is described in the #912 spec and th
   the Lambda Insights region map, no pre-Terraform input check (2026-11-29), the `LogsInsights` split, `bin_s`,
   `per_log_stream`, `metric_delay_s`'s starting default and the after-step wait line), and R1-R4 answered after the
   first run.
-- `Scratches/25.Benchmarking-Design/testing-checklist.md` (done 2026-11-27): Lambda runs set `step_run.after_step_wait_s ≥
-  metric_delay_s` (see `CloudWatchMetricScalingInfoFetcher`).
+- `Scratches/25.Benchmarking-Design/testing-checklist.md` (done 2026-11-27, wait moved 2026-12-06): Lambda runs set
+  `step_run.after_all_steps_wait_s ≥ metric_delay_s`, 300 s (see `CloudWatchMetricScalingInfoFetcher`).
 - The folder's `README.md` prerequisites also list access to the state bucket, `OPENAI_API_KEY` in the shell for
   a real-agent run, and for the billed cost: `ak-bench-run-id` activated as a cost allocation tag and
   `ce:GetCostAndUsage` for the caller. Its "Running a benchmark" section lists the by-hand commands in stage order
@@ -504,7 +507,8 @@ Lambda work and progress logging only. Each is described in the #912 spec and th
 - As in the issue: deploy / `finish`; tag on every resource; secret only in SSM and the tokens accepted; steady and
   burst steps fill every Lambda column (queue depth both queues, trace stages, `ConcurrentExecutions` per tier,
   memory from both fetchers; CPU empty); the cool-down check order; `lambda_insights: false` path; cloud-free tests;
-  first real run answers R1-R4; its run log shows deploy → steps → after-all-steps (no fetchers) → plot → finish, and
+  first real run answers R1-R4; its run log shows deploy → steps (no after-step wait) → after-all-steps (one wait, then
+  4 fetchers per step) → plot → finish, and
   `finish` runs only `destroy.sh`; `post-run` about a day after `finish` writes `cost.csv` and only the billed cost
   graph, and answers R7.
 
@@ -521,10 +525,9 @@ Lambda work and progress logging only. Each is described in the #912 spec and th
 
 ## Open questions
 
-- Should any Lambda fetcher move from `after_step` (read once per step) to `after_all_steps` (read once at the end)?
-  It would save the 300 s `after_step_wait_s` on every step, but `after_all_steps` data is stored once for the whole
-  deployment, so the per-step memory, scaling and trace CSVs and graphs would lose it unless the harness splits the
-  end-of-run data back into steps (a bigger change than the new stages). Until decided, the lists stay as they are.
+- None open. Decided 2026-12-06: every Lambda per-step fetcher moved from `after_step` to `after_all_steps`, which
+  #912 now reads per step over each step's range (`per_step`), so the step CSVs and graphs keep the data and the run
+  waits once instead of 300 s per step.
 
 Decided 2026-11-27: the connection handler isn't tracked (see Functions); `metric_delay_s` starts at 120 s
 until R2; FIFO queues; the OpenAI key through Terraform; Terraform state in S3; the module's network as AK deploys it.

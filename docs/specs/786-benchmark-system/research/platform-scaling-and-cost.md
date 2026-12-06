@@ -149,7 +149,7 @@ with history. Live tracking runs from the start of "before" to the end of the co
   - ECS: `aws.ecs_api` (in `during_step` and `cooldown_checks`) reads the current state, so the end is seen within
     one poll.
   - Lambda: **no worker check; the cool-down ends on the first two checks** (decided 2026-12-02, after the review of
-    the 2026-12-02 run). `aws.cloudwatch_metric.ConcurrentExecutions` is only in `after_step`, so the worker counts are
+    the 2026-12-02 run). `aws.cloudwatch_metric.ConcurrentExecutions` is only in `after_all_steps` (per step), so the worker counts are
     still recorded. Why the first two are enough:
     - `ConcurrentExecutions` is "the number of active concurrent invocations at a given point in time", so it's 0 as
       soon as the last invocation returns. Warm, idle environments aren't counted.
@@ -164,8 +164,9 @@ with history. Live tracking runs from the start of "before" to the end of the co
       end of that window. Raising its timeout above 60 s needs a longer `settle_window_s` too.
     - So 0 waiting and 0 in flight on both queues for 60 s, after every request settled, means no invocation is running.
     - The 60 s settle window also puts the step end at least 60 s after the last message left the queues. So the minute
-      holding the last activity has ended before the step end, and the after-step read includes it as long as
-      `after_step_wait_s ≥ metric_delay_s` (the read stops at `now − metric_delay_s`; Lambda runs use 300 s).
+      holding the last activity has ended before the step end, and the after-all-steps read includes it as long as
+      `after_all_steps_wait_s ≥ metric_delay_s` (counted from the last step's end; the read stops at
+      `now − metric_delay_s`; Lambda runs use 300 s).
     - Why the worker check was dropped: CloudWatch sends no datapoint for an idle minute, and a minute it hasn't
       published yet has none either, so the check read both as 0. With `settle_window_s = 0`, one such read ended the
       cool-down. It also held every step about 2 min longer, waiting for CloudWatch (2026-12-02 run, steady step:
@@ -180,7 +181,7 @@ with history. Live tracking runs from the start of "before" to the end of the co
     missing permission) or no minute is old enough yet. A CloudWatch delivery gap can't be told apart from an idle
     minute, so it's read as 0 too: accepted (decided 2026-11-05, PR #893 review). The parameter belongs to this AWS
     fetcher only, not to `ak-bench.yaml`. If the 1-minute counts turn out not to be enough, a person can put
-    `aws.lambda_log_streams` in the Lambda host's `after_step` list in `hosts.py` instead (a manual choice, not
+    `aws.lambda_log_streams` in the Lambda host's `after_all_steps` list in `hosts/aws.py` instead (a manual choice, not
     automatic).
 - **Maximum cool-down time:** configurable (`step_run.max_cooldown_s`, per-host override in `host_settings`), **default 45 min**, counted from `t_load_down`. If it's reached, the step
   ends, records `cooldown_max_reached = true`, "scale-down done" stays empty and `workers_after_down` shows where it
@@ -302,7 +303,7 @@ Fetchers per host (✓ = available now, later = when the platform is added):
 |------|---------|-------------------|-------|------------|
 | ECS ✓ | `aws.ecs_api`: `DescribeServices` (`desiredCount`, `runningCount`) + `DescribeTasks` (task `createdAt` / `pullStartedAt` / `startedAt` / `stoppedAt`) | `during_step`, `cooldown_checks` | desired, running, spans | poll interval; spans exact |
 | ECS ✓ | `aws.ecs_scaling_activities`: Application Auto Scaling `DescribeScalingActivities` (`StartTime`, "Setting desired count to N") | `after_step` | desired | exact |
-| Lambda ✓ | `aws.cloudwatch_metric.ConcurrentExecutions`: CloudWatch `AWS/Lambda` metric per function (`FunctionName` dimension), `Maximum` statistic | `after_step` | running | 1 min |
+| Lambda ✓ | `aws.cloudwatch_metric.ConcurrentExecutions`: CloudWatch `AWS/Lambda` metric per function (`FunctionName` dimension), `Maximum` statistic | `after_all_steps` (per step) | running | 1 min |
 | Lambda (written, not bound to the host) | `aws.lambda_log_streams`: number of execution environments (log streams) with a `REPORT` line in each period | none (added by hand if needed) | running | `period_s` (default 1 min) |
 | Azure Container Apps (later) | `azure.aca_replicas_api`: List Replicas (`createdTime`, `runningState`) | – | running, spans | poll interval |
 | Azure Container Apps (later) | `azure.monitor_metric.Replicas` (split by revision only) | – | running | 1 min |
@@ -353,7 +354,7 @@ Fetchers per host (✓ = available now, later = when the platform is added):
 #### Lambda: `ConcurrentExecutions` bound, log streams written but not bound
 
 - **Both fetchers are written.** Only `aws.cloudwatch_metric.ConcurrentExecutions` is bound to the Lambda host (it's
-  the only scaling fetcher in the Lambda host's lists in `hosts.py`, in `after_step`). `aws.lambda_log_streams` is implemented, but not listed in any
+  the only scaling fetcher in the Lambda host's lists in `hosts/aws.py`, in `after_all_steps`). `aws.lambda_log_streams` is implemented, but not listed in any
   host.
 - **Try the metric first.** Why:
   - It's AWS's own concurrency number, the same one the Lambda console graphs and the concurrency quota is checked

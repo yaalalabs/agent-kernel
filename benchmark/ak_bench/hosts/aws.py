@@ -16,7 +16,7 @@ concurrent = CloudWatchMetricScalingInfoFetcher(clients, "AWS/Lambda", "Concurre
 lambda_insights = LambdaInsightsResourceFetcher(clients)
 report_memory = LambdaReportMemoryResourceFetcher(clients)
 cost = CostExplorerCostFetcher(clients)
-# Written, not bound: LambdaLogStreamsScalingInfoFetcher(clients) can replace or join `concurrent` in after_step once
+# Written, not bound: LambdaLogStreamsScalingInfoFetcher(clients) can replace or join `concurrent` in after_all_steps once
 # R1/R2 favour it.
 
 HOSTS: dict[str, Host] = {
@@ -26,8 +26,9 @@ HOSTS: dict[str, Host] = {
             during_step=[sqs],
             # no worker check: an SQS-fed invocation holds its message in flight until it returns, so empty queues mean 0 running
             cooldown_checks=[sqs],
-            after_step=[traces, concurrent, lambda_insights, report_memory],  # lambda_insights first: drawn first
-            after_all_steps=[],
+            after_step=[],
+            # read per step at the end of the run, once after_all_steps_wait_s; lambda_insights first: drawn first
+            after_all_steps=[traces, concurrent, lambda_insights, report_memory],
             after_teardown=[cost],  # run by `ak-bench post-run`, about a day after finish
         ),
     ),

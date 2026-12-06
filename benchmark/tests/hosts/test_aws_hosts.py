@@ -10,13 +10,13 @@ from ak_bench.run.run_log import RunLog
 LAMBDA_LISTS = {
     "during_step": ["sqs"],
     "cooldown_checks": ["sqs"],
-    "after_step": [
+    "after_step": [],
+    "after_all_steps": [
         "aws.cloudwatch_logs",
         "aws.cloudwatch_metric.ConcurrentExecutions",
         "aws.lambda_insights",
         "aws.lambda_report_memory",
     ],
-    "after_all_steps": [],
     "after_teardown": ["aws.cost_explorer"],
 }
 

@@ -100,3 +100,12 @@ def test_name_and_is_settled_through_the_base():
     start = ScalingInfo([CountSample(at(1), "agent_runner", "running", 0)])
     assert f.is_settled(ScalingInfo([CountSample(at(1), "agent_runner", "running", 3), CountSample(at(2), "agent_runner", "running", 0)]), start)
     assert not f.is_settled(ScalingInfo([CountSample(at(2), "agent_runner", "running", 2)]), start)
+
+
+def test_old_step_read_at_the_end_of_the_run_has_every_minute_known(stub, run_info, monkeypatch):
+    # after-all-steps reads a step [10:00, 10:05] hours later: no minute is cut off as not yet known
+    monkeypatch.setattr(CloudWatchMetricScalingInfoFetcher, "_now", staticmethod(lambda: at(180)))
+    expect(stub, at(0), at(5), [{"Id": "m0", "Timestamps": [at(4)], "Values": [3.0]}, {"Id": "m1", "Timestamps": [], "Values": []}])
+    info = fetcher(stub).fetch(run_info, DEPLOYMENT, at(0), at(5))
+    assert [s.ts for s in info.samples if s.tier == "request_handler"] == [at(m) for m in range(1, 6)]
+    assert info.samples[4] == CountSample(at(5), "request_handler", "running", 3)

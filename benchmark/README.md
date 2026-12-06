@@ -195,9 +195,10 @@ Example, one step whose load ends at 11:31:20:
   (`has_data_after()`), or it would compare two "before the load" numbers and end the step early. The Lambda host
   has no such check: its cool-down ends on the requests and the SQS queues alone (an invocation fed by SQS holds its
   message in flight until it returns, so empty queues mean nothing is running).
-- `step_run.after_step_wait_s` must be at least `metric_delay_s` (120 s) on Lambda, or the last minutes of the step
-  are not published yet when the after-step fetch runs, and they are blank in the graphs. Use 300 s: Logs Insights
-  can also miss log lines ingested a couple of minutes before the query.
+- `step_run.after_all_steps_wait_s` must be at least `metric_delay_s` (120 s) on Lambda, or the last minutes of the
+  last step are not published yet when `after-all-steps` reads them, and they are blank in the graphs (earlier steps
+  are read long after they ended). Use 300 s: Logs Insights can also miss log lines ingested a couple of minutes
+  before the query.
 
 ## Extending
 

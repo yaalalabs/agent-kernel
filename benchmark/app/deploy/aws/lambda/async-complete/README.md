@@ -106,11 +106,19 @@ uv run ak-bench step --deployment $DEP --test-type burst  --step 1         # --r
 uv run ak-bench step --deployment $DEP --test-type steady --step 10
 uv run ak-bench step --deployment $DEP --test-type burst  --step 10
 
-uv run ak-bench after-all-steps --deployment $DEP                           # Lambda has no after_all_steps fetchers: reads nothing
+uv run ak-bench after-all-steps --deployment $DEP                           # reads every step's cloud data (see below)
 uv run ak-bench plot --deployment $DEP                                      # any time, as often as you like
 uv run ak-bench finish --deployment $DEP                                    # destroy.sh only: reads no data, draws no graphs
 uv run ak-bench post-run --deployment $DEP                                  # about a day after finish: billed cost (cost.csv + its graph only)
 ```
+
+**When the cloud data is read:** a step reads only the SQS queue depth. The trace lines, `ConcurrentExecutions`,
+Lambda Insights and the `REPORT` memory of every step are read by `after-all-steps`, each over its own step's time
+range, after one wait: `step_run.after_all_steps_wait_s` (300 s for Lambda) since the last step ended, so CloudWatch
+has published the last minutes. Until then a step's trace, worker count and memory columns are empty, and `plot`
+warns about it. `after-all-steps` can be run again (after `step --replace`, or a failed fetcher): it re-reads every
+step and replaces the rows. Run it **before `finish`**: `terraform destroy` deletes the functions' log groups, so the
+trace and `REPORT` lines are gone after teardown (`finish` warns if steps were not read yet, and tears down anyway).
 
 `post-run` reads the deployment's billed cost from Cost Explorer (UnblendedCost per UTC day × service, by the
 `ak-bench-run-id` tag), for the whole deployment, never one step, and draws only the cost-by-service graph (the step
@@ -127,7 +135,7 @@ aws resourcegroupstaggingapi get-resources --region us-east-2 \
 
 All at once: `uv run ak-bench run --host lambda` (`--steps 1` for a single step, `--build-ak-local` for ak-py's
 working tree) does deploy, every step (steady then burst), after-all-steps, plot and finish; `post-run` stays a
-separate command. It skips the `after_all_steps_wait_s` wait, since Lambda has no after-all-steps fetchers. A failed
+separate command. After the last step it waits `after_all_steps_wait_s` once, then reads every step's cloud data. A failed
 step, after-all-steps or plot stops `run` and **leaves the deployment up** (and billing) so it can be looked at: the
 error prints `ak-bench finish --deployment $DEP`, which tears it down. So does a Ctrl-C, or a stage that stopped part
 way.
@@ -144,4 +152,5 @@ after one `init` has filled it.
 
 The account-wide `/aws/lambda-insights` log group: the Lambda Insights extension creates it, every function in the
 account that uses Lambda Insights writes to it, and it carries no run tag. Everything else is removed by
-`terraform destroy`. The log group's charges aren't in `cost.csv` (untagged and shared).
+`terraform destroy`, including each function's `/aws/lambda/<function>` log group with the trace and `REPORT` lines
+(so `after-all-steps` must run before `finish`). The log group's charges aren't in `cost.csv` (untagged and shared).
