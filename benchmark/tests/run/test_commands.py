@@ -335,6 +335,7 @@ def add_step(bench, key: str, ended: datetime, files: bool = True) -> Path:
 
 def test_after_all_steps_reads_each_step_over_its_range_and_whole_run_fetchers_once(bench):
     whole_run = MockCostFetcher("run-cost", [CostInfo([CostItem(T0, T0, "ecs", 1.0, "unblended")])])
+    bench.host.fetchers.after_teardown[:] = []  # one cost fetcher per host
     bench.host.fetchers.after_all_steps.append(whole_run)
     resource = bench.host.fetchers.after_all_steps[1]
     resource.script.append(usage(10))
@@ -421,8 +422,7 @@ def test_after_all_steps_is_refused_after_teardown(bench):
 
 
 def test_finish_only_tears_down(bench, monkeypatch):
-    fetcher = MockResourceFetcher("late")
-    bench.host.fetchers.after_all_steps.append(fetcher)
+    fetcher = bench.host.fetchers.after_all_steps[1]
     monkeypatch.setattr(Plot, "draw", lambda *args: pytest.fail("finish must not plot"))
     deploy(bench)
     bench(Finish).execute(DEPLOYMENT_ID)
@@ -430,13 +430,13 @@ def test_finish_only_tears_down(bench, monkeypatch):
 
 
 def test_post_run_draws_only_its_fetchers_graphs(bench, monkeypatch):
-    bench.host.fetchers.after_teardown.append(MockResourceFetcher("no-graph"))
+    bench.host.fetchers.after_teardown.append(bench.host.fetchers.after_all_steps.pop(1))  # moved: one resource fetcher per host
     monkeypatch.setattr(StepPlots, "draw", lambda *args: pytest.fail("post-run must not draw the step graphs"))
     deploy(bench)
     bench(Finish).execute(DEPLOYMENT_ID)
     bench(PostRun).execute(DEPLOYMENT_ID, None)
     assert [p.name for p in (bench.deployment_dir() / "graphs").iterdir()] == ["cost-by-service.png"]
-    assert "fetcher no-graph has no graph; nothing drawn for it" in bench.run_log()
+    assert "fetcher resource has no graph; nothing drawn for it" in bench.run_log()
 
 
 @pytest.mark.parametrize("after_all_steps, slept", [(True, True), (False, False)])

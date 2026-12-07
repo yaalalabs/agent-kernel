@@ -129,12 +129,15 @@ Rules:
 - **Choosing the cool-down checks:** list the queue depth fetcher (queues drained) and one scaling fetcher that
   sees `running` per tier. An empty list ends the step once every request settled. A source with ingestion delay can
   still be a check (it is asked for the latest minutes); give it a delay-clipped read (see the fetcher skill).
+- **One fetcher per family per host.** Plot merges a family's CSVs per request and stage (trace columns carry no
+  fetcher name), so a second fetcher of the same family would overwrite the first. Keep alternatives written but
+  unbound; `FetcherSchedule.validate()` refuses two of one family before anything is deployed.
 - **One CSV per fetcher, never shared.** Each fetcher writes only its own `<family>.<fetcher>.csv`; two fetchers must
   never write the same CSV, or data is lost (a re-read deletes the fetcher's file). A fetcher is in **at most one
   storing list** (`during_step`, `after_step`, `after_all_steps`, `after_teardown`): in two, the later list's re-read
   deletes what the earlier one stored (a live-only source such as SQS loses the whole step's history).
-  `cooldown_checks` stores nothing, so a fetcher can also sit there. Need the same source in two storing lists? Make
-  two fetchers with different names, so each has its own file. `FetcherSchedule.validate()` refuses a fetcher in two storing lists before anything is deployed.
+  `cooldown_checks` stores nothing, so a fetcher can also sit there. A source can't be stored from two lists: a second
+  fetcher of the same family is refused (one fetcher per family). `FetcherSchedule.validate()` refuses a fetcher in two storing lists before anything is deployed.
 - A fetcher that's written but not yet trusted can stay out of every list; leave a one-line comment in the bundle.
 
 ## Step 2: The deployment folder (`app/deploy/<platform>/<host>/<mode>-<message-type>/`)
@@ -228,7 +231,7 @@ and in `benchmark/ak-bench.example.yaml`. No harness change is needed.
 
 - [ ] Each family's source decided and written in the #786 design
 - [ ] Missing fetchers written (fetcher skill); shared ones reused, one object each
-- [ ] No fetcher in two storing lists; no two fetchers writing one CSV
+- [ ] No fetcher in two storing lists; no two fetchers writing one CSV; at most one fetcher per family
 - [ ] Bundle in `hosts/<platform>.py`, name has no `-`, merged into `HostRegistry._BUILTINS`; import is offline
 - [ ] `cooldown_checks` has the queue depth fetcher, and a `"running"` scaling fetcher unless workers are idle as soon as
       the queues are empty (Lambda has none)

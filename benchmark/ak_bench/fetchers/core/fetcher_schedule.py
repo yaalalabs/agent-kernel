@@ -33,6 +33,14 @@ class FetcherSchedule:
             if "/" in f.name or "\\" in f.name:  # the name is part of its CSV's file name
                 raise HostRefused(f"host '{host}': fetcher name '{f.name}' has a path separator")
             seen[f.name] = f
+        families: dict[str, BaseFetcher] = {}
+        for f in self.all():
+            # one fetcher per kind: plot merges a family's CSVs per request and stage, so a second one would overwrite the first
+            if f.family_file in families:
+                raise HostRefused(
+                    f"host '{host}': fetchers '{families[f.family_file].name}' and '{f.name}' are both {f.family_file} fetchers; bind only one"
+                )
+            families[f.family_file] = f
         stored_in: dict[int, str] = {}
         for list_name in ("during_step", "after_step", "after_all_steps", "after_teardown"):
             for f in getattr(self, list_name):
