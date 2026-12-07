@@ -580,8 +580,7 @@ class TestAuthorizeSession:
     @pytest.mark.parametrize("principal", [ALICE, BOB, ANONYMOUS], ids=["the-subject-it-names", "another", "anonymous"])
     def test_an_owner_record_that_cannot_be_read_refuses_everyone(self, principal):
         # Read as no owner, it would open the session to anyone and never be recorded again (#603, spec 10.1).
-        session = _session()
-        session.restore({"ak.owner": {"subject": "alice"}})  # a record missing its provider and namespace
+        session = Session.from_stored("s1", {"ak.owner": {"subject": "alice"}})  # a record missing its provider and namespace
 
         with pytest.raises(PermissionError, match="^Session 's1' has an owner record that cannot be read$"):
             _gate().authorize_session(principal, session)

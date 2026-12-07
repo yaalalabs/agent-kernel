@@ -1846,7 +1846,8 @@ Tell the user:
   decide each tool call itself; `tools` must then be empty, and every tool needs a rule, since an
   engine denies what it holds nothing about.
 - **An engine that cannot answer approves nothing**: the request fails and the run does not start.
-  An OpenFGA request is not retried, so a decision is bounded by `timeout`.
+  An OpenFGA request is not retried, so each request is bounded by `timeout`. A decision of more than
+  500 checks is sent 50 checks to a request, ten at a time, so it can take longer than `timeout`.
 - Use `https` for `api_url` (when it takes a token) and `pdp_url`: plain `http` to another host is
   accepted for a network that encrypts the hop itself, and logged as a warning at startup.
 - Every process that carries the block must reach the engine: the Casbin files in each image, the

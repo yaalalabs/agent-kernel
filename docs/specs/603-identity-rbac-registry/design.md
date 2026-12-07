@@ -1169,8 +1169,8 @@ registry:
 - `Session.set` and `Session.delete` refuse any `ak.` key, and the two cache keys (`v_cache`,
   `nv_cache`), whose replacement would drop the reserved keys inside them.
 - The stores rebuild a session through a private restore path, not `Session.set`. (As built after
-  the review: the path is public, `Session.restore`, since a session store of an application's own
-  needs it too.)
+  the review: the path is public, the constructor `Session.from_stored`, since a session store of an
+  application's own needs it too.)
 - An owner record that exists but cannot be read refuses every principal (fail closed).
 
 ### 13.5 An existing policy system, in its own names (added 2026-11-30)

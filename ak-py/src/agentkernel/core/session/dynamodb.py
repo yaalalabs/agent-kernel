@@ -60,7 +60,7 @@ class DynamoDBSessionStore(SessionStore):
             self._log.warning("Session %s not found, creating new session", session_id)
             return self.new(session_id)
 
-        # Rebuilt in one step: `restore` takes the keys `set` refuses, and reads the entries as a whole.
+        # Rebuilt in one step: `from_stored` takes the keys `set` refuses, and reads the entries as a whole.
         stored = {}
         for k in keys:
             item = self._driver.get(session_id, k)
@@ -68,7 +68,7 @@ class DynamoDBSessionStore(SessionStore):
             if payload is None:
                 continue
             stored[k] = self._serde.loads(payload)
-        session = Session(session_id).restore(stored)
+        session = Session.from_stored(session_id, stored)
         if self._cache:
             self._cache.set(session)
         return session

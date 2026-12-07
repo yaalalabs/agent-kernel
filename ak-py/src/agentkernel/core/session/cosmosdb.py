@@ -76,8 +76,8 @@ class CosmosDBSessionStore(SessionStore):
             if payload is None:
                 continue
             stored[k] = self._serde.loads(payload)
-        # Rebuilt in one step: `restore` takes the keys `set` refuses, and reads the entries as a whole.
-        session = Session(session_id).restore(stored)
+        # Rebuilt in one step: `from_stored` takes the keys `set` refuses, and reads the entries as a whole.
+        session = Session.from_stored(session_id, stored)
 
         # Update cache
         if self._cache:

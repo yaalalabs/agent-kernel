@@ -28,6 +28,19 @@ class ServiceHttp:
         return CookieJar(policy=DefaultCookiePolicy(allowed_domains=[]))
 
     @staticmethod
+    def quoted(address: str) -> str:
+        """Return an address as an error about it may repeat it: `` ('<address>')``, or nothing when it may hold a credential.
+
+        An address that carries a user or a password is refused without repeating it, but only one that can be
+        read says it carries one: ``https://bob:s3cret@[bad]`` cannot be parsed, and ``bob:s3cret@host`` parses
+        with no user at all. So an address with an ``@`` anywhere in it is never repeated.
+
+        :param address: The address as it was configured.
+        :return: The text that follows the setting's name in the message.
+        """
+        return "" if "@" in address else f" ('{address}')"
+
+    @staticmethod
     def is_plain_to_another_host(address: str) -> bool:
         """Say whether an address is plain ``http`` to a host other than this machine.
 

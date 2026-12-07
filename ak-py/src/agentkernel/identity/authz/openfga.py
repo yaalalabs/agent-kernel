@@ -283,7 +283,7 @@ class OpenFGAAuthorizer(EngineAuthorizer):
             # Not repeated in the message: it holds a password. The SDK would drop it and ask with no token.
             raise AKConfigError(f"{cls.SECTION}.api_url carries credentials: name the secret that holds the API token in {cls.SECTION}.api_token_key")
         if not reachable:
-            raise AKConfigError(f"{cls.SECTION}.api_url ('{api_url}') is not an http or https address")
+            raise AKConfigError(f"{cls.SECTION}.api_url{ServiceHttp.quoted(api_url)} is not an http or https address")
         cls._issued("store_id", store_id)
         if authorization_model_id is not None:
             cls._issued("authorization_model_id", authorization_model_id)
@@ -312,6 +312,10 @@ class OpenFGAAuthorizer(EngineAuthorizer):
             # already overloaded would be asked four times. A decision that cannot be had fails, as any other.
             retry_params=RetryParams(max_retry=0),
         )
+        # And none below it: urllib3, which the SDK's synchronous client sends through, tries a connection three
+        # more times unless told otherwise, so a server that does not answer would hold the worker thread for
+        # four times the timeout. Not a constructor argument of the configuration.
+        configuration.retries = 0
         try:
             configuration.is_valid()
         except Exception as e:

@@ -351,7 +351,7 @@ class AuthZENAuthorizer(EngineAuthorizer):
             # Not repeated in the message: it holds a password.
             raise AKConfigError(f"{cls.SECTION}.pdp_url carries credentials: name the secret that holds the token in {cls.SECTION}.token_key")
         if not usable:
-            raise AKConfigError(f"{cls.SECTION}.pdp_url ('{pdp_url}') is not an http or https address with no query and no fragment")
+            raise AKConfigError(f"{cls.SECTION}.pdp_url{ServiceHttp.quoted(pdp_url)} is not an http or https address with no query and no fragment")
         return pdp_url.rstrip("/")
 
     @classmethod

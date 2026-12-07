@@ -1,6 +1,6 @@
 """Every session store that rebuilds a session from storage restores the keys the runtime owns (#603, spec 10.1).
 
-`Session.set` refuses the owner record and the two caches, so a store rebuilds through `Session.restore`; one
+`Session.set` refuses the owner record and the two caches, so a store rebuilds through `Session.from_stored`; one
 still calling `set` would fail to load any session that has an owner. Valkey and DynamoDB are covered by their
 round trips in `test_sessions_valkey.py` and `test_sessions_dynamodb.py`; the three stores here are driven
 through their real `load` over a fake driver, with no service and no SDK client. A store of an application's own
@@ -79,7 +79,7 @@ def test_a_loaded_session_keeps_its_owner_its_cache_and_its_framework_state(buil
 
 
 class _DictSessionStore(SessionStore):
-    """A session store of an application's own, written the documented way: `get_all` out, `restore` in."""
+    """A session store of an application's own, written the documented way: `get_all` out, `from_stored` in."""
 
     def __init__(self, cache=None):
         self._stored: dict[str, dict[str, bytes]] = {}
@@ -90,7 +90,7 @@ class _DictSessionStore(SessionStore):
             if strict:
                 raise KeyError(session_id)
             return self.new(session_id)
-        return Session(session_id).restore({key: self._serde.loads(value) for key, value in self._stored[session_id].items()})
+        return Session.from_stored(session_id, {key: self._serde.loads(value) for key, value in self._stored[session_id].items()})
 
     def new(self, session_id: str) -> Session:
         return Session(session_id)

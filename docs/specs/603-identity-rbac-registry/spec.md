@@ -2275,10 +2275,12 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
     suite caught it, and it restores through `_restore` too. No other code constructs a `Session`
     outside the stores.
   - As built (review of PR #1042, 2026-12-04, refinement 33): the path is public and takes the stored
-    entries whole, `Session.restore(entries) -> Self`, and `_restore` is gone. A bring-your-own
+    entries whole, `Session.from_stored(session_id, entries) -> Self`, and `_restore` is gone. A bring-your-own
     `SessionStore` (a dotted path, released in v0.10.2) rebuilt with `Session.set` like the built-ins
     did, and would have failed on every `load`; a private method was no path for it. The five stores
-    and the realtime copy collect what they read and call it once.
+    and the realtime copy collect what they read and call it once. It is a constructor, not a method of
+    a session (first written as `Session(session_id).restore(entries)`, changed after CodeRabbit's
+    second round): a method would have let any holder of a session in use write its owner record.
 - The session's own writes go to `_data` directly: the constructor's two caches
   (`core/base.py:96-97`, through `self.set` today), `_record_owner` (`core/base.py:300`, likewise)
   and `clear()` (`core/base.py:327-332`, which keeps the owner, as today).
@@ -2300,7 +2302,7 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
     as ordinary data and has no owner, so the gate admits whoever continues it, and its next
     authenticated run records `ak.owner`. `603.breaking.4.md` says so, and tells an operator whose
     stored sessions must stay with their owners to clear the session store when upgrading.
-  - After the upgrade `owner` is an ordinary key: `restore` puts it back as it was stored.
+  - After the upgrade `owner` is an ordinary key: `from_stored` puts it back as it was stored.
 - Reads (review of PR #1042): `Session.get` and `get_all` return the owner record as a copy. It is
   a plain dict, and the stored one handed out would let a caller change the owner by changing what
   it read, around the setters' refusal. The caches are still handed out live.
@@ -2611,14 +2613,20 @@ is noted where it changed.
   message, which names what was asked; that is logged at debug level (`ak.identity.authz.openfga`).
   ~~The SDK's own retry of a 429 or a 5xx (three times, with backoff) is left as it is.~~ A request
   is made once (`RetryParams(max_retry=0)`, refinement 33): the SDK's three retries each wait out a
-  `Retry-After` on the worker thread, so a decision outlasted its `timeout` many times over.
+  `Retry-After` on the worker thread, so a decision outlasted its `timeout` many times over. And no
+  transport retry: the configuration's `retries` is 0, since urllib3, under the SDK's synchronous
+  client, otherwise tries a connection three more times (counted: four attempts for one decision).
+  `timeout` bounds a request, not a decision: the SDK sends 50 checks to a request and at most 10
+  requests at once, so a decision of more than 500 checks takes more than one round.
 - Checked at construction, each an `AKConfigError` naming the setting, with nothing sent: an `api_url`
   that is not an http or https address (the SDK accepts any string), a `store_id` or
   `authorization_model_id` that is not a ULID, a `timeout` of 0.1 seconds or less (the SDK takes
   milliseconds and reads 100 or less as seconds), a `membership_relation` OpenFGA could not hold, a
   token secret that is missing, and whatever else the client's own `is_valid()` refuses.
   - Added in review (refinement 33): an `api_url` that carries credentials (not repeated in the
-    error; the SDK would drop them and ask with no token) or has no host; a mapped level, or a
+    error; the SDK would drop them and ask with no token) or has no host, and no address with an `@`
+    in it is repeated (`ServiceHttp.quoted`: one that cannot be parsed cannot say it carries
+    credentials); a mapped level, or a
     `mapping.tool.action` with no placeholder, that OpenFGA could not hold as a relation; and a
     token secret that is empty. A token sent over plain `http` to another host is a warning, as in
     10.5.
@@ -2741,7 +2749,8 @@ is noted where it changed.
   its first 500 characters are logged at debug level (`ak.identity.authz.authzen`).
 - Checked at construction, each an `AKConfigError` naming the setting, with nothing sent: a `pdp_url`
   that is not an http or https address with a host, or has a query or a fragment; one that carries
-  credentials (refused without repeating it); a `timeout` of 0 or less; a `batch_size` below 1; a
+  credentials (refused without repeating it, as is any address with an `@` in it); a `timeout` of 0
+  or less; a `batch_size` below 1; a
   token secret that is missing, empty or not a secret's name; a property name that is empty, unknown
   or used twice.
 - Extra `auth` (holds `httpx`); `require_extra("auth", "authorization.type: authzen")`.
@@ -2826,7 +2835,9 @@ is noted where it changed.
   `issued_token_type` other than `requested_token_type` (the access token type when unset) is
   `"... failed: an answer whose token is not of the type asked for"`, and an access token whose
   `token_type` is not `Bearer`, whatever its case, is `"... failed: an answer whose token is not a
-  bearer token"`. A field the endpoint leaves out refuses nothing. The expiry is `expires_in` from now when it is a
+  bearer token"`. A field the endpoint leaves out refuses nothing. After CodeRabbit's second round,
+  the presentation is checked whatever was asked for: `Bearer`, or `N_A` (no access token) when
+  `requested_token_type` names another type than an access token; anything else (`DPoP`) is refused. The expiry is `expires_in` from now when it is a
   finite JSON number; else the token's own `exp` claim when it is a JWT (the unverified read
   `passthrough` uses, now `TokenExchanger._expiry` on the base class); else now, so the broker hands
   the token over and keeps no copy. A string, a boolean and a number that is not finite (Python reads
@@ -2838,7 +2849,10 @@ is noted where it changed.
     `"... failed: HTTP <status>"`. So is every status but 200, a redirect included, which is not
     followed: the subject token and the client's secret go to the endpoint that was named.
     - Added in review (refinement 33): an `error` that holds, or is held in, any credential the
-      request carried is not repeated either, since an opaque token is as code-shaped as a code.
+      request carried is not repeated either, since an opaque token is as code-shaped as a code; nor,
+      after the second round, one that shares a run of 8 characters with a credential in any form it
+      was sent in (`prefix-opaque-token` for `opaque-token-1`). A code held back by mistake costs only
+      its diagnostic: the message falls back to the HTTP status.
   - The description is logged at debug level (`ak.identity.credential.rfc8693`), its first 500
     characters, with the subject token and the client's secret struck out first should it quote them.
     As built after review (refinement 33), each is struck out in every form it travelled in: as it
@@ -2867,7 +2881,8 @@ is noted where it changed.
   client secret was "credentials are unavailable" on that run.
 - Checked at construction, each an `AKConfigError` naming the setting and the audience: a
   `token_endpoint` that is not an http or https address with a host, or has a fragment (RFC 6749
-  section 3.2; a query is allowed); one that carries credentials (refused without repeating it); a
+  section 3.2; a query is allowed); one that carries credentials (refused without repeating it, as
+  is any address with an `@` in it); a
   default client whose secret is missing, empty or not a secret's name.
 - Extra `auth`; `require_extra("auth", "identity.credentials.exchangers[].type: rfc8693")`.
   `RESERVED` keeps `entra_obo` and `id_jag`. `RFC8693TokenExchanger` is a lazy export of
@@ -2920,7 +2935,7 @@ is noted where it changed.
    released as `owner` (10.1), so `603.breaking.4.md` says the record moves, that a session stored
    by 0.10.x is not carried over (it has no owner until its next authenticated run) and to clear the
    session store when upgrading if that matters; it also tells the author of a session store to
-   rebuild with `Session.restore`.
+   rebuild with `Session.from_stored`.
 3. Three authorizers, each with a `mapping` to an existing model's names and opt-in engine-decided
    tools (`603.added.2.md`), and `rfc8693`, which is part of the pending credentials entry
    (`603.added.1.md`, corrected in place: an unreleased capability has one entry).
@@ -2931,7 +2946,8 @@ is noted where it changed.
 #### 10.10 Phase H tests
 
 - `test_session_identity.py`: the refusals (`set`, `delete` on `ak.owner`, `v_cache`, `nv_cache`),
-  `get` still reading them, `restore` accepting them, the owner record read as a copy, and an
+  `get` still reading them, `from_stored` accepting them and a session in use having no way to be
+  restored over, the owner record read as a copy, and an
   `owner` entry (the shape v0.10.x stored included) read as the application's and no owner;
   `test_sessions_valkey.py` and `test_sessions_dynamodb.py`: a stored owner round-trips through the
   restore path; `test_session_restore.py`: the Redis, Cosmos DB and Firestore `load` over a fake
@@ -4551,7 +4567,7 @@ Mechanism changes found while detailing, each inside a settled decision and mirr
      spec held that no release wrote `owner`; v0.10.0 to v0.10.2 did. A migration was written and
      then taken out on the same day: backward compatibility of stored sessions is not kept (design
      section 10), so the breaking fragment says what an upgrade does to them instead.
-     `Session.restore` is public, since a session store of an application's own has no other way to
+     `Session.from_stored` is public, since a session store of an application's own has no other way to
      put back the owner record, and the owner record is handed out as a copy.
    - **A Casbin grouping rule is checked like a policy rule** (10.3): pycasbin keeps a `g` row with
      a value too many and links its first two.
@@ -4579,3 +4595,13 @@ Mechanism changes found while detailing, each inside a settled decision and mirr
    - **The two-deciders error names its section** (10.2a), and `603.added.3.md` is folded into
      `603.added.1.md`: neither the credentials of phase F nor `rfc8693` is released, and an
      unreleased capability gets one entry, corrected in place.
+   - **After the push, CodeRabbit's second round** (five comments and one follow-up, all held):
+     - `Session.restore` became the constructor `Session.from_stored(session_id, entries)` (10.1), so
+       nothing public writes the owner record into a session in use;
+     - OpenFGA makes no transport retry either (`retries = 0`), and the docs say `timeout` bounds a
+       request, not a decision of more than 500 checks (10.4);
+     - an address with an `@` in it is never repeated in an error, by any of the three engines'
+       or the exchanger's checks (10.4, 10.5, 10.7), since one that cannot be parsed cannot say it
+       carries credentials;
+     - an exchanged token presented any way but as a bearer token is refused whatever was asked for,
+       and an `error` sharing 8 characters with a credential is not repeated (10.7).

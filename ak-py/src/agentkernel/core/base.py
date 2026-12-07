@@ -337,17 +337,22 @@ class Session:
         if key in self._data:
             del self._data[key]
 
-    def restore(self, entries: Mapping[str, Any]) -> Self:
+    @classmethod
+    def from_stored(cls, session_id: str, entries: Mapping[str, Any]) -> Self:
         """
-        Puts back the entries a session store persisted, reserved or not. This is how a ``SessionStore.load``
-        rebuilds a session: what it stored (``get_all(volatile=False)``) holds the owner record and the
-        non-volatile cache, which ``set`` refuses. It is for session stores; application code keeps to ``set``.
+        Builds a session from the entries a session store persisted, reserved or not. This is how a
+        ``SessionStore.load`` rebuilds a session: what it stored (``get_all(volatile=False)``) holds the owner
+        record and the non-volatile cache, which ``set`` refuses. A constructor, not a method of a session, so
+        nothing public writes the owner record into a session already in use. It is for session stores;
+        application code keeps to ``set``.
 
+        :param session_id: The session's id.
         :param entries: The stored entries, by the key each was stored under. Not changed.
-        :return: This session.
+        :return: The session.
         """
-        self._data.update(entries)
-        return self
+        session = cls(session_id)
+        session._data.update(entries)
+        return session
 
     @classmethod
     def _refuse_reserved(cls, key: str) -> None:

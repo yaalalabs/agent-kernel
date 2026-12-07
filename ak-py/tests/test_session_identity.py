@@ -169,7 +169,7 @@ class TestSessionOwner:
         session._record_owner(_owner())
         durable = dict(session.get_all(volatile=False))
         assert durable["ak.owner"] == {"subject": "alice", "provider": "oidc", "namespace": "https://issuer.example"}
-        restored = Session("s1").restore(pickle.loads(pickle.dumps(durable)))  # the path a store rebuilds a session through
+        restored = Session.from_stored("s1", pickle.loads(pickle.dumps(durable)))  # the path a store rebuilds a session through
         assert restored.get_owner() == _owner()
 
     def test_the_owner_survives_session_clear(self):
@@ -182,7 +182,7 @@ class TestSessionOwner:
 
     def test_a_corrupted_owner_reads_as_none(self):
         # Reading stays forgiving; the access gate refuses such a session (test_access_gate).
-        session = Session("s1").restore({"ak.owner": "garbage"})
+        session = Session.from_stored("s1", {"ak.owner": "garbage"})
         assert session.get_owner() is None
 
     def test_what_get_returns_is_a_copy_of_the_record(self):
@@ -212,20 +212,28 @@ class TestSessionOwner:
 
 
 class TestRestoringAStoredSession:
-    """`Session.restore` is the path a session store rebuilds a session through (#603, spec 10.1): what a store
+    """`Session.from_stored` is the path a session store rebuilds a session through (#603, spec 10.1): what a store
     persisted holds the owner record and the non-volatile cache, which `set` refuses."""
 
-    def test_it_puts_back_what_set_refuses_and_returns_the_session(self):
+    def test_it_builds_the_session_with_what_set_refuses(self):
         cache = KeyValueCache()
         cache.set("turn", 4)
-        session = Session("s1")
 
-        restored = session.restore({"ak.owner": _owner().model_dump(), "nv_cache": cache, "openai": {"messages": ["hi"]}})
+        session = Session.from_stored("s1", {"ak.owner": _owner().model_dump(), "nv_cache": cache, "openai": {"messages": ["hi"]}})
 
-        assert restored is session
+        assert isinstance(session, Session) and session.id == "s1"
         assert session.get_owner() == _owner()
         assert session.get_non_volatile_cache().get("turn") == 4
         assert session.get("openai") == {"messages": ["hi"]}
+
+    def test_a_session_in_use_cannot_be_restored_over(self):
+        # A constructor, so no public call writes the owner record into a session that already has one.
+        session = Session("s1")
+        session._record_owner(_owner())
+
+        assert not hasattr(session, "restore")
+        assert Session.from_stored("s1", {"ak.owner": {"subject": "mallory", "provider": "oidc", "namespace": None}}) is not session
+        assert session.get_owner() == _owner()
 
     @pytest.mark.parametrize(
         "value",
@@ -237,13 +245,15 @@ class TestRestoringAStoredSession:
     def test_an_owner_entry_is_the_applications_own_and_no_owner_record(self, value):
         # The record is `ak.owner` alone. A session stored by 0.10.x, which kept it under `owner`, is not carried
         # over: it has no owner until an authenticated run records one.
-        session = Session("s1").restore({"owner": value})
+        session = Session.from_stored("s1", {"owner": value})
 
         assert session.get_owner() is None
         assert session.get("owner") == value
 
     def test_an_owner_entry_beside_the_record_changes_nothing(self):
-        session = Session("s1").restore({"owner": {"subject": "mallory", "provider": "oidc", "namespace": None}, "ak.owner": _owner().model_dump()})
+        session = Session.from_stored(
+            "s1", {"owner": {"subject": "mallory", "provider": "oidc", "namespace": None}, "ak.owner": _owner().model_dump()}
+        )
 
         assert session.get_owner() == _owner()
         assert session.get("owner") == {"subject": "mallory", "provider": "oidc", "namespace": None}
@@ -251,7 +261,7 @@ class TestRestoringAStoredSession:
     def test_the_entries_handed_over_are_not_changed(self):
         entries = {"ak.owner": _owner().model_dump()}
 
-        Session("s1").restore(entries)
+        Session.from_stored("s1", entries)
 
         assert entries == {"ak.owner": _owner().model_dump()}
 

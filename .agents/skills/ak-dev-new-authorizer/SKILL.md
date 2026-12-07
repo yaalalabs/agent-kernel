@@ -224,7 +224,11 @@ Five more that `OpenFGAAuthorizer` answers, for an engine that is a service:
 - **Read the client library's defaults for a retry.** OpenFGA's SDK retries a 429 or a 5xx three
   times and waits out a `Retry-After` on the worker thread, so a decision would outlast its
   `timeout` many times over. The adapter asks once (`RetryParams(max_retry=0)`); a decision that
-  cannot be had fails, like any other.
+  cannot be had fails, like any other. Look below the SDK too: its synchronous client sends through
+  urllib3, which tries a connection three more times unless the configuration's `retries` is 0.
+  Count the attempts against a refused connection rather than trusting a setting's name. And check
+  how the SDK splits a batch (OpenFGA's: 50 checks to a request, ten at a time) before saying what
+  `timeout` bounds.
 
 Five more that `AuthZENAuthorizer` answers, for an engine that decides on attributes over HTTP:
 
@@ -247,7 +251,9 @@ Five more that `AuthZENAuthorizer` answers, for an engine that decides on attrib
 - **A kept client carries nothing between callers.** Build it with `cookies=ServiceHttp.no_cookies()`
   (`identity/http.py`), so a cookie one answer set is not sent with the next caller's question, and
   with `follow_redirects=False`. Warn at construction, not refuse, when
-  `ServiceHttp.is_plain_to_another_host(address)`: a mesh or a tunnel may encrypt the hop.
+  `ServiceHttp.is_plain_to_another_host(address)`: a mesh or a tunnel may encrypt the hop. Repeat an
+  address in an error only through `ServiceHttp.quoted(address)`, which leaves out one with an `@`:
+  an address that cannot be parsed cannot say it carries a password.
 
 A backend that is not a policy engine (it holds its policy itself, as `static` does) subclasses
 `TieredAuthorizer` (`identity/authz/tiered.py`) with `agent_level` instead, and still gets the tool

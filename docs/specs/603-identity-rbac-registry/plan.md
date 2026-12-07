@@ -1714,7 +1714,7 @@ to 28. Built on `feature/603-tests-docs-skills`, after phase G's iterations, at 
 - **As built (2026-11-27, on `feature/603-tests-docs-skills` at the user's request rather than a new
   branch):** `Session.Keys.OWNER` is `ak.owner`; `Session.set` and `delete` refuse `ak.` keys and the two
   cache keys; the constructor, `_record_owner` and `clear()` write `_data` directly; `_restore` is the
-  one unchecked writer (the public `Session.restore` since the review of PR #1042), used by the five
+  one unchecked writer (the public `Session.from_stored` since the review of PR #1042), used by the five
   stores' `load` and by the realtime connection's per-turn copy, a sixth rebuild site the spec missed
   and the realtime suite caught; `authorize_session` refuses an
   owner record it cannot read. Tests: `TestReservedSessionKeys` and the owner cases in
@@ -2070,7 +2070,7 @@ author), each checked against the code before a change. What changed, and why th
 answered another way than they asked, is spec refinement 33; this entry holds the files and the
 evidence.
 
-- **Files:** `core/base.py` (`Session.restore`, the owner record copied on a read), the five
+- **Files:** `core/base.py` (`Session.from_stored`, the owner record copied on a read), the five
   rebuilding stores and `realtime/connection.py`, `identity/http.py` (new: `ServiceHttp`),
   `identity/authz/` (`casbin.py`, `openfga.py`, `authzen.py`, `mapping.py`, `tiered.py`, `engine.py`),
   `identity/credential/` (`exchange.py`, `broker.py`, `rfc8693.py`), `pipeline/agent_runner.py`,
@@ -2094,6 +2094,13 @@ evidence.
   block of the changed pages was loaded and built again (a local script, not committed).
 - **Not done:** a CI job that runs an OpenFGA container (the `...Live` classes still wait for a
   server); a catalog listing still asks `filter_tools` per agent.
+- **CodeRabbit's second round, on the pushed commit:** five comments and one follow-up, all held
+  (refinement 33's last point). `Session.restore` became `Session.from_stored`; OpenFGA makes no
+  transport retry (`retries = 0`, counted at four connection attempts before); an address with an `@`
+  is never repeated in an error (`ServiceHttp.quoted`, in all three components that take one); a token
+  bound to a proof is refused whatever type was asked for; an `error` sharing 8 characters with a
+  credential is not repeated; the docs say `timeout` bounds a request, not a large decision. Tests
+  written first and seen to fail, in the session, gate, rfc8693, AuthZEN and OpenFGA files.
 
 ## Phase I: Examples (iterations 36 to 40, with 37b)
 

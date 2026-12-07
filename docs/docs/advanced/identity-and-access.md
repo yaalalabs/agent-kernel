@@ -572,13 +572,15 @@ What to know:
   with neither is handed to the tool and not cached.
 - **The answer is held to what was asked for.** A tool sends the token as a bearer token, so an answer
   whose `issued_token_type` is not the type requested (an access token, unless `requested_token_type`
-  names another), or whose access token is not a `Bearer` one (`N_A`, `DPoP`), is a failure and no token.
+  names another), or whose token is presented any way but as a `Bearer` one (`DPoP`, say), is a failure
+  and no token. `N_A` (no access token) is accepted only when `requested_token_type` names something
+  else than an access token.
 - **A refusal** reaches the tool as a `CredentialError` carrying the endpoint's error code and nothing
   else: `the token exchange for audience 'orders-api' was refused: invalid_request`. The endpoint's
   description of the refusal, which is what says why, is logged at debug level by the
   `ak.identity.credential.rfc8693` logger, with the caller's token and the client's secret struck out.
-  An answer that is not an OAuth error, or whose `error` repeats what was sent, is
-  `failed: HTTP <status>`.
+  An answer that is not an OAuth error, or whose `error` repeats any of what was sent, even 8
+  characters of it inside other text, is `failed: HTTP <status>`.
 - **The authorization server decides** whether a client may exchange a token at all. Keycloak, for
   example, requires the requesting client to be confidential with standard token exchange enabled, the
   `audience` to be a client of the same realm, and the caller's token to name the requesting client in
@@ -972,8 +974,10 @@ with tuples:
   the log, and is never read as a refusal.
 - **Pin the model** with `authorization_model_id` when a new model should take effect only when you
   say so. Without it, a model written to the store is used at once.
-- **One attempt per request.** A request that fails or times out is not retried, so a decision is
-  bounded by `timeout` and an overloaded store is not asked again. The run that needed the decision fails.
+- **One attempt per request.** A request that fails, times out or cannot connect is not retried, so
+  an overloaded store is not asked again and the run that needed the decision fails. `timeout` bounds
+  each request: a decision of more than 500 checks (a large listing) is sent 50 checks to a request,
+  ten requests at a time, so it can take a few times `timeout`.
 - **Use `https` when the store takes a token.** A token sent over plain `http` to another host is
   accepted, for a network that encrypts the hop itself, and logged as a warning at startup.
 
@@ -1134,7 +1138,8 @@ would have affected:
   exist and load, every policy line must be of a rule type the model defines (Casbin itself drops such
   a line without a word), every rule must have as many values as its definition takes (a `g` row with a
   value too many would still grant the role), and the model must answer a `(subject, resource, action)`
-  question. An OpenFGA `api_url` must be an `http` or `https` address with no credentials in it, its
+  question. An OpenFGA `api_url` must be an `http` or `https` address with no credentials in it (an
+  address with an `@` in it is never repeated in the error), its
   `store_id` a valid id, and each level's name a relation OpenFGA can hold. An AuthZEN `pdp_url` must
   be an `http` or `https` address with no credentials in it. A token secret an engine names must exist
   and not be empty, a `mapping` template may use only its own placeholders, and `tools` may not sit

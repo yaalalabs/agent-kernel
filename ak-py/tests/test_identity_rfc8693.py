@@ -695,6 +695,26 @@ class TestTheAnswer:
             await asking_for_an_id_token.exchange(ALICE_TOKEN, AUDIENCE, [], None, PLAIN)
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("token_type", ["DPoP", "mac", "dpop"])
+    async def test_a_token_of_a_type_asked_for_by_name_is_still_refused_when_it_needs_a_proof(self, token_type):
+        # Whatever was asked for, a tool sends what it gets as it is: a token bound to a proof is of no use to it.
+        endpoint = TokenEndpoint()
+        endpoint.answer = {"token_type": token_type}
+
+        with pytest.raises(CredentialError) as refused:
+            await _exchanger(endpoint, requested_token_type=ID_TOKEN).exchange(ALICE_TOKEN, AUDIENCE, [], None, PLAIN)
+
+        assert str(refused.value) == "the token exchange for audience 'orders-api' failed: an answer whose token is not a bearer token"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("token_type", ["Bearer", "N_A", "n_a"])
+    async def test_a_token_of_a_type_asked_for_by_name_may_be_a_bearer_token_or_no_access_token(self, token_type):
+        endpoint = TokenEndpoint()
+        endpoint.answer = {"token_type": token_type}
+
+        assert (await _exchanger(endpoint, requested_token_type=ID_TOKEN).exchange(ALICE_TOKEN, AUDIENCE, [], None, PLAIN)).token_type == token_type
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("issued", [None, "", 7])
     async def test_an_answer_that_names_no_issued_type_is_taken_as_the_one_asked_for(self, issued):
         # RFC 8693 requires the field; an endpoint that leaves it out is not refused for that alone.
@@ -838,8 +858,26 @@ class TestWhenTheExchangeIsRefused:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "echoed",
-        ["opaque-token-1", "opaque", "xx-opaque-token-1-xx", BILLING_SECRET, BILLING_SECRET[:8], quote_plus("s3cret+with%signs")],
-        ids=["the-token", "part-of-the-token", "the-token-inside-more", "the-secret", "part-of-the-secret", "the-secret-as-it-was-sent"],
+        [
+            "opaque-token-1",
+            "opaque",
+            "xx-opaque-token-1-xx",
+            "prefix-opaque-token",
+            BILLING_SECRET,
+            BILLING_SECRET[:8],
+            "x." + BILLING_SECRET[2:12],
+            quote_plus("s3cret+with%signs"),
+        ],
+        ids=[
+            "the-token",
+            "part-of-the-token",
+            "the-token-inside-more",
+            "part-of-the-token-inside-more",
+            "the-secret",
+            "part-of-the-secret",
+            "part-of-the-secret-inside-more",
+            "the-secret-as-it-was-sent",
+        ],
     )
     async def test_an_error_that_repeats_what_was_sent_is_not_a_code(self, echoed, monkeypatch, caplog):
         # A short opaque token, or a secret, is shaped like a code. An endpoint that puts one in `error` must not
@@ -957,6 +995,17 @@ class TestSettingsThatCannotBeUsed:
         assert str(refused.value) == (
             f"identity.credentials.exchangers[].rfc8693.token_endpoint ('{token_endpoint}') for audience 'orders-api' "
             "is not an http or https address with no fragment"
+        )
+
+    @pytest.mark.parametrize(
+        "token_endpoint", ["https://oak:hunter2@[bad]/token", "oak:hunter2@idp.internal/token"], ids=["cannot-be-read", "no-scheme"]
+    )
+    def test_a_token_endpoint_that_is_no_address_and_may_hold_a_password_is_not_repeated(self, token_endpoint):
+        with pytest.raises(AKConfigError) as refused:
+            _exchanger(token_endpoint=token_endpoint)
+
+        assert str(refused.value) == (
+            "identity.credentials.exchangers[].rfc8693.token_endpoint for audience 'orders-api' is not an http or https address with no fragment"
         )
 
     def test_a_token_endpoint_that_carries_credentials_and_is_not_repeated(self):

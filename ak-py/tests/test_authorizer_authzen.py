@@ -902,6 +902,13 @@ class TestSettingsThatCannotBeUsed:
 
         assert str(refused.value) == f"authorization.authzen.pdp_url ('{pdp_url}') is not an http or https address with no query and no fragment"
 
+    @pytest.mark.parametrize("pdp_url", ["https://oak:hunter2@[bad]", "oak:hunter2@pdp.internal"], ids=["cannot-be-read", "no-scheme"])
+    def test_a_pdp_url_that_is_no_address_and_may_hold_a_password_is_not_repeated(self, pdp_url):
+        with pytest.raises(AKConfigError) as refused:
+            AuthZENAuthorizer(pdp_url)
+
+        assert str(refused.value) == "authorization.authzen.pdp_url is not an http or https address with no query and no fragment"
+
     def test_a_pdp_url_that_carries_credentials_and_is_not_repeated(self):
         with pytest.raises(AKConfigError) as refused:
             AuthZENAuthorizer("https://oak:hunter2@pdp.internal")

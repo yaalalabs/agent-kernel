@@ -6,6 +6,7 @@ import logging
 import math
 import re
 import time
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, ClassVar
 from urllib.parse import quote, quote_plus, urlsplit
 
@@ -65,6 +66,8 @@ class RFC8693TokenExchanger(TokenExchanger):
 
     # What an `error` must look like to be repeated: a short code. Anything else an endpoint writes there stays unread.
     _ERROR_CODE: ClassVar[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+    # The fewest characters of a credential an error may share with it before it is no longer repeated.
+    _SHARED_RUN: ClassVar[int] = 8
     # How much of a refusal's description the debug log keeps.
     _LOGGED: ClassVar[int] = 500
     _log = logging.getLogger("ak.identity.credential.rfc8693")
@@ -153,8 +156,9 @@ class RFC8693TokenExchanger(TokenExchanger):
         a bearer token, so an ID token handed back for an access token, or a token bound to a proof nobody here
         makes, must not reach it. An endpoint that leaves a field out is not refused for that alone.
 
-        :raises CredentialError: For a token of another type than the one asked for, or an access token that is
-            not a bearer token. Neither field is repeated: both are the endpoint's to write.
+        :raises CredentialError: For a token of another type than the one asked for, or one presented in any way
+            but as a bearer token: ``N_A`` (no access token) is accepted only when something else than an access
+            token was asked for by name. Neither field is repeated: both are the endpoint's to write.
         """
         wanted = self._requested_token_type or self.ACCESS_TOKEN_TYPE
         issued = answer.get("issued_token_type")
@@ -163,9 +167,11 @@ class RFC8693TokenExchanger(TokenExchanger):
         token_type = answer.get("token_type")
         if not isinstance(token_type, str) or not token_type:
             return "Bearer"
-        if wanted == self.ACCESS_TOKEN_TYPE and token_type.lower() != "bearer":
-            raise CredentialError(f"the token exchange for audience '{audience}' failed: an answer whose token is not a bearer token")
-        return token_type
+        # Compared without case, as RFC 6749 section 7.1 reads a token type.
+        presented = token_type.lower()
+        if presented == "bearer" or (presented == "n_a" and wanted != self.ACCESS_TOKEN_TYPE):
+            return token_type
+        raise CredentialError(f"the token exchange for audience '{audience}' failed: an answer whose token is not a bearer token")
 
     def issued_to(self, agent: AgentIdentitySpec) -> str:
         # The client `_asking_as` exchanges as: the agent's own when it declares one, else the entry's default.
@@ -297,7 +303,7 @@ class RFC8693TokenExchanger(TokenExchanger):
         on_the_wire = self._as_sent(sent)
         # A code is short and code-shaped, and so is an opaque token or a secret: one the endpoint echoes there is
         # not repeated, whole or in part.
-        if not isinstance(error, str) or not self._ERROR_CODE.fullmatch(error) or any(error in form or form in error for form in on_the_wire):
+        if not isinstance(error, str) or not self._ERROR_CODE.fullmatch(error) or self._repeats(error, on_the_wire):
             return CredentialError(f"the token exchange for audience '{audience}' failed: HTTP {response.status_code}")
         description = body.get("error_description")
         if isinstance(description, str) and description:
@@ -310,6 +316,24 @@ class RFC8693TokenExchanger(TokenExchanger):
                 f"{description[: self._LOGGED]}"
             )
         return CredentialError(f"the token exchange for audience '{audience}' was refused: {error}")
+
+    @classmethod
+    def _repeats(cls, error: str, forms: Iterable[str]) -> bool:
+        """Say whether an error holds any of what was sent: a whole credential, one it is part of, or a run of
+        ``_SHARED_RUN`` characters of one inside other text (``prefix-opaque-token`` for ``opaque-token-1``).
+
+        A code held back by mistake costs its diagnostic only: the message falls back to the HTTP status.
+
+        :param error: The ``error`` the endpoint answered with, already code-shaped.
+        :param forms: Each credential in every form it was sent in.
+        """
+        run = cls._SHARED_RUN
+        for form in forms:
+            if error in form or form in error:
+                return True
+            if any(form[start : start + run] in error for start in range(len(form) - run + 1)):
+                return True
+        return False
 
     @staticmethod
     def _as_sent(sent: dict[str, str]) -> dict[str, str]:
@@ -342,6 +366,7 @@ class RFC8693TokenExchanger(TokenExchanger):
             )
         if not usable:
             raise AKConfigError(
-                f"{self.SETTING}.token_endpoint ('{token_endpoint}') for audience '{self.audience}' is not an http or https address with no fragment"
+                f"{self.SETTING}.token_endpoint{ServiceHttp.quoted(token_endpoint)} for audience '{self.audience}' "
+                "is not an http or https address with no fragment"
             )
         return token_endpoint

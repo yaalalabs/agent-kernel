@@ -835,6 +835,14 @@ class TestSettingsThatCannotBeUsed:
 
         assert str(refused.value) == f"authorization.openfga.api_url ('{api_url}') is not an http or https address"
 
+    @pytest.mark.parametrize("api_url", ["https://bob:s3cret@[bad]", "bob:s3cret@fga.example"], ids=["cannot-be-read", "no-scheme"])
+    def test_an_api_url_that_is_no_address_and_may_hold_a_password_is_not_repeated(self, api_url):
+        # Neither can be read for its credentials, so it is not repeated whole either.
+        with pytest.raises(AKConfigError) as refused:
+            OpenFGAAuthorizer(api_url, STORE_ID)
+
+        assert str(refused.value) == "authorization.openfga.api_url is not an http or https address"
+
     @pytest.mark.parametrize("api_url", ["https://bob:s3cret@fga.example", "https://bob@fga.example", "ftp://bob:s3cret@fga.example"])
     def test_an_api_url_that_carries_credentials_and_is_not_repeated(self, api_url):
         # The SDK would drop them and ask with no token, so every question would be refused with nothing said here.
@@ -1230,6 +1238,27 @@ class TestThroughTheSDKsOwnClient:
             await self._asking(stub).agent_level(ALICE, "billing")
 
         assert len(stub.requests) == 1  # no retry: the decision fails within the timeout, and an overloaded store is not asked again
+
+    @pytest.mark.asyncio
+    async def test_a_connection_that_fails_is_not_tried_again(self, stub, monkeypatch):
+        # Below the SDK's own retries, urllib3 retries a connection three times by default: a decision against a
+        # server that does not answer would take four times the timeout.
+        import urllib3.connection
+        from urllib3.exceptions import NewConnectionError
+
+        attempts = []
+
+        def refuse(connection):
+            attempts.append(connection.host)
+            raise NewConnectionError(connection, "refused")
+
+        authorizer = self._asking(stub)
+        monkeypatch.setattr(urllib3.connection.HTTPConnection, "_new_conn", refuse)
+
+        with pytest.raises(AuthorizerError, match=r"^openfga could not answer: "):
+            await authorizer.agent_level(ALICE, "billing")
+
+        assert len(attempts) == 1
 
 
 OPENFGA_URL = os.getenv("AK_TEST_OPENFGA_URL")
