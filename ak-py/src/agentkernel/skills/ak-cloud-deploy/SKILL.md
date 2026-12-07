@@ -296,7 +296,7 @@ if __name__ == "__main__":
 ```
 
 Remember to list the schedule paths in `gateway_endpoints` — the gateway only proxies paths it is
-told about. ECS WebSocket mode creates no HTTP API, so the management routes are not reachable there.
+told about. ECS WebSocket mode creates no REST API gateway, so the management routes are not reachable there.
 
 On **AWS serverless** the Lambda router is not FastAPI, so `ScheduleRESTRequestHandler` cannot be
 mounted. Register the same routes with `@Lambda.register("/schedules", method="GET")` and
@@ -402,8 +402,6 @@ the `static` provider fails at startup when its key resolves to nothing):
   the frames that follow. See section C.
 - **AWS ECS**: the `rest_service` container; REST routes authenticate bearer tokens, and WebSocket
   mode validates `?token=` on `$connect` (it refuses to start without the block).
-- **Azure Functions**: `AzureFunctions.handler` authenticates the bearer token before parsing the
-  request (401 JSON on a refused one); the credential is an app setting.
 - **GCP Cloud Run**: the examples validate Google identity tokens at the API Gateway, and the app runs
   as the anonymous principal. The gateway replaces `Authorization` with its own backend token and
   forwards the caller's as `X-Forwarded-Authorization`, which the built-in providers do not read, so
@@ -432,6 +430,41 @@ runs each agent in the process that kept its token, however many replicas it has
 secret holding a base64url-encoded 32-byte key. The Terraform modules and the chart provision none of
 this: create the table or reach the cache, grant the request, connection and agent-runner processes
 access, and deliver the key like any other secret.
+
+An `rfc8693` exchanger (OAuth 2.0 token exchange, see `ak-add-capabilities`) exchanges in the process
+that runs the agents. That process needs a network path to the authorization server's token endpoint
+(a Lambda in a VPC needs a route out, or a private endpoint) and the secret of each agent's own client
+(`registry.agents.<id>.identity.client_secret_key`). Every process that carries the
+`identity.credentials` block builds the exchangers, so each of them, the one that only accepts
+requests included, needs the `auth` extra in its package or image and the secret of the block's default
+client (`rfc8693.client_secret_key`), which is checked when the exchanger is built: a process that
+lacks it stops at startup. Deliver the client secrets like any other secret, with one exception on
+Kubernetes: the chart's `secretStore` mount reaches only the agent-executing tier, so the io handler
+and the WebSocket gateway get `encryption_key` and the default client's secret through
+`ioHandler.extraEnv` and `wsGateway.extraEnv` from a Secret. Use an `https` token endpoint: plain `http`
+to another host is accepted for a network that encrypts the hop itself, and logged as a warning.
+
+When the project restricts which agents and tools each caller may use (an `authorization` block, see
+`ak-add-capabilities`), put the same block in the configuration of every process that accepts requests
+or runs agents: the request-handler and agent-runner Lambdas, the ECS REST service and its agent runner,
+the Cloud Run edge and runner services, and the chart's io handler, WebSocket gateway and agent
+runner. The process that runs the agents enforces it on every run whatever route the
+request took; the one that accepts requests filters listings and refuses a request before queueing it
+from the same policy, when its agent registry knows the agents. The API Gateway authorizer and the
+WebSocket connection handler only authenticate, so they need the `identity` block and not this one.
+
+When the block names a policy engine (`type: casbin`, `openfga` or `authzen`), each of those processes
+must also reach the engine, since each asks it:
+- `casbin`: add the `casbin` extra, and package the policy file (and the model, when there is one) in
+  every image and Lambda ZIP beside `config.yaml`. The files are read once at startup, so a policy
+  change is a new deployment.
+- `openfga`: add the `openfga` extra, give every process a network path to `api_url`, and deliver the
+  secret `api_token_key` names to each.
+- `authzen`: add the `auth` extra, give every process a network path to `pdp_url`, and deliver the
+  secret `token_key` names to each.
+An engine that cannot be reached approves nothing: requests fail with a 500 and no run starts, so
+treat the engine as a dependency of the deployment (same VPC or a private link, a timeout that fits
+the route's own, alarms on 5xx).
 
 ## AWS Serverless (Lambda + API Gateway)
 

@@ -88,6 +88,7 @@ Sandbox capability examples (execute code/commands in an isolated, permission-bo
 - **`daytona/`** - The daytona provider: cloud container sandboxes with enforced network and resource policy and native idle auto-stop (requires a Daytona API key)
 - **`e2b/`** - The e2b provider: Firecracker micro-VM sandboxes with a stateful Jupyter kernel (variables persist across executions) and enforced network policy (requires an E2B API key)
 - **`identity/`** - Sandbox code running under the authenticated end user's identity, end-to-end over REST (custom pre-hook, principal resolver, and bring-your-own provider)
+- **`boxd/`** - The boxd provider: isolated micro-VM sandboxes with enforced network and resource policy; idle machines go to standby (requires a boxd API key)
 - **`ec2-ssm/`** - The ec2_ssm provider (mode-3 attach): execute code on an existing EC2 instance over SSM (manual; requires a real instance and AWS credentials)
 - **`broker-kafka/`** - The queue broker flavor over Kafka: a two-process split where the worker runs read-only kubectl pods in a kind cluster via the kubernetes provider, with RBAC as the security boundary (requires Docker, kind, kubectl)
 - **`broker-nats/`** - The queue broker fully in-cluster: pipeline plus sandbox worker deployed by the ak-k8s Helm chart over NATS, with sandbox pods in a hardened namespace (requires a micro-cluster and Helm)
@@ -115,6 +116,7 @@ AWS ECS/Fargate deployment examples:
 - **`adk/`** - Google ADK agents deployed on AWS container services
 - **`crewai/`** - CrewAI agents deployed on AWS container services
 - **`openai-dynamodb-scalable/`** - OpenAI agents on AWS ECS with SQS queue mode for scalable, asynchronous request processing and DynamoDB response storage; the OpenAI key is read from SSM Parameter Store (`ssm_enabled`, `secret.provider.type: aws_ssm`)
+- **`openai-sse-queue-mode/`** - OpenAI agents on AWS ECS in queue mode streaming token-by-token over SSE (`execution.mode: rest_sync` with `execution.message_type: delta`) through the REST API gateway, with a Redis/Valkey response store
 - **`openai-websocket/`** - OpenAI agents on AWS ECS over a WebSocket API in direct (non-queue) mode: one service authenticates `$connect`, runs the agent inline, and pushes the reply back over the same connection
 - **`openai-websocket-scalable/`** - OpenAI agents on AWS ECS over a WebSocket API in queue mode: the REST/IO service enqueues chat frames and pushes responses, while a separately-scalable Agent Runner service processes them from SQS
 - **`openai-stream/`** - OpenAI agents on AWS ECS over a WebSocket API in direct (non-queue) mode with `execution.mode: async` and `execution.message_type: delta`: the reply is delivered token-by-token as `STREAM_CHUNK` messages instead of one final `CHAT_RESPONSE`

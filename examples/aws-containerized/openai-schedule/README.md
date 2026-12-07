@@ -46,7 +46,7 @@ POST /api/v1/chat  {"schedule": {...}}          POST /api/v1/chat  (no schedule)
   the input queue
 - **DynamoDB**: session store, response store, schedule store (partition `task_id`, no sort key)
 - **IAM**: `scheduler:{Create,Update,Delete,Get}Schedule` + `iam:PassRole` on both task roles
-- **API Gateway + ALB**: HTTP API with VPC Link, routing the chat route and the schedule routes
+- **API Gateway + ALB**: REST API with VPC Link, routing the chat route and the schedule routes
 - **VPC** and **CloudWatch**
 
 ## The two-step enablement

@@ -110,6 +110,22 @@ class AgentRunner:
 
         CredentialManager.require_shared_store(config, f"on the {transport_type} transport")
 
+    @staticmethod
+    def _build_credentials() -> None:
+        """
+        Builds the credentials capability before the runner takes a message, when ``identity.credentials`` is configured.
+
+        A process that accepts requests builds it while it starts, with the identity dependency. A queue worker
+        authenticates nobody, so nothing else builds it until a run first asks for a token, and the broker turns a
+        block that cannot be built into "credentials are unavailable" for that run. Built here, an encryption key
+        that is not set or the secret of an ``rfc8693`` default client stops the worker instead.
+
+        :raises AKConfigError: If the block cannot be built into a store and its exchangers.
+        """
+        from ..identity.credential.manager import CredentialManager
+
+        CredentialManager.get()
+
     def _process_run(self, message: QueueMessage) -> None:
         """Run one unmarked request and forward the reply to the output queue with its status."""
         body = BaseRunRequest.model_validate(json.loads(message.body))
@@ -244,6 +260,7 @@ class AgentRunner:
         if transport_type == "in_memory":
             raise AKConfigError("the in_memory transport runs in-process: start IOHandler (single-process topology) instead of AgentRunner")
         cls._validate_credential_store(transport_type, AKConfig.get())
+        cls._build_credentials()
         # cls check avoids redirect loops when StreamAgentRunner.run() is reached via inheritance.
         if cls is AgentRunner:
             execution = AKConfig.get().execution

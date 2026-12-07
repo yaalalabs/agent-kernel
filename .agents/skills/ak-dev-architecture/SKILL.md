@@ -79,7 +79,7 @@ Tracks state across related interactions. Key properties:
 - **Volatile cache** (`v_cache`): Cleared after every `Runtime.run()` invocation: use for transient per-request data
 - **Non-volatile cache** (`nv_cache`): Persisted across requests within the session: use for data that should survive multiple interactions. Human-in-the-loop (#606) stores its paused runs here under **`ak.paused_runs`** — a list of `PausedRun`, reached only through `PausedRunState` (`core/paused_run.py`), which is accessors rather than a pluggable `*Store` because there is nothing to select between and nothing to configure. `Runtime` reads a record to validate a resume and the adapters write one, which is why it lives in `core/`: `framework/` may import `core/`, never the reverse. The `ak.` prefix marks the key framework-owned, since the cache is otherwise application space — an application clearing it discards pending decisions. AG-UI shared state is **not** a `Session.Keys` member: the AG-UI integration stashes it here under `"agui_state"` (`integration/agui/state.py`), gated by `agui.state`, and exposes it to agents as `get_agui_state` / `update_agui_state` tools — deliberately outside `framework_context`, which is per-run and adapter-owned and would overwrite it (see the AG-UI docs page)
 - **Reserved keys** (`Session.Keys` enum): `VOLATILE_CACHE`/`NON_VOLATILE_CACHE` back the two caches; `FRAMEWORK_CONTEXT` (`"framework_context"`) holds a per-run, framework-agnostic caller context/state **dict** (must be picklable) that runners inject into the native framework call and write back on success. Unlike the caches it is **not** pre-initialized: an unset key reads back as `None` (absent ⇒ no injection, no behaviour change). The key is fronted by dedicated accessors: `session.get_framework_context()` (live dict, never auto-creates), `set_framework_context(dict)` (rejects non-dicts), `clear_framework_context()`: the way `get_volatile_cache()` fronts `v_cache`; nothing outside `Session` (runners included) spells the raw key. Scope is **pre-hooks and post-hooks**; tools use their framework-native handle (`RunContextWrapper.context`, `RunContext.deps`, ADK `tool_context.state`, …) instead
-- **Identity publication** (#603; `base.py`'s `PRINCIPAL_CACHE_KEY = "ak.principal"`, `TOOL_FILTER_CACHE_KEY = "ak.tool_filter"` and `Session.Keys.OWNER`): `Runtime.run`/`Runtime.stream` take `principal: Principal | None` and publish it through `Session._publish_run` for the pre-hook/runner/post-hook span (`_unpublish_run` in the same `finally`), with the agent attached as the principal's `actor` (`Principal(kind="agent", subject=agent.name, provider=AGENT_PRINCIPAL_PROVIDER)`, `runtime.py`); a `None` principal is published as `Principal.anonymous()`. The first non-anonymous run records `SessionOwner(subject, provider, namespace)` under `Session.Keys.OWNER`. The accessors are the only spellings: `session.get_principal()`, `session.get_owner()`, `session.get_tool_filter()` (the access gate's decision for the run, `None` without an `authorization` block) and `ToolContext.principal`. The `ak.` prefix (`KeyValueCache.RESERVED_PREFIX`, `core/util/key_value_cache.py`) makes those keys unwritable from application code (`set`/`delete`/`clear` raise `ValueError`), which is what keeps the published principal unforgeable and pending HITL decisions safe from a `clear()`. Threaded down from `ChatService.execute*` (`req.principal`, set by the surface's identity dependency and never honoured from a client body) → `AgentHandler.run*` → `AgentService.run_multi`/`stream_multi`, so hooks and tools read who a request acts as without it being threaded through every call signature. See Identity and Access
+- **Identity publication** (#603; `base.py`'s `PRINCIPAL_CACHE_KEY = "ak.principal"`, `TOOL_FILTER_CACHE_KEY = "ak.tool_filter"` and `Session.Keys.OWNER`): `Runtime.run`/`Runtime.stream` take `principal: Principal | None` and publish it through `Session._publish_run` for the pre-hook/runner/post-hook span (`_unpublish_run` in the same `finally`), with the agent attached as the principal's `actor` (`Principal(kind="agent", subject=agent.name, provider=AGENT_PRINCIPAL_PROVIDER)`, `runtime.py`); a `None` principal is published as `Principal.anonymous()`. The first non-anonymous run records `SessionOwner(subject, provider, namespace)` under `Session.Keys.OWNER`. The accessors are the only spellings: `session.get_principal()`, `session.get_owner()`, `session.get_tool_filter()` (the access gate's decision for the run, `None` without an `authorization` block) and `ToolContext.principal`. The `ak.` prefix (`KeyValueCache.RESERVED_PREFIX`, `core/util/key_value_cache.py`) makes those keys unwritable from application code (`set`/`delete`/`clear` raise `ValueError`), which is what keeps the published principal unforgeable and pending HITL decisions safe from a `clear()`. The owner record is `Session.Keys.OWNER = "ak.owner"` in the session's own data, and `Session.set`/`delete` refuse every `ak.` key and the two cache keys (`v_cache`, `nv_cache`) with `ValueError`, so no application or framework key can collide with it or replace a cache; a store's `load` (and the realtime connection's per-turn copy, `RealtimeConnection._rebuild`) rebuilds through `Session.from_stored(session_id, entries)`, a constructor and the one unchecked writer (so nothing public restores over a session in use): it takes the stored entries whole, is public because a bring-your-own `SessionStore` rebuilds the same way, and puts every entry back as stored. Nothing migrates the `owner` key 0.10.x kept the record under: there it is ordinary data, and such a session has no owner. `Session.get` and `get_all` hand out the owner record as a copy. An owner record that exists and cannot be read (a stored null included; presence is `Session.has_owner_record()`, never the value) makes `AccessGate.authorize_session` refuse everyone (fail closed). Threaded down from `ChatService.execute*` (`req.principal`, set by the surface's identity dependency and never honoured from a client body) → `AgentHandler.run*` → `AgentService.run_multi`/`stream_multi`, so hooks and tools read who a request acts as without it being threaded through every call signature. See Identity and Access
 - **Async context manager**: `async with session:` acquires a lock and sets the session as the current context via `contextvars`
 - **`Session.current()`**: Class method to retrieve the active session from any code running within the session context
 
@@ -105,7 +105,7 @@ Encapsulates framework-specific execution logic:
   - Each adapter's `resume()` mirrors its own `run()` envelope — same `ToolContext`, same framework-context load/store, same resolved run options — and writes/clears the record **inside the `try` after a successful call**, never in a `finally`. Framework-specific rejections go **above the `try`**, because the adapter's blanket `except Exception` would otherwise flatten them into a generic reply.
   - **Clearing is the adapter's alone — `Runtime` does not tidy up afterwards.** It cannot tell a failure from an ordinary reply, since an adapter reports framework failures as `AgentReplyText`, so a fallback there would delete the record on a transient error and leave the human's decision unappliable. The record surviving *is* the retry signal. An adapter that forgets to clear leaves a phantom pause; one that clears too early loses a retry.
   - **A replacing adapter supersedes only its own framework's records**, via `PausedRunState.clear_for_runner(session, self.name)`. One session can be shared by agents on different frameworks — the client sends the session id and names the agent per request — and a framework session is keyed by runner name, so those pauses are independent. `PausedRun.runner` is what makes that possible; `add` derives it from `Agent.current()` when the caller omits it, so the scoping cannot be lost by forgetting to pass it. It is **stored** rather than resolved from `agent` through the registry because the record outlives the agent: a redeploy that rebinds a name to another framework would otherwise resolve to the wrong adapter, which `Runtime` now refuses as its sixth failure mode.
-  - **Deciding from a messaging platform** (#609) adds no new seam: a button press parses into the same `AgentResumeRequestAny` a REST caller sends, so it rides the ordinary `InboundRequest.requests` list and the pipeline cannot tell the two apart. The platform half is `OutboundAdapter.deliver_paused` and the per-platform parsing in the Messaging Integrations section below. OAK ships **no approver policy** — anyone who can see the message can press — but the presser's identity reaches the run as `acting_user_id`, so an application enforces policy in a `PreHook`.
+  - **Deciding from a messaging platform** (#609) adds no new seam: a button press parses into the same `AgentResumeRequestAny` a REST caller sends, so it rides the ordinary `InboundRequest.requests` list and the pipeline cannot tell the two apart. The platform half is `OutboundAdapter.deliver_paused` and the per-platform parsing in the Messaging Integrations section below. OAK ships **no approver policy** (anyone who can see the message can press), but the presser reaches the run as its principal (`provider: messaging:<platform>`, the platform user as `subject`; `session.get_principal()`), so an application enforces policy in a `PreHook`, or with an `authorization` grant to `provider:messaging:<platform>`.
   - What each framework can carry back differs and is not smoothed over: OpenAI appends a second paused run (its `RunState` is a self-contained snapshot) and refuses both a structured answer and a prompt; LangGraph, Pydantic AI, ADK, MAF and Claude replace; LangGraph and Pydantic AI accept a prompt beside a decision; OpenAI, ADK, MAF and Claude reject it (Claude also rejects an image or file, since Claude Code answers any new input sent with a resume and drops the deferred call).
 - Each framework implements its own Runner (e.g., `OpenAIRunner`, `LangGraphRunner`, `CrewAIRunner`, `GoogleADKRunner`, `SmolagentsRunner`, `PydanticAIRunner`, `MAFRunner`, `ClaudeRunner`)
 - Runners handle: creating `ToolContext`, converting request models to framework-native formats, invoking the framework's execution API, converting responses back to `AgentReply`
@@ -133,7 +133,7 @@ Global orchestrator and agent registry:
 - **Session store**: `sessions()` returns the configured `SessionStore`
 - **`run(agent, session, requests, principal=None) -> AgentReply`**: The central execution method:
   1. Acquires session lock (`async with session`)
-  2. Admits the run (`_admit`): with an `authorization` block it asks the access gate (`Runtime.access_gate()`, the enabled-check that keeps `identity/` unimported without the block), in this order and before anything is published or any pre-hook runs: the level on the agent (`authorize_agent_async`, handed `agent.descriptor`, so the run does not depend on the agent being registered in the current runtime), the session's ownership (`authorize_session`) and the run's tool filter (`tool_filter_async`). Then it publishes the run's principal (`_publish`: the one the surface authenticated, else `Principal.anonymous()`, with the agent attached as `actor`) and the filter through `Session._publish_run`, and records the session's owner on the first authenticated run. `run` lets the gate's `PermissionError` (no level on a visible agent, a session that is another principal's) and `AgentNotFoundError` (an agent the principal may not see) propagate; `stream` yields one `StreamChunk(error, done=True)` for either and stores nothing. A resume is still checked against the principal that paused (`PermissionError`) inside the run (see Session's Identity publication, and Identity and Access for the gate)
+  2. Admits the run (`_admit`): with an `authorization` block it asks the access gate (`Runtime.access_gate()`, the enabled-check that keeps `identity/` unimported without the block), in this order and before anything is published or any pre-hook runs: the level on the agent (`authorize_agent_async`, handed `agent.descriptor`, so the run does not depend on the agent being registered in the current runtime), the session's ownership (`authorize_session`) and the run's tool filter (`tool_filter_async`, handed the level just resolved, which it passes to `Authorizer.check_tools`, so a run asks its authorizer for the level once). Then it publishes the run's principal (`_publish`: the one the surface authenticated, else `Principal.anonymous()`, with the agent attached as `actor`) and the filter through `Session._publish_run`, and records the session's owner on the first authenticated run. `run` lets the gate's `PermissionError` (no level on a visible agent, a session that is another principal's) and `AgentNotFoundError` (an agent the principal may not see) propagate; `stream` yields one `StreamChunk(error, done=True)` for either and stores nothing. A resume is still checked against the principal that paused (`PermissionError`) inside the run (see Session's Identity publication, and Identity and Access for the gate)
   3. Runs pre-hooks (agent hooks + system hooks like input guardrails)
   4. Calls `agent.runner.run(agent, session, requests)`
   5. Runs post-hooks (system hooks + agent hooks)
@@ -1078,8 +1078,98 @@ deleted).
   None` and `async check_tool(principal, agent_id, tool) -> Decision` (`allowed`, `reason`) are
   abstract; `filter_tools` and `visible_agents` default to asking those per tool and per candidate,
   and `capabilities` (`AuthorizerCapabilities.lists_resources`) says a backend lists agents
-  natively. An authorizer decides from the principal it is handed and stores nothing about it.
-  `StaticAuthorizer` (`static.py`) evaluates the policy in its own section of the block,
+  natively (no built-in does). `check_tools(principal, agent_id, tools, level=None) -> dict[str,
+  Decision]` decides every tool of a list with its reason, which is what a run's tool filter is
+  built from; its default is `filter_tools` and then `check_tool` for the reason of each tool left
+  out, and a backend that decides tools from the level overrides it to use the `level` it is
+  handed. `TieredAuthorizer` and `EngineAuthorizer` take that one-call path only while
+  `check_tools` is the most derived of the three (`_decides_lists()` reads the class's order of
+  resolution): a subclass that overrides `check_tool` or `filter_tools` alone is asked through the
+  base composition, so its override decides a run's tools. An authorizer decides from the
+  principal it is handed and stores nothing about it.
+  Three pieces every built-in backend shares (spec 10.2): `TieredAuthorizer` (`tiered.py`)
+  implements `check_tool`, `filter_tools`, `check_tools` (one level for the whole list, the
+  caller's when it holds one) and the tool half of `validate` from the section's
+  `tools` policy applied to the level its subclass's `agent_level` answers, so an engine decides
+  levels only (an engine cannot express the tier defaults); `AgentTags` (`tags.py`) reads an
+  agent's tags for a `tag:` grant; `SubjectMatcher` (`subjects.py`, re-exported from `static.py`)
+  is the subject grammar, and `SubjectMatcher.forms(principal)` lists exactly the forms that
+  match a principal, which an engine is asked about. The section's config model subclasses
+  `_TieredAuthorizerConfig` (`tools`).
+  `EngineAuthorizer(TieredAuthorizer)` (`engine.py`, spec 10.2a) is what the policy engines share
+  and what a policy system of an application's own subclasses by dotted path: a subclass sets
+  `name` and answers one question, `_allowed(EngineQuestion)` (may any of these `subjects` do
+  this `action` on this `resource`; the question carries the `principal` too, for attributes),
+  with `_allowed_many` for a batch API. The names are the section's `mapping`
+  (`AuthorizerMapping`, `mapping.py`, from `_AuthorizerMappingConfig` on
+  `_EngineAuthorizerConfig(_TieredAuthorizerConfig)`): a template per subject form, for an agent
+  and for a tag, a name per level, each with a fixed set of placeholders checked at construction
+  and rendered in one pass with no `str.format`. The defaults are OAK's own names; null leaves a
+  form, the tags or a level out. `agent_level` and `visible_agents` are one batch each (every
+  mapped level over the agent and its tags, the highest yes). Tools stay `TieredAuthorizer`'s
+  unless the mapping has a `tool` block: then the level is asked first, a system tool keeps its
+  declared tier and any other tool is one question to the engine (`tools` beside `mapping.tool`
+  is an `AKConfigError`, raised by `_AuthorizationConfig` so it names the section). An engine that
+  takes a name apart requires a type and an id (`require_typed`), and reads a name that takes no
+  placeholder with `AuthorizerMapping.literal(setting)` to check it when built. Only an answer that is `True` approves, and an engine that cannot
+  answer raises `AuthorizerError` (`identity/errors.py`), which names the engine and the kind of
+  failure and never carries the engine's own exception; the gate does not catch it.
+  `CasbinAuthorizer(EngineAuthorizer)` (`casbin.py`, spec 10.3, the `casbin` extra) is the first
+  engine: `authorization.casbin` names a `policy` file and optionally a `model`
+  (`_CasbinAuthorizerConfig`), read once into a `casbin.SyncedEnforcer` at construction. The
+  packaged model (`casbin_model.conf`, shipped in the wheel) takes `p, <subject>, <resource>,
+  <action>` rules and `g` rules that give one subject what another holds; it orders no levels,
+  since the highest yes is the level. The one question is `enforce(subject, resource, action)`
+  per subject until one is allowed, run for a whole batch in one `asyncio.to_thread` hop because
+  Casbin scans its policy on every call. Construction refuses, naming the setting, what Casbin
+  would drop or only report when asked: a line of an unknown rule type, a policy or grouping rule
+  of the wrong length, and (by one probe question) a request of another shape or a matcher that does not
+  evaluate.
+  `OpenFGAAuthorizer(EngineAuthorizer)` (`openfga.py`, spec 10.4, the `openfga` extra) asks an
+  OpenFGA store through the SDK's synchronous client, on a worker thread: `authorization.openfga`
+  names `api_url` and `store_id`, and optionally `authorization_model_id`, `api_token_key` (a
+  secret name), `timeout` and `membership_relation` (`_OpenFGAAuthorizerConfig`). The questions of
+  one decision are one batch check, each matched to its answer by correlation id. The caller's
+  user is the user of each check and everything else it is travels as contextual tuples (`user`,
+  `member`, `group:<name>`), never written to the store, at most the 100 a request carries. A
+  caller with no user (anonymous, a messaging sender) is asked as a reserved placeholder user of
+  the same type (`<type>:%no-user`), which a public tuple still reaches. An id is percent-encoded
+  where OpenFGA cannot take it (`OpenFGAAuthorizer.encode`: `%`, `:`, `#`, `*`, whitespace,
+  control characters), so a store names `provider:messaging:slack` as
+  `provider:messaging%3Aslack`. Its mapping model (`_OpenFGAMappingConfig`, set as
+  `MAPPING_MODEL`) changes two defaults: `everyone` is null and `authenticated` is
+  `access:authenticated`. A check OpenFGA will not evaluate (a type or relation its model lacks)
+  is an `AuthorizerError`, never a no, and the error carries the HTTP status and OpenFGA's code
+  but none of its text. A listing is the base class's batch of checks, not `list_objects`, which
+  stops at a server-side maximum without saying so. A request is made once
+  (`RetryParams(max_retry=0)`, and `retries = 0` on the configuration so urllib3 does not try a
+  connection again): the SDK's own retries wait out a `Retry-After` on the worker thread, far past
+  `timeout`. `timeout` bounds a request; the SDK splits a decision into 50-check requests, ten at a
+  time. Construction refuses an `api_url` that carries credentials, a mapped
+  level or fixed tool action OpenFGA could not hold as a relation, and an empty token secret. The
+  reference model ships as `openfga_model.fga` and `openfga_model.json`.
+  `AuthZENAuthorizer` (`authzen.py`, the `auth` extra for `httpx`) asks a policy decision point over
+  the OpenID Authorization API 1.0, whatever its product (`authorization.authzen.pdp_url`, the API's
+  default paths under it). A question is an access evaluation and the questions of one decision one
+  batch (`/access/v1/evaluations`), sent in requests of `batch_size` (50) since a decision point
+  limits a request in its own way; one that answers the batch with 404, 405 or 501 is asked one
+  evaluation at a time from then on. The subject is the caller's user (the type and id of the `user`
+  template), and what else the caller is travels as the subject's properties under the names
+  `subject_properties` gives (`subjects`, every name it goes by; `groups`; `roles`; `provider`;
+  `namespace`; `anonymous`; null leaves one out, and Cerbos reads roles from `cerbos.roles`). A
+  caller with no user is asked as the same reserved placeholder (`<type>:%no-user`) and its own
+  subject is never sent. Only a 200 with a boolean `decision` is an answer; anything else is an
+  `AuthorizerError` with the status and none of the body. One synchronous `httpx.Client` is kept
+  and asked on a worker thread; the decision point's metadata and a decision's `context` are not
+  read.
+  `ServiceHttp` (`identity/http.py`) is what the components that send a credential to a service
+  share: `no_cookies()`, the jar a kept client is built with so nothing one answer set travels with
+  the next caller's request (`authzen`, `rfc8693`), `quoted(address)`, which an address error repeats
+  the address through and which leaves out one with an `@` in it, and `is_plain_to_another_host(address)`, on which
+  `authzen`, `rfc8693` and `openfga` (when it sends a token) warn at construction about plain `http`
+  to a host other than this machine. A warning and not a refusal: a mesh or a tunnel may encrypt
+  the hop.
+  `StaticAuthorizer(TieredAuthorizer)` (`static.py`) evaluates the policy in its own section of the block,
   `authorization.static` (`grants` and `tools`; the shape `identity.provider.static` has, so a
   later engine adds a sibling section and no key of the block belongs to one backend). A grant is
   `subjects`, `agents`, `level`, applying to every pair it names (`GrantTable`, which raises
@@ -1093,7 +1183,8 @@ deleted).
   `hosted_descriptor` lookup), so no run reads the registry for a tag: over a shared registry
   the listing is a blocking store read, and the gate's synchronous form holds the event loop
   for its answer on the direct chat path. Only an agent hosted elsewhere is looked up in the
-  registry's listing, at most once per question or listing and through `asyncio.to_thread`. Tools: `ToolPolicyTable`
+  registry's listing, at most once per question or listing and through `asyncio.to_thread`
+  (`AgentTags`). Tools (`TieredAuthorizer`): `ToolPolicyTable`, built with the section it names in its errors,
   holds one policy per agent (`tiers`, `allow`, `deny`; a second policy for an agent is an
   `AKConfigError`); a tool is offered when it is not denied, is in the allow-list when there is
   one, and its tier is at or below the level; the tier is the policy's entry, else the tier the
@@ -1110,12 +1201,14 @@ deleted).
   registry lookups default together: a caller that hands in its own `descriptor_lookup` and no
   `hosted_descriptor` is answered from that lookup alone. `AuthorizerFactory` (`factory.py`)
   is the `core/util/factory.py` shape and builds **every backend from the block alone**:
-  `create(authorization_config)` resolves `static` through its `from_config`, refuses the reserved
-  engine names (`casbin`, `openfga`, `cedar`, `authzen`: "not shipped yet; use a dotted path"),
+  `create(authorization_config)` resolves `static`, `casbin`, `openfga` and `authzen` (the last
+  three behind `require_extra`) through their `from_config`, refuses the reserved engine name
+  (`cedar`: "not shipped yet; use a dotted path"),
   and hands a dotted-path `Authorizer` subclass the whole block (its own settings in
   `model_extra`). A new built-in backend follows the static one: a section named after it on
   `_AuthorizationConfig`, a `from_config` that reads it and finds whatever else it needs itself,
-  and no backend-specific parameter on the factory. `get()` is the process-wide, lock-guarded
+  and no backend-specific parameter on the factory (`ak-dev-new-authorizer` walks through it).
+  `get()` is the process-wide, lock-guarded
   instance, `None` without the block; `reset()` for tests. The config models refuse a key they do
   not take (`_GrantConfig`, `_ToolPolicyConfig` and `_StaticAuthorizerConfig` always,
   `_AuthorizationConfig` unless the type is a dotted path), because a misspelt `deny` or `tools`
@@ -1367,11 +1460,39 @@ deleted).
   (after a gate refusal too); `AgentRunner.process` in its `finally`, reading the body principal only
   when it names a `credential_ref`, so a redelivered message finds none. `AgentRunner._validate_credential_store`
   (from `AgentRunner.run` and `IOHandler._validate_topology`) refuses an `in_memory` store on a broker,
-  through `require_shared_store`.
+  through `require_shared_store`. `AgentRunner._build_credentials()` then builds the capability
+  (`CredentialManager.get()`) before the worker takes a message, so a missing encryption key or
+  default client secret stops it at startup; the GCP agent runner calls both too.
   `TokenExchanger(config)` (`exchange.py`) keeps `audience` and `scopes`, and `cacheable` (class
-  attribute, True) says whether the broker may cache what it issues; `PassthroughTokenExchanger` (warns
-  at construction, `cacheable = False`) forwards the inbound token, expiring at `min(exp, now + inbound_ttl)`;
-  `TokenExchangerFactory.create(config, inbound_ttl)` refuses the reserved `rfc8693`, `entra_obo`,
+  attribute, True) says whether the broker may cache what it issues. Its one method is
+  `exchange(inbound, audience, scopes, actor, agent)`: `agent` is the `AgentIdentitySpec` of the run's
+  agent (its subject always set, and the client it exchanges as when its descriptor declares one), so
+  an exchange can be made as the agent. `issued_to(agent)` says which client a token is issued to
+  (the agent's `client_id` by default), and `issued_by()` where and how (empty by default; for
+  `rfc8693` the endpoint and the token types); the broker keys its cache by both.
+  `PassthroughTokenExchanger` (warns
+  at construction, `cacheable = False`) forwards the inbound token, expiring at `min(exp, now + inbound_ttl)`.
+  `RFC8693TokenExchanger` (`rfc8693.py`, spec 10.7, the `auth` extra for `httpx`) is OAuth 2.0 Token
+  Exchange at the entry's `rfc8693.token_endpoint`: a form with the inbound credential as
+  `subject_token`, the audience and the scopes asked for, and no `actor_token`. It asks as the agent's
+  own client (`identity.client_id`, the secret named by `identity.client_secret_key`), else the
+  entry's default client; an agent that declares half a client, or none where the entry names no
+  default, is refused with `CredentialError` and nothing is sent (read by presence: an empty id
+  or secret key is a declared client, never the default). Secrets are read through
+  `SecretManager` per exchange (the default client's once more at startup). `basic` client auth
+  form-encodes the id and the secret before Base64 (RFC 6749 section 2.3.1, which Keycloak decodes),
+  `post` puts them in the form. The token expires by a finite `expires_in`, else its own `exp`, else
+  now (never cached). The answer is held to what was asked: an `issued_token_type` other than the
+  one requested, or a token presented as anything but `Bearer` (`N_A` only when something else than
+  an access token was asked for), is a `CredentialError`. A refusal carries the endpoint's `error`
+  code only when it looks like a code and shares nothing with what was sent (no credential inside it,
+  it inside none, no run of 8 characters in common), else the HTTP status; the description goes to the debug log with the token and the secret
+  struck out in every form they travelled in. One synchronous `httpx.Client` is kept, with no
+  cookies, and asked on a worker thread; no redirect is followed.
+  `_ExchangerConfig` requires the `rfc8693` block for that type and refuses it under any other (the
+  default type forwards the user's token).
+  `TokenExchangerFactory.create(config, inbound_ttl)` builds `passthrough` and `rfc8693` (the second
+  behind `require_extra("auth", ...)`), refuses the reserved `entra_obo` and
   `id_jag`, builds a dotted path with its entry, and `create_all` keys by audience (duplicates refused);
   `IssuedToken` hides its token from `repr`. `CredentialBroker` (`broker.py`, no cipher):
   `token_for(audience, scopes=None)` raises `CredentialError` for no store ("not configured", or
@@ -1379,9 +1500,10 @@ deleted).
   exchanger, an inbound entry that is gone (read before the cache, so a released or expired run is
   served nothing), a failed exchange (type only, never the token) or an unreachable store; when the
   exchanger is `cacheable` it caches issued tokens under `cred:issued:<sha256 of [subject, provider,
-  namespace, agent_id, audience, sorted scopes, sha256 of the inbound credential]>` until 30 s before
-  expiry. `ToolContext.credentials`
-  is `CredentialBroker.for_run(principal, agent.descriptor.id)` and never raises.
+  namespace, agent_id, the exchanger's `issued_to` and `issued_by`, audience, sorted scopes, sha256 of the inbound credential]>` until 30 s before
+  expiry. It hands every exchange the agent's identity, a copy whose `subject` falls back to the agent
+  id (`for_run` and `CredentialManager.broker` take `identity`). `ToolContext.credentials`
+  is `CredentialBroker.for_run(principal, descriptor.id, descriptor.identity)` and never raises.
 - **Contract suites** (imported from test code only): `identity/provider/testing.py` has
   `IdentityProviderContract` (fixtures `provider`, `valid_credential` as `(credential, expected
   fields)`, `invalid_credentials`) and `RoleMapperContract` (`mapper`, `cases`);
@@ -1389,7 +1511,8 @@ deleted).
   over `DESCRIPTORS`) and a set of principals and asserts what each may do, so a new backend
   overrides the `authorizer` fixture with one holding that policy; `identity/credential/testing.py`
   has `CredentialStoreContract` (override `make_store`, a function from a cipher to a store over one
-  shared backend). The `static_identity` fixture
+  shared backend) and `TokenExchangerContract` (override `exchanger` and `inbound`, and `agent` for an
+  exchanger that reads the agent's client). The `static_identity` fixture
   in `tests/conftest.py` installs a recording static provider on `IdentityProviderFactory.get`.
 - **Exports**: `agentkernel.identity` resolves lazily (PEP 562): `IdentityProvider`,
   `RequestContext`, `AuthenticationError`, `IdentityProviderFactory`, `RequestAuthenticator`,
@@ -1558,7 +1681,7 @@ inert when disabled. To add a provider, use the `ak-dev-new-sandbox-provider` sk
   built-in short names are `if/elif` real-import branches listed in `_BUILTIN_PROVIDER_NAMES`; a
   dotted-path `type` resolves via `resolve_dotted` (bring-your-own). Providers: `local_subprocess`
   (no isolation), `docker` (container), `kubernetes` (pod per sandbox; RBAC impersonation for
-  user identity), `e2b` (micro-VM), `daytona` (cloud container), `ec2_ssm` (attach-only). Broker
+  user identity), `e2b` (micro-VM), `daytona` (cloud container), `ec2_ssm` (attach-only), `boxd` (micro-VM machine per sandbox). Broker
   flavors: `thread` (default, dedicated loop thread), `embedded` (inline/synchronous), and
   `queue` (#503, transport-backed, below); `BrokerWorkerCore` is the shared engine.
 - **The `queue` broker flavor** (#503: `broker/queue.py`, `broker/queue_worker.py`,
@@ -1868,7 +1991,7 @@ ak-py/src/agentkernel/
 │   ├── packages.py          # PackageSpecRule ABC, python/node rules, PackageSpecRuleFactory, PackageInstaller
 │   ├── hooks.py             # SandboxPreHook (task-completion ingestion)
 │   ├── testing.py           # FakeSandboxProvider + SandboxProviderContract (BYO test suite)
-│   ├── providers/           # local_subprocess, docker, kubernetes, e2b, daytona, ec2_ssm;
+│   ├── providers/           # local_subprocess, docker, kubernetes, e2b, daytona, ec2_ssm, boxd;
 │   │                        #   process.py: ProcessKiller (env-marker kill for docker/kubernetes)
 │   └── broker/              # embedded, thread, queue flavors + BrokerWorkerCore + QueueBrokerWorker
 ├── schedule/                # Scheduling capability (deferred + recurring chat execution)

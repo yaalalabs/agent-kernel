@@ -361,7 +361,7 @@ and for the application side (resolution order, caching, rotation) see the
 ## WebSocket Mode
 
 Set `execution_mode = "async"` to front the ECS service with a **WebSocket API Gateway**
-instead of (or alongside) the HTTP API. Since WebSocket API Gateway only supports a
+instead of (or alongside) the REST API. Since WebSocket API Gateway only supports a
 **VPC Link V1** integration, and V1 requires a Network Load Balancer target, the
 `rest-service` module adds an internal NLB in front of the existing ALB whenever WebSocket
 mode is enabled: the same ECS service serves both REST and WebSocket ingress.
