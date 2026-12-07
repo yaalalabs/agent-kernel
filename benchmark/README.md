@@ -64,6 +64,8 @@ The stages of a benchmark run, and the command that runs each (`run` chains 0–
    ├─ 3.1 Wait       what is left of after_all_steps_wait_s (0 s) since the last step ended (since
    │                 deploy_started if no step ran); in run and by hand; skipped without after_all_steps fetchers
    ├─ 3.2 Per step   each per-step fetcher over each step's [started, ended] → raw files in that step folder
+   │                 (every fetcher writes its own <family>.<fetcher>.csv, e.g. resource-usage.<fetcher>.csv; a re-run
+   │                 replaces that fetcher's file once the new read succeeded)
    │                 (traces, scaling, resources: plot fills the step CSVs from them; a step folder without
    │                 client-requests.csv is skipped)
    ├─ 3.3 Whole run  each whole-run fetcher (per_step = False, e.g. cost) once over [deploy_started, now]
@@ -76,7 +78,7 @@ The stages of a benchmark run, and the command that runs each (`run` chains 0–
    ├─ 4.1 each step: per-request.csv and per-time-window.csv built from client-requests.csv, step-metadata.json
    │      and the raw fetcher files in its folder (replaced on every plot, so late data fills in), then its graphs
    │      (a step folder from before plot built them is drawn from its CSVs; one without its files is skipped)
-   └─ 4.2 cost graph (only if cost.csv exists); no built-in graph reads the stage 3.3 data yet
+   └─ 4.2 cost graph (only if a cost.<fetcher>.csv exists); no built-in graph reads the stage 3.3 data yet
 
 5. Finish
    ▶ ak-bench finish --deployment D      (warns about steps after-all-steps hasn't read yet, then tears down anyway)
@@ -150,7 +152,7 @@ uv run ak-bench post-run --deployment <id>    # later, once the bill is in
 
 [ak-bench.example.yaml](ak-bench.example.yaml) lists every key with its default. Unknown keys are refused, naming the
 key. Any key can also be set by an `AK_BENCH_`-prefixed environment variable, nested keys joined with `__`
-(`AK_BENCH_STEP_RUN__TIME_WINDOW_S=5`); it wins over the file.
+(`AK_BENCH_STEP_RUN__THROUGHPUT_LATENCY_WINDOW_S=5`); it wins over the file.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -162,15 +164,38 @@ key. Any key can also be set by an `AK_BENCH_`-prefixed environment variable, ne
 | `step_run.after_step_wait_s` | `60` | Wait before the after-step fetch; only when the host has after-step fetchers |
 | `step_run.after_all_steps_wait_s` | `0` | How long `after-all-steps` waits after the last step ended (it waits only what is left), in `run` and by hand; skipped when the host has no after-all-steps fetchers. Set it to at least the slowest fetcher's data delay |
 | `step_run.client_timeout_s` | `300` | A request with no reply by then is a timeout |
-| `step_run.time_window_s` | **required** | Width of one row in `per-time-window.csv`; must be > 0 |
+| `step_run.throughput_latency_window_s` | **required** | Span of the throughput and latency columns in `per-time-window.csv` (Tx/s, Rx/s, errors, timeouts, latency percentiles); must be > 0. Fetcher readings don't use it. Renamed from `time_window_s`, which is now refused |
 | `step_run.cooldown_poll_interval_s` | `10` | Time between two cool-down polls |
 | `step_run.cooldown_lookback_s` | `180` | How far back each cool-down check reads |
 | `steady_traffic.min_send_interval_s` / `max_send_interval_s` | `1` / `5` | Random gap between a client's requests (steady) |
 | `steady_traffic.load_time_s` | `300` | How long steady load is sent |
-| `fetchers.default.poll_interval_s` | **required** | Poll interval of a during-step fetcher not listed by name |
-| `fetchers.<name>.poll_interval_s` | | Poll interval for the fetcher `<name>`; wins over the interval the host gives the fetcher. A name no host has is refused before deploy |
+| `fetchers.default.poll_interval_s` | **required** | Poll interval of a during-step fetcher not listed by name; `0` = read again as soon as the last read returns |
+| `fetchers.<name>.poll_interval_s` | | Poll interval for the fetcher `<name>`; wins over the interval the host gives the fetcher; `0` allowed, as above. A name no host has is refused before deploy |
 | `host_settings.<host>.max_cooldown_s` | | Overrides `step_run.max_cooldown_s` for that host; other keys go to `deploy.sh` as `AK_BENCH_HOST_SETTINGS`. Don't leave `AK_BENCH_HOST_SETTINGS` exported in your shell: ak-bench reads it as `host_settings` |
 | `mock_agent.min_delay` / `max_delay` | | Both set: mock agent sleeping a random delay in [min, max]. Block left out: real agent. Only one set, a negative value, or min > max: `deploy` refuses |
+
+### `per-time-window.csv`
+
+Every value is stored and drawn at the time it describes, with the precision its source has. Never squeeze a value
+into wider time slots than its own: a sub-second reading stays sub-second, a per-minute value is drawn across its
+minute.
+
+One row per window start (every `throughput_latency_window_s` from the step start) plus one per reading time, sorted
+by `ts` (milliseconds). A reading that lands on a window edge shares the window's row. Nothing is carried forward: a
+cell is filled only on the row of its own reading.
+
+| Column | On which rows |
+|---|---|
+| `ts` | every row |
+| `window_start` | window rows only (the same time as `ts`) |
+| `step_part` | every row: a window row takes the part covering most of it (the window of the first send is `load`); a reading row the part its `ts` falls in |
+| `tx_per_s`, `rx_per_s`, `errors`, `timeouts`, `latency_p0` .. `latency_p100` | window rows only |
+| `<queue>.waiting.<fetcher>`, `<queue>.in_flight.<fetcher>` | the row at the reading's `ts` |
+| `<tier>.<count_type>.<fetcher>` | a point reading: the row at its `ts`; a span value (`period_s` set): the row at its period start, clipped to the step start |
+| `<tier>.<metric>.<stat>.<fetcher>` | as worker counts; the workers' values of that one moment or period combined (p0..p100, min / avg / max) |
+
+The graphs draw a point reading at its exact time (dots joined by a line; a failed poll leaves no reading, so the line joins the readings on either side of it; the failure is an `ERROR` line in the run log) and a span value
+flat across its period.
 
 ## Extending
 

@@ -80,7 +80,7 @@ class StepRunner:
         if fetchers.after_step:  # nothing to wait for without after_step fetchers
             await asyncio.sleep(cfg.after_step_wait_s)
             for f in fetchers.after_step:
-                await asyncio.to_thread(self.invoker.fetch_and_store, f, "after_step", started, end.at, step_dir)
+                await asyncio.to_thread(self.invoker.fetch_and_store, f, "after_step", started, end.at, step_dir, replace=True)
 
         timed_out = sum(r.status == RequestStatus.TIMEOUT for r in load.records)
         if timed_out:

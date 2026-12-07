@@ -28,9 +28,19 @@ class FetcherSchedule:
         for f in self.all():
             if not getattr(f, "name", ""):
                 raise HostRefused(f"host '{host}': fetcher {type(f).__name__} has no name")
-            if f.name in seen:  # result rows are keyed by name, so one would overwrite the other
+            if f.name in seen:  # each fetcher's CSV is named after it, so one would overwrite the other
                 raise HostRefused(f"host '{host}': fetchers {type(seen[f.name]).__name__} and {type(f).__name__} both have the name '{f.name}'")
+            if "/" in f.name or "\\" in f.name:  # the name is part of its CSV's file name
+                raise HostRefused(f"host '{host}': fetcher name '{f.name}' has a path separator")
             seen[f.name] = f
+        stored_in: dict[int, str] = {}
+        for list_name in ("during_step", "after_step", "after_all_steps", "after_teardown"):
+            for f in getattr(self, list_name):
+                if id(f) in stored_in:  # one CSV per fetcher: the later list's re-read would delete what the earlier one stored
+                    raise HostRefused(
+                        f"host '{host}': fetcher '{f.name}' is in two storing lists ({stored_in[id(f)]}, {list_name}); use two fetchers"
+                    )
+                stored_in[id(f)] = list_name
         for list_name in ("during_step", "cooldown_checks", "after_step"):
             for f in getattr(self, list_name):
                 if not f.per_step:  # these lists only get one step's range

@@ -1,7 +1,15 @@
 from datetime import UTC, datetime
 
 import pytest
-from mocks.fetchers import MockCostFetcher, MockResourceFetcher, MockScalingFetcher, MockTraceFetcher, RaisingFetcher, WrongTypeFetcher
+from mocks.fetchers import (
+    MockCostFetcher,
+    MockQueueDepthFetcher,
+    MockResourceFetcher,
+    MockScalingFetcher,
+    MockTraceFetcher,
+    RaisingFetcher,
+    WrongTypeFetcher,
+)
 
 from ak_bench.errors import FetcherTypeError, HostRefused, ScriptFailed
 from ak_bench.fetchers.core.fetcher_schedule import FetcherSchedule
@@ -85,7 +93,7 @@ def test_deployment_json_round_trip_and_missing_key():
 def test_invoker_logs_failure_and_stores_nothing(tmp_path, run_info, deployment, fetcher):
     log = RunLog(tmp_path / "run.log", "step")
     assert FetcherInvoker(run_info, deployment, log).fetch_and_store(fetcher, "after_step", T0, T1, tmp_path) is False
-    assert not (tmp_path / "resource-usage.csv").exists()
+    assert not list(tmp_path.glob("*.csv"))
     line = (tmp_path / "run.log").read_text()
     assert " ERROR step fetcher broken in after_step failed: " in line
 
@@ -103,6 +111,18 @@ def test_invoker_fetch_returns_result_or_logs(tmp_path, run_info, deployment):
 def test_validate_refuses_two_fetchers_with_one_name():
     with pytest.raises(HostRefused, match="host 'h': fetchers MockTraceFetcher and MockResourceFetcher both have the name 'x'"):
         FetcherSchedule(after_step=[MockTraceFetcher("x"), MockResourceFetcher("x")]).validate("h")
+
+
+def test_validate_refuses_a_fetcher_in_two_storing_lists_but_allows_cooldown_checks():
+    f = MockQueueDepthFetcher("sqs")
+    FetcherSchedule(during_step=[f], cooldown_checks=[f]).validate("h")
+    with pytest.raises(HostRefused, match="fetcher 'sqs' is in two storing lists \\(during_step, after_step\\); use two fetchers"):
+        FetcherSchedule(during_step=[f], after_step=[f]).validate("h")
+
+
+def test_validate_refuses_a_name_that_is_not_a_file_name():
+    with pytest.raises(HostRefused, match="fetcher name 'aws/x' has a path separator"):
+        FetcherSchedule(after_step=[MockTraceFetcher("aws/x")]).validate("h")
 
 
 def test_validate_accepts_one_fetcher_in_several_lists():

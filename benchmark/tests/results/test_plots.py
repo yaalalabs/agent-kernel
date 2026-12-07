@@ -6,9 +6,12 @@ from mocks.fetchers import MockCostFetcher
 from test_results import at, build, deployment, host, step_dir  # noqa: F401  (fixtures shared with the CSV tests)
 
 from ak_bench.fetchers.core.cost import CostInfo, CostItem
+from ak_bench.fetchers.core.fetcher_schedule import FetcherSchedule
+from ak_bench.hosts.host import Host
+from ak_bench.results.common.keyed_csv import KeyedCsv
 from ak_bench.results.graphs.cost_graph import CostReport
 from ak_bench.results.graphs.plots import Plots
-from ak_bench.results.graphs.step_graphs import StepPlots
+from ak_bench.results.graphs.step_graphs import StepPlots, Timeline
 from ak_bench.run.run_log import RunLog
 
 STEP_GRAPHS = ["01-stage-times.png", "02-stage-breakdown.png", "03-timeline.png", "04-every-request.png", "05-resource-usage.png"]
@@ -35,6 +38,7 @@ def test_every_steady_graph_from_recorded_data(step_dir, host, deployment, run_l
 
 def test_burst_with_all_empty_resource_data_still_draws_every_panel(step_dir, host, deployment, run_log):  # noqa: F811
     (step_dir / "resource-usage.csv").unlink()
+    host.fetchers.during_step[0].period_s = 60  # scaling as one value per minute: drawn as spans
     build(step_dir, host, deployment)
     second = step_dir.parent / "step-2"
     second.mkdir()  # a step with no data at all
@@ -49,7 +53,7 @@ def test_burst_with_all_empty_resource_data_still_draws_every_panel(step_dir, ho
 
 
 def test_every_request_bands_group_requests_by_send_window():
-    windows = [{"window_start": "2026-11-24T10:00:00.000Z"}, {"window_start": "2026-11-24T10:00:01.000Z"}]
+    windows = [{"ts": "2026-11-24T10:00:00.000Z"}, {"ts": "2026-11-24T10:00:01.000Z"}]
     row = lambda sent, latency, status="ok": {"sent": sent, "latency_s": latency, "status": status}
     requests = [
         row("2026-11-24T10:00:00.900Z", "0.5"),  # completes in window 1, but was sent in window 0
@@ -133,11 +137,38 @@ def test_count_axis_starts_at_zero_and_period_edges_sit_on_the_minute():
         flat = numpy.full(130, 5.0)
         Plots.zero_based(ax, [flat], integer=True)
         assert ax.get_ylim() == (0, 8.0)  # a flat 5 is not drawn as 4.8-5.2
-        windows = [{"window_start": "2026-12-07T06:22:16.472Z"}]
-        StepPlots._period_edges(ax, windows, numpy.arange(130.0), 60)
-        assert [line.get_xdata()[0] for line in ax.lines] == [43.0, 103.0]  # 06:23:00 and 06:24:00, in the windows starting 43 s and 103 s
+        tl = Timeline([{"ts": "2026-12-07T06:22:16.472Z", "window_start": "2026-12-07T06:22:16.472Z"}], Host("mock", FetcherSchedule()))
+        tl.end = 130.0
+        StepPlots._period_edges(ax, tl, 60)
+        assert [line.get_xdata()[0] for line in ax.lines] == pytest.approx([43.528, 103.528])  # exactly 06:23:00 and 06:24:00
     finally:
         plt.close(fig)
+
+
+def timeline_row(seconds: float, window: bool = False, **cells: str) -> dict[str, str]:
+    """A per-time-window.csv row `seconds` after 10:00:00 (an epoch-minute edge)."""
+    ts = KeyedCsv.cell(at(seconds))
+    return {"ts": ts, "window_start": ts if window else ""} | cells
+
+
+def test_timeline_draws_each_reading_at_its_exact_time_and_joins_over_a_failed_poll(host):  # noqa: F811
+    # readings at 0.25, 0.5, 1 and 5 s; the polls between 1 s and 5 s failed, so they have no row
+    rows = [timeline_row(0, True), timeline_row(0.25, q="1"), timeline_row(0.5, q="2"), timeline_row(1, True, q="3"), timeline_row(5, q="4")]
+
+    x, y = Timeline(rows, host).series("q", "transport")
+
+    assert list(x) == [0.25, 0.5, 1, 5] and list(y) == [1, 2, 3, 4]  # exact times, one joined line
+
+
+def test_timeline_draws_a_span_value_flat_across_its_period_clipped_to_the_step(host):  # noqa: F811
+    host.fetchers.during_step[0].period_s = 60  # scaling: one value per minute
+    rows = [timeline_row(30, True, c="1"), timeline_row(60, c="2"), timeline_row(90, True), timeline_row(150, True), timeline_row(180, c="5")]
+
+    x, y = Timeline(rows, host, KeyedCsv.cell(at(205))).series("c", "scaling")
+
+    # step from 10:00:30 to 10:03:25: 30-60 s clipped to the step start, 60-120 s, no 120-180 value (a gap), 180-240 s clipped to the step end
+    assert numpy.allclose(x, [0, 30, 30, 90, numpy.nan, 150, 175], equal_nan=True)
+    assert numpy.allclose(y, [1, 1, 2, 2, numpy.nan, 5, 5], equal_nan=True)
 
 
 def test_cost_graph_only_when_cost_csv_exists(tmp_path, run_log):

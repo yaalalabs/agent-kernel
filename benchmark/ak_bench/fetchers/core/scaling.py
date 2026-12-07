@@ -15,30 +15,18 @@ class CountSample:
 
 
 @dataclass
-class WorkerSpan:
-    tier: str
-    worker: str
-    started: datetime
-    stopped: datetime | None
-    extra: dict = field(default_factory=dict)
-
-
-@dataclass
 class ScalingInfo:
     samples: list[CountSample] = field(default_factory=list)
-    spans: list[WorkerSpan] = field(default_factory=list)
 
 
 class ScalingInfoFetcher(BaseFetcher[ScalingInfo]):
     result_type = ScalingInfo
+    family_file = "scaling-samples"
     count_types: frozenset[str] = frozenset()
 
     def store(self, result: ScalingInfo, results: Path) -> None:
-        KeyedCsv(results / "scaling-samples.csv", ["ts", "tier", "count_type", "value", "fetcher"], ["ts", "tier", "count_type", "fetcher"]).upsert(
+        KeyedCsv(self.csv_path(results), ["ts", "tier", "count_type", "value", "fetcher"]).append(
             {**asdict(sample), "fetcher": self.name} for sample in result.samples
-        )
-        KeyedCsv(results / "worker-spans.csv", ["tier", "worker", "started", "stopped", "extra", "fetcher"], ["tier", "worker", "fetcher"]).upsert(
-            {**asdict(span), "fetcher": self.name} for span in result.spans
         )
 
     def is_settled(self, now: ScalingInfo, start: ScalingInfo | None) -> bool:

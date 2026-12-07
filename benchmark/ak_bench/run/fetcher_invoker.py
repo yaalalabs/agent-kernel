@@ -16,9 +16,10 @@ class FetcherInvoker:
         self.deployment = deployment
         self.run_log = run_log
 
-    def fetch_and_store(self, f: BaseFetcher, list_name: str, start: datetime, end: datetime, results: Path) -> bool:
+    def fetch_and_store(self, f: BaseFetcher, list_name: str, start: datetime, end: datetime, results: Path, replace: bool = False) -> bool:
+        """`replace`: this read replaces the fetcher's rows from an earlier read of the folder (a re-run), not adds to them."""
         try:
-            f.fetch_and_store(self.run, self.deployment, start, end, results)
+            f.fetch_and_store(self.run, self.deployment, start, end, results, replace)
             return True
         except Exception as e:  # noqa: BLE001 - any fetcher failure is logged, never stops the run
             self._log_failure(f, list_name, e)

@@ -85,7 +85,8 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   - `step_run.cooldown_lookback_s`, default `180`: how far back each `cooldown_checks` `fetch()` reads
     (window `(now − lookback, now)`), so sources that report per period (e.g. 1-minute metrics) still return their
     latest value.
-  - Keys marked "no default" there (`step_run.time_window_s`, `fetchers.default.poll_interval_s`) are required;
+  - Keys marked "no default" there (`step_run.throughput_latency_window_s`, renamed from `time_window_s` 2026-12-07, and
+    `fetchers.default.poll_interval_s`, `>= 0`) are required;
     a missing one is a load-time error naming the key.
   - Unknown keys are refused, naming the key.
 - The poll interval of the fetcher registered as `<name>` when it runs in `during_step`: `fetchers.<name>.poll_interval_s`
@@ -214,19 +215,19 @@ of restating them, and only adds what the harness build needs to pin down. Part 
 
   | Family | `T` (dataclass) | `store()` writes | `is_settled()` |
   |---|---|---|---|
-  | `ScalingInfoFetcher` | `ScalingInfo` (`CountSample`s, `WorkerSpan`s) | `scaling-samples.csv`, `worker-spans.csv` | every tier's latest `running` count == its starting count |
-  | `ResourceUsageFetcher` | `ResourceUsage` (`ResourceSample`s) | `resource-usage.csv` | – |
-  | `TraceFetcher` | `TraceInfo` (`{request_id: {stage: ts}}`) | `stage-timestamps.csv` | – |
-  | `QueueDepthFetcher` | `QueueInfo` (`QueueDepth` samples) | `queue-depth.csv` | every queue's latest reading has 0 waiting and 0 in flight (start unused) |
-  | `CostFetcher` | `CostInfo` (`CostItem`s) | `cost.csv` | – |
+  | `ScalingInfoFetcher` | `ScalingInfo` (`CountSample`s) | `scaling-samples.<fetcher>.csv` | every tier's latest `running` count == its starting count |
+  | `ResourceUsageFetcher` | `ResourceUsage` (`ResourceSample`s) | `resource-usage.<fetcher>.csv` | – |
+  | `TraceFetcher` | `TraceInfo` (`{request_id: {stage: ts}}`) | `stage-timestamps.<fetcher>.csv` | – |
+  | `QueueDepthFetcher` | `QueueInfo` (`QueueDepth` samples) | `queue-depth.<fetcher>.csv` | every queue's latest reading has 0 waiting and 0 in flight (start unused) |
+  | `CostFetcher` | `CostInfo` (`CostItem`s) | `cost.<fetcher>.csv` | – |
 
   - `ScalingInfoFetcher` also has `count_types` (e.g. `{"desired", "running"}`).
   - Dataclass fields as in #786 Scaling, Resource usage and Cost.
-- No duplicate rows: `store()` writes by key and replaces a row with the same key instead of adding it:
-  - counts: `ts, tier, count_type, fetcher`; spans: `tier, worker, fetcher` (latest wins);
-  - resource usage: `ts, tier, worker, metric, stat, fetcher`; queue depth: `ts, queue, fetcher`;
-  - stage timestamps: `request_id, stage`; cost: `period_start, period_end, service, metric, fetcher`.
-- `store()` is safe when two fetchers write the same file at once (`during_step` tasks run in parallel threads).
+- One CSV per fetcher, `<family>.<fetcher>.csv` (2026-12-07): `store()` appends its rows without reading the file;
+  a read in `after_step`, `after_all_steps` or `after_teardown` first deletes that fetcher's file (only once the read
+  succeeded, so a re-run replaces instead of adding). Readers take every fetcher's file of the family, plus a shared
+  `<family>.csv` from before the split for fetchers without a file of their own.
+- `store()` is thread-safe (`during_step` tasks run in parallel threads).
 - `FetcherSchedule`: the five lists `during_step`, `cooldown_checks`, `after_step`, `after_all_steps`, `after_teardown`; one
   fetcher object can be in several. Each list passes its own window to `fetch()`:
   - `during_step`: (last poll, now); `cooldown_checks`: (now − `cooldown_lookback_s`, now);
@@ -353,7 +354,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
      skipped with a run-log line;
   3. runs every whole-run fetcher once over (deploy start, now) into the deployment folder;
   4. records `after_all_steps_at` in `state.json`.
-  Can be run again (after `step --replace`, say): it re-reads every step, rows replace by key. Runs before `plot`.
+  Can be run again (after `step --replace`, say): it re-reads every step, each fetcher's file replaced by its new read. Runs before `plot`.
 - `plot` and `finish` warn, never refuse, naming the steps `after-all-steps` hasn't read yet (ended after
   `after_all_steps_at`, or all of them when it isn't set), only when the host has per-step `after_all_steps`
   fetchers. `finish` warns before tearing down, since teardown can delete what `after-all-steps` reads.
@@ -362,7 +363,7 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   log and `finish` exits with an error, so the person knows resources may be left running.
 - `post-run --deployment` or `--run-id`: runs `after_teardown` for (deploy start, teardown end), fills its CSVs, then
   draws only those fetchers' graphs (a fetcher family → graph map; today cost → `cost-by-service.png`; a fetcher with
-  no graph is logged and nothing is drawn for it); can be run again (rows replace by key).
+  no graph is logged and nothing is drawn for it); can be run again (each fetcher's file replaced by its new read).
 - `run [--host] [--mode] [--message-type] [--steps] [--build-ak-local]`: each list flag repeatable, default the config's
   list, else all; every `--steps` value checked
   against `load_steps` before anything is deployed; then per host × mode × message type: deploy → steps in the default
@@ -398,8 +399,8 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   - `client-requests.csv`, written by `step`, one row per request: request id, session id, user id, scheduled send,
     sent, first chunk, complete, latency (worked out by the step from the monotonic clock), status, settled (when it
     ended as an error or timeout), error text.
-  - `plot` lays out the windows from the step's own `step-metadata.json` (step times, `time_window_s`, poll
-    intervals), not from the current `ak-bench.yaml`, which can change between steps.
+  - `plot` lays out the windows from the step's own `step-metadata.json` (step times, `throughput_latency_window_s`, or
+    `time_window_s` for a step recorded before the rename, poll intervals), not from the current `ak-bench.yaml`, which can change between steps.
   - The client times in `client-requests.csv` and the step times in `step-metadata.json` are saved to the
     microsecond (every other file keeps milliseconds), so `plot` puts each request in the same window as the step's
     own clock would, and the client-side stage durations keep the client's precision.
@@ -408,24 +409,25 @@ of restating them, and only adds what the harness build needs to pin down. Part 
   `RESPONSE_POLL_START` / `RESPONSE_FOUND`) plus `CLIENT_RECEIVED_s`.
   - Duration = previous request-path stage → this stage; `CLIENT_RECEIVED_s` = `RESPONSE_DELIVERED` → complete;
     empty when either point is missing.
-- `per-time-window.csv`, windows of `time_window_s` from the step start: step part, Tx, Rx, errors, timeouts,
-  latency percentiles of requests completed in the window, each queue's depth, worker counts per
+- `per-time-window.csv`, one row per window start (windows of `throughput_latency_window_s` from the step start) and
+  one per reading time, keyed by `ts`: `ts`, `window_start` (window rows only), step part, Tx, Rx, errors, timeouts,
+  latency percentiles of requests completed in the window (window rows only), each queue's depth, worker counts per
   tier × count type × fetcher (e.g. `runner.running.aws.ecs_api`), CPU / memory per tier × metric × stat × fetcher.
-  - Each window takes each series' last sample at or before the window's end, carried forward for at most 1.5 ×
-    the fetcher's poll interval (a slow read doesn't leave a gap, a missed poll does), or the source's sample period; after that the window is empty.
+  - Every value is stored and drawn at the time it describes (decided 2026-12-07, replaces the carry-forward): a
+    point reading on the row at its `ts`, a span value (`period_s`) on the row at its period start, clipped to the
+    step start; nothing carried forward; the workers' values combined per row.
 - Raw fetcher files in the step folder, written by the family `store()` and read by the collectors:
-  - `scaling-samples.csv` (`ts, tier, count_type, value, fetcher`);
-  - `worker-spans.csv` (`tier, worker, started, stopped, extra, fetcher`);
-  - `queue-depth.csv` (`ts, queue, waiting, in_flight, fetcher`);
-  - `stage-timestamps.csv` (`request_id, stage, ts`);
-  - `resource-usage.csv`: raw samples, long form (`ts, tier, worker, metric, stat, value, fetcher`).
+  - `scaling-samples.<fetcher>.csv` (`ts, tier, count_type, value, fetcher`);
+  - `queue-depth.<fetcher>.csv` (`ts, queue, waiting, in_flight, fetcher`);
+  - `stage-timestamps.<fetcher>.csv` (`request_id, stage, ts`);
+  - `resource-usage.<fetcher>.csv`: raw samples, long form (`ts, tier, worker, metric, stat, value, fetcher`).
 - No `summary.csv`, no derived scaling numbers, no time to answer all N and no graphs comparing the steps (decided
   2026-11-25): #786 moved them to its "Later: summary CSV and graphs comparing the steps" section. The per-step
   CSVs and graphs are enough for now.
 - Graphs (PNG), as listed in #786 Graphs, with its drawing rules:
   - per step: `01-stage-times`, `02-stage-breakdown`, `03-timeline`, `04-every-request` (steady only),
     `05-resource-usage`;
-  - billed cost per run by service (`results/graphs/cost_graph.py`), drawn when `cost.csv` exists.
+  - billed cost per run by service (`results/graphs/cost_graph.py`), drawn when `cost.<fetcher>.csv` exists.
   - A graph whose data is all empty (e.g. no CPU source) is still drawn with empty panels, not skipped.
 
 ### Testing

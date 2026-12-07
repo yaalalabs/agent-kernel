@@ -15,8 +15,9 @@ class TraceInfo:
 
 class TraceFetcher(BaseFetcher[TraceInfo]):
     result_type = TraceInfo
+    family_file = "stage-timestamps"
 
     def store(self, result: TraceInfo, results: Path) -> None:
-        KeyedCsv(results / "stage-timestamps.csv", ["request_id", "stage", "ts"], ["request_id", "stage"]).upsert(
+        KeyedCsv(self.csv_path(results), ["request_id", "stage", "ts"]).append(
             {"request_id": request_id, "stage": stage, "ts": ts} for request_id, stages in result.stages.items() for stage, ts in stages.items()
         )

@@ -22,11 +22,10 @@ class CostInfo:
 
 class CostFetcher(BaseFetcher[CostInfo]):
     result_type = CostInfo
+    family_file = "cost"
     per_step = False
 
     def store(self, result: CostInfo, results: Path) -> None:
-        KeyedCsv(
-            results / "cost.csv",
-            ["period_start", "period_end", "service", "usd", "metric", "fetcher"],
-            ["period_start", "period_end", "service", "metric", "fetcher"],
-        ).upsert({**asdict(item), "fetcher": self.name} for item in result.items)
+        KeyedCsv(self.csv_path(results), ["period_start", "period_end", "service", "usd", "metric", "fetcher"]).append(
+            {**asdict(item), "fetcher": self.name} for item in result.items
+        )

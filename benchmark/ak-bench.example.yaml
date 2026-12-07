@@ -11,7 +11,7 @@ step_run:
   after_step_wait_s: 60          # wait before the after-step fetch
   after_all_steps_wait_s: 0      # after-all-steps waits this long after the last step ended; at least the slowest fetcher's data delay
   client_timeout_s: 300
-  time_window_s: 1               # no default
+  throughput_latency_window_s: 1 # no default; span of the throughput and latency columns (Tx/s, Rx/s, errors, timeouts, latency)
   cooldown_poll_interval_s: 10   # time between two cool-down polls (step-end check)
   cooldown_lookback_s: 180       # how far back each cooldown_checks fetch() reads
 
@@ -22,7 +22,7 @@ steady_traffic:
 
 fetchers:                        # settings per fetcher, by its registered name
   default:
-    poll_interval_s: 5           # no default; for a during_step fetcher not listed here that the host gives no interval
+    poll_interval_s: 5           # no default; 0 = read again as soon as the last read returns; for a during_step fetcher not listed here that the host gives no interval
   aws.ecs_api:
     poll_interval_s: 5           # no default
   sqs:

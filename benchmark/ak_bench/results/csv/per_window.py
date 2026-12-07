@@ -1,7 +1,6 @@
 import json
 from collections.abc import Iterable
 from datetime import datetime, timedelta
-from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -19,9 +18,10 @@ from ak_bench.time_grid import TimeGrid
 class WindowGrid(TimeGrid):
     """The step's time windows, counted from the step start, with at least one window."""
 
-    def __init__(self, started: datetime, ended: datetime, time_window_s: float):
-        super().__init__(started, time_window_s)
-        self.w = time_window_s
+    def __init__(self, started: datetime, ended: datetime, window_s: float):
+        super().__init__(started, window_s)
+        self.w = window_s
+        self.ended = ended
         self.windows = [(start, start + self.size) for start in self.starts(started, ended) or [started]]
 
     def index(self, ts: datetime | None) -> int | None:
@@ -39,40 +39,16 @@ class WindowGrid(TimeGrid):
                 out[k].append(item)
         return out
 
-    # A live reading is kept 1.5 × its poll interval: a slow read no longer breaks the line, a missed poll still shows a gap
-    POLL_CARRY = 1.5
-
-    def fill(self, samples: list[tuple[datetime, Any]], poll_interval_s: float | None, period_s: float | None = None) -> list[Any]:
-        """Per window, the newest sample at or before its end, kept only while still fresh; else None."""
-        samples = sorted(samples, key=lambda s: s[0])
-        if period_s is not None:  # a per-minute value goes in the minute it describes, not the minute after its ts
-            return self.fill_periods(samples, period_s)
-        carry = poll_interval_s * self.POLL_CARRY if poll_interval_s is not None else self.sample_period([ts for ts, _ in samples])
-        out, last, i = [], None, 0
-        for start, end in self.windows:
-            while i < len(samples) and samples[i][0] <= end:
-                last, i = samples[i], i + 1
-            if last is None:
-                out.append(None)
-            elif carry is None:
-                out.append(last[1] if start <= last[0] < end else None)
-            else:
-                out.append(last[1] if (end - last[0]).total_seconds() <= carry else None)
+    def place(self, samples: Iterable[tuple[datetime, Any]], period_s: float | None) -> dict[datetime, Any]:
+        """Each sample at the time it describes: a point reading at its ts, a span value at its period start (clipped to the step start); outside the step left out."""
+        out = {}
+        for ts, value in samples:
+            if period_s is None:
+                if self.start <= ts <= self.ended:
+                    out[ts] = value
+            elif ts > self.start and (at := max(ts - timedelta(seconds=period_s), self.start)) < self.ended:
+                out[at] = value
         return out
-
-    def fill_periods(self, samples: list[tuple[datetime, Any]], period_s: float) -> list[Any]:
-        """Per window, the value of the latest period that overlaps it; a sample's ts is the end of its period."""
-        period = timedelta(seconds=period_s)
-        out: list[Any] = [None] * len(self.windows)
-        for ts, value in samples:  # sorted by ts, so a window across a period edge ends up with the later period
-            for start in self.starts(self.slot_start(ts - period), ts):
-                if (k := self.index(start)) is not None:
-                    out[k] = value
-        return out
-
-    @staticmethod
-    def sample_period(times: list[datetime]) -> float | None:
-        return min((g for a, b in pairwise(sorted(times)) if (g := (b - a).total_seconds()) > 0), default=None)
 
 
 class PerWindowWriter:
@@ -86,24 +62,24 @@ class PerWindowWriter:
         self.periods = {f.name: f.period_s for f in host.fetchers.all() if f.period_s}  # fetchers whose samples are per-period
 
     def write(self, step_dir: Path) -> list[dict[str, Any]]:
-        """Replaces the file and returns its rows (values, not CSV cells)."""
+        """Replaces the file and returns its rows (values, not CSV cells): one per window start and one per reading time."""
         # The step's own settings, not the current ak-bench.yaml's, which can change between steps
         metadata = json.loads((step_dir / "step-metadata.json").read_text())
-        started, t_load_up, t_load_down, ended = (KeyedCsv.parse_ts(metadata[k]) for k in self.TIMES)
-        # Carry limit of a polled series: the fetcher's poll interval in the step
-        polled = {f.name: metadata["poll_intervals_s"].get(f.name) for f in self.host.fetchers.during_step}
-        grid = WindowGrid(started, ended, metadata["time_window_s"])
-        columns = {
-            "window_start": [start for start, _ in grid.windows],
-            "step_part": self._parts(grid, started, t_load_up, t_load_down, ended),
-            **self._client_columns(grid, ClientRequests.read(step_dir)),
-        }
-        columns |= self._queue_columns(step_dir, grid, polled)
-        columns |= ScalingCollector(self.host, self.deployment, polled, self.periods).columns(step_dir, grid)
-        columns |= ResourceCollector(self.host, self.deployment, polled, self.periods).columns(step_dir, grid)
-        rows = [{c: values[k] for c, values in columns.items()} for k in range(len(grid.windows))]
-        KeyedCsv(step_dir / "per-time-window.csv", list(columns), ["window_start"]).replace(rows)
-        return rows
+        times = [KeyedCsv.parse_ts(metadata[k]) for k in self.TIMES]
+        # steps recorded before the rename have time_window_s
+        grid = WindowGrid(times[0], times[-1], metadata.get("throughput_latency_window_s", metadata.get("time_window_s")))
+        windows = {"step_part": self._parts(grid, *times), **self._client_columns(grid, ClientRequests.read(step_dir))}
+        rows = {start: {"ts": start, "window_start": start} | {c: v[k] for c, v in windows.items()} for k, (start, _) in enumerate(grid.windows)}
+        readings = self._queue_columns(step_dir, grid)
+        readings |= ScalingCollector(self.host, self.deployment, self.periods).columns(step_dir, grid)
+        readings |= ResourceCollector(self.host, self.deployment, self.periods).columns(step_dir, grid)
+        for column, cells in readings.items():
+            for ts, value in cells.items():  # a reading on a window edge shares the window's row
+                rows.setdefault(ts, {"ts": ts, "step_part": self._part_at(ts, times[1], times[2])})[column] = value
+        header = ["ts", "window_start", *windows, *readings]
+        out = [{c: row.get(c) for c in header} for _, row in sorted(rows.items())]
+        KeyedCsv(step_dir / "per-time-window.csv", header).replace(out)
+        return out
 
     @staticmethod
     def _client_columns(grid: WindowGrid, requests: list[dict[str, Any]]) -> dict[str, list[Any]]:
@@ -121,19 +97,21 @@ class PerWindowWriter:
             **{f"latency_{p}": [pct[p] for pct in latency] for p in latency[0]},
         }
 
-    def _queue_columns(self, step_dir: Path, grid: WindowGrid, polled: dict[str, float | None]) -> dict[str, list[Any]]:
+    def _queue_columns(self, step_dir: Path, grid: WindowGrid) -> dict[str, dict[datetime, Any]]:
         fetchers = [f.name for f in self.host.fetchers.in_step_lists(QueueDepthFetcher)]
-        columns: dict[str, list[Any]] = {}
+        columns: dict[str, dict[datetime, Any]] = {}
         for queue in self.deployment.queues:
             for fetcher in fetchers:
-                columns[f"{queue}.waiting.{fetcher}"] = columns[f"{queue}.in_flight.{fetcher}"] = [None] * len(grid.windows)
-        series = KeyedCsv(step_dir / "queue-depth.csv", [], []).series(
-            lambda r: (r["queue"], r["fetcher"]), lambda r: (int(r["waiting"]), int(r["in_flight"]))
+                columns[f"{queue}.waiting.{fetcher}"] = columns[f"{queue}.in_flight.{fetcher}"] = {}
+        series = KeyedCsv.series(
+            KeyedCsv.family_rows(step_dir, QueueDepthFetcher.family_file),
+            lambda r: (r["queue"], r["fetcher"]),
+            lambda r: (int(r["waiting"]), int(r["in_flight"])),
         )
         for (queue, fetcher), samples in series.items():
-            filled = grid.fill(samples, polled.get(fetcher), self.periods.get(fetcher))
-            columns[f"{queue}.waiting.{fetcher}"] = [v and v[0] for v in filled]
-            columns[f"{queue}.in_flight.{fetcher}"] = [v and v[1] for v in filled]
+            placed = grid.place(samples, self.periods.get(fetcher))
+            columns[f"{queue}.waiting.{fetcher}"] = {ts: v[0] for ts, v in placed.items()}
+            columns[f"{queue}.in_flight.{fetcher}"] = {ts: v[1] for ts, v in placed.items()}
         return columns
 
     @staticmethod
@@ -150,3 +128,8 @@ class PerWindowWriter:
             overlap = {part: min(end, b) - max(start, a) for part, (a, b) in parts.items()}
             out.append("load" if start == load_start else max(overlap, key=overlap.__getitem__))
         return out
+
+    @staticmethod
+    def _part_at(ts: datetime, t_load_up: datetime, t_load_down: datetime) -> str:
+        """The step part a reading's time falls in."""
+        return "before" if ts < t_load_up else "load" if ts < t_load_down else "cooldown"

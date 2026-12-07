@@ -114,7 +114,7 @@ after-all-steps -> wait what is left of after_all_steps_wait_s since the last st
             -> per_step fetchers over each step's [started, ended] into its folder (a step without client-requests.csv is skipped)
             -> whole-run fetchers (per_step = False) once over [deploy_started, now] -> after_all_steps_at in state.json
 plot     -> per step: per-request.csv + per-time-window.csv built from client-requests.csv, step-metadata.json and the
-            raw fetcher files (replaced each time, so late data fills in), then its graphs; then the cost graph (cost.csv)
+            raw fetcher files (replaced each time, so late data fills in), then its graphs; then the cost graph (cost.<fetcher>.csv)
 finish   -> destroy.sh only, prints whether post-run is needed
 (plot and finish warn, never refuse, about steps after-all-steps hasn't read when the host has per-step after_all_steps fetchers)
 post-run -> after_teardown fetchers (on AWS: billed cost, ~1 day later) -> only those fetchers' graphs
@@ -123,7 +123,7 @@ post-run -> after_teardown fetchers (on AWS: billed cost, ~1 day later) -> only 
 Each command holds the deployment's lock in `state.json`; `run` chains them per host × mode × message type.
 Every source writes only its own raw file (the client `client-requests.csv`, each fetcher its family's file) and only
 `plot` joins them, so it doesn't matter when a fetcher's data arrives. `plot` lays out the windows from the step's own
-`step-metadata.json` (times, `time_window_s`, poll intervals), never from the current `ak-bench.yaml`.
+`step-metadata.json` (times, `throughput_latency_window_s`, poll intervals), never from the current `ak-bench.yaml`.
 A failed step, after-all-steps or plot stops `run` and leaves the deployment up (it prints the `finish` command).
 The numbered stage list (0 pre-checks → 6 post-run, with sub-stages and the command that runs each) is in
 `benchmark/README.md` → Stages and commands; keep it in step with any change to the flow.
@@ -158,13 +158,13 @@ source (`ecs_api.py`), class names stay full (`EcsApiScalingInfoFetcher`); `test
 
 | Family base | Result type (`fetch()` returns) | Stored in | `is_settled()` | `has_value()` |
 |---|---|---|---|---|
-| `ScalingInfoFetcher` | `ScalingInfo(samples: [CountSample], spans: [WorkerSpan])` | `scaling-samples.csv`, `worker-spans.csv` | every tier's latest `running` == its starting value | any `running` sample |
-| `ResourceUsageFetcher` | `ResourceUsage(samples: [ResourceSample])` | `resource-usage.csv` | – | always |
-| `TraceFetcher` | `TraceInfo(stages: {request_id: {TraceStage: ts}})` | `stage-timestamps.csv` | – | always |
-| `QueueDepthFetcher` | `QueueInfo(samples: [QueueDepth])` | `queue-depth.csv` | every queue's latest `waiting == in_flight == 0` | any sample |
-| `CostFetcher` | `CostInfo(items: [CostItem])` | `cost.csv` | – | always |
+| `ScalingInfoFetcher` | `ScalingInfo(samples: [CountSample])` | `scaling-samples.<fetcher>.csv` | every tier's latest `running` == its starting value | any `running` sample |
+| `ResourceUsageFetcher` | `ResourceUsage(samples: [ResourceSample])` | `resource-usage.<fetcher>.csv` | – | always |
+| `TraceFetcher` | `TraceInfo(stages: {request_id: {TraceStage: ts}})` | `stage-timestamps.<fetcher>.csv` | – | always |
+| `QueueDepthFetcher` | `QueueInfo(samples: [QueueDepth])` | `queue-depth.<fetcher>.csv` | every queue's latest `waiting == in_flight == 0` | any sample |
+| `CostFetcher` | `CostInfo(items: [CostItem])` | `cost.<fetcher>.csv` | – | always |
 
-The family base writes `store()` (upsert by key through `KeyedCsv`, so a row stored twice is stored once) and, where
+The family base writes `store()` (appends through `KeyedCsv` to the fetcher's own `<family>.<fetcher>.csv`, never a file another fetcher writes; a re-read in `after_step` / `after_all_steps` / `after_teardown` first deletes that file, once the read succeeded) and, where
 it can, `is_settled()`. A platform subclass writes `fetch()` only. Only families with `is_settled()` can sit in
 `cooldown_checks`.
 
@@ -178,7 +178,8 @@ it can, `is_settled()`. A platform subclass writes `fetch()` only. Only families
 | `after_all_steps` | `after-all-steps`, before plot, after one wait from the last step's end | per-step fetcher: each step's (start, end); whole-run fetcher: (deploy start, now) | step folder; deployment folder |
 | `after_teardown` | `post-run` | (deploy start, teardown end) | deployment folder |
 
-The list picks the window; the fetcher never knows which list it is in. One object can be in several lists.
+The list picks the window; the fetcher never knows which list it is in. One object can be in one storing list plus
+`cooldown_checks` (which stores nothing), never in two storing lists (see the one-CSV-per-fetcher rule below).
 `BaseFetcher.per_step` (class flag, default `True`; the family sets it, `CostFetcher` is `False`) says whether a
 fetcher's data belongs to one step or the whole run; `validate()` refuses a whole-run fetcher in `during_step`,
 `cooldown_checks` or `after_step`, and `in_step_lists()` (what the step CSVs and graphs lay out) includes the per-step
@@ -202,11 +203,21 @@ fetchers in `after_all_steps`. Which list a fetcher goes in:
 - **Built-ins only.** No `register()`, no dotted-path bring-your-own: a new host is an entry in `HostRegistry`, a new
   driver a branch in `DriverFactory`. Unknown names fail naming the built-ins.
 - **The harness never branches on host type** (serverless vs containerized, AWS vs GCP). It only reads the lists.
+- **Values at their own time.** Every value is stored and drawn at the time it describes, with the precision its source has. Never squeeze a value into wider time slots than its own: a sub-second reading stays sub-second, a per-minute value is drawn across its minute. A point reading (`period_s = None`) sits at its
+  exact `ts`; a span value (`period_s` set) across the period ending at its `ts`. Only the throughput and latency
+  columns (Tx/s, Rx/s, errors, timeouts, latency percentiles) are calculated over windows
+  (`step_run.throughput_latency_window_s`); nothing else uses them.
 - **Fetchers are stateless and thread-safe.** `run` and `deployment` are `fetch()` parameters; nothing per-call is
   kept on `self`.
-- **Fetcher names are unique per host.** The name keys the CSV rows and columns, so two fetchers with one name
-  overwrite each other's rows. `FetcherSchedule.validate()` refuses a missing name and two distinct fetchers with one
-  name (the same object in several lists is fine).
+- **One CSV per fetcher, never shared.** Each fetcher writes only its own `<family>.<fetcher>.csv`; two fetchers must
+  never write the same CSV, or data is lost (a re-read deletes the fetcher's file). A fetcher is in **at most one
+  storing list** (`during_step`, `after_step`, `after_all_steps`, `after_teardown`): in two, the later list's re-read
+  deletes what the earlier one stored (a live-only source such as SQS loses the whole step's history).
+  `cooldown_checks` stores nothing, so a fetcher can also sit there. Need the same source in two storing lists? Make
+  two fetchers with different names, so each has its own file.
+- **Fetcher names are unique per host.** The name is its CSV's file name and keys the columns, so two fetchers
+  with one name would write one file and lose data. `FetcherSchedule.validate()` refuses a missing name and two distinct fetchers with one
+  name, and one fetcher in two storing lists (the same object in a storing list and `cooldown_checks` is fine).
 - **A tier is a key of `deployment.resources`.** Adding a tier is a `deployment.json` change only; fetchers loop over
   tiers and CSVs / graphs lay out columns per tier.
 - **Failures never stop the run.** `FetcherInvoker` logs a failing fetcher to the run log and carries on; its columns

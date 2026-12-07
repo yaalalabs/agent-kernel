@@ -4,6 +4,8 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
 
+from ak_bench.fetchers.core.cost import CostFetcher
+from ak_bench.results.common.keyed_csv import KeyedCsv
 from ak_bench.results.graphs.plots import INK2, SERIES, Plots
 
 
@@ -12,10 +14,11 @@ class CostReport(Plots):
     (two fetchers' costs are never summed)."""
 
     def draw(self, deployment_dir: Path) -> None:
-        if not (deployment_dir / "cost.csv").exists():
+        if not (rows := KeyedCsv.family_rows(deployment_dir, CostFetcher.family_file)):
             return
-        rows = self.read(deployment_dir / "cost.csv")
-        self.save(deployment_dir / "graphs" / "cost-by-service.png", lambda: self._cost(rows), "Sum of every billed period in cost.csv, per service.")
+        self.save(
+            deployment_dir / "graphs" / "cost-by-service.png", lambda: self._cost(rows), "Sum of every billed period in the cost CSVs, per service."
+        )
 
     def _cost(self, rows: list[dict[str, str]]) -> Figure:
         usd: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))

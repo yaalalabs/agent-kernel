@@ -22,7 +22,8 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
     max, default 1 s and 5 s) for a configured time (default 5 min; `steady_traffic.*`), without waiting for responses.
 - **Step timeline:** `before` (no load) → `load` → `cool-down` (no load, ends by the step-end rule), then the
   after-step wait and fetch of the data with history.
-- **Time window:** the sampling interval (e.g. 1 s; `step_run.time_window_s`). One row per window in the per-time-window CSV.
+- **Throughput and latency window:** the span the throughput and latency columns are calculated over (e.g. 1 s;
+  `step_run.throughput_latency_window_s`, renamed from `time_window_s` 2026-12-07). Fetcher readings don't use it.
 - **Tx / Rx:** requests sent / responses received per second, both counted on the client.
 - **Client timeout:** how long the client waits for a response before recording the request as `timeout` (default
   5 min; `step_run.client_timeout_s`). Separate from the steady load time.
@@ -197,7 +198,8 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
      - client: scheduled send, sent, first chunk, complete and status per request → end-to-end latency, Tx / Rx,
        errors, timeouts;
      - the `during_step` list, each fetcher polled at its own `poll_interval_s`, start to start (the read's own time
-       counts towards the interval; decided 2026-12-01, H3): worker counts from `aws.ecs_api`
+       counts towards the interval; decided 2026-12-01, H3; 0 = read again as soon as the last read returns, 2026-12-07):
+       worker counts from `aws.ecs_api`
        (`ecs`; none on `lambda`) and queue depth from `SqsQueueDepthFetcher` (both hosts). No CPU / memory fetcher:
        every AWS CPU / memory source has history, so it's in `after_step`.
   2. **Cool-down only:** the built-in client check, then the `cooldown_checks` list through `fetch()` and
@@ -231,7 +233,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
      time rebuilds the CSVs with whatever data is in by then).
   5. **`finish`:** tear the deployment down; it reads no data and draws no graphs.
   6. **`post-run`** (optional, only for a host with an `after_teardown` list), once the data is ready: AWS runs Cost
-     Explorer for each host × mode × message type's tag value (~1 day after teardown); writes its `cost.csv` and draws
+     Explorer for each host × mode × message type's tag value (~1 day after teardown); writes its `cost.<fetcher>.csv` and draws
      only the billed cost graph.
 
 ### Throughput and latency
@@ -268,8 +270,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
     calls `fetch_and_store` every `poll_interval_s` with (last poll, now), from the start of `before` until the
     cool-down ends; `after_step` = `fetch_and_store` once per step for (step start, step end), after the cool-down
     and the configured wait; `cooldown_checks` = `fetch()` + `is_settled()`.
-  - `ScalingInfo` = count samples `(ts, tier, count_type, value)` + optional worker spans
-    `(tier, worker, started, stopped, extra)`.
+  - `ScalingInfo` = count samples `(ts, tier, count_type, value)`.
   - Loops over the `Deployment.resources` (tier → resource ids) from `deployment.json`, so adding a tier changes
     only the deployment folders.
   - Generic fetchers take constructor parameters (e.g. one CloudWatch metric fetcher given namespace, metric,
@@ -285,7 +286,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
 
   | Fetcher | Gives | Host and lists |
   |---|---|---|
-  | `aws.ecs_api` (`DescribeServices` + `DescribeTasks`) | desired, running, spans | `ecs`: `during_step`, `cooldown_checks` |
+  | `aws.ecs_api` (`DescribeServices`) | desired, running | `ecs`: `during_step`, `cooldown_checks` |
   | `aws.ecs_scaling_activities` | desired (exact decision times) | `ecs`: `after_step` |
   | `aws.cloudwatch_metric.ConcurrentExecutions` (`Maximum`, 60 s) | running | `lambda`: `cooldown_checks`, `after_step` |
   | `aws.lambda_log_streams` (environments with a `REPORT` line per period, counts only) | running | written, not bound; added to a list by hand if needed |
@@ -307,7 +308,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   that finished an invocation in the period, so `period_s` stays at 1 min or more (invocations last up to the 60 s
   agent runner timeout). Same missing-period rule as above, with its own `log_delay_s` (log ingestion delay).
 
-- Queue depth per window (input and output separately) from a `QueueDepthFetcher`, chosen by transport (`sqs`). It
+- Queue depth at each reading's time (input and output separately) from a `QueueDepthFetcher`, chosen by transport (`sqs`). It
   extends `BaseFetcher[QueueInfo]`; `QueueInfo` = samples `(ts, queue, waiting, in_flight)`. SQS only gives the
   current depth, so `SqsQueueDepthFetcher` is in `during_step` and in `cooldown_checks` with
   `settle_window_s = 60`.
@@ -346,7 +347,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
     metric and time in `[start, end]`. A wrapper rather than a bare list so per-fetch details (e.g. what the source
     was missing) can be added later without changing the signature, same as `ScalingInfo`.
   - The shared resource collector turns the samples into the per-window percentile columns and
-    `resource-usage.csv`. Fetchers never compute percentiles; the only reduction inside a fetcher is the Lambda
+    `resource-usage.<fetcher>.csv`. Fetchers never compute percentiles; the only reduction inside a fetcher is the Lambda
     query's per log stream × window step, to stay under the Logs Insights row limit.
   - Units: CPU as % of one worker's allocation; memory in MiB and as %.
   - **No CPU on Lambda:** AWS gives no Lambda CPU utilization (Lambda Insights only has CPU time), so Lambda records
@@ -369,10 +370,10 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
 
 - **Read by a `CostFetcher`** (decided 2026-11-06, replaces the separate `BillingReader`): it extends
   `BaseFetcher[CostInfo]` like every other fetcher (`fetch(run, deployment, start, end) -> CostInfo`, `store()`
-  writes `cost.csv`). `CostInfo` = rows of `CostItem(period_start, period_end, service, usd, metric)`; empty where a
+  writes `cost.<fetcher>.csv`). `CostInfo` = rows of `CostItem(period_start, period_end, service, usd, metric)`; empty where a
   platform has no bill.
   - Where it runs is the host's choice. A platform whose bill can be read per step can put it in `after_step` (each
-    step folder then gets its own `cost.csv`). AWS puts it in `after_teardown`, run by `post-run`, for (deploy start,
+    step folder then gets its own `cost.<fetcher>.csv`). AWS puts it in `after_teardown`, run by `post-run`, for (deploy start,
     teardown end).
   - Cost Explorer still has the charges of resources that were torn down, with the tags they had while running (the
     tag is recorded with the usage), so reading after teardown works; confirmed on the first run (R7).
@@ -383,7 +384,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
       separate line items; `NetUnblendedCost` is the after-discount view, not used). Recorded with the billed cost.
     - The tag is set **at deploy time**: the deployment folder's Terraform puts
       `ak-bench-run-id=<run-id>-<host>-<mode>-<message-type>` on every resource it creates (Terraform `default_tags`). The value is unique per host × mode × message type (decided
-      2026-11-04, PR #893 review; message type added 2026-11-05), so each host × mode × message type's `cost.csv` holds
+      2026-11-04, PR #893 review; message type added 2026-11-05), so each host × mode × message type's `cost.<fetcher>.csv` holds
       only its own deployment's bill. A new run gets new values.
     - **All the steps together, never per step:** one deployment, tagged once, serves every step of both test types,
       so the bill can't tell the steps apart. It's read once, after all the steps have run.
@@ -441,7 +442,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
     after_step_wait_s: 60          # wait before the after-step fetch
     after_all_steps_wait_s: 0      # after-all-steps waits this long after the last step ended; at least the slowest fetcher's data delay
     client_timeout_s: 300
-    time_window_s: 1               # no default
+    throughput_latency_window_s: 1 # no default
     cooldown_poll_interval_s: 10   # time between two cool-down polls (step-end check)
     cooldown_lookback_s: 180       # how far back each cooldown_checks fetch() reads
 
@@ -452,7 +453,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
 
   fetchers:                        # settings per fetcher, by its registered name
     default:
-      poll_interval_s: 5           # no default; for a during_step fetcher not listed here
+      poll_interval_s: 5           # no default; 0 = read again as soon as the last read returns; for a during_step fetcher not listed here
     aws.ecs_api:
       poll_interval_s: 5           # no default
     sqs:
@@ -607,7 +608,7 @@ graph LR
    │                       connections close → `ended`
    ├─ 2.5 After-step wait  after_step_wait_s (60 s); only when the host has after_step fetchers
    ├─ 2.6 After-step fetch after_step fetchers once over [started, ended]
-   │                       → resource-usage.csv, scaling CSVs, stage-timestamps.csv
+   │                       → resource-usage.<fetcher>.csv, scaling CSVs, stage-timestamps.<fetcher>.csv
    └─ 2.7 Write            step timestamps into state.json; client-requests.csv (one row per request, as the
                            client saw it), step-metadata.json; the step CSVs are built by plot (4.1)
    (no after_step fetchers: the next step starts right after the cool-down; before_window_s is the only gap)
@@ -631,7 +632,7 @@ graph LR
    ├─ 4.1 each step: per-request.csv and per-time-window.csv built from client-requests.csv, step-metadata.json
    │      and the raw fetcher files in its folder (replaced on every plot, so late data fills in), then its graphs
    │      (a step folder from before plot built them is drawn from its CSVs; one without its files is skipped)
-   └─ 4.2 cost graph (only if cost.csv exists); no built-in graph reads the stage 3.3 data yet
+   └─ 4.2 cost graph (only if cost.<fetcher>.csv exists); no built-in graph reads the stage 3.3 data yet
 
 5. Finish
    ▶ ak-bench finish --deployment D
@@ -688,7 +689,7 @@ flowchart TD
         FIN["<b>5 · Finish</b> · ak-bench finish: tear down (destroy.sh)<br/>prints whether post-run is needed; reads no data, draws nothing"]
     end
 
-    BILL["<b>6 · Post-run</b> · ak-bench post-run (by hand, never part of run)<br/>after_teardown list · AWS: billed cost, ~1 day later,<br/>writes cost.csv, all steps together, draws only the cost graph"]
+    BILL["<b>6 · Post-run</b> · ak-bench post-run (by hand, never part of run)<br/>after_teardown list · AWS: billed cost, ~1 day later,<br/>writes a cost CSV per fetcher, all steps together, draws only the cost graph"]
 
     PRE --> DEP --> CON
     WR --> MORE
@@ -723,7 +724,7 @@ flowchart TD
   - the benchmark settings are recorded **per step**, in `step-<N>/step-metadata.json`, since `ak-bench.yaml` can
     change between step commands: test type and step number, min / max send interval, steady
     load time, before window, maximum cool-down, wait before the after-step fetch (0 when the host has no `after_step` fetchers), poll intervals, client timeout,
-    time window size, percentile method.
+    throughput and latency window, percentile method.
   - Host-side values come from the `settings` in `deployment.json`; a value a host doesn't have stays empty.
 
 ### Load generation
@@ -799,14 +800,19 @@ flowchart TD
   | `after_all_steps` | after the last step, by the `after-all-steps` command (before `plot`) | per-step fetcher: each step's (start, end), once per step; whole-run fetcher: (deploy start, now), once |
   | `after_teardown` | by the optional `post-run` command | (deploy start, teardown end) |
 
-  - A fetcher never knows which list it's in; the list picks the time window. One fetcher object can be in several
-    lists (e.g. `aws.ecs_api` in `during_step` and `cooldown_checks`); fetchers are stateless, so that's safe.
+  - A fetcher never knows which list it's in; the list picks the time window. One fetcher object can be in
+    one storing list (`during_step`, `after_step`, `after_all_steps`, `after_teardown`) plus `cooldown_checks` (e.g.
+    `aws.ecs_api` in `during_step` and `cooldown_checks`; fetchers are stateless, so that's safe), never two storing
+    lists: it has one CSV, so the later list's re-read would delete what the earlier one stored (decided 2026-12-07).
+    The same source in two storing lists is two fetchers with different names.
   - Moving a fetcher to another part of the run is a one-line move between lists.
   - CSVs and graphs aren't in the lists: they don't read the platform, and they're the same shared code for
     every host.
   - **Start-up check** (when the host is loaded, before anything is deployed): every fetcher in `cooldown_checks` has
     `is_settled()`, a scaling fetcher there gives `running`, and no whole-run fetcher (`per_step = False`) is in
-    `during_step`, `cooldown_checks` or `after_step` (they only get one step's range).
+    `during_step`, `cooldown_checks` or `after_step` (they only get one step's range), and no fetcher is in two storing
+    lists (`during_step`, `after_step`, `after_all_steps`, `after_teardown`; decided 2026-12-07: it has one CSV, so the
+    later list's re-read would delete what the earlier one stored).
   - **`per_step`** (decided 2026-12-06): a class flag on `BaseFetcher`, `True` (its data belongs to one step) by
     default. The fetcher family sets it (`CostFetcher.per_step = False`: the bill belongs to the whole run); a single
     fetcher can change it in its subclass. `fetch()` doesn't change. The step CSVs and graphs lay out the columns of
@@ -905,12 +911,13 @@ flowchart TD
     for a whole-run fetcher in `after_all_steps` and in `after_teardown`;
   - `is_settled(now: T, start: T) -> bool`: written once in the family bases that can answer it (`ScalingInfoFetcher`,
     `QueueDepthFetcher`); the others don't have it, so they can't be in `cooldown_checks`;
-  - **No duplicate rows** (decided 2026-11-03, PR #877 review): before writing a row, `store()` checks whether a row
-    with the same timestamp and key is already stored (resource usage: `ts, tier, worker, metric, stat, fetcher`;
-    worker counts: `ts, tier, count type, fetcher`; spans: `tier, worker, fetcher`). If so, the new row replaces it
-    instead of being added again. So a row written twice (e.g. a fetcher in more than one storing list, such as
-    `after_step` and `after_all_steps`) is stored once, and the later read (e.g. a Logs Insights window that got more
-    events) updates that window's value.;
+  - **One CSV per fetcher** (decided 2026-12-07, replaces the 2026-11-03 keyed rows): each fetcher writes its own
+    `<family>.<fetcher>.csv` (e.g. `resource-usage.aws.lambda_report_memory.csv`), so no two fetchers share a file.
+    `store()` appends its rows without reading the file, so a poll at `poll_interval_s: 0` doesn't rewrite a growing
+    file. A read that can run again over the same span (`after_step`, `after_all_steps`, `after_teardown`, e.g.
+    `after-all-steps` or `post-run` run again) first deletes that fetcher's file, and only once the read succeeded: a
+    re-run replaces instead of adding, a failed re-read keeps the old file. `plot` reads every fetcher's file of a
+    family, plus the rows a shared `<family>.csv` from before the split holds for fetchers without a file of their own;
   - `fetch_and_store(...)`: written once in `BaseFetcher`; calls `fetch()`, then `store()`, and raises a clear error
     if `fetch()` returned another type.
   - Each family base fixes `T` (a dataclass): `ScalingInfo`, `ResourceUsage`, `TraceInfo`, `QueueInfo`, `CostInfo`.
@@ -1086,8 +1093,8 @@ flowchart TD
   - Only what ran gets a folder.
 - Per run: `run.log` (incl. the missing-responses warnings); every command appends to it.
 - Per host × mode × message type: `run-metadata.json`, `state.json` (the deployment and what has run on it, read by
-  the separate commands), `cost.csv` (AWS: whole-run billed cost by service, written by
-  `post-run`). A host whose cost fetcher is in `after_step` writes a `cost.csv` per step instead.
+  the separate commands), `cost.<fetcher>.csv` (AWS: whole-run billed cost by service, written by
+  `post-run`). A host whose cost fetcher is in `after_step` writes a `cost.<fetcher>.csv` per step instead.
 - Per test type: its step folders (no `summary.csv` or `graphs/` yet: see
   [Later](#later-summary-csv-and-graphs-comparing-the-steps)).
 - Per step:
@@ -1103,27 +1110,32 @@ flowchart TD
   - `per-request.csv` (built by `plot`): request id, session id, user id, scheduled send, sent, first chunk, complete, latency, status,
     raw stage timestamps, and one `<STAGE>_s` duration column per request-path `TraceStage` value (not the
     `rest_sync`-only ones) plus `CLIENT_RECEIVED_s`.
-  - `per-time-window.csv` (built by `plot`): step part, Tx, Rx, errors, timeouts, latency percentiles, each queue's depth, worker counts
-    per tier × count type × fetcher (e.g. `runner.running.aws.ecs_api`), CPU / memory per tier × metric × stat ×
-    fetcher.
-  - `resource-usage.csv`: raw per-worker samples in long form (`ts, tier, worker, metric, stat, value, fetcher`).
+  - `per-time-window.csv` (built by `plot`): one row per window start and one per reading time, keyed by `ts`
+    (milliseconds): `ts`, `window_start` (window rows only), step part, Tx, Rx, errors, timeouts, latency percentiles
+    (window rows only), each queue's depth, worker counts per tier × count type × fetcher (e.g.
+    `runner.running.aws.ecs_api`), CPU / memory per tier × metric × stat × fetcher (each on the row of its reading's
+    time; see below).
+  - `resource-usage.<fetcher>.csv`: raw per-worker samples in long form (`ts, tier, worker, metric, stat, value, fetcher`).
   - Raw files the other fetcher families store into, read by the collectors (decided 2026-11-23, #912):
-    `scaling-samples.csv` (`ts, tier, count_type, value, fetcher`), `worker-spans.csv`
-    (`tier, worker, started, stopped, extra, fetcher`), `queue-depth.csv` (`ts, queue, waiting, in_flight, fetcher`),
-    `stage-timestamps.csv` (`request_id, stage, ts`).
-  - `step-metadata.json`: the benchmark settings this step ran with. `plot` takes the step times, `time_window_s` and
-    the poll intervals from it, not from the current `ak-bench.yaml`, which can change between steps.
+    `scaling-samples.<fetcher>.csv` (`ts, tier, count_type, value, fetcher`), `queue-depth.<fetcher>.csv` (`ts, queue, waiting, in_flight, fetcher`),
+    `stage-timestamps.<fetcher>.csv` (`request_id, stage, ts`).
+  - `step-metadata.json`: the benchmark settings this step ran with. `plot` takes the step times, `throughput_latency_window_s`
+    (`time_window_s` in steps recorded before the rename) and the poll intervals from it, not from the current `ak-bench.yaml`, which can change between steps.
   - `graphs/`.
-- **How samples fill the time windows** (decided 2026-11-05, PR #893 review): windows start at the step start. Each window takes, for
-  each series (tier, worker, metric, stat, fetcher), that series' last sample at or before the window's end, so a
-  series from a fetcher polled every 60 s with 1 s windows fills 60 rows with the same value until its next sample. A sample is carried forward for at most 1.5 × its fetcher's poll interval (a
-  reading can land a read's time late; a missed poll still leaves a gap; decided 2026-12-01, H3), or the series'
-  sample period for a non-polled series; after that the window stays empty (e.g. a Lambda window with no
-  invocations).
-  - **Per-period series** (decided 2026-12-01, run review 20261201T104947Z, H1 / H4): a fetcher whose each sample sums
-    up a period and is stamped at the period's end (CloudWatch `ConcurrentExecutions` per minute, the Lambda memory
-    bins, the Lambda log-stream counts) sets `period_s`. Each sample fills the minute it describes, the one before its
-    time, not the one after: "11:02, 5 workers" fills 11:01 to 11:02. A series of one sample fills its whole minute.
+- **Values at their own time** (decided 2026-12-07, replaces the 2026-11-05 carry-forward windows): every value is
+  stored and drawn at the time it describes, with the precision its source has. Never squeeze a value into wider
+  time slots than its own: a sub-second reading stays sub-second, a per-minute value is drawn across its minute.
+  - **Point reading** (`period_s` unset): true at one moment (SQS queue depth). Kept on the row at its exact `ts`,
+    never grouped into a window.
+  - **Span value** (`period_s` set): true over the period ending at its `ts` (CloudWatch `ConcurrentExecutions` per
+    minute, the Lambda memory bins, the Lambda log-stream counts). On the row at its period start (`ts - period_s`),
+    clipped to the step start for the period the step starts in.
+  - Throughput and latency (Tx/s, Rx/s, errors, timeouts, latency p0..p100) are calculated and need a span: windows of
+    `throughput_latency_window_s` from the step start, on the window rows only. Nothing else uses the windows.
+  - Window rows' step part: the part covering most of the window (the window of the first send is `load`); a reading
+    row takes the part its `ts` falls in. A reading on a window edge shares the window's row.
+  - Nothing is carried forward. A tier's workers' values are combined (p0..p100, min / avg / max) per row, so only
+    values of the same moment or period. Readings outside the step (`started` to `ended`) are left out.
 - How each measurement is summarized:
   - per-request times, per-worker CPU / memory: p0 / p25 / p50 / p75 / p99 / p100. No avg column.
   - ECS service metrics: min / avg / max (all AWS gives).
@@ -1142,12 +1154,15 @@ flowchart TD
      output queue, workers per tier (queues added 2026-12-01, H5). The graph's note says a queue's in flight counts
      messages received and not yet deleted: Lambda deletes a batch only when all of it is done (notes, K2).
      Count, queue and Tx / Rx y-axes start at 0 (whole numbers for counts and queues) with headroom for the legend;
-     the latency panel has the same headroom. A worker line from a fetcher with `period_s` is drawn without
-     per-window dots, labelled "one value per <period_s> s", with a dotted line at each period edge, so a minute
-     that starts before the step reads as one minute's value (2026-12-07, run 20261207T054836Z).
+     the latency panel has the same headroom. Each fetcher line is drawn from the rows where it has a value, at
+     their exact time (decided 2026-12-07): a point reading as dots joined by a line (a failed poll leaves no reading,
+     so the line joins the readings on either side; the failure is in the run log); a span value flat from its period
+     start to its period end (clipped to the step), without dots, labelled "one value per <period_s> s", with a dotted
+     line at each exact period edge (2026-12-07, run 20261207T054836Z). Tx / Rx and latency are drawn from the window
+     rows.
   4. `04-every-request.png` (steady only): every request's latency vs send time, per-window percentiles, timeouts on
      the timeout line.
-  5. `05-resource-usage.png`: CPU % and memory percentiles per window, one row of panels per tier (Lambda:
+  5. `05-resource-usage.png`: CPU % and memory percentiles of each reading (or period), one row of panels per tier (Lambda:
      memory only). Y-axes start at 0 with headroom for a one-column legend; each fetcher has its own line style, so
      two fetchers giving the same values both stay visible (2026-12-01, H8).
 - Rules:
@@ -1247,5 +1262,5 @@ Answered by looking at real data, not by a decision. Each has a fallback already
 - **R8.** ~~Sessions: concurrent work on one session across workers.~~ Dropped 2026-11-06: sessions are `in_memory`,
   so each worker has its own copy and no shared store can be overwritten.
 - **R9.** ECS API calls during the cool-down: `aws.ecs_api` is in the `ecs` host's `cooldown_checks` list, so every
-  cool-down poll (every 10 s) calls `DescribeServices` and `DescribeTasks`, though the check only needs the counts.
-  Check the run log for ECS API throttling errors on the first ECS runs (fallback: the check reads the counts only).
+  cool-down poll (every 10 s) calls `DescribeServices` (no `DescribeTasks` since worker spans were dropped,
+  2026-12-07). Check the run log for ECS API throttling errors on the first ECS runs.

@@ -16,28 +16,28 @@ if TYPE_CHECKING:
 
 
 class ResourceCollector:
-    """CPU / memory columns from resource-usage.csv, per tier × metric × stat × fetcher.
+    """CPU / memory columns from the resource-usage CSVs, per tier × metric × stat × fetcher.
 
     A `value` series (one value per worker) gives p0..p100 over the workers; a `min` / `avg` / `max` series gives one
     column, combined as min of min, mean of avg, max of max.
     """
 
-    def __init__(self, host: Host, deployment: Deployment, polled: dict[str, float], periods: dict[str, float]):
+    def __init__(self, host: Host, deployment: Deployment, periods: dict[str, float]):
         self.host = host
         self.deployment = deployment
-        self.polled = polled
         self.periods = periods
 
-    def columns(self, step_dir: Path, grid: WindowGrid) -> dict[str, list[Any]]:
-        """Per window, each worker's carried value, combined across the workers."""
-        n = len(grid.windows)
-        columns = {c: [None] * n for c in self._declared()}
+    def columns(self, step_dir: Path, grid: WindowGrid) -> dict[str, dict[datetime, Any]]:
+        """{column: {row time: value}}: the workers' values of one moment (or period) combined on its row."""
+        columns: dict[str, dict[datetime, Any]] = {c: {} for c in self._declared()}
         for (tier, metric, stat, fetcher), workers in self._series(step_dir).items():
-            per_worker = [grid.fill(samples, self.polled.get(fetcher), self.periods.get(fetcher)) for samples in workers.values()]
-            per_window = [[v[k] for v in per_worker if v[k] is not None] for k in range(n)]
-            for k, values in enumerate(per_window):
+            at_time: dict[datetime, list[float]] = defaultdict(list)
+            for samples in workers.values():
+                for ts, value in grid.place(samples, self.periods.get(fetcher)).items():
+                    at_time[ts].append(value)
+            for ts, values in at_time.items():
                 for column, value in self._combine(tier, metric, stat, fetcher, values).items():
-                    columns.setdefault(column, [None] * n)[k] = value
+                    columns.setdefault(column, {})[ts] = value
         return columns
 
     def _declared(self) -> list[str]:
@@ -53,8 +53,10 @@ class ResourceCollector:
     @staticmethod
     def _series(step_dir: Path) -> dict[tuple, dict[str, list[tuple[datetime, float]]]]:
         """{(tier, metric, stat, fetcher): {worker: [(ts, value)]}}."""
-        rows = KeyedCsv(step_dir / "resource-usage.csv", [], []).series(
-            lambda r: (r["tier"], r["metric"], r["stat"], r["fetcher"], r["worker"]), lambda r: float(r["value"])
+        rows = KeyedCsv.series(
+            KeyedCsv.family_rows(step_dir, ResourceUsageFetcher.family_file),
+            lambda r: (r["tier"], r["metric"], r["stat"], r["fetcher"], r["worker"]),
+            lambda r: float(r["value"]),
         )
         out: dict[tuple, dict[str, list[tuple[datetime, float]]]] = defaultdict(dict)
         for (*series, worker), samples in rows.items():

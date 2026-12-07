@@ -129,6 +129,12 @@ Rules:
 - **Choosing the cool-down checks:** list the queue depth fetcher (queues drained) and one scaling fetcher that
   sees `running` per tier. An empty list ends the step once every request settled. A source with ingestion delay can
   still be a check (it is asked for the latest minutes); give it a delay-clipped read (see the fetcher skill).
+- **One CSV per fetcher, never shared.** Each fetcher writes only its own `<family>.<fetcher>.csv`; two fetchers must
+  never write the same CSV, or data is lost (a re-read deletes the fetcher's file). A fetcher is in **at most one
+  storing list** (`during_step`, `after_step`, `after_all_steps`, `after_teardown`): in two, the later list's re-read
+  deletes what the earlier one stored (a live-only source such as SQS loses the whole step's history).
+  `cooldown_checks` stores nothing, so a fetcher can also sit there. Need the same source in two storing lists? Make
+  two fetchers with different names, so each has its own file. `FetcherSchedule.validate()` refuses a fetcher in two storing lists before anything is deployed.
 - A fetcher that's written but not yet trusted can stay out of every list; leave a one-line comment in the bundle.
 
 ## Step 2: The deployment folder (`app/deploy/<platform>/<host>/<mode>-<message-type>/`)
@@ -203,7 +209,7 @@ and in `benchmark/ak-bench.example.yaml`. No harness change is needed.
   visible change.
 - Fetchers: their own cloud-free tests (fetcher skill).
 - The deployment folder is not run in CI (no cloud). Test it by hand: copy `ak-bench.example.yaml` to
-  `ak-bench.yaml` (`step_run.time_window_s` and `fetchers.default.poll_interval_s` are required; keep only
+  `ak-bench.yaml` (`step_run.throughput_latency_window_s` and `fetchers.default.poll_interval_s` are required; keep only
   `fetchers.<name>` keys this host has, see below), then `uv run ak-bench deploy --host <h> --mode async
   --message-type complete`, one `step`, `after-all-steps`, `plot`, `finish`; then check that nothing tagged with the deployment id
   is left in the account.
@@ -222,6 +228,7 @@ and in `benchmark/ak-bench.example.yaml`. No harness change is needed.
 
 - [ ] Each family's source decided and written in the #786 design
 - [ ] Missing fetchers written (fetcher skill); shared ones reused, one object each
+- [ ] No fetcher in two storing lists; no two fetchers writing one CSV
 - [ ] Bundle in `hosts/<platform>.py`, name has no `-`, merged into `HostRegistry._BUILTINS`; import is offline
 - [ ] `cooldown_checks` has the queue depth fetcher and a `"running"` scaling fetcher
 - [ ] Deployment folder per mode × message type: `deploy.sh` writes all five `deployment.json` keys; `destroy.sh`
