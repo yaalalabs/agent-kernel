@@ -80,7 +80,8 @@ execution:
 - `rest_websocket` is new. `realtime` is unchanged.
 - `rest_reply`: REST chat waits on the call (JSON or SSE), or polls. Only with `rest` and `rest_websocket`. Unset
   means `wait`.
-  - `poll` needs queue mode, as `rest_async` does today (`containerized/variables.tf:304-305`).
+- `rest_websocket` and `poll` need queue mode, as `rest_async` does today (`containerized/variables.tf:304-305`).
+  Direct mode is being removed (`docs/specs/remove-direct-mode/`), so this guard goes with it.
   - Its own field because "which APIs" and "how REST replies" are separate choices; one field would need
     `rest_websocket_sync`, `rest_websocket_async` and so on.
 - `message_type` covers both APIs: `delta` is chunks on the WebSocket and SSE on REST. `poll` + `delta` and
@@ -186,6 +187,7 @@ Three checks decide where a reply goes. None changes how agents run.
   `containerized/variables.tf:85-88`).
   - Caveat: #1025 refused SSE with an `authorizer`. It may not hold for REST + `delta` on Lambda; settled with #894.
   - New on the serverless stack: `rest_websocket` + `message_type = "delta"` is refused until #894 (see Lambda).
+  - New on both stacks: `rest_websocket` or `rest_reply = "poll"` with `queue_mode = false` is refused.
 - ECS `enable_mcp_server` and `create_dynamodb_thread_table` add routes to the REST API. Under `websocket` there is
   none, so a `check` block warns rather than fails, keeping today's `async` plans valid (the repo already uses
   `check` blocks, e.g. `containerized/state.tf:103`).
@@ -214,7 +216,7 @@ Three checks decide where a reply goes. None changes how agents run.
   read routes (Non-goals).
 - WebSocket chat (ECS and Kubernetes, queue mode) records the user message, then queues with the `thread` flag, as
   REST does (`integration/thread/thread_chat.py:337-339`). The recording code moves into a shared helper that raises
-  plain errors, so each API turns them into its own error reply. Scheduled requests and WS direct mode are skipped.
+  plain errors, so each API turns them into its own error reply. Scheduled requests are skipped.
 - Known gap, same as REST today: a client retry records the user message twice (#1032).
 
 ### Behaviour changes
@@ -239,7 +241,7 @@ Three checks decide where a reply goes. None changes how agents run.
   records nothing.
 - Terraform `plan`: old modes match today; `rest_websocket` creates both APIs, accepts both route lists and creates
   the store; `websocket` still refuses `gateway_endpoints` and warns on MCP and the thread table; `poll` adds the
-  `GET` route and fails without a queue; serverless refuses `rest_websocket` + `delta`.
+  `GET` route; `poll` and `rest_websocket` fail without a queue; serverless refuses `rest_websocket` + `delta`.
 - Helm: `execution.restReply` reaches the config map.
 - Examples: ECS `rest_websocket` with WebSocket chat, Slack and AG-UI; Kubernetes `rest_websocket`.
 - Docs and the `ak-dev-architecture` skill: the modes, per-request delivery, Lambda routing, threads, AG-UI needing
@@ -252,7 +254,7 @@ Three checks decide where a reply goes. None changes how agents run.
 - Removing `poll`: on Lambda it's the only HTTP way past API Gateway's 29 s timeout until #894. (#895 is closed: SSE
   stays.)
 - SSE on Lambda (#894), A2A/MCP on Lambda (#932), AG-UI over WebSocket (#1010), safe-to-repeat thread recording
-  (#1032), threads in WS direct mode.
+  (#1032).
 - Threads on Lambda: no recording in the Lambda runner and no read routes there.
 - No store for Slack-only REST traffic: REST chat is always on with the REST API, so the store stays required.
 - How scheduled replies reach users. A scheduled run has no return address (`schedule/provider/local.py:228`): its
