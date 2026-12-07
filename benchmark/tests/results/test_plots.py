@@ -109,6 +109,37 @@ def test_seconds_axis_labels_every_range(values, labels):
         plt.close(fig)
 
 
+def test_seconds_axis_headroom_is_added_before_the_ticks_are_picked():
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots()
+    ax.plot([0, 1], [0.2, 0.5])
+    Plots.seconds_axis(ax, headroom=4)
+    fig.canvas.draw()
+    lo, hi = ax.get_ylim()
+    try:
+        assert hi > 2  # room for the legend above the 0.5 s top
+        shown = [t.get_text() for t, v in zip(ax.get_yticklabels(), ax.get_yticks(), strict=True) if lo <= v <= hi]
+        assert shown == ["200 ms", "500 ms", "1 s", "2 s"]  # 1, 2, 5 per decade, not every digit
+    finally:
+        plt.close(fig)
+
+
+def test_count_axis_starts_at_zero_and_period_edges_sit_on_the_minute():
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots()
+    try:
+        flat = numpy.full(130, 5.0)
+        Plots.zero_based(ax, [flat], integer=True)
+        assert ax.get_ylim() == (0, 8.0)  # a flat 5 is not drawn as 4.8-5.2
+        windows = [{"window_start": "2026-12-07T06:22:16.472Z"}]
+        StepPlots._period_edges(ax, windows, numpy.arange(130.0), 60)
+        assert [line.get_xdata()[0] for line in ax.lines] == [43.0, 103.0]  # 06:23:00 and 06:24:00, in the windows starting 43 s and 103 s
+    finally:
+        plt.close(fig)
+
+
 def test_cost_graph_only_when_cost_csv_exists(tmp_path, run_log):
     CostReport(run_log).draw(tmp_path)
     assert not (tmp_path / "graphs").exists()

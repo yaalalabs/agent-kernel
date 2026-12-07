@@ -1,4 +1,5 @@
 import os
+import textwrap
 from collections.abc import Callable, Sequence
 from itertools import groupby
 from pathlib import Path
@@ -11,7 +12,7 @@ import numpy
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from matplotlib.patches import Rectangle
-from matplotlib.ticker import FuncFormatter, SymmetricalLogLocator
+from matplotlib.ticker import FixedLocator, FuncFormatter, MaxNLocator, MultipleLocator, SymmetricalLogLocator
 
 from ak_bench.fetchers.core.resources import ResourceUsageFetcher
 from ak_bench.hosts.host import Host
@@ -23,6 +24,8 @@ PCTS = [f"p{p}" for p in PERCENTILES]
 LINE_STYLES = ["-", "--", ":", "-."]
 DOT = {"marker": ".", "ms": 4}  # a value between two empty windows is a point, not a line
 INK2, MUTED, AXIS, BAND, SHADE = "#52514e", "#898781", "#c3c2b7", "#cde2fb", "#f0efec"
+GRID_MINOR = "#e4e3dc"
+DPI = 110
 SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
 BOX_NOTE = "Box = p25 to p75, line in the box = p50, whiskers = p0 and p100, diamond = p99."
 STYLE = {
@@ -34,8 +37,10 @@ STYLE = {
     "axes.titlelocation": "left",
     "axes.grid": True,
     "axes.axisbelow": True,
-    "grid.color": "#e1e0d9",
-    "grid.linewidth": 0.6,
+    "grid.color": "#c9c8bd",
+    "grid.linewidth": 0.7,
+    "xtick.minor.size": 2,
+    "ytick.minor.size": 2,
     "axes.spines.top": False,
     "axes.spines.right": False,
     "xtick.color": MUTED,
@@ -58,11 +63,17 @@ class Plots:
         try:
             with plt.rc_context(STYLE):
                 fig = draw()
+                bottom = 0.0
                 if note:
-                    fig.text(0.01, 0.005, note, color=MUTED, fontsize=7, ha="left", va="bottom")
-                fig.tight_layout(rect=(0, 0.03 if note else 0, 1, 1))
+                    # wrapped to the figure width (about 17 characters per inch at 7 pt), so it is never cut off
+                    lines = textwrap.wrap(note, width=int(fig.get_figwidth() * 17))
+                    fig.text(0.01, 0.005, "\n".join(lines), color=MUTED, fontsize=7, ha="left", va="bottom")
+                    bottom = (len(lines) * 7 * 1.3 + 4) / (72 * fig.get_figheight())
+                fig.tight_layout(rect=(0, bottom, 1, 1))
+                for ax in fig.axes:  # after the layout, so each axis knows its size in pixels
+                    self.fine_grid(ax, DPI)
                 path.parent.mkdir(parents=True, exist_ok=True)
-                fig.savefig(tmp, format="png", dpi=110)
+                fig.savefig(tmp, format="png", dpi=DPI)
             os.replace(tmp, path)
         except Exception as e:  # noqa: BLE001 - one bad graph is logged, the others still draw
             kept = "; the previous graph is kept and is out of date" if path.exists() else ""
@@ -70,6 +81,44 @@ class Plots:
         finally:
             plt.close("all")  # also closes a figure whose draw raised half way
             tmp.unlink(missing_ok=True)
+
+    # Graph paper: a small tick and grid line per 1, 2 or 5 units, the smallest that keeps lines this many pixels apart
+    MIN_GRID_PX = 4
+
+    @classmethod
+    def fine_grid(cls, ax: Axes, dpi: float) -> None:
+        """A small tick and grid line at every unit (1 s, 1 worker) on each numeric axis, coarser only where lines would merge."""
+        box = ax.get_position()
+        fig_w, fig_h = ax.figure.get_size_inches() * dpi
+        for axis, pixels in ((ax.xaxis, box.width * fig_w), (ax.yaxis, box.height * fig_h)):
+            major = axis.get_majorticklocs()
+            if isinstance(axis.get_major_locator(), FixedLocator) or len(major) < 2:
+                continue  # category labels (stage names, steps) have no values between them
+            if axis.get_scale() != "linear":
+                axis.minorticks_on()  # log axes keep matplotlib's 2..9 per decade
+                continue
+            low, high = axis.get_view_interval()
+            major_step = major[1] - major[0]
+            whole = all(float(t).is_integer() for t in major)  # counts and whole seconds never get a tick between units
+            for step in (k * 10.0**e for e in range(-3, 7) for k in (1, 2, 5)):
+                spaced = pixels * step / abs(high - low) >= cls.MIN_GRID_PX
+                if spaced and (step >= 1 or not whole) and cls.divides(step, major_step):
+                    axis.set_minor_locator(MultipleLocator(step))
+                    # a main tick and line every 10 small ones (5 when 10 doesn't fit the labels), numbered only where it was
+                    main = next((m for m in (step * 10, step * 5) if cls.divides(m, major_step)), major_step)
+                    formatter = axis.get_major_formatter()
+                    formatter.set_locs(major)
+                    labels = {round(t, 9): formatter(t) for t in major}
+                    axis.set_major_locator(MultipleLocator(main))
+                    axis.set_major_formatter(FuncFormatter(lambda v, _, labels=labels: labels.get(round(v, 9), "")))
+                    break
+        ax.grid(True, which="minor", color=GRID_MINOR, linewidth=0.5)
+
+    @staticmethod
+    def divides(step: float, of: float) -> bool:
+        """Whether `of` is a whole number of `step`s, allowing for float error."""
+        ratio = of / step
+        return abs(ratio - round(ratio)) < 1e-9
 
     @staticmethod
     def read(path: Path) -> list[dict[str, str]]:
@@ -91,11 +140,22 @@ class Plots:
             ax.text(0.5, 0.5, "no data", transform=ax.transAxes, ha="center", va="center", color=MUTED)
 
     @staticmethod
-    def seconds_axis(ax: Axes) -> None:
-        """symlog, not log: a duration of 0 or below (client / server clock skew) stays on the graph."""
+    def zero_based(ax: Axes, drawn: Sequence[numpy.ndarray], integer: bool = False) -> None:
+        """Y-axis from 0 with room on top for the legend, so a small change doesn't fill the panel and the legend stays off the lines."""
+        top = max((numpy.nanmax(s) for s in drawn if numpy.isfinite(s).any()), default=0)
+        ax.set_ylim(0, top * 1.6 if top > 0 else 1)
+        if integer:
+            ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+
+    @staticmethod
+    def seconds_axis(ax: Axes, headroom: float = 1) -> None:
+        """symlog, not log: a duration of 0 or below (client / server clock skew) stays on the graph; `headroom` multiplies the top."""
         ax.set_yscale("symlog", linthresh=1e-3)
         ax.autoscale_view(scalex=False)  # margins again in symlog space; the linear ones leave the top value on the edge
         lo, hi = ax.get_ylim()
+        if hi > 0 and headroom != 1:
+            hi *= headroom  # before the ticks are picked, so a view widened past a decade gets 1, 2, 5 ticks, not every digit
+            ax.set_ylim(lo, hi)
         narrow = lo * hi > 0 and max(abs(lo), abs(hi)) < 10 * min(abs(lo), abs(hi))
         # ticks at 1, 2, 5 per decade, every digit when the view is under a decade (0.2-0.5 s), so it is never unlabelled
         ax.yaxis.set_major_locator(SymmetricalLogLocator(base=10, linthresh=1e-3, subs=range(1, 10) if narrow else [1, 2, 5]))
@@ -171,9 +231,7 @@ class Plots:
                 ax.set_ylabel(metric)
                 self.no_data(ax, self.has_data(*drawn))
                 if self.has_data(*drawn):
-                    # start at 0 so a 0.6 MB change doesn't fill the panel; room on top keeps the legend off the lines
-                    top = max(numpy.nanmax(s) for s in drawn if numpy.isfinite(s).any())
-                    ax.set_ylim(0, top * 1.6 if top > 0 else 1)
+                    self.zero_based(ax, drawn)
                     ax.legend(loc="upper right", ncol=1, fontsize=7)  # one column: two columns spilled over the y-axis numbers
             if not metrics:
                 self.no_data(row[0], False)
