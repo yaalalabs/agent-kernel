@@ -4,7 +4,7 @@ This spec says how to build [design.md](design.md). The idea in one line: give t
 points the `ValueError` → 400 / `Exception` → 500 mapping the REST Lambda router already has. Two files
 change. No new classes, exceptions or config.
 
-_Evidence at `develop` @ `10fa9f61e`. Paths are relative to `ak-py/src/agentkernel/` unless they start
+_Evidence at `develop` @ `ff7560a88`. Paths are relative to `ak-py/src/agentkernel/` unless they start
 with a top-level folder._
 
 ## Design
@@ -58,8 +58,11 @@ def _broadcast_stream_error(self, event, error: Exception, user_id: str | None, 
 
 Why the stream branch is still right for a 400: `process_stream_chat_sync` raises `ValueError` only at
 call time, for a refusal (`core/chat_service.py:904-916`). An error inside the agent mid-stream never
-raises: the generator turns it into an error chunk (`:926-928`). So a `ValueError` reaching this
-`except` is always a refusal. The REST SSE route maps the same raise to 400 (`api/handler.py:192-193`).
+raises: the generator turns it into an error chunk (`:926-928`). So in practice a `ValueError` reaching
+this `except` is a refusal. The only other calls in the `try` that could raise one are `json.loads(raw_chunk)`
+and `broadcast`, and neither does here: the chunks are built by `ResponseBuilder.stream_chunk`, and the
+endpoint URL is always built from the event. The REST SSE route maps the same raise to 400
+(`api/handler.py:192-193`).
 
 `_handle_default` and `_handle_direct_chat` go through `_handle_msg_and_brdcst`, so they get the fix
 with no change of their own. `WSLambdaRouter._get_ws_handler_function` (custom routes) never parses the

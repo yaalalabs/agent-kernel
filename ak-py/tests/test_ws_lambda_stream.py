@@ -169,7 +169,7 @@ def test_handle_stream_direct_broadcasts_error_chunk_on_failure():
     handler.broadcast = MagicMock()
 
     def _mock_process_stream_sync_error(req, sse_format=False):
-        raise ValueError("Agent error")
+        raise ValueError("session_id is required")
 
     handler._chat_service = MagicMock()
     handler._chat_service.process_stream_chat_sync = _mock_process_stream_sync_error
@@ -200,7 +200,7 @@ def test_handle_stream_direct_broadcasts_error_chunk_with_session_id_on_failure(
     handler.broadcast = MagicMock()
 
     def _mock_process_stream_sync_error(req, sse_format=False):
-        raise ValueError("Agent error")
+        raise ValueError("session_id is required")
 
     handler._chat_service = MagicMock()
     handler._chat_service.process_stream_chat_sync = _mock_process_stream_sync_error

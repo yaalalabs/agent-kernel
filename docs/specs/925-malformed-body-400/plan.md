@@ -44,5 +44,4 @@ Four short iterations. Each one leaves the branch green. Details are in [spec.md
   - User skills under `ak-py/src/agentkernel/skills/`: no mention of these handlers or statuses.
 - **Confirm** with the `ak-dev-sync-docs-from-branch` and `ak-dev-sync-skills-from-branch` flows before merge.
 - **Changelog:** one fragment, `changelog.d/925.fixed.md`, written with `ak-dev-sync-changelog-from-branch`.
-  It covers spec "Behavioural changes" 1, 2 and 5. Items 3, 4 and 6 are covered by the same entry or are
-  internal (log level).
+  It covers spec "Behavioural changes" 1 to 5. Item 6 (the log level) is internal and needs none.

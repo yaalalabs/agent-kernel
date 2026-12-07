@@ -5,7 +5,7 @@ with a 500 and an ERROR traceback. After this change they answer 400 with the re
 warning. The fix uses the mapping the REST Lambda router and the presentation wrappers already use:
 `ValueError` → 400, anything else → 500.
 
-_Evidence at `develop` @ `10fa9f61e`. Paths are relative to `ak-py/src/agentkernel/` unless they start
+_Evidence at `develop` @ `ff7560a88`. Paths are relative to `ak-py/src/agentkernel/` unless they start
 with a top-level folder. `ws_lambda.py` is `deployment/aws/serverless/core/router/ws_lambda.py`,
 `rest_lambda.py` is the file beside it, and `websocket_api.py` is
 `deployment/aws/containerized/core/api/websocket_api.py`._
