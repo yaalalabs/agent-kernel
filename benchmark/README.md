@@ -71,7 +71,7 @@ The stages of a benchmark run, and the command that runs each (`run` chains 0–
    │                 (every fetcher writes its own <family>.<fetcher>.csv, e.g. resource-usage.aws.lambda_insights.csv; a re-run
    │                 replaces that fetcher's file once the new read succeeded)
    │                 (traces, scaling, resources: plot fills the step CSVs from them; a step folder without
-   │                 client-requests.csv is skipped; lambda: traces, concurrent, lambda_insights, report_memory)
+   │                 client-requests.csv is skipped; lambda: traces, concurrent, lambda_insights)
    ├─ 3.3 Whole run  each whole-run fetcher (per_step = False, e.g. cost) once over [deploy_started, now]
    │                 → stored for the deployment
    └─ 3.4 after_all_steps_at saved in state.json

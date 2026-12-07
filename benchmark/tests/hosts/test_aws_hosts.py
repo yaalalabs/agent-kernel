@@ -15,7 +15,6 @@ LAMBDA_LISTS = {
         "aws.cloudwatch_logs",
         "aws.cloudwatch_metric.ConcurrentExecutions",
         "aws.lambda_insights",
-        "aws.lambda_report_memory",
     ],
     "after_teardown": ["aws.cost_explorer"],
 }

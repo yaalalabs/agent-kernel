@@ -112,13 +112,13 @@ uv run ak-bench finish --deployment $DEP                                    # de
 uv run ak-bench post-run --deployment $DEP                                  # about a day after finish: billed cost (cost.aws.cost_explorer.csv + its graph only)
 ```
 
-**When the cloud data is read:** a step reads only the SQS queue depth. The trace lines, `ConcurrentExecutions`,
-Lambda Insights and the `REPORT` memory of every step are read by `after-all-steps`, each over its own step's time
+**When the cloud data is read:** a step reads only the SQS queue depth. The trace lines, `ConcurrentExecutions`
+and Lambda Insights memory of every step are read by `after-all-steps`, each over its own step's time
 range, after one wait: `step_run.after_all_steps_wait_s` (300 s for Lambda) since the last step ended, so CloudWatch
 has published the last minutes. Until then a step's trace, worker count and memory columns are empty, and `plot`
 warns about it. `after-all-steps` can be run again (after `step --replace`, or a failed fetcher): it re-reads every
 step and replaces the rows. Run it **before `finish`**: `terraform destroy` deletes the functions' log groups, so the
-trace and `REPORT` lines are gone after teardown (`finish` warns if steps were not read yet, and tears down anyway).
+trace lines are gone after teardown (`finish` warns if steps were not read yet, and tears down anyway).
 
 `post-run` reads the deployment's billed cost from Cost Explorer (UnblendedCost per UTC day × service, by the
 `ak-bench-run-id` tag), for the whole deployment, never one step, and draws only the cost-by-service graph (the step
