@@ -738,7 +738,7 @@ principal continues it. Anyone else who sends its `session_id`, an anonymous cal
 `403`, `Session '<id>' belongs to another principal`. A session nobody authenticated in has no owner
 and stays open. The owner is kept with the session under a key the runtime owns (`ak.owner`), which
 application code reads through `session.get_owner()` and cannot write or delete; an owner record that
-cannot be read refuses everyone rather than leaving the session open. A session stored by 0.10.x, which
+cannot be read (a stored null included) refuses everyone rather than leaving the session open. A session stored by 0.10.x, which
 kept the record under `owner`, is not carried over: it has no owner, and the first authenticated caller
 to send its id becomes its owner. Clear the session store when you upgrade if stored sessions must stay
 with their owners.

@@ -2289,6 +2289,9 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
   cannot read: `PermissionError("Session '<id>' has an owner record that cannot be read")`.
   `get_owner()` still returns None for it, with its warning, so application code that reads it is
   unaffected; only the gate's answer changes from admit to refuse.
+  - As built after review (Copilot, on `1b7efb28`): the record is told from no record by its key,
+    `Session.has_owner_record()`, not by its value, so a stored `ak.owner: null` is refused too, and
+    `_record_owner` never replaces a record that is there, readable or not.
 - Nothing outside `core/base.py` writes the cache keys through `Session.set` (checked: no match for
   `set("v_cache"`, `set("nv_cache"` or `set("owner"` in `ak-py/src`). Framework adapters write under
   their runner's name, never `ak.`.

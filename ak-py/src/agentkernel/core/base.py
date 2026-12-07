@@ -312,8 +312,18 @@ class Session:
         carry its class path into every persisted session.
         :param owner: The principal to record.
         """
-        if self.get(Session.Keys.OWNER.value) is None:
+        # By the key, not its value: a stored record that cannot be read (null included) is not replaced.
+        if not self.has_owner_record():
             self._data[Session.Keys.OWNER.value] = owner.model_dump()
+
+    def has_owner_record(self) -> bool:
+        """
+        Says whether the session holds an owner record at all, readable or not. ``get_owner()`` returns None
+        both for a session nobody owns and for one whose record cannot be read (a stored null included); the
+        access gate tells them apart with this, and refuses the second.
+        :return: True when the record's key is present.
+        """
+        return Session.Keys.OWNER.value in self._data
 
     def set(self, key: str, value: Any) -> Any:
         """

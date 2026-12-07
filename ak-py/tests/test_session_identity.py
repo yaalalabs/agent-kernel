@@ -180,6 +180,16 @@ class TestSessionOwner:
         assert session.get("openai") is None
         assert session.get_owner() == _owner()
 
+    @pytest.mark.parametrize("record", [None, "garbage"], ids=["null", "garbage"])
+    def test_a_stored_record_that_cannot_be_read_is_not_replaced(self, record):
+        # Replaced, it would hand the session to whoever ran next; the access gate refuses such a session instead.
+        session = Session.from_stored("s1", {"ak.owner": record})
+
+        session._record_owner(_owner())
+
+        assert session.get("ak.owner") == record
+        assert session.has_owner_record() and not Session("s2").has_owner_record()
+
     def test_a_corrupted_owner_reads_as_none(self):
         # Reading stays forgiving; the access gate refuses such a session (test_access_gate).
         session = Session.from_stored("s1", {"ak.owner": "garbage"})

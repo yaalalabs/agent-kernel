@@ -230,7 +230,7 @@ class AccessGate:
         """
         owner = session.get_owner()
         if owner is None:
-            if session.get(Session.Keys.OWNER.value) is not None:
+            if session.has_owner_record():
                 raise PermissionError(f"Session '{session.id}' has an owner record that cannot be read")
             return
         if owner.provider.startswith(Principal.SHARED_CHANNEL_PREFIXES):

@@ -577,10 +577,12 @@ class TestAuthorizeSession:
         with pytest.raises(PermissionError, match="^Session 's1' belongs to another principal$"):
             _gate().authorize_session(principal, _session(self.OWNED_BY_ALICE))
 
+    @pytest.mark.parametrize("record", [{"subject": "alice"}, None], ids=["missing-fields", "null"])
     @pytest.mark.parametrize("principal", [ALICE, BOB, ANONYMOUS], ids=["the-subject-it-names", "another", "anonymous"])
-    def test_an_owner_record_that_cannot_be_read_refuses_everyone(self, principal):
+    def test_an_owner_record_that_cannot_be_read_refuses_everyone(self, principal, record):
         # Read as no owner, it would open the session to anyone and never be recorded again (#603, spec 10.1).
-        session = Session.from_stored("s1", {"ak.owner": {"subject": "alice"}})  # a record missing its provider and namespace
+        # A stored null is a record too: the key is there, so the session is not one nobody owns.
+        session = Session.from_stored("s1", {"ak.owner": record})
 
         with pytest.raises(PermissionError, match="^Session 's1' has an owner record that cannot be read$"):
             _gate().authorize_session(principal, session)
