@@ -26,9 +26,11 @@ The application consists of three specialized OpenAI agents:
 
 Agent conversations and memory are persisted in Memorystore Redis with the prefix `ak:openai-cloudrun-auth:example:`.
 
-The application also exposes custom endpoints:
-- `GET /version` - Returns application version information
-- `POST /app_info` - Returns application information
+The application also exposes custom endpoints, added with `RESTAPI.add` and so served on Cloud Run under the
+custom router prefix, `/custom` (the gateway's `overwrite_path` in `deploy/main.tf` names that path):
+- `GET /api/v1/app` - Returns a custom response from the application
+- `POST /api/v1/app_info` - Returns application information
+- `GET /api/v1/whoami` - Returns the caller: the subject, issuer and email of the Google identity token the request came with
 
 **JWT Authentication**: This example demonstrates JWT authorization at the API Gateway level. All requests to the API Gateway must include a valid JWT token in the `Authorization` header.
 
@@ -116,14 +118,19 @@ allow_unauthenticated_invocation = false
 # Custom gateway endpoints
 gateway_endpoints = [
   {
-    path           = "version"
+    path           = "app"
     method         = "GET"
-    overwrite_path = "/version"
+    overwrite_path = "/custom/app"     # routes added with RESTAPI.add are served under /custom
   },
   {
     path           = "app_info"
     method         = "POST"
-    overwrite_path = "/app_info"
+    overwrite_path = "/custom/app_info"
+  },
+  {
+    path           = "whoami"
+    method         = "GET"
+    overwrite_path = "/custom/whoami"
   }
 ]
 ```
@@ -183,8 +190,12 @@ curl -X POST "${API_URL}" \
     "session_id": "user123"
   }'
 
-# Use the custom version endpoint
-curl -X GET "$(terraform output -raw gateway_url)/api/v1/version" \
+# Use the custom app endpoint
+curl -X GET "$(terraform output -raw gateway_url)/api/v1/app" \
+  -H "Authorization: Bearer ${JWT_TOKEN}"
+
+# Ask the app who is calling
+curl -X GET "$(terraform output -raw gateway_url)/api/v1/whoami" \
   -H "Authorization: Bearer ${JWT_TOKEN}"
 
 # Use the custom app_info endpoint
@@ -232,8 +243,37 @@ This example demonstrates JWT authorization at the API Gateway level:
 1. **Client Request**: Client includes JWT token in `Authorization: Bearer <token>` header
 2. **API Gateway Validation**: API Gateway validates the JWT token against the configured authorizer
 3. **Token Verification**: Verifies issuer, audience, and signature using JWKS endpoint
-4. **Forward to Cloud Run**: If valid, request is forwarded to Cloud Run service
+4. **Forward to Cloud Run**: If valid, request is forwarded to Cloud Run service, with the gateway's own token in `Authorization` and the caller's header moved to `X-Forwarded-Authorization`
 5. **Direct Access Blocked**: Direct access to Cloud Run URL is blocked without authentication
+6. **The app authenticates the caller**: the identity block of `config.yaml` validates the forwarded token, so routes and tools know who is calling (next section)
+
+### The caller in the app
+
+The gateway decides whether a request reaches Cloud Run; the app still has to know who sent it, for
+its tools, its sessions and any `authorization` block. The `Authorization` header Cloud Run receives
+carries the gateway's own token, so a built-in `oidc` block would validate the gateway, or refuse its
+token on audience. `config.yaml` names a provider of the app's own instead, by its dotted path:
+
+```yaml
+identity:
+  provider:
+    type: provider.ForwardedCallerProvider
+    issuer: https://accounts.google.com
+    jwks_uri: https://www.googleapis.com/oauth2/v3/certs
+    audience: 32555940559.apps.googleusercontent.com   # the audience `authorizer.audiences` names
+```
+
+[`provider.py`](provider.py) is the `oidc` provider (`OIDCIdentityProvider`) reading
+`X-Forwarded-Authorization` from the request's headers instead of the token in `Authorization`. It checks
+the caller's token again, signature, issuer, audience and expiry, so a request that did not come through
+the gateway, or whose forwarded header was tampered with, is refused (401). The principal's `subject` is
+the token's `sub`, its `namespace` the issuer, its `provider` `google`, and every other claim (`email`,
+...) arrives in `claims`. Keep `audience` equal to the gateway's `authorizer.audiences`.
+
+`GET /api/v1/whoami` returns that principal, and the tests compare it with the claims of the token they
+sent: the subject is the caller's, never the gateway's service account. The provider needs the `auth`
+extra (PyJWT, cryptography and httpx), which `pyproject.toml` declares, and `deploy.sh` ships
+`provider.py` beside `app.py`.
 
 ### Authorizer Configuration
 

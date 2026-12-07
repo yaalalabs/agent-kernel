@@ -4106,6 +4106,37 @@ exchange, across the same surfaces.
           and, for Keycloak, a stand-in issuer serving the example's own realm file (no docker
           daemon there): the realm import itself and a real model's answers are first exercised by
           CI or a local run with both.
+      - As built (iteration 39, 2026-12-07), the three in their clouds and the GCP pair:
+        - Each new example's agent, `assistant`, has a `whoami` tool, and the app a `whoami` route (under
+          the custom router prefix: `/custom/whoami` on the app, `/api/v1/whoami` at the gateway). The route
+          shows what the edge authenticated, the tool what reached the run; the tests take the expected
+          subject and claims from the token they send.
+        - `openai-cognito`: `config.yaml` sets `token_use: access`, and the three
+          `AK_IDENTITY__PROVIDER__*` values reach the authorizer as well as the request handler, since every
+          Lambda loads `config.yaml`. The app client is public; the test user's password is a
+          `random_password`, its welcome message suppressed, and the test reads both from the stack's
+          outputs. The test also asserts that an id token is refused (401).
+        - `openai-entra`: two app registrations, the API (v2 tokens, `api://<client id>`, a service
+          principal) and a test client whose secret lapses after 30 days; Terraform owns both, so
+          `Application.ReadWrite.OwnedBy` is enough. `config.yaml` adds a `static` authorization block
+          granting `authenticated` write on `assistant`: an agent is private by default, so a caller
+          without a token runs as the anonymous principal and gets the unknown agent's 404. A Microsoft
+          Graph token is refused (401). The route reports `oid`, `tid` and `azp`.
+        - `openai-firebase`: queue mode, so the principal reaches the tool on the runner through the run
+          request; the same authorization block. Identity Platform cannot be deleted (destroying the stack
+          drops it from the state only) and enabling it again fails, so a variable,
+          `identity_platform_enabled` (default false), adds an `import` block for a project where it is
+          already on. Terraform owns the sign-in settings (email and password), and the web API key is the
+          one Identity Platform creates (`client[0].api_key`). The test signs up a user of its own and
+          deletes it.
+        - The GCP pair: `ForwardedCallerProvider(OIDCIdentityProvider)`, `name = "google"`, reads `issuer`,
+          `audience` and `jwks_uri` from the block's own fields, which every provider block has, not from
+          `model_extra`. A request with a token in `Authorization` and no `X-Forwarded-Authorization` is
+          refused, so the gateway's own token never authenticates anyone (Cloud Run admits no request
+          without a token, `allow_unauthenticated_invocation = false`). The custom routes' `overwrite_path` values were `/app` and
+          `/app_info`, which the app does not serve (its routes are under `/custom`); they are
+          `/custom/app` and `/custom/app_info` now. `gcp-serverless/openai` and
+          `gcp-serverless/openai-firestore` keep the old paths (outside #603).
     - Authorizers. `api/authorization/static`, `api/authorization/casbin`, `api/authorization/openfga`
       and `api/authorization/authzen` serve the same two agents (`triage` with tools `lookup_ticket`
       and `refund`, `refund` tiered `admin`; `billing`, private) to the same two static-provider users

@@ -1,8 +1,10 @@
+from typing import Any
+
 from agentkernel.api import RESTAPI
 from agentkernel.gcp import CloudRun, CloudRunAgentRunner
 from agentkernel.openai import OpenAIModule
 from agents import Agent
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 
 math_agent = Agent(
     name="math",
@@ -39,6 +41,18 @@ def custom_app_handler():
 @router.post("/app_info")
 def custom_app_info_handler():
     return {"response": "Hello! from AK 'app_info'"}
+
+
+@router.get("/whoami")
+def whoami(request: Request) -> dict[str, Any]:
+    """The caller, as provider.ForwardedCallerProvider authenticated it from the token API Gateway forwarded."""
+    principal = request.state.principal
+    return {
+        "subject": principal.subject,
+        "provider": principal.provider,
+        "namespace": principal.namespace,
+        "email": principal.claims.get("email"),
+    }
 
 
 RESTAPI.add(router)

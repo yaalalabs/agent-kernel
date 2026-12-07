@@ -1,0 +1,31 @@
+logging:
+  ak:
+    level: DEBUG
+session:
+  type: cosmosdb
+  cosmosdb:
+    prefix: "ak:openai-entra:example:"
+
+# Who is calling: anyone holding a Microsoft Entra ID access token issued for this API, the app
+# registration deploy/main.tf creates. The provider validates each token's signature against the
+# tenant's public keys, its issuer (https://login.microsoftonline.com/<tenant>/v2.0), audience, expiry
+# and `tid`. The principal's subject is the token's `oid`.
+#
+# Nothing here names the tenant or the API. Terraform passes both to the container as environment
+# variables, which fill in this block when the configuration loads:
+#   AK_IDENTITY__PROVIDER__ENTRA__TENANT_ID   the tenant
+#   AK_IDENTITY__PROVIDER__AUDIENCE           the API's application (client) id
+identity:
+  provider:
+    type: entra
+
+# What a caller may do. Without this block every request runs, a request with no token as the
+# anonymous principal. With it, only a caller Entra ID authenticated runs the agent; any other is
+# told the agent does not exist.
+authorization:
+  type: static
+  static:
+    grants:
+      - subjects: [authenticated]
+        agents: [assistant]
+        level: write

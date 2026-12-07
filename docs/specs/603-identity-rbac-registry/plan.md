@@ -2284,6 +2284,46 @@ and one PR (`feature/603-examples`), after Phase H merges. No framework change.
 - **Steps:** step 8 of the reference (Cognito, Firebase), the spec's Entra description in place of its
   `azure-serverless/openai-entra`, and step 7's GCP half.
 - **Verify:** each suite in its weekly job; skipped where its cloud variables are unset.
+- **As built (2026-12-07, on `feature/603-examples`):** three new examples, and the two GCP `openai-auth`
+  examples changed; no package code changed. What was settled beyond the spec's text is in its "Identity
+  providers" point.
+  - `aws-serverless/openai-cognito`: `lambda.py`, `lambda_auth.py`, `config.yaml`, `lambda_test.py` (5),
+    `deploy/` (`main.tf` adds the user pool, app client, group, test user and its password to the
+    `ak-serverless/aws` module), `README.md`, `pyproject.toml`, `build.sh`, `.gitignore`, `uv.lock`.
+  - `azure-containerized/openai-entra`: `app.py`, `config.yaml`, `app_test.py` (5), `deploy/` (the two app
+    registrations beside the `ak-containerized/azurerm` module, with `provision.sh` as `openai-cosmos` has
+    it), and the same other files.
+  - `gcp-containerized/openai-firebase`: `app.py`, `config.yaml`, `server_test.py` (4), `deploy/` (Identity
+    Platform beside the `ak-containerized/google` module), and the same other files.
+  - Each GCP `openai-auth`: `provider.py` (new), `config.yaml`, `app.py` (a `whoami` route), `deploy/main.tf`
+    (the custom routes' paths, `whoami`), `deploy/deploy.sh` (packages `provider.py`), `server_test.py` (one
+    test more), `README.md`, `pyproject.toml` (the `auth` extra) and `uv.lock`.
+  - Verified offline, nothing deployed, with the scripted stand-in for the model of iteration 36:
+    - Every suite passes against local stand-ins, not committed: one issuer signing all the providers'
+      tokens with one key and answering the sign-in calls the tests make (Cognito's `InitiateAuth`, Entra
+      ID's token endpoint, the Identity Toolkit's `signUp`, `signInWithPassword` and `delete`), and a gateway
+      per target: API Gateway running the Lambda authorizer and the request handler in process, APIM's path
+      rewrite, and GCP API Gateway checking the caller's Google token, then calling the app with a token of
+      its own and the caller's header moved to `X-Forwarded-Authorization`. Cognito 5, Entra 5, Firebase 4
+      (edge and runner in one process, the queue in memory), each `openai-auth` 3 (its two history tests
+      need a real model and an LLM judge).
+    - Nine breakages each fail them: Cognito on `token_use: id` (three tests) or its route dropping the
+      groups; Entra or Firebase without the authorization block, Entra granting `*`, Entra's tool reporting
+      `azp` as the subject, Firebase's tool dropping the email; `openai-auth` on a plain `oidc` block, or its
+      provider reading `Authorization`.
+    - Through the GCP gateway stand-in, the old `overwrite_path` values answer 404 and the new ones 200.
+    - Each new suite skips with no settings and no Terraform state, naming the variables. `terraform
+      validate` passes in all five `deploy/` folders (scratch copies, providers downloaded for it), and
+      `terraform fmt -check`, isort, black and the examples' ruff rules are clean.
+  - **Not run:** any `terraform plan` or `apply`, the three clouds (Identity Platform's sign-up and its
+    `client[0].api_key` included), and the suites against a real model.
+  - For iteration 40: CI hands a test only `AK_TEST_ENDPOINT`, so each new suite reads the rest from
+    `terraform output -json` in `deploy/`, where `deploy.sh` leaves the state. Firebase applies with
+    `TF_VAR_identity_platform_enabled=true` in a project where Identity Platform is already on, which is
+    every run after the first. Entra needs a CI login holding `Application.ReadWrite.OwnedBy` (or `.All`).
+  - The locks resolve `agentkernel` 0.10.2, which has neither the authorization layer (Entra and Firebase
+    configure it) nor `RequestAuthenticator.bearer_token` (`provider.py`): re-lock them with 37's, 37b's and
+    38's once a release carries #603. `deploy.sh local`, which CI runs, packages the branch's wheel.
 
 ### Iteration 40: CI, docs and skills
 
