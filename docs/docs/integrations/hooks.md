@@ -209,7 +209,7 @@ See [examples/api/openai_structured](https://github.com/yaalalabs/agent-kernel/t
 
 ### Streaming Hooks (`on_stream_event`)
 
-When the application streams replies (`execution.message_type: delta`), or over the AG-UI surface, the agent reply arrives as a sequence of typed **events** rather than one final reply. Post-execution hooks see every one of them — message and reasoning text, tool call names, arguments and results, and the boundaries that pair them — by overriding `on_stream_event`.
+When the application streams replies (a streaming `execution.mode`), or over the AG-UI surface, the agent reply arrives as a sequence of typed **events** rather than one final reply. Post-execution hooks see every one of them — message and reasoning text, tool call names, arguments and results, and the boundaries that pair them — by overriding `on_stream_event`.
 
 The cheapest useful case needs no bookkeeping at all. A tool's return value arrives whole, in one event, on every adapter:
 
@@ -329,8 +329,8 @@ A hook method follows the shape of the message: a whole message goes to `on_run`
 
 | Mode | Pre-hook | Post-hook |
 | --- | --- | --- |
-| `rest_sync`, `rest_async`, `async` with `message_type: complete` | `on_run`, once per turn | `on_run`, on the whole reply |
-| `rest_sync` (SSE) and `async` with `message_type: delta` | `on_run`, once per turn | `on_stream_event`, on each event. `on_run` is **not** called |
+| `rest`, `rest_polling`, `websocket` | `on_run`, once per turn | `on_run`, on the whole reply |
+| `rest_streaming` (SSE) and `websocket_streaming` | `on_run`, once per turn | `on_stream_event`, on each event. `on_run` is **not** called |
 | `realtime` | `on_run` on typed text; `on_stream_input` on each caller audio chunk | `on_stream_event`, on each output event. `on_run` is **not** called |
 
 The built-in output guardrail implements `on_run` only, so it does not run on a streamed reply in any mode.
@@ -472,8 +472,8 @@ paths report progress:
 
 | Path | Mode | What you see |
 |------|------|--------------|
-| `PostHook.on_stream_event` (below) | `execution.message_type: delta` only (and AG-UI) | framework-agnostic `StreamEvent`s for what the adapter maps |
-| native hooks through `run_options` | any mode, including `rest_sync` | the framework's full lifecycle, in its own types |
+| `PostHook.on_stream_event` (below) | a streaming `execution.mode` only (and AG-UI) | framework-agnostic `StreamEvent`s for what the adapter maps |
+| native hooks through `run_options` | any mode, including `rest` | the framework's full lifecycle, in its own types |
 
 ### Hook Execution Order
 

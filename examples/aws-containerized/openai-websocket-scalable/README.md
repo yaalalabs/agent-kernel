@@ -153,7 +153,7 @@ shows an Auth0 block. No code changes: the handshake is the framework's.
 
 `config.yaml` sets `execution.mode: async` — the full agent reply is pushed back as one
 `CHAT_RESPONSE` message. See [`openai-stream-queue-mode`](../openai-stream-queue-mode) — the same
-architecture with `execution.message_type: delta` added, which delivers the reply token-by-token as
+architecture with a streaming `execution.mode` added, which delivers the reply token-by-token as
 a sequence of `STREAM_CHUNK` messages.
 
 There is no REST response store in WebSocket (`async`) mode — replies are always pushed over the

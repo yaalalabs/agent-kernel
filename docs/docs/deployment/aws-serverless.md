@@ -8,20 +8,20 @@ Deploy agents to AWS Lambda for auto-scaling, serverless execution.
 
 ## Execution Modes at a Glance
 
-The serverless stack supports three execution modes (`execution.mode` / Terraform `execution_mode`), with `async` delivering either whole replies or chunks depending on `execution.message_type` (Terraform `message_type`), plus a simple no-queue deployment:
+The serverless stack supports four execution modes (`execution.mode` / Terraform `execution_mode`), one name per reply shape, plus a simple no-queue deployment:
 
 | Mode | Message type | Transport | Reply delivery | Lambdas required |
 |------|--------------|-----------|----------------|------------------|
 | Simple (no queue) | `complete` | REST | JSON on the same connection | Request handler only |
-| `rest_sync` | `complete` | REST | JSON on the same connection - request handler polls the response store server-side | Request handler, agent runner, response handler |
-| `rest_async` | `complete` | REST | `202 ACCEPTED` + `request_id`; client polls `GET` | Request handler, agent runner, response handler |
+| `rest` | `complete` | REST | JSON on the same connection - request handler polls the response store server-side | Request handler, agent runner, response handler |
+| `rest_polling` | `complete` | REST | `202 ACCEPTED` + `request_id`; client polls `GET` | Request handler, agent runner, response handler |
 | `async` | `complete` (default) | WebSocket | Single `CHAT_RESPONSE` push when the agent finishes | Request handler, agent runner, response handler, WS connection handler |
 | `async` | `delta` | WebSocket | One `STREAM_CHUNK` push per token (`ServerlessStreamAgentRunner`) | Request handler, agent runner (stream), response handler, WS connection handler |
 
-`execution_mode = "stream"` was removed and fails at `terraform plan`; use `execution_mode = "async"` with `message_type = "delta"` (in `config.yaml`: `execution.mode: async`, `execution.message_type: delta`).
+`execution_mode = "stream"` was removed and fails at `terraform plan`; use `execution_mode = "websocket_streaming"` (in `config.yaml`: `execution.mode: async`, a streaming `execution.mode`).
 
 :::info No SSE on Lambda
-Token streaming on AWS serverless is delivered over **WebSocket**, not SSE; API Gateway REST endpoints can't stream SSE from standard Lambda integrations, so `rest_sync` with `message_type: delta` is refused when the REST router starts. For SSE streaming use the self-hosted/containerized REST server instead. See [Execution Flow](../architecture/execution-flow) for end-to-end sequence diagrams of each mode.
+Token streaming on AWS serverless is delivered over **WebSocket**, not SSE; API Gateway REST endpoints can't stream SSE from standard Lambda integrations, so `rest_streaming` is refused when the REST router starts. For SSE streaming use the self-hosted/containerized REST server instead. See [Execution Flow](../architecture/execution-flow) for end-to-end sequence diagrams of each mode.
 :::
 
 ## Architecture
@@ -137,9 +137,9 @@ graph LR
 
 The request handler receives the incoming API request, the agent runner executes the agent logic, and the response handler persists outbound messages to the configured response store. In queue-backed modes, the three-lambda split keeps request ingestion, execution, and response persistence independent.
 
-In **WebSocket async mode** with `message_type: complete` (the default), the full agent response is buffered and sent as a single `CHAT_RESPONSE` message once the agent finishes.
+In **`websocket` mode**, the full agent response is buffered and sent as a single `CHAT_RESPONSE` message once the agent finishes.
 
-With `message_type: delta`, each stream event is sent as a separate `STREAM_CHUNK` message as soon as it is produced, giving the client the answer's text deltas, the agent's reasoning, and its tool calls as they happen. With queues enabled, `ServerlessStreamAgentRunner` publishes one SQS message per chunk; the response handler then broadcasts each chunk individually via WebSocket. Without queues, the request handler Lambda streams chunks directly through the WebSocket connection.
+With `websocket_streaming`, each stream event is sent as a separate `STREAM_CHUNK` message as soon as it is produced, giving the client the answer's text deltas, the agent's reasoning, and its tool calls as they happen. With queues enabled, `ServerlessStreamAgentRunner` publishes one SQS message per chunk; the response handler then broadcasts each chunk individually via WebSocket. Without queues, the request handler Lambda streams chunks directly through the WebSocket connection.
 
 ## Prerequisites
 
@@ -317,7 +317,7 @@ Authentication infrastructure will only be created if you define an `authorizer`
 - `environment_variables` - Environment variables for authorizer
 
 **Important Notes**:
-- For the WebSocket mode (`execution_mode = "async"`, either `message_type`), the `authorizer` object **cannot** be set; authentication is handled exclusively by the WebSocket connection handler Lambda
+- For the WebSocket mode (`execution_mode = "websocket"` or `"websocket_streaming"`), the `authorizer` object **cannot** be set; authentication is handled exclusively by the WebSocket connection handler Lambda
 - In WebSocket mode the connection handler authenticates the `?token=` query parameter of `$connect` through the identity provider and keys the connection by the principal's subject
 - If the `authorizer` object is not provided or any required field is missing, no authorizer infrastructure will be created and your REST endpoints will be publicly accessible
 - In WebSocket mode the connection handler Lambda needs the `identity` block in the `config.yaml` packaged with it (`WebsocketConnectionHandler.handler` raises `AKConfigError` without one)
@@ -500,7 +500,7 @@ At runtime, queue mode is determined by whether queue URLs are configured in the
 
 ### Lambda Handlers
 
-**If queue mode is disabled, only the request handler is needed. If queue mode is enabled, you need all these Lambda handlers: request handler, agent runner, and response handler. For the WebSocket mode (`execution_mode = "async"`, either `message_type`), you additionally need a WebSocket connection handler.**
+**If queue mode is disabled, only the request handler is needed. If queue mode is enabled, you need all these Lambda handlers: request handler, agent runner, and response handler. For the WebSocket mode (`execution_mode = "websocket"` or `"websocket_streaming"`), you additionally need a WebSocket connection handler.**
 
 #### 1. Request Handler
 
@@ -584,7 +584,7 @@ handler = ServerlessAgentRunner.handle
 
 See [examples/aws-serverless/scalable-openai/lambda_agent_runner.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai/lambda_agent_runner.py) for the reference implementation.
 
-> **Streaming (`async` + `delta`)**: When `execution.mode = async` and `execution.message_type = delta`, use `ServerlessStreamAgentRunner` in place of `ServerlessAgentRunner`. The only difference is the import; the handler is the same. `ServerlessStreamAgentRunner` calls the chat service in streaming mode and sends each yielded token chunk as a **separate SQS message** to the output queue, each with a unique deduplication ID. The response handler then broadcasts each message individually to the WebSocket client.
+> **Streaming (`websocket_streaming`)**: When `execution.mode = websocket_streaming`, use `ServerlessStreamAgentRunner` in place of `ServerlessAgentRunner`. The only difference is the import; the handler is the same. `ServerlessStreamAgentRunner` calls the chat service in streaming mode and sends each yielded token chunk as a **separate SQS message** to the output queue, each with a unique deduplication ID. The response handler then broadcasts each message individually to the WebSocket client.
 
 ```python
 from agents import Agent
@@ -622,7 +622,7 @@ from agentkernel.aws import WebsocketConnectionHandler
 handler = WebsocketConnectionHandler.handler
 ```
 
-See [examples/aws-serverless/websocket-openai/lambda_ws_connection_handler.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/websocket-openai/lambda_ws_connection_handler.py) for the `message_type: complete` reference implementation, and [examples/aws-serverless/streaming-openai/lambda_ws_connection_handler.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai/lambda_ws_connection_handler.py) for the `message_type: delta` reference implementation.
+See [examples/aws-serverless/websocket-openai/lambda_ws_connection_handler.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/websocket-openai/lambda_ws_connection_handler.py) for the `websocket` reference implementation, and [examples/aws-serverless/streaming-openai/lambda_ws_connection_handler.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai/lambda_ws_connection_handler.py) for the `websocket_streaming` reference implementation.
 
 ### Lambda Package Creation
 
@@ -792,9 +792,9 @@ https://{api-id}.execute-api.us-east-1.amazonaws.com/agents/api/v1/chat
 
 The payload examples below use `BaseRunRequest` unless noted otherwise.
 
-#### `rest_sync`
+#### `rest`
 
-`rest_sync` sends the request to SQS queue and immediately waits for the matching response from the response store. This mode requires both queues and response store to be configured.
+`rest` sends the request to SQS queue and immediately waits for the matching response from the response store. This mode requires both queues and response store to be configured.
 
 **Request**
 
@@ -818,9 +818,9 @@ curl -X POST https://{api-id}.execute-api.us-east-1.amazonaws.com/agents/api/v1/
 }
 ```
 
-#### `rest_async`
+#### `rest_polling`
 
-`rest_async` uses two requests: one to submit the work, and a second GET request to poll for the response using the returned `request_id`. This mode requires both queues and response store to be configured.
+`rest_polling` uses two requests: one to submit the work, and a second GET request to poll for the response using the returned `request_id`. This mode requires both queues and response store to be configured.
 
 **1. Submit request**
 
@@ -908,9 +908,9 @@ Send messages to the `chat` route:
 }
 ```
 
-**Receiving Responses (`message_type: complete`)**
+**Receiving Responses (`websocket`)**
 
-With `message_type: complete` (the default) the agent completes, then the full response is broadcast as a single `CHAT_RESPONSE` message:
+With `websocket` the agent completes, then the full response is broadcast as a single `CHAT_RESPONSE` message:
 
 ```json
 {
@@ -920,9 +920,9 @@ With `message_type: complete` (the default) the agent completes, then the full r
 }
 ```
 
-**Receiving Responses (`message_type: delta`)**
+**Receiving Responses (`websocket_streaming`)**
 
-With `message_type: delta` each stream event arrives as a separate `STREAM_CHUNK` message. Every chunk carries `event`, the typed event it was built from, while `delta` appears **only** on a `text_delta`, so boundary and tool-call chunks have no `delta` key at all and the terminal chunk has neither. Reassemble by testing for the key rather than by position. The chunk with `"done": true` signals the end of the stream; if an unrecoverable error occurs, the final chunk contains an `error` field instead. Every chunk also carries the `session_id` from the original request.
+With `websocket_streaming` each stream event arrives as a separate `STREAM_CHUNK` message. Every chunk carries `event`, the typed event it was built from, while `delta` appears **only** on a `text_delta`, so boundary and tool-call chunks have no `delta` key at all and the terminal chunk has neither. Reassemble by testing for the key rather than by position. The chunk with `"done": true` signals the end of the stream; if an unrecoverable error occurs, the final chunk contains an `error` field instead. Every chunk also carries the `session_id` from the original request.
 
 ```json
 {"type": "STREAM_CHUNK", "event": {"type": "message_start", "message_id": "m1", "role": "assistant"}, "done": false, "session_id": "user-123"}
@@ -1001,33 +1001,33 @@ as the ECS and Kubernetes WebSocket gateways do for their custom routes.
 
 The AWS serverless runtime supports these execution modes:
 
-- `rest_sync` - Synchronous REST: sends request to SQS queue and immediately waits for the matching response from the response store
-- `rest_async` - Asynchronous REST: submits request to SQS queue via POST and returns immediately with ACCEPTED status and a request_id, then poll for response via GET using the same request_id
-- `async` - WebSocket delivery. Requires WebSocket API and `websocket_api` configuration. Response store is not used. `execution.message_type` picks the delivery:
+- `rest` - Synchronous REST: sends request to SQS queue and immediately waits for the matching response from the response store
+- `rest_polling` - Asynchronous REST: submits request to SQS queue via POST and returns immediately with ACCEPTED status and a request_id, then poll for response via GET using the same request_id
+- `websocket` / `websocket_streaming` - WebSocket delivery. Requires WebSocket API and `websocket_api` configuration. Response store is not used. The name picks the delivery:
   - `complete` (default) - Full-response WebSocket: buffers the complete agent response and broadcasts it as a single `CHAT_RESPONSE` message via WebSocket once the agent finishes.
   - `delta` - Event-level WebSocket streaming: sends each stream event as a separate `STREAM_CHUNK` message via WebSocket as soon as it is produced. Uses `ServerlessStreamAgentRunner` when queues are configured, or direct in-Lambda streaming when queues are disabled.
 
 **Queue Mode Interaction**:
 - When queues are configured (`execution.queues.input.url` is set), the request handler sends messages to the SQS input queue
 - When queues are not configured, the request handler processes requests directly without queuing
-- For `async` WebSocket mode with `message_type: complete`, queue mode can be enabled or disabled:
+- For `websocket`, queue mode can be enabled or disabled:
   - Queue enabled: messages go to SQS input queue; the agent runner processes the full request and sends the complete response to the output queue; the response handler broadcasts it via WebSocket as a `CHAT_RESPONSE` message
   - Queue disabled: the request handler Lambda runs the agent directly and broadcasts the full response via WebSocket
-- For `async` WebSocket mode with `message_type: delta`, queue mode can be enabled or disabled:
+- For `websocket_streaming`, queue mode can be enabled or disabled:
   - Queue enabled: messages go to SQS input queue; `ServerlessStreamAgentRunner` sends each streamed token as a separate SQS message to the output queue; the response handler broadcasts each chunk via WebSocket wrapped in a `STREAM_CHUNK` envelope
   - Queue disabled: the request handler Lambda streams each token directly to the WebSocket client via `STREAM_CHUNK` messages without touching SQS
 
 When you use queue-backed execution, configure the `execution` block:
 
-- `execution.mode` - selects the runtime mode (rest_sync, rest_async, or async)
-- `execution.message_type` - `complete` (default) or `delta`; on Lambda `delta` works only with `async` (the REST router refuses `rest_sync` with `delta`, and `LambdaWebhookHost` refuses `delta`)
-- `execution.queues.input.url` - input SQS queue for agent requests (required for rest_sync, rest_async, and optional for async/WebSocket)
-- `execution.queues.output.url` - output SQS queue for agent responses (required for rest_sync, rest_async, and optional for async/WebSocket)
+- `execution.mode` - selects the runtime mode (rest, rest_polling, or async)
+- Lambda serves the streaming reply over WebSocket only: `websocket_streaming` works, while `rest_streaming` (SSE) is refused at `terraform plan`, by the REST router at startup and by `LambdaWebhookHost`
+- `execution.queues.input.url` - input SQS queue for agent requests (required for rest, rest_polling, and optional for async/WebSocket)
+- `execution.queues.output.url` - output SQS queue for agent responses (required for rest, rest_polling, and optional for async/WebSocket)
 - `execution.queues.input.max_receive_count` - input queue receive retry threshold (default: 3)
 - `execution.queues.output.max_receive_count` - output queue receive retry threshold (default: 3)
 - `execution.response_store.retry_count` - number of response-store lookup attempts (default: 5)
 - `execution.response_store.delay` - delay in seconds between lookup attempts (default: 5)
-- `execution.response_store.type` - response-store backend selector (`redis`, `valkey`, or `dynamodb`) configured in `config.yaml` only (required for rest_sync and rest_async)
+- `execution.response_store.type` - response-store backend selector (`redis`, `valkey`, or `dynamodb`) configured in `config.yaml` only (required for rest and rest_polling)
 - `execution.response_store.redis.url` - Redis URL for response storage
 - `execution.response_store.redis.prefix` - Redis key prefix for response storage, default `ak:responses:`
 - `execution.response_store.redis.ttl` - Redis TTL in seconds
@@ -1039,12 +1039,12 @@ When you use queue-backed execution, configure the `execution` block:
 
 The response store is configured as a single object with one selected backend:
 
-**Note**: When using the WebSocket mode (`execution_mode = "async"`, either `message_type`), the response store is not created and not used; responses are broadcast directly through the WebSocket connection. The response store is required only for `rest_sync` and `rest_async` modes. Setting `create_redis_response_store = true`, `create_valkey_response_store = true`, or `create_dynamodb_response_store = true` in Terraform while using a WebSocket mode now fails validation during planning/apply.
+**Note**: When using the WebSocket mode (`execution_mode = "websocket"` or `"websocket_streaming"`), the response store is not created and not used; responses are broadcast directly through the WebSocket connection. The response store is required only for `rest` and `rest_polling` modes. Setting `create_redis_response_store = true`, `create_valkey_response_store = true`, or `create_dynamodb_response_store = true` in Terraform while using a WebSocket mode now fails validation during planning/apply.
 
 ```json
 {
   "execution": {
-    "mode": "rest_async",
+    "mode": "rest_polling",
     "queues": {
       "input": {
         "url": "https://sqs.us-east-1.amazonaws.com/123456789012/agent-input"
@@ -1071,7 +1071,7 @@ The response handler reads `request_id` from SQS message attributes and stores e
 Example environment variables:
 
 ```bash
-export AK_EXECUTION__MODE=rest_async
+export AK_EXECUTION__MODE=rest_polling
 export AK_EXECUTION__QUEUES__INPUT__URL=https://sqs.us-east-1.amazonaws.com/123456789012/agent-input
 export AK_EXECUTION__QUEUES__OUTPUT__URL=https://sqs.us-east-1.amazonaws.com/123456789012/agent-output
 export AK_EXECUTION__QUEUES__INPUT__MAX_RECEIVE_COUNT=3
@@ -1084,7 +1084,7 @@ export AK_EXECUTION__RESPONSE_STORE__DELAY=5
 
 ### WebSocket Configuration
 
-For the WebSocket mode (`execution_mode = "async"`), you need to configure WebSocket API settings in your `config.yaml`. Both message types use the same WebSocket infrastructure; the only difference is how the agent response is delivered to the client (one full message with `message_type = "complete"` vs one chunk per stream event with `message_type = "delta"`).
+For the WebSocket modes (`execution_mode = "websocket"` or `"websocket_streaming"`), you need to configure WebSocket API settings in your `config.yaml`. Both use the same WebSocket infrastructure; the only difference is how the agent response is delivered to the client (one full message with `websocket` vs one chunk per stream event with `websocket_streaming`).
 
 ```yaml
 websocket_api:
@@ -1117,7 +1117,7 @@ In your Terraform configuration, you can customize WebSocket routes:
 module "websocket_deployment" {
   source = "yaalalabs/ak-serverless/aws"
   
-  execution_mode = "async"
+  execution_mode = "websocket"
   
   # Customize the default chat route name
   ws_chat_route = "conversation"
@@ -1137,7 +1137,7 @@ module "websocket_deployment" {
 - Route names must contain only alphanumeric characters, hyphens (-), and underscores (_)
 - Route names cannot contain '/' and cannot be empty or whitespace-only
 - The `$` prefix is reserved for predefined routes (`$connect`, `$disconnect`, `$default`)
-- Custom routes can only be defined when `execution_mode = "async"` (WebSocket mode)
+- Custom routes can only be defined when `execution_mode = "websocket"` (WebSocket mode)
 
 **Available Routes**:
 - `$connect` - Handled by WebSocket connection handler (predefined)
@@ -1150,7 +1150,7 @@ The DynamoDB connection table is automatically created by the Terraform module a
 
 ### Important: WebSocket Mode with API Gateway Disabled
 
-> **⚠️ WARNING**: When using `execution_mode = "async"` (WebSocket mode, either `message_type`) with `enable_api_gateway = false`, the default response handler will fail because it pushes responses through the WebSocket API Gateway. Without it, there is no endpoint to send messages to.
+> **⚠️ WARNING**: When using `execution_mode = "websocket"` or `"websocket_streaming"` with `enable_api_gateway = false`, the default response handler will fail because it pushes responses through the WebSocket API Gateway. Without it, there is no endpoint to send messages to.
 >
 > **Solution**: If you disable the API Gateway in a WebSocket mode, you must provide a custom response handler implementation that handles responses differently (e.g., storing them in a database or routing to an external service). Override the response handler Lambda to implement your custom response delivery mechanism.
 
@@ -1161,8 +1161,7 @@ When `execution_mode` is `"async"`, set the `ws_connection_handler` block. `pack
 ```hcl
 module "serverless_agents" {
   # ...
-  execution_mode = "async"
-  message_type   = "delta"  # or "complete" (the default when null): one CHAT_RESPONSE per reply
+  execution_mode = "websocket"
 
   ws_connection_handler = {
     package_path         = "../dist_ws_connection_handler.zip"
@@ -1354,7 +1353,7 @@ and for the application side (resolution order, caching, rotation) see the
 ## Messaging integrations
 
 Slack, Teams, WhatsApp, Messenger, Instagram and Telegram run on Lambda in the REST modes
-(`rest_sync`, `rest_async`) with `queue_mode = true`. The platform's webhook reaches the
+(`rest`, `rest_polling`) with `queue_mode = true`. The platform's webhook reaches the
 request-handler Lambda, which verifies, acknowledges and enqueues each message; the agent runs behind
 the Input Queue; and the response-handler Lambda delivers the reply back to the platform.
 [`examples/aws-serverless/slack-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/slack-openai)
@@ -1420,7 +1419,7 @@ gateway_endpoints = [
 rather than dropping deliveries later, when:
 
 - the handler is not a `WebhookRESTRequestHandler` (`TypeError`);
-- `execution.mode` is not `rest_sync` or `rest_async`, or `execution.message_type` is `delta`;
+- `execution.mode` is not `rest` or `rest_polling`;
 - the queue transport is not `sqs` (set `queue_mode = true` in Terraform and `execution.queues.type: sqs`
   in `config.yaml`);
 - `API_BASE_PATH`, `API_VERSION` or `AGENT_ENDPOINT` is unset (the module always sets them);
@@ -1437,7 +1436,7 @@ references, context) to the agent and copies the message's return address (the `
 attribute plus the `reply_*` context) onto the reply. The response handler sees `integration` and
 delivers to the platform through its outbound adapter, in every execution mode; integration replies
 never touch the response store or the WebSocket. Integration replies are always whole, since a platform has no
-streaming consumer: `LambdaWebhookHost` refuses `message_type: delta`. A failed delivery is retried up to
+streaming consumer: `LambdaWebhookHost` refuses the streaming modes. A failed delivery is retried up to
 `output_queue_max_receive_count` times, then the user gets the adapter's generic error message.
 
 ### Packages and credentials
@@ -1509,7 +1508,7 @@ and one reply.
 ### Limits
 
 - REST modes only. The WebSocket mode (`async`) creates no REST API; run the integrations
-  in a second stack in `rest_async`, or on the pipeline.
+  in a second stack in `rest_polling`, or on the pipeline.
 - Gmail (a poller) is not supported on Lambda.
 
 ## Cost Optimization
@@ -1746,11 +1745,11 @@ CloudWatch metrics automatically available:
 
 | Example | Mode | Queues | Description |
 |---------|------|--------|-------------|
-| [scalable-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai) | `rest_sync` / `rest_async` | Yes | REST API with SQS-backed queue processing |
+| [scalable-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai) | `rest` / `rest_polling` | Yes | REST API with SQS-backed queue processing |
 | [websocket-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/websocket-openai) | `async` | Yes | Full-response WebSocket delivery |
-| [streaming-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai) | `async` + `message_type: delta` | Yes | Event streaming over WebSocket with `ServerlessStreamAgentRunner` |
-| [openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai) | `rest_sync` | Yes | REST API with SQS-backed queue processing, with the OpenAI key read from SSM Parameter Store (`ssm_enabled`); also the base deployment the weekly integration test pipeline's other `aws-serverless` examples reuse the VPC/subnets/security groups of |
-| [schedule-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/schedule-openai) | `rest_sync` | Yes | Deferred and recurring chats on EventBridge Scheduler with a DynamoDB schedule store |
-| [openai-langfuse-trace-evaluation](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai-langfuse-trace-evaluation) | `rest_sync` | Yes | Grades the agent's Langfuse traces with Opik LLM judges behind custom `/eval` and `/check` routes (an asynchronous self-invocation runs the judges) and stores the results in DynamoDB |
+| [streaming-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai) | `websocket_streaming` | Yes | Event streaming over WebSocket with `ServerlessStreamAgentRunner` |
+| [openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai) | `rest` | Yes | REST API with SQS-backed queue processing, with the OpenAI key read from SSM Parameter Store (`ssm_enabled`); also the base deployment the weekly integration test pipeline's other `aws-serverless` examples reuse the VPC/subnets/security groups of |
+| [schedule-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/schedule-openai) | `rest` | Yes | Deferred and recurring chats on EventBridge Scheduler with a DynamoDB schedule store |
+| [openai-langfuse-trace-evaluation](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai-langfuse-trace-evaluation) | `rest` | Yes | Grades the agent's Langfuse traces with Opik LLM judges behind custom `/eval` and `/check` routes (an asynchronous self-invocation runs the judges) and stores the results in DynamoDB |
 
 See [examples/aws-serverless](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless) for all available examples.

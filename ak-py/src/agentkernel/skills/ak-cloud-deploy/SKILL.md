@@ -4,7 +4,7 @@ description: >
   Deploy an Open Agent Kernel project to AWS, Azure, or GCP using Terraform modules, or to any
   Kubernetes cluster (on-prem, baremetal, EKS) using the official Helm chart.
   Supports serverless and containerized modes for all three clouds. AWS supports
-  execution modes (rest_sync, rest_async, async) with a reply message_type (complete, delta),
+  execution modes (rest, rest_streaming, rest_polling, websocket, websocket_streaming),
   queue-based scalable processing, an API Gateway authorizer driven by the identity provider, EventBridge Scheduler for scheduled tasks, and SSM
   Parameter Store secret resolution (`ssm_enabled`).
   GCP supports Cloud Run serverless (scale-to-zero)
@@ -44,10 +44,10 @@ If missing, suggest `ak-init` first.
 - Serverless
 - Containerized
 3. Execution pattern (AWS only):
-- Synchronous HTTP (`rest_sync`, supports standard or queue/scalable mode; AWS serverless or containerized)
-- Asynchronous REST (`rest_async`, queue/scalable mode; AWS serverless or containerized)
-- WebSocket full-response (`async` with `message_type` unset or `complete`, works with or without queue mode — `queue_mode = false` runs the agent inline, `queue_mode = true` enqueues to a separately-scalable Agent Runner) — AWS serverless or AWS containerized/ECS
-- WebSocket token streaming (`async` with `message_type = "delta"`, works with or without queue mode, same as `async` above) — AWS serverless or AWS containerized/ECS; also available via SSE (`POST /api/v1/chat` with `execution.mode: rest_sync` and `execution.message_type: delta`) wherever the built-in FastAPI REST server runs: local/self-hosted, AWS ECS single-container (non-queue) REST, AWS ECS queue mode (the gateway is a REST API that streams; needs a Redis or Valkey `execution.response_store`, since DynamoDB cannot stream chunks, and an ECS deployment created before that gateway landed must re-apply Terraform to get it: config alone leaves the old HTTP API buffering), Azure Container Apps, GCP Cloud Run — not on AWS Lambda (refused at startup) or Azure Functions. The old `stream` mode was removed: `execution_mode = "stream"` fails at `terraform plan` and `execution.mode: stream` fails at config load
+- Synchronous HTTP (`rest`, supports standard or queue/scalable mode; AWS serverless or containerized)
+- Asynchronous REST (`rest_polling`, queue/scalable mode; AWS serverless or containerized)
+- WebSocket full-response (`websocket`, works with or without queue mode — `queue_mode = false` runs the agent inline, `queue_mode = true` enqueues to a separately-scalable Agent Runner) — AWS serverless or AWS containerized/ECS
+- WebSocket token streaming (`websocket_streaming`, works with or without queue mode, same as `async` above) — AWS serverless or AWS containerized/ECS; also available via SSE (`POST /api/v1/chat` with `execution.mode: rest_streaming`) wherever the built-in FastAPI REST server runs: local/self-hosted, AWS ECS single-container (non-queue) REST, AWS ECS queue mode (the gateway is a REST API that streams; needs a Redis or Valkey `execution.response_store`, since DynamoDB cannot stream chunks, and an ECS deployment created before that gateway landed must re-apply Terraform to get it: config alone leaves the old HTTP API buffering), Azure Container Apps, GCP Cloud Run — not on AWS Lambda (refused at startup) or Azure Functions. The old `stream` mode was removed: `execution_mode = "stream"` fails at `terraform plan` and `execution.mode: stream` fails at config load
 4. Scalability (AWS serverless only): standard or queue/scalable mode?
 5. Session store: Redis, Valkey (AWS only), DynamoDB (AWS), Cosmos DB (Azure), Firestore (GCP)?
 6. Security: which identity provider authenticates callers (the `identity` block in `config.yaml`: `static`, `oidc` for Auth0, Keycloak, Okta or any OIDC issuer, `cognito`, `entra`, `firebase`, or your own), and on AWS serverless, is the API Gateway `authorizer` wanted (see Deploying the Identity Provider)?
@@ -75,7 +75,7 @@ All modules are provider-agnostic: they declare `required_providers` but do not 
 AWS-only features in this skill:
 - `authorizer` (the AWS Lambda authorizer; GCP's modules take a JWT `authorizer` object instead)
 
-`queue_mode`, `execution_mode` and `message_type` exist on AWS and GCP. On GCP `queue_mode` defaults to `true`, and `execution_mode` accepts only `rest_sync` and `rest_async`. `queue_mode` also exists on Azure Container Apps, over Service Bus: see Azure Containerized below. `execution.message_type` itself is plain OAK config.
+`queue_mode` and `execution_mode` exist on AWS and GCP. On GCP `queue_mode` defaults to `true`, and `execution_mode` accepts only `rest`, `rest_streaming` and `rest_polling`. `queue_mode` also exists on Azure Container Apps, over Service Bus: see Azure Containerized below.
 
 Azure examples use the provider module's standard top-level inputs (`function_name`, `package_path`, `container_port`, `publisher_email`) rather than AWS serverless execution modes.
 
@@ -482,7 +482,7 @@ OpenAIModule([...])
 handler = Lambda.handler
 ```
 
-### A) Basic Synchronous REST (`rest_sync`)
+### A) Basic Synchronous REST (`rest`)
 
 Use this for straightforward request/response APIs.
 
@@ -497,7 +497,7 @@ module "serverless_agents" {
   product_display_name = "AK Serverless"
   region               = var.region
 
-  execution_mode = "rest_sync"
+  execution_mode = "rest"
 
   request_handler = {
     function_name        = "chat-handler"
@@ -519,7 +519,7 @@ module "serverless_agents" {
 }
 ```
 
-### B) Scalable Queue Mode (`rest_sync` or `rest_async`)
+### B) Scalable Queue Mode (`rest` or `rest_polling`)
 
 Use this for high throughput and long-running requests.
 
@@ -549,7 +549,7 @@ module "serverless_agents" {
   product_display_name = "AK Scalable REST"
 
   queue_mode     = true
-  execution_mode = "rest_sync" # can also be "rest_async"
+  execution_mode = "rest" # can also be "rest_polling"
 
   create_dynamodb_memory_table   = true
   create_dynamodb_response_store = true
@@ -659,7 +659,7 @@ Terraform only replaces a Lambda's code when `s3_bucket`, `s3_key`, `s3_object_v
 **Queue mode `config.yaml`** (bundled into every Lambda package — `execution.mode`, queue URLs, table names, and `max_receive_count` are all injected automatically by Terraform as environment variables; only set values that are NOT injected):
 
 ```yaml
-# For rest_sync or rest_async
+# For rest or rest_polling
 execution:
   response_store:
     type: dynamodb  # or redis / valkey — not injected, must be set here
@@ -669,8 +669,8 @@ session:
   type: dynamodb  # or redis / valkey — not injected, must be set here
 ```
 
-- `rest_sync`: request handler sends to queue, polls the response store until the result is available, then returns it synchronously.
-- `rest_async`: request handler returns `{status: "ACCEPTED", request_id}` immediately; the client polls `GET /api/{version}/{endpoint}` with `{"request_id": "<id>"}` in the JSON body.
+- `rest`: request handler sends to queue, polls the response store until the result is available, then returns it synchronously.
+- `rest_polling`: request handler returns `{status: "ACCEPTED", request_id}` immediately; the client polls `GET /api/{version}/{endpoint}` with `{"request_id": "<id>"}` in the JSON body.
 - SQS visibility timeout for each queue **must be >= the corresponding Lambda timeout**.
 
 **Required `pyproject.toml` extras for queue mode**:
@@ -697,8 +697,7 @@ module "serverless_agents" {
   product_display_name = "AK WebSocket Serverless Example"
 
   queue_mode     = true
-  execution_mode = "async"
-  # message_type = "delta"  # one STREAM_CHUNK per chunk instead of one CHAT_RESPONSE (see section D)
+  execution_mode = "websocket"
 
   create_redis_cluster = true
   # No response store: WebSocket mode pushes replies over the connection, and Terraform
@@ -814,7 +813,7 @@ Contrast with REST mode where routes use a leading slash and HTTP method:
 @Lambda.register("/app", method="GET")    # REST mode: path + method
 ```
 
-**WebSocket `config.yaml`** (bundled into every Lambda package — `execution.mode`, `execution.message_type` (when Terraform's `message_type` is set), `websocket_api.chat_route`, queue URLs, and connection table name are all injected automatically by Terraform; only set values that are NOT injected):
+**WebSocket `config.yaml`** (bundled into every Lambda package — `execution.mode`, `websocket_api.chat_route`, queue URLs, and connection table name are all injected automatically by Terraform; only set values that are NOT injected):
 
 ```yaml
 session:
@@ -837,11 +836,11 @@ dependencies = [
 ]
 ```
 
-### D) WebSocket Token Streaming (`async` + `message_type = "delta"`)
+### D) WebSocket Token Streaming (`websocket_streaming`)
 
 Use this when the client should receive each stream event as soon as it is produced, instead of waiting for the full response.
 
-Same Terraform shape as WebSocket Async (`request_handler`, `agent_runner`, `response_handler`, `ws_connection_handler`, `ws_routes`) — `execution_mode` stays `"async"` and only `message_type = "delta"` is added. This replaces the removed `execution_mode = "stream"`, which now fails at `terraform plan`:
+Same Terraform shape as WebSocket Async (`request_handler`, `agent_runner`, `response_handler`, `ws_connection_handler`, `ws_routes`) — only `execution_mode` changes, from `"websocket"` to `"websocket_streaming"`. This replaces the removed `execution_mode = "stream"`, which now fails at `terraform plan`:
 
 ```hcl
 module "serverless_agents" {
@@ -853,8 +852,7 @@ module "serverless_agents" {
   product_display_name = "AK Streaming WebSocket Example"
 
   queue_mode     = true
-  execution_mode = "async"
-  message_type   = "delta" # injected as AK_EXECUTION__MESSAGE_TYPE
+  execution_mode = "websocket"
 
   create_redis_cluster           = true
   # create_redis_response_store, create_valkey_response_store, and create_dynamodb_response_store must stay false/unset:
@@ -873,11 +871,10 @@ module "serverless_agents" {
 
 ```yaml
 execution:
-  mode: async
-  message_type: delta
+  mode: websocket_streaming
 ```
 
-`execution.mode: stream` was removed: it fails on the first `AKConfig.get()` with `AKConfigError`. `message_type: delta` makes `ServerlessAgentRunner.handle()` dispatch to `ServerlessStreamAgentRunner` (queue mode) — no code change needed in the agent runner Lambda beyond the standard `Lambda.handler` entrypoint.
+`execution.mode: stream` was removed: it fails on the first `AKConfig.get()` with `AKConfigError`. A streaming mode makes `ServerlessAgentRunner.handle()` dispatch to `ServerlessStreamAgentRunner` (queue mode) — no code change needed in the agent runner Lambda beyond the standard `Lambda.handler` entrypoint.
 
 **Message format** — clients receive a sequence of `STREAM_CHUNK` messages instead of one `CHAT_RESPONSE`:
 
@@ -890,19 +887,18 @@ execution:
 On an unrecoverable error, the final chunk carries `error` instead of `delta`, with `done: true`.
 
 - Queue disabled (`queue_mode = false`): the request handler Lambda streams tokens directly to the WebSocket client without SQS.
-- `create_redis_response_store` / `create_valkey_response_store` / `create_dynamodb_response_store` must be `false` for `async` with either `message_type` — Terraform validation enforces this.
-- `rest_sync` + `delta` is not a Lambda alternative: the Lambda REST router does not stream, so it refuses that pair at router init.
+- `create_redis_response_store` / `create_valkey_response_store` / `create_dynamodb_response_store` must be `false` for `websocket` and `websocket_streaming` — Terraform validation enforces this.
+- `rest_streaming` is not a Lambda alternative: the Lambda REST router does not stream, so it refuses that pair at router init.
 - See [examples/aws-serverless/streaming-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai) for a complete working example.
 
 **Containerized / direct streaming (no Terraform WebSocket setup)**: wherever the built-in FastAPI REST server runs — local/self-hosted, AWS ECS single-container (non-queue) REST, Azure Container Apps, GCP Cloud Run — SSE event streaming can be enabled in `config.yaml`:
 
 ```yaml
 execution:
-  mode: rest_sync
-  message_type: delta
+  mode: rest_streaming
 ```
 
-`POST /api/v1/chat` and `/api/v1/chat-multipart` then return `text/event-stream` responses instead of JSON — no queue or WebSocket infrastructure is required for this mode. Under any other pair, including `async`, the direct REST handler returns JSON. With the queue pipeline (`IOHandler`), SSE works on the `in_memory` transport, and on a broker (SQS, Kafka, NATS, Service Bus) with a `redis` or `valkey` response store, the shared stores that can stream chunks; with `dynamodb` (or any store that cannot stream chunks) on a broker, `IOHandler` fails at startup. Not available on AWS Lambda (refused at REST router init), ECS queue mode (rejected at `terraform plan`) or Azure Functions — use `async` + `delta` over WebSocket on AWS.
+`POST /api/v1/chat` and `/api/v1/chat-multipart` then return `text/event-stream` responses instead of JSON — no queue or WebSocket infrastructure is required for this mode. Under any other pair, including `async`, the direct REST handler returns JSON. With the queue pipeline (`IOHandler`), SSE works on the `in_memory` transport, and on a broker (SQS, Kafka, NATS, Service Bus) with a `redis` or `valkey` response store, the shared stores that can stream chunks; with `dynamodb` (or any store that cannot stream chunks) on a broker, `IOHandler` fails at startup. Not available on AWS Lambda (refused at REST router init), ECS queue mode (rejected at `terraform plan`) or Azure Functions — use `websocket_streaming` over WebSocket on AWS.
 
 ### E) API Gateway Authorizer (AWS)
 
@@ -947,8 +943,8 @@ schedule management routes.
 
 ### F) Messaging Integrations (Slack, Teams, WhatsApp, Messenger, Instagram, Telegram)
 
-Webhooks run on Lambda in queue mode with `execution_mode = "rest_sync"` or `"rest_async"` (not the
-WebSocket mode, `async`) and `message_type` unset or `"complete"`: `LambdaWebhookHost` refuses
+Webhooks run on Lambda in queue mode with `execution_mode = "rest"` or `"rest_polling"` (not the
+WebSocket modes): `LambdaWebhookHost` refuses
 `delta`, since platform adapters deliver whole messages. Wrap the handler in a `LambdaWebhookHost`
 in the request-handler Lambda and register its `handle` on the adapter's webhook path:
 
@@ -976,7 +972,7 @@ Terraform:
 
 ```hcl
 queue_mode                     = true
-execution_mode                 = "rest_async"
+execution_mode                 = "rest_polling"
 create_dynamodb_response_store = true   # still required by the chat route
 
 gateway_endpoints = [
@@ -1136,7 +1132,7 @@ module "containerized_agents" {
   }
 
   queue_mode = true
-  execution_mode   = "rest_sync"   # or "rest_async"
+  execution_mode   = "rest"   # or "rest_polling"
 
   # Uncomment with `schedule: {provider: {type: eventbridge}, store: {type: dynamodb}}` in config.yaml
   # enable_scheduling              = true
@@ -1194,19 +1190,19 @@ A WebSocket API Gateway proxies frames to the ECS REST service via a VPC Link V1
 in front of the existing ALB. Supports both **direct** (`queue_mode = false`, one ECS service,
 agent runs inline) and **queue** (`queue_mode = true`, same two-container split as section B,
 with the REST/IO service enqueueing chat frames and its Response Handler pushing replies
-back over the socket) variants. `execution_mode = "async"` delivers the full reply as one
-`CHAT_RESPONSE` push; adding `message_type = "delta"` delivers it token-by-token as a sequence of
+back over the socket) variants. `execution_mode = "websocket"` delivers the full reply as one
+`CHAT_RESPONSE` push; `websocket_streaming` delivers it token-by-token as a sequence of
 `STREAM_CHUNK` pushes (terminated by a chunk with `"done": true`) — in queue mode
 `AgentRunner.run()` dispatches to `StreamAgentRunner`, which fans out one Output Queue
 message per chunk instead of one for the full reply; in direct mode the chat route runs
 `ChatService.process_stream_chat_async()` and broadcasts each chunk inline. See
 `examples/aws-containerized/openai-stream` (direct mode) or
 `examples/aws-containerized/openai-stream-queue-mode` (queue mode) for full streaming examples.
-`execution_mode = "stream"` was removed (fails at `terraform plan`), and `rest_sync` +
-`message_type = "delta"` (SSE) works in ECS queue mode, where the gateway is a REST API with
+`execution_mode = "stream"` was removed (fails at `terraform plan`), and `rest` +
+`rest_streaming` (SSE) works in ECS queue mode, where the gateway is a REST API with
 `responseTransferMode: STREAM`; it needs a Redis or Valkey `execution.response_store`, because
 DynamoDB cannot stream chunks. Terraform injects `AK_EXECUTION__MESSAGE_TYPE` into both the REST service and
-the agent runner whenever `message_type` is set, so the two containers always agree.
+the agent runner in every mode, so the two containers always agree.
 
 **`app.py`** (direct/single-container variant; register custom routes before calling `run()`):
 
@@ -1260,8 +1256,7 @@ module "containerized_agents" {
   }
 
   queue_mode     = false          # or true for the two-container queue variant (see section B)
-  execution_mode = "async"
-  message_type   = "delta"        # optional: STREAM_CHUNK messages instead of one CHAT_RESPONSE
+  execution_mode = "websocket"
   ws_chat_route  = "chat"         # optional, defaults to "chat"
   ws_routes = [                   # every @AWSWebsocketAPI.register(...) route must be listed here too
     { route = "status" },
@@ -1376,7 +1371,7 @@ Redis URL. `config.yaml` declares only the types:
 
 ```yaml
 execution:
-  mode: rest_sync          # or rest_async
+  mode: rest          # or rest_polling
   queues:
     type: servicebus
   response_store:
@@ -1553,7 +1548,7 @@ session:
 module "agents" {
   source  = "yaalalabs/ak-serverless/google" # or ak-containerized
   # ... project_id, region, prefix, package_path, providers
-  execution_mode   = "rest_sync"             # or rest_async
+  execution_mode   = "rest"             # or rest_polling
   timeout          = 120                     # cover cold starts of both services
   backend_deadline = 110
   agent_runner = {
@@ -1611,7 +1606,7 @@ if __name__ == "__main__":
 ```
 
 ```python
-# app_ws_gateway.py: only for execution.mode async (either message_type)
+# app_ws_gateway.py: only for execution.mode websocket or websocket_streaming
 from agentkernel.pipeline import WebSocketGateway
 
 def main():
@@ -1668,7 +1663,7 @@ flavor values files ship inside the chart, so no repository checkout is needed.
 - `values-eks.yaml`: AWS Load Balancer Controller gateway classes, EBS gp3, Pod Identity;
   `sqs`, `kafka`, and `nats` all valid.
 - WebSocket mode: `--set execution.mode=async --set wsGateway.enabled=true` (add
-  `--set execution.messageType=delta` for one `STREAM_CHUNK` per chunk) plus a
+  `--set execution.mode=websocket_streaming` for one `STREAM_CHUNK` per chunk) plus a
   `wsGateway.auth.token` (the shared secret for Response Handler pushes, not a user credential);
   the gateway needs a shared session store for its connection table. The chart validates neither
   value: `execution.mode=stream` still renders, but the pods fail at config load.
@@ -1712,13 +1707,13 @@ Azure containerized uses `package_path` as the Docker build context for Containe
 
 ### config.yaml per mode
 
-Each Lambda package must include a `config.yaml`. Most runtime values (`execution.mode`, `execution.message_type` when `message_type` is set, queue URLs, table names, `max_receive_count`, `websocket_api.chat_route`) are **injected automatically by Terraform as environment variables** and do not need to be set in `config.yaml`. Only the values in the table below must be configured manually:
+Each Lambda package must include a `config.yaml`. Most runtime values (`execution.mode`, queue URLs, table names, `max_receive_count`, `websocket_api.chat_route`) are **injected automatically by Terraform as environment variables** and do not need to be set in `config.yaml`. Only the values in the table below must be configured manually:
 
 | Config key | Required in | Notes |
 |------------|------------|-------|
 | `execution.response_store.type` | request-handler, response-handler (queue modes) | `redis`, `valkey`, or `dynamodb` — not injected |
-| `execution.response_store.retry_count` | request-handler (`rest_sync`) | how many times to poll for response |
-| `execution.response_store.delay` | request-handler (`rest_sync`) | seconds between polls |
+| `execution.response_store.retry_count` | request-handler (`rest`) | how many times to poll for response |
+| `execution.response_store.delay` | request-handler (`rest`) | seconds between polls |
 | `session.type` | agent-runner | `redis`, `valkey`, or `dynamodb` — not injected |
 | `session.redis.prefix` | agent-runner (Redis sessions) | key namespace prefix |
 | `session.valkey.prefix` | agent-runner (Valkey sessions) | key namespace prefix |

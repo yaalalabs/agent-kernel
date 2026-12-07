@@ -270,8 +270,8 @@ principal `demo-user`), enqueues chat frames straight to the transport, and rece
 each reply chunk from the Response Handler on its authenticated `/internal/push` endpoint.
 The connection table rides the session store, which values-dev already puts on Valkey.
 
-Switch the running release to `async` + `delta` with the gateway enabled (config unchanged:
-each override is one env var away). `execution.messageType` only reaches the pods from a chart
+Switch the running release to `websocket_streaming` with the gateway enabled (config unchanged:
+each override is one env var away). `execution.mode` only reaches the pods from a chart
 that renders it: until a release publishes one, run `deploy/deploy.sh local` with the same flags,
 or the published chart silently drops the override and replies arrive whole:
 
@@ -279,7 +279,7 @@ or the published chart silently drops the override and replies arrive whole:
 k3d image import -c ak ak-example-ws-gateway:dev    # kind: kind load docker-image ...
 
 deploy/deploy.sh \
-  --set execution.mode=async --set execution.messageType=delta \
+  --set execution.mode=websocket_streaming \
   --set wsGateway.enabled=true --set wsGateway.replicaCount=1 \
   --set wsGateway.image.repository=ak-example-ws-gateway \
   --set wsGateway.auth.token="$(openssl rand -hex 16)"

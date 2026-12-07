@@ -44,8 +44,8 @@ Run stats: llm_calls=2, tool_calls=1, filter_runs=2, max_turns=25
 
 | Path | Mode | What you get |
 |---|---|---|
-| OAK stream events (`PostHook.on_stream_event`) | `execution.message_type: delta` on a streamed surface (SSE or WebSocket); the CLI never streams | framework-agnostic `ToolCallStart`, `TextDelta`, ... for what the adapter maps |
-| Native hooks through run options (this demo) | any mode, including `rest_sync` | the SDK's full lifecycle: `on_agent_start`, `on_llm_start`, `on_tool_start`, handoffs |
+| OAK stream events (`PostHook.on_stream_event`) | a streaming `execution.mode` (`rest_streaming` or `websocket_streaming`); the CLI never streams | framework-agnostic `ToolCallStart`, `TextDelta`, ... for what the adapter maps |
+| Native hooks through run options (this demo) | any mode, including `rest` | the SDK's full lifecycle: `on_agent_start`, `on_llm_start`, `on_tool_start`, handoffs |
 
 ## Notes
 

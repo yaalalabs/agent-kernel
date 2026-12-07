@@ -43,12 +43,12 @@ The `deploy.sh` script handles building and uploading all three artifacts before
 
 ## Execution Mode
 
-This example defaults to `rest_sync` execution mode with queue mode enabled (`queue_mode = true`).
+This example defaults to `rest` execution mode with queue mode enabled (`queue_mode = true`).
 
-You can switch to `rest_async` by updating `deploy/main.tf`:
+You can switch to `rest_polling` by updating `deploy/main.tf`:
 
 ```hcl
-execution_mode = "rest_async"
+execution_mode = "rest_polling"
 ```
 
 Both modes keep the scalable multi-Lambda architecture (`request_handler`, `agent_runner`, `response_handler`).

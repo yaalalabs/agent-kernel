@@ -65,7 +65,7 @@ client ──▶ request handler ── async invoke {"action": "START_GRADE"} �
 client ──▶ request handler ───────── query by session ──────────────▶ DynamoDB (one row per trace)
 ```
 
-The deployment runs in queue mode (`queue_mode = true`, `execution_mode = "rest_sync"`), with three Lambdas:
+The deployment runs in queue mode (`queue_mode = true`, `execution_mode = "rest"`), with three Lambdas:
 
 | Lambda | Entry point | What it does |
 |---|---|---|

@@ -169,9 +169,8 @@ module "websocket_api" {
   package_path = "${path.module}/dist/function.zip"
   
   # WebSocket configuration
-  execution_mode = "async"
-  message_type   = "delta" # one STREAM_CHUNK per chunk; omit for one CHAT_RESPONSE per reply
-  queue_mode     = true
+  execution_mode = "websocket"
+    queue_mode     = true
   
   # Customize WebSocket routes
   ws_chat_route = "conversation"  # Rename default chat route
@@ -266,7 +265,7 @@ module "scalable_agents" {
   product_display_name = "Scalable Agent API"
 
   queue_mode     = true
-  execution_mode = "rest_sync"
+  execution_mode = "rest"
 
   create_dynamodb_memory_table   = true
   create_dynamodb_response_store = true
@@ -462,8 +461,7 @@ downstream calls](https://kernel.yaala.ai/docs/next/advanced/identity-and-access
 | `is_production` | Enable production features (code signing) | `bool` | `false` | no |
 | `enable_api_gateway` | Enable API Gateway and request handler Lambda (can only be false when queue_mode is true) | `bool` | `true` | no |
 | `queue_mode` | Enable SQS-driven processing with agent runner and response handler Lambdas | `bool` | `false` | no |
-| `execution_mode` | Execution mode: `rest_sync` (default), `rest_async` (queue mode only), or `async` (WebSocket). `async` creates a WebSocket API and requires `ws_connection_handler.package_path`. Cannot be `rest_async` when `queue_mode = false`. `stream` was removed and fails at `terraform plan`: use `async` with `message_type = "delta"`. | `string` | `"rest_sync"` | no |
-| `message_type` | Reply delivery, injected as `AK_EXECUTION__MESSAGE_TYPE`: `complete` (whole reply in one message) or `delta` (one message per chunk). `null` leaves Open Agent Kernel's default (`complete`). With `async`, `complete` pushes one `CHAT_RESPONSE` and `delta` pushes one `STREAM_CHUNK` per chunk, ending with `done: true`. On Lambda, use `delta` only with `async`: `rest_sync` + `delta` is refused at REST router init (the Lambda REST router does not stream), `rest_async` + `delta` fails at config load, and `LambdaWebhookHost` refuses `delta`. Terraform validates the value only; OAK checks the combination at startup. | `string` | `null` | no |
+| `execution_mode` | Execution mode: `rest` (default), `rest_polling` (queue mode only), or `async` (WebSocket). `async` creates a WebSocket API and requires `ws_connection_handler.package_path`. Cannot be `rest_polling` when `queue_mode = false`. `stream` was removed and fails at `terraform plan`: use `websocket_streaming`. | `string` | `"rest"` | no |
 | `event_source_mapping` | Event source mapping configuration for triggers | `any` | `[]` | no |
 | `environment_variables` | Environment variables for Lambda function | `map(string)` | `{}` | no |
 | `timeout` | Lambda function timeout in seconds (max 900) | `number` | `45` | no |
@@ -486,9 +484,9 @@ downstream calls](https://kernel.yaala.ai/docs/next/advanced/identity-and-access
 | `enable_scheduling` | Create the EventBridge Scheduler schedule group and the execution role Scheduler assumes to deliver triggers to the Input Queue, grant both Lambda roles `scheduler:*Schedule` + `iam:PassRole` on them, and inject `AK_SCHEDULE__PROVIDER__EVENTBRIDGE__GROUP_NAME` / `__ROLE_ARN` / `__QUEUE_ARN`. **Requires `queue_mode = true`**, and flips the Input Queue to content-based deduplication (Scheduler cannot set a `MessageDeduplicationId`). The capability is enabled by the application declaring `schedule.provider.type: eventbridge` in `config.yaml`; setting this flag alone leaves scheduling on the in-process `local` provider. | `bool` | `false` | no |
 | `ssm_enabled` | Grant the Lambdas that resolve framework credentials (the request handler, which runs the agent when `queue_mode = false` and verifies messaging-integration webhooks, and, when `queue_mode = true`, the agent runner and the response handler, which delivers integration replies; plus the authorizer, whose identity provider resolves its credentials; never the WebSocket connection handler) `ssm:GetParameter` on `arn:aws:ssm:<region>:<account>:parameter/ak/<prefix>/*` and inject `AK_SECRET__PREFIX = <prefix>`. The capability is enabled by the application declaring `secret.provider.type: aws_ssm` in `config.yaml`, which then resolves a key such as `OPENAI_API_KEY` from `/ak/<prefix>/openai_api_key` whenever the environment variable of that name is unset or empty. **Terraform does not create the parameters**: create them yourself as `SecureString` (AWS-managed `alias/aws/ssm` key). | `bool` | `false` | no |
 | `create_dynamodb_schedule_table` | Create a DynamoDB table for scheduled-task storage (partition `task_id`, no sort key, no GSI, TTL on `expiry_time`) and inject its generated name as `AK_SCHEDULE__STORE__DYNAMODB__TABLE_NAME` into both Lambdas. Requires the application to declare `schedule.store.type: dynamodb` in `config.yaml`. | `bool` | `false` | no |
-| `create_redis_response_store` | Create or reuse Redis for response storage. Must be `false` when `execution_mode = "async"` (Terraform validation enforces this). | `bool` | `false` | no |
-| `create_valkey_response_store` | Create or reuse Valkey for response storage. Must be `false` when `execution_mode = "async"` (Terraform validation enforces this). | `bool` | `false` | no |
-| `create_dynamodb_response_store` | Create a DynamoDB table for response storage. Must be `false` when `execution_mode = "async"` (Terraform validation enforces this). | `bool` | `false` | no |
+| `create_redis_response_store` | Create or reuse Redis for response storage. Must be `false` when `execution_mode = "websocket"` (Terraform validation enforces this). | `bool` | `false` | no |
+| `create_valkey_response_store` | Create or reuse Valkey for response storage. Must be `false` when `execution_mode = "websocket"` (Terraform validation enforces this). | `bool` | `false` | no |
+| `create_dynamodb_response_store` | Create a DynamoDB table for response storage. Must be `false` when `execution_mode = "websocket"` (Terraform validation enforces this). | `bool` | `false` | no |
 | `create_dynamodb_multimodal_memory_table` | Create a DynamoDB table for multimodal memory. The request handler gets the table in every mode, `queue_mode` included, because messaging integrations download and store attachments at the edge. | `bool` | `false` | no |
 | `authorizer` | Authorizer configuration object (see table below). **Cannot be set** in WebSocket mode (`async`): authentication is handled by the connection handler Lambda. | `object` | `null` | no |
 | `request_handler` | Request handler configuration object (see table below) | `object` | `{}` | no |
@@ -553,7 +551,7 @@ downstream calls](https://kernel.yaala.ai/docs/next/advanced/identity-and-access
 
 ### WebSocket Routes Configuration
 
-When using `execution_mode = "async"`, you can customize WebSocket routes:
+When using `execution_mode = "websocket"`, you can customize WebSocket routes:
 
 | Variable | Description | Type | Default | Validation |
 |----------|-------------|------|---------|------------|
@@ -565,7 +563,7 @@ When using `execution_mode = "async"`, you can customize WebSocket routes:
 module "websocket_api" {
   source = "yaalalabs/ak-serverless/aws"
 
-  execution_mode = "async"
+  execution_mode = "websocket"
 
   # Customize the default chat route name
   ws_chat_route = "conversation"
@@ -815,11 +813,11 @@ When `queue_mode = true`, the module adds an asynchronous queue-driven path alon
 - Event source mappings for both queue consumers
 
 **Execution modes**:
-- `rest_sync`: synchronous REST requests
-- `rest_async`: chat path will have a POST and GET method, POST method would be to send the request, GET method is to get the response for that request (by `request_id`) via polling
-- `async`: WebSocket API; with `message_type` unset or `"complete"`, the full response is delivered in one `CHAT_RESPONSE` message after the agent finishes; with `message_type = "delta"`, it is streamed as one `STREAM_CHUNK` message per chunk, ending with `done: true`
+- `rest`: synchronous REST requests
+- `rest_polling`: chat path will have a POST and GET method, POST method would be to send the request, GET method is to get the response for that request (by `request_id`) via polling
+- `websocket`: WebSocket API; the full response is delivered in one `CHAT_RESPONSE` message after the agent finishes; with `websocket_streaming`, it is streamed as one `STREAM_CHUNK` message per chunk, ending with `done: true`
 
-`execution_mode = "stream"` was removed: use `execution_mode = "async"` with `message_type = "delta"`.
+`execution_mode = "stream"` was removed: use `execution_mode = "websocket_streaming"`.
 
 **Operational rules**:
 - Input queue visibility timeout must be greater than or equal to the agent runner timeout
@@ -828,7 +826,7 @@ When `queue_mode = true`, the module adds an asynchronous queue-driven path alon
 
 ### 🔌 WebSocket API Architecture
 
-When `execution_mode = "async"`, the module creates a WebSocket API Gateway for real-time bidirectional communication.
+When `execution_mode = "websocket"`, the module creates a WebSocket API Gateway for real-time bidirectional communication.
 
 **What gets created**:
 - WebSocket API Gateway with route selection based on `request.body.route`
@@ -842,7 +840,7 @@ When `execution_mode = "async"`, the module creates a WebSocket API Gateway for 
 - CloudWatch log groups and stage logging
 
 **WebSocket API features**:
-- Real-time bidirectional communication (`message_type = "complete"`: full response; `message_type = "delta"`: one chunk per stream event)
+- Real-time bidirectional communication (`websocket`: full response; `websocket_streaming`: one chunk per stream event)
 - Connection lifecycle management
 - DynamoDB-backed connection mapping
 - Route-based message routing
@@ -850,7 +848,7 @@ When `execution_mode = "async"`, the module creates a WebSocket API Gateway for 
 - Support for custom routes beyond the default
 
 **Important notes**:
-- When `execution_mode = "async"`, the `authorizer` must be null: the API Gateway authorizer is not used; authentication is handled by the connection handler Lambda
+- When `execution_mode = "websocket"`, the `authorizer` must be null: the API Gateway authorizer is not used; authentication is handled by the connection handler Lambda
 - The connection handler authenticates the `$connect` token through the identity provider in the application's `config.yaml` (packaged with it) and keys the connection by the principal's subject
 - `ws_connection_handler.package_path` is required when `execution_mode` is `async`
 - Only LocalZip package type is supported for the WebSocket connection handler
@@ -1092,7 +1090,7 @@ module "async_api" {
   }
 
   queue_mode = true
-  execution_mode = "rest_async"
+  execution_mode = "rest_polling"
 
   response_handler = {
     package_path = "${path.module}/dist/response-handler.zip"

@@ -59,8 +59,8 @@ differs per mode:
 | **Async** (WebSocket in/out) | Sends a WebSocket message | Response pushed back over the same connection |
 
 :::note As implemented
-On AWS, token streaming is delivered over a **WebSocket** connection (`execution_mode = "async"` with
-`message_type = "delta"`, one `STREAM_CHUNK` push per token), not as chunked HTTP/SSE — API Gateway's Lambda and ALB
+On AWS, token streaming is delivered over a **WebSocket** connection (`execution_mode = "websocket"` with
+`websocket_streaming`, one `STREAM_CHUNK` push per token), not as chunked HTTP/SSE — API Gateway's Lambda and ALB
 integrations can't stream SSE the way a long-lived process can. Plain SSE-over-HTTP is only
 available outside queue mode, in the single-container "Simple REST" topology. The queue *contract*
 for streaming is unchanged: the Agent Runner still emits one output-queue message per chunk.
@@ -140,7 +140,7 @@ SQS FIFO deduplication rejects duplicate **enqueues**; it does not stop a messag
 **redelivers** from being processed again. Redelivery is the retry mechanism working as designed —
 a message whose visibility timeout expires before it was deleted comes back, and the Agent Runner
 re-runs the agent, which appends the turn to session history a **second time**. Only the duplicate
-reply is suppressed, and only inside SQS's 5-minute dedup window. With `message_type = "delta"` not even that
+reply is suppressed, and only inside SQS's 5-minute dedup window. With `websocket_streaming` not even that
 holds: chunk dedup IDs deliberately include the receive count (`{dedup}-{receive_count}-{i}`) so a
 retry's chunks are never suppressed as duplicates of the previous attempt's.
 
@@ -190,7 +190,7 @@ graph TB
     style RS fill:#3F598A,stroke:#fff,stroke-width:2px,color:#fff
 ```
 
-Async (WebSocket, `message_type` `complete` or `delta`) replaces the response-store hop with a direct push. WebSocket API Gateway
+WebSocket delivery (`websocket` or `websocket_streaming`) replaces the response-store hop with a direct push. WebSocket API Gateway
 only supports a VPC Link V1 integration, and V1 requires a Network Load Balancer target, so an
 internal NLB sits in front of the existing ALB whenever WebSocket mode is enabled:
 

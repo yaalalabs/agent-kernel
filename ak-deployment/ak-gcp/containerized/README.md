@@ -306,7 +306,7 @@ module "queued_agents" {
   package_path = "${path.module}/dist"
 
   # queue_mode = true is the default; Memorystore is created as the response store
-  execution_mode = "rest_sync" # or rest_async (POST, then poll GET on the chat endpoint)
+  execution_mode = "rest" # or rest_polling (POST, then poll GET on the chat endpoint)
 
   agent_runner = {
     # Same image as the edge, its own entry point: runner() calls CloudRunAgentRunner.run()
@@ -480,8 +480,7 @@ When `authorizer` is set, API Gateway validates JWT tokens in every request befo
 | Name | Description | Type | Default | Required |
 |------|-------------|------|---------|:--------:|
 | `queue_mode` | Split into an edge service and an agent-runner service that Pub/Sub pushes requests to, creating Memorystore as the response store. `false` deploys the single service | `bool` | `true` | no |
-| `execution_mode` | `rest_sync` or `rest_async` (adds `GET` on the chat endpoint for polling). Injected as `AK_EXECUTION__MODE` | `string` | `"rest_sync"` | no |
-| `message_type` | `complete`, or `delta` for SSE under `rest_sync`. Injected as `AK_EXECUTION__MESSAGE_TYPE` when set | `string` | `null` | no |
+| `execution_mode` | `rest` or `rest_polling` (adds `GET` on the chat endpoint for polling). Injected as `AK_EXECUTION__MODE` | `string` | `"rest"` | no |
 | `queue_config` | `input_queue_max_receive_count` / `output_queue_max_receive_count` (deliveries before a message is permanently failed and copied to its dead-letter topic) and `batch_size` (messages per pull) | `object` | `{ 5, 5, 1 }` | no |
 | `agent_runner` | Agent-runner service: `cpu`, `memory`, `min_instance_count` (0 scales to zero), `max_instance_count`, `concurrency` (agent runs per instance), `package_path` / `image_uri` (else the edge's image), `command`, `args`, `environment_variables`. Needs its own image or a `command` | `object` | `{}` | no |
 

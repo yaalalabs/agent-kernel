@@ -163,9 +163,9 @@ sequenceDiagram
     API-->>User: JSON response
 ```
 
-## Streaming Flow (`execution.message_type: delta`)
+## Streaming Flow (a streaming `execution.mode`)
 
-With `execution.message_type: delta` (and `execution.mode` unset or `rest_sync`), the REST API switches `POST /api/v1/chat` (and `/chat-multipart`) to a Server-Sent Events response, driven by `Runtime.stream()`:
+With a streaming `execution.mode` (and `execution.mode` unset or `rest`), the REST API switches `POST /api/v1/chat` (and `/chat-multipart`) to a Server-Sent Events response, driven by `Runtime.stream()`:
 
 ```mermaid
 sequenceDiagram
@@ -203,9 +203,9 @@ must therefore test for the key rather than assume every non-terminal frame has 
 - If a pre-hook halts (e.g., an input guardrail trips), the stream yields a single `StreamChunk` with `error` set and `done: true`.
 - If the access check refuses the run (an `authorization` block, and a principal with no level on the agent or a session it does not own), the stream is the same single error chunk, and nothing runs.
 - `delta` is populated only when `event` is a `TextDelta`; every other event type (message/step boundaries, tool calls, reasoning) carries `event` alone, with no `delta` key in the wire frame.
-- **Framework support**: OpenAI Agents SDK, LangGraph, and Google ADK stream natively. CrewAI and Smolagents declare `supports_streaming = False` and raise `NotImplementedError` with `message_type: delta`.
-- With `execution.mode: async` and `message_type: delta` (on AWS serverless and AWS ECS containerized), the same `StreamChunk`s are delivered as WebSocket `STREAM_CHUNK` messages instead of SSE; see below.
-- `execution.mode: stream` was removed: use `rest_sync` with `message_type: delta` for SSE, or `async` with `message_type: delta` for WebSocket chunks.
+- **Framework support**: OpenAI Agents SDK, LangGraph, and Google ADK stream natively. CrewAI and Smolagents declare `supports_streaming = False` and raise `NotImplementedError` in a streaming mode.
+- With `execution.mode: websocket_streaming` (on AWS serverless and AWS ECS containerized), the same `StreamChunk`s are delivered as WebSocket `STREAM_CHUNK` messages instead of SSE; see below.
+- `execution.mode: stream` was removed: use `rest_streaming` for SSE, or `websocket_streaming` for WebSocket chunks.
 
 ## The Queue Pipeline Abstraction
 
@@ -221,7 +221,7 @@ graph TB
         RH["Request Handler<br/>terminates REST / WS,<br/>validates, assigns request_id,<br/>enqueues the envelope"]
         IQ[/"Input Queue<br/>FIFO per session_id,<br/>deduplication,<br/>bounded redelivery"/]
         AR["Agent Runner<br/>ChatService → Runtime.run<br/>(hooks, framework, session),<br/>forwards reply + status_code"]
-        OQ[/"Output Queue<br/>same guarantees;<br/>one message per reply,<br/>or per chunk with message_type delta"/]
+        OQ[/"Output Queue<br/>same guarantees;<br/>one message per reply,<br/>or per chunk in a streaming modeype delta"/]
         RESP["Response Handler<br/>delivers the reply"]
         RH --> IQ --> AR --> OQ --> RESP
     end
@@ -234,10 +234,10 @@ graph TB
         PS["pubsub<br/>(GCP Cloud Run)"]
     end
 
-    subgraph DELIV["Pluggable: reply delivery: execution.mode + message_type"]
+    subgraph DELIV["Pluggable: reply delivery: execution.mode"]
         direction LR
-        RS[("Response store<br/>in-memory · Redis · Valkey · DynamoDB<br/>rest_sync / rest_async")]
-        SSE["SSE bridge<br/>rest_sync + delta (REST surface)"]
+        RS[("Response store<br/>in-memory · Redis · Valkey · DynamoDB<br/>rest / rest_polling")]
+        SSE["SSE bridge<br/>rest_streaming (REST surface)"]
         WS["WebSocket push<br/>async, complete or delta (AWS)"]
     end
 
@@ -246,7 +246,7 @@ graph TB
     RESP --> RS
     RESP --> SSE
     RESP --> WS
-    RS -.->|"rest_sync await / rest_async poll"| RH
+    RS -.->|"rest await / rest_polling poll"| RH
 
     style RH fill:#FF5E32,stroke:#fff,stroke-width:2px,color:#02284F
     style AR fill:#FF5E32,stroke:#fff,stroke-width:2px,color:#02284F
@@ -261,7 +261,7 @@ What the abstraction fixes, and what it leaves open:
   error reply, so the caller never hangs.
 - **Pluggable**: the queue transport (`in_memory` default; `sqs` on AWS via the deployment
   adapters; `pubsub` on GCP Cloud Run; `kafka`/`nats` for on-prem / Kubernetes), the response store backend, and the reply
-  delivery path per `execution.mode` and `execution.message_type`.
+  delivery path per `execution.mode`.
 - **Shared machinery**: the Agent Runner and Response Handler are both driven by `ConsumerLoop`
  : one implementation of batch fetch, receive-count checking, and the
   permanent-failure-then-acknowledge flow, reused by every transport (the ECS `ECSSQSConsumer`
@@ -300,8 +300,8 @@ sequenceDiagram
     RH-->>Client: 200 JSON (or the stored error status)
 ```
 
-- `rest_sync` (and unset mode) waits server-side; `rest_async` returns `202 ACCEPTED` +
-  `request_id` for polling; `rest_sync` with `message_type: delta` fans each token out as its own
+- `rest` (and unset mode) waits server-side; `rest_polling` returns `202 ACCEPTED` +
+  `request_id` for polling; `rest_streaming` fans each token out as its own
   output-queue message and the request handler bridges them to the open SSE response.
 - Failed messages are redelivered up to `max_receive_count`, then a permanent-failure error is
   delivered so the caller never hangs. Duplicate `request_id`s are dropped within the dedup window.
@@ -329,7 +329,7 @@ sequenceDiagram
 
     Client->>RH: POST /api/v1/chat
     RH->>IQ: send message (MessageGroupId = session_id)
-    alt rest_async
+    alt rest_polling
         RH-->>Client: 202 ACCEPTED + request_id
     end
     IQ->>AR: receive (ESM push on Lambda, long-poll threads on ECS)
@@ -337,17 +337,17 @@ sequenceDiagram
     AR->>OQ: send reply (request_id attribute)
     OQ->>RSH: receive
     RSH->>RS: store reply by request_id
-    alt rest_sync
+    alt rest
         RH->>RS: poll until reply appears
         RH-->>Client: 200 JSON (same connection)
-    else rest_async
+    else rest_polling
         Client->>RH: GET /api/v1/chat (request_id, session_id)
         RH->>RS: lookup
         RH-->>Client: 200 JSON (or NOT_FOUND, retry)
     end
 ```
 
-- `rest_sync` holds the HTTP connection and polls the response store server-side; `rest_async` returns a `request_id` immediately for the client to poll.
+- `rest` holds the HTTP connection and polls the response store server-side; `rest_polling` returns a `request_id` immediately for the client to poll.
 - Conversation-thread recording does not apply in queue mode; threads are a feature of the thread handler on the self-hosted REST API (see [Conversation Threads](../advanced/threads)).
 - FIFO queues use `MessageGroupId = session_id` (per-session ordering) and deduplication IDs; failed messages are retried after the visibility timeout, and dead-letter queues catch messages exceeding `max_receive_count`.
 - See the [Queue Mode Guide](../advanced/queue-mode-guide) for retry/DLQ details and ECS threading internals.
@@ -373,11 +373,11 @@ sequenceDiagram
     Client->>WSGW: {"route": "chat", "prompt": ..., "session_id": ...}
     WSGW->>RH: route event
     RH->>AR: via Input Queue (or direct when queues disabled)
-    alt message_type complete
+    alt whole-reply mode
         AR->>RSH: full reply via Output Queue
         RSH->>WSGW: PostToConnection CHAT_RESPONSE
         WSGW-->>Client: {"type": "CHAT_RESPONSE", "result": ..., "session_id": ...}
-    else message_type delta
+    else streaming mode
         loop each event
             AR->>RSH: one SQS message per StreamChunk
             RSH->>WSGW: PostToConnection STREAM_CHUNK
@@ -423,16 +423,17 @@ shared session backend. See [Human in the Loop](../advanced/human-in-the-loop.md
 
 ## Mode Selection Cheat Sheet
 
-| `execution.mode` | `execution.message_type` | Transport | Reply delivery | Queues | Response store | Available on |
-|------------------|-------------------------|-----------|----------------|--------|----------------|--------------|
-| *(unset)* / default | `complete` (default) | HTTP | JSON on the same connection | - | - | Everywhere `RESTAPI`/CLI runs |
-| *(unset)* / `rest_sync` | `delta` | SSE (REST) | Event-level `StreamChunk`s — every frame carries `event`, `delta` only on `text_delta` | - | - | REST API surfaces (not AWS Lambda or AWS ECS) |
-| `rest_sync` | `complete` | HTTP | JSON on the same connection (server polls store) | Required | Required | AWS Lambda, AWS ECS |
-| `rest_async` | `complete` only | HTTP | Client polls with `request_id` | Required | Required | AWS Lambda, AWS ECS |
-| `async` | `complete` | WebSocket | Single `CHAT_RESPONSE` push | Optional | Not used | AWS Lambda, AWS ECS |
-| `async` | `delta` | WebSocket | One `STREAM_CHUNK` per `StreamChunk`, ending with `done: true` | Optional | Not used | AWS Lambda, AWS ECS |
+| `execution.mode` | Transport | Reply delivery | Queues | Response store | Available on |
+|---|---|---|---|---|---|
+| *(unset)* / `rest` | HTTP | JSON on the same connection | - / Required in queue mode | - / Required in queue mode | Everywhere `RESTAPI`/CLI runs; AWS Lambda, AWS ECS |
+| `rest_streaming` | SSE (REST) | Event-level `StreamChunk`s — every frame carries `event`, `delta` only on `text_delta` | - / Required in queue mode | Chunk-capable store in queue mode | REST API surfaces, AWS ECS (not AWS Lambda) |
+| `rest_polling` | HTTP | Client polls with `request_id` | Required | Required | AWS Lambda, AWS ECS |
+| `websocket` | WebSocket | Single `CHAT_RESPONSE` push | Optional | Not used | AWS Lambda, AWS ECS |
+| `websocket_streaming` | WebSocket | One `STREAM_CHUNK` per `StreamChunk`, ending with `done: true` | Optional | Not used | AWS Lambda, AWS ECS |
+| `realtime` | Realtime sockets | Audio and text over the edge gateway | Optional | Not used | AWS ECS, Kubernetes |
 
-`rest_async` with `delta` and `realtime` with `complete` fail when the configuration loads.
+Each name fixes both the transport and how much of the reply each message carries; the pairs no
+transport could deliver have no name, so they cannot be configured.
 
 ## Multimodal Flow
 

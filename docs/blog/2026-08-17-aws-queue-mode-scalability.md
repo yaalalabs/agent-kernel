@@ -9,7 +9,7 @@ description: Agent Kernel now decouples request handling from agent execution on
 
 # Scaling Agent Kernel on AWS: Decoupling Request Handling from Agent Execution
 
-![Agent Kernel Queue Mode on AWS: a client's request travels Request Handler → Input SQS FIFO queue → Agent Runner → Output SQS FIFO queue → Response Handler, which either stores the reply in DynamoDB for rest_sync/rest_async or pushes it down a WebSocket for async/stream, deployed as three Lambda functions or two ECS services](/img/blog/queue-mode-banner.png)
+![Agent Kernel Queue Mode on AWS: a client's request travels Request Handler → Input SQS FIFO queue → Agent Runner → Output SQS FIFO queue → Response Handler, which either stores the reply in DynamoDB for rest/rest_polling or pushes it down a WebSocket for async/stream, deployed as three Lambda functions or two ECS services](/img/blog/queue-mode-banner.png)
 
 **A busy restaurant never asks the person taking your order to also cook your meal.**
 
@@ -62,7 +62,7 @@ None of this is exotic. What matters is that Agent Kernel now gives it to you as
 
 ### Lambda: Scaling You Don't Have to Configure
 
-On Lambda, the five stages map to three functions. A **Request Handler** enqueues onto the Input SQS FIFO queue with the session ID as the message group. An Event Source Mapping triggers the **Agent Runner** Lambda, which runs the agent and writes the reply to the Output Queue, reporting partial failures via `batchItemFailures` so only the messages that actually failed come back for retry. A second ESM triggers the **Response Handler**, which writes the result to DynamoDB (`rest_sync`/`rest_async`) or pushes it straight over a WebSocket connection (`async`/`stream`).
+On Lambda, the five stages map to three functions. A **Request Handler** enqueues onto the Input SQS FIFO queue with the session ID as the message group. An Event Source Mapping triggers the **Agent Runner** Lambda, which runs the agent and writes the reply to the Output Queue, reporting partial failures via `batchItemFailures` so only the messages that actually failed come back for retry. A second ESM triggers the **Response Handler**, which writes the result to DynamoDB (`rest`/`rest_polling`) or pushes it straight over a WebSocket connection (`async`/`stream`).
 
 The appeal here is that Lambda scales the Agent Runner 1:1 with queue batches automatically. There's no scaling policy to write and no capacity to plan for; concurrency grows and shrinks with the backlog on its own.
 
@@ -87,7 +87,7 @@ scaling_config = {
 
 ## The Same Guarantee, Delivered Four Ways
 
-Every one of the four client communication modes — REST Sync, REST Async (poll), Streaming (SSE/WebSocket chunks), and Async (WebSocket push) — rides the identical Input Queue → Agent Runner → Output Queue shape. Only the last hop changes: `rest_sync`/`rest_async` land in a DynamoDB response store the caller reads back from; `async`/`stream` skip the database entirely and push straight down an open WebSocket connection, one message per full reply or one per streamed token chunk. Nothing about the queue contract, the retry semantics, or the ordering guarantee changes based on which mode a client is using.
+Every one of the four client communication modes — REST Sync, REST Async (poll), Streaming (SSE/WebSocket chunks), and Async (WebSocket push) — rides the identical Input Queue → Agent Runner → Output Queue shape. Only the last hop changes: `rest`/`rest_polling` land in a DynamoDB response store the caller reads back from; `async`/`stream` skip the database entirely and push straight down an open WebSocket connection, one message per full reply or one per streamed token chunk. Nothing about the queue contract, the retry semantics, or the ordering guarantee changes based on which mode a client is using.
 
 One safety detail worth calling out: the app-level `max_receive_count` is deliberately set one below the SQS redrive policy's `maxReceiveCount`. That way, on the final retry, Agent Kernel writes a graceful error to the response store *before* SQS quietly moves the message to a dead-letter queue, so an HTTP caller never sits there waiting on a reply that's already been given up on.
 
@@ -97,7 +97,7 @@ Turning this on is a Terraform flag, not an agent rewrite:
 
 ```hcl
 queue_mode     = true
-execution_mode = "rest_sync"   # or rest_async | async | stream
+execution_mode = "rest"   # or rest_polling | async | stream
 ```
 
 The `yaalalabs/ak-containerized/aws` and `yaalalabs/ak-serverless/aws` Terraform modules provision the queues, IAM policies, response store, and (for ECS) the scaling stack automatically. Your agent definitions never reference a queue, a consumer thread, or a retry count — they run exactly as they do against the in-memory transport on your laptop.

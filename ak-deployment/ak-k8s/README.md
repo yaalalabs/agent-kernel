@@ -99,7 +99,6 @@ uses):
 | Variable | Source |
 |---|---|
 | `AK_EXECUTION__MODE` | `execution.mode` |
-| `AK_EXECUTION__MESSAGE_TYPE` | `execution.messageType` (only when set) |
 | `AK_EXECUTION__QUEUES__TYPE` | `transport.type` |
 | `AK_EXECUTION__QUEUES__NATS__*` / `__KAFKA__*` | `transport.nats.*` / `transport.kafka.*` connection values |
 | `AK_EXECUTION__QUEUES__INPUT__URL` / `__OUTPUT__URL` | `transport.sqs.*` (sqs transport) |
@@ -196,7 +195,7 @@ Enable the gateway tier for `async` mode on a broker transport, with either mess
 ```yaml
 execution:
   mode: async
-  messageType: delta   # one STREAM_CHUNK per chunk; omit (or complete) for one CHAT_RESPONSE per reply
+  
 wsGateway:
   enabled: true
   auth:
@@ -213,9 +212,9 @@ by the shared token; replies reach all of a user's connections on whichever gate
 them, and io/runner pods roll without dropping a single connection.
 
 `execution.mode: stream` was removed. The chart validates neither `execution.mode` nor
-`execution.messageType`, so `--set execution.mode=stream` still renders, but the pods fail at
-config load with a migration message: use `mode: async` with `messageType: delta` for chunks over
-WebSocket. SSE (`mode: rest_sync` with `messageType: delta`) needs no gateway tier, but on a broker
+`execution.mode`, so `--set execution.mode=stream` now fails the render rather than at
+config load with a migration message: use `mode: websocket_streaming` for chunks over
+WebSocket. SSE (`mode: rest_streaming`) needs no gateway tier, but on a broker
 transport it needs a shared response store that can stream chunks (`redis` or `valkey`); with any
 other store the io-handler fails at startup.
 

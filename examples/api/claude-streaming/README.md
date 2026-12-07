@@ -1,7 +1,7 @@
 # Open Agent Kernel streaming a Claude Agent SDK agent over SSE
 
-This example streams a Claude agent's reply as it is produced. With `execution.mode: rest_sync` and
-`execution.message_type: delta` in `config.yaml`, `POST /api/v1/chat` returns a Server-Sent Events (SSE) stream
+This example streams a Claude agent's reply as it is produced. With `execution.mode: rest` and
+a streaming `execution.mode` in `config.yaml`, `POST /api/v1/chat` returns a Server-Sent Events (SSE) stream
 instead of a single JSON body. Each frame carries one typed **stream event**, driven by `ClaudeRunner.stream()`,
 and a final frame carries `done`.
 

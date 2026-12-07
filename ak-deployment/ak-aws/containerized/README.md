@@ -146,7 +146,7 @@ module "containerized_agents" {
 
   # Enable queue mode
   queue_mode     = true
-  execution_mode = "rest_async"  # rest_sync | rest_async | async | realtime
+  execution_mode = "rest_polling"  # rest | rest_polling | async | realtime
 
   # Queue configuration
   queue_config = {
@@ -440,8 +440,7 @@ create_dynamodb_schedule_table = true
 
 | Name | Description | Type | Default | Required |
 |------|-------------|------|---------|:--------:|
-| `execution_mode` | Execution mode: `rest_sync` (client waits on the same HTTP connection), `rest_async` (client polls a separate GET endpoint; requires `queue_mode = true`), `async` (WebSocket only; `message_type` picks one message per reply or one per chunk), or `realtime` (persistent model sockets behind a stateful edge such as the LiveKit gateway). `stream` was removed and fails at `terraform plan`: use `async` with `message_type = "delta"`. | `string` | `"rest_sync"` | no |
-| `message_type` | Reply delivery: `complete` (whole reply) or `delta` (one message per chunk). `null` leaves OAK's default (`delta` for `realtime`, `complete` otherwise). Injected as `AK_EXECUTION__MESSAGE_TYPE` into both the REST service and the agent runner whenever non-null, in every mode, so the two containers always agree. For chunked replies use `delta` with either `async` (WebSocket chunks) or `rest_sync` (SSE); SSE needs a Redis or Valkey response store, since DynamoDB cannot stream chunks. OAK rejects `rest_async` + `delta` and `realtime` + `complete` at config load. | `string` | `null` | no |
+| `execution_mode` | Execution mode: `rest` (client waits on the same HTTP connection), `rest_polling` (client polls a separate GET endpoint; requires `queue_mode = true`), `websocket` (one WebSocket message per reply), `websocket_streaming` (one per chunk), or `realtime` (persistent model sockets behind a stateful edge such as the LiveKit gateway). `stream` was removed and fails at `terraform plan`: use `websocket_streaming`. | `string` | `"rest"` | no |
 
 ### Non-Queue Mode (Default)
 
@@ -459,7 +458,7 @@ Direct synchronous execution. The REST service contains both request handling an
 queue_mode = false  # This is the default
 ```
 
-### Queue Mode - REST Sync (`rest_sync`)
+### Queue Mode - REST Sync (`rest`)
 
 Requests use queues but the client HTTP connection stays open until the response is ready.
 
@@ -473,10 +472,10 @@ Requests use queues but the client HTTP connection stays open until the response
 
 ```hcl
 queue_mode     = true
-execution_mode = "rest_sync"
+execution_mode = "rest"
 ```
 
-### Queue Mode - REST Async (`rest_async`)
+### Queue Mode - REST Async (`rest_polling`)
 
 Requests return immediately with a request ID. Client polls a separate GET endpoint for results.
 
@@ -490,7 +489,7 @@ Requests return immediately with a request ID. Client polls a separate GET endpo
 
 ```hcl
 queue_mode     = true
-execution_mode = "rest_async"
+execution_mode = "rest_polling"
 ```
 
 **Client flow:**
@@ -531,7 +530,7 @@ Both `queue_mode` settings are supported:
 - `queue_mode = false`: the ingress service runs the agent inline and pushes the reply
   itself. No queues and no agent-runner service.
 
-Message types (`message_type`):
+Reply delivery is part of the mode name:
 
 - `complete` (or `null`): the full response is delivered in one `CHAT_RESPONSE` WebSocket
   message once the agent finishes.
@@ -563,8 +562,7 @@ authorizer. Pass the static provider's credential to the REST service through
 
 ```hcl
 queue_mode     = true          # or false to run the agent inline in the ingress service
-execution_mode = "async"
-message_type   = "delta"       # one STREAM_CHUNK per chunk; omit for one CHAT_RESPONSE per reply
+execution_mode = "websocket"
 
 # Optional route customization
 ws_chat_route = "conversation"
@@ -708,10 +706,10 @@ See [examples/aws-containerized/](../../../examples/aws-containerized/) for comp
   service enqueues chat frames and pushes responses, while a separately-scalable Agent Runner
   service processes them from SQS
 - **openai-stream** - OpenAI agent over a WebSocket API in direct (non-queue) mode with
-  `execution_mode = "async"` and `message_type = "delta"`: the reply is delivered token-by-token as
+  `execution_mode = "websocket_streaming"`: the reply is delivered token-by-token as
   `STREAM_CHUNK` messages instead of one final `CHAT_RESPONSE`
 - **openai-stream-queue-mode** - OpenAI agent over a WebSocket API in queue mode with
-  `execution_mode = "async"` and `message_type = "delta"`: the Agent Runner streams
+  `execution_mode = "websocket_streaming"`: the Agent Runner streams
   token-by-token chunks onto the Output Queue so it can scale independently of ingress
 
 ## Migration
@@ -756,7 +754,7 @@ output "valkey_url"                 # Module-created Valkey URL (null unless cre
 output "api_gateway_cloudwatch_log_group_arn"   # API Gateway log group ARN (null when logging disabled)
 output "api_gateway_cloudwatch_log_group_name"  # API Gateway log group name (null when logging disabled)
 
-# WebSocket mode only (`execution_mode = "async"`); null otherwise
+# WebSocket mode only (`execution_mode = "websocket"`); null otherwise
 output "websocket_api_endpoint_url"       # WebSocket API Gateway connect URL (wss://...)
 output "websocket_api_id"                 # WebSocket API Gateway ID
 output "websocket_api_execution_arn"      # WebSocket API Gateway execution ARN

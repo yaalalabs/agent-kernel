@@ -7,7 +7,7 @@ sidebar_position: 7
 Deploy Open Agent Kernel agents as always-on containerized services on **GCP Cloud Run** with `min_instance_count ≥ 1`. Uses the [`yaalalabs/ak-containerized/google`](https://registry.terraform.io/modules/yaalalabs/ak-containerized/google) Terraform module.
 
 :::note Supported execution modes
-Cloud Run runs OAK's built-in REST server, so it supports synchronous JSON REST **and SSE event streaming** (`execution.mode: rest_sync` with `execution.message_type: delta`) with streaming-capable frameworks (OpenAI Agents SDK, LangGraph, Google ADK, Pydantic AI, Microsoft Agent Framework, Claude Agent SDK). [Queue mode](#queue-mode) (Pub/Sub, the module default) supports `rest_sync` (with SSE) and `rest_async`; WebSocket (`async`) and `realtime` delivery are AWS-only; see the [Deployment Overview](./overview#execution-modes). SSE through API Gateway needs a gateway created with streaming enabled, which Terraform can't do yet, so events may not arrive live.
+Cloud Run runs OAK's built-in REST server, so it supports synchronous JSON REST **and SSE event streaming** (`execution.mode: rest_streaming`) with streaming-capable frameworks (OpenAI Agents SDK, LangGraph, Google ADK, Pydantic AI, Microsoft Agent Framework, Claude Agent SDK). [Queue mode](#queue-mode) (Pub/Sub, the module default) supports `rest` (with SSE) and `rest_polling`; WebSocket (`async`) and `realtime` delivery are AWS-only; see the [Deployment Overview](./overview#execution-modes). SSE through API Gateway needs a gateway created with streaming enabled, which Terraform can't do yet, so events may not arrive live.
 :::
 
 ## Overview
@@ -245,7 +245,7 @@ session:
 module "agents" {
   source = "yaalalabs/ak-containerized/google"
   # ...
-  execution_mode = "rest_sync" # or rest_async: POST, then poll GET on the chat endpoint
+  execution_mode = "rest" # or rest_polling: POST, then poll GET on the chat endpoint
 
   agent_runner = {
     command            = ["python", "-c", "from app import runner; runner()"]
@@ -284,7 +284,7 @@ terraform apply
 | `container_port` | ❌ | `8000` | Port the container listens on |
 | `create_redis_cluster` | ❌ | `false` | Create Memorystore Redis (queue mode always creates it) |
 | `queue_mode` | ❌ | `true` | Edge service + agent-runner service over Pub/Sub; creates Memorystore. `false` deploys the single service |
-| `execution_mode` | ❌ | `"rest_sync"` | Queue mode: `rest_sync` or `rest_async` |
+| `execution_mode` | ❌ | `"rest"` | Queue mode: `rest` or `rest_polling` |
 | `agent_runner` | ❌ | `{}` | Queue mode: the runner's `command` (or `package_path` / `image_uri`), `cpu`, `memory`, `min_instance_count`, `max_instance_count`, `concurrency` |
 | `queue_config` | ❌ | `{}` | Queue mode: `input_queue_max_receive_count` / `output_queue_max_receive_count` (deliveries before dead-lettering, default 5), `batch_size` |
 | `create_firestore_db` | ❌ | `false` | Create Firestore database |
