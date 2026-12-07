@@ -23,9 +23,9 @@ def _reset_state():
     InMemoryResponseStore.reset()
 
 
-def _use_mode(monkeypatch, mode, message_type=None, output_max_receive_count=3):
+def _use_mode(monkeypatch, mode, output_max_receive_count=3):
     class _Cfg:
-        execution = _ExecutionConfig(mode=mode, message_type=message_type)
+        execution = _ExecutionConfig(mode=mode)
 
     _Cfg.execution.queues.output.max_receive_count = output_max_receive_count
     monkeypatch.setattr("agentkernel.core.config.AKConfig.get", classmethod(lambda cls: _Cfg))
@@ -92,7 +92,7 @@ class TestRestDelivery:
         assert record["session_id"] == "s1"
 
     def test_status_code_defaults_to_200(self, monkeypatch):
-        _use_mode(monkeypatch, ExecutionMode.REST_SYNC)
+        _use_mode(monkeypatch, ExecutionMode.REST)
         handler, store = _handler()
         handler.process(_output_msg({"result": "ok", "session_id": "s1"}, attributes={"request_id": "r1"}))
         assert store.get_record("r1")["status_code"] == 200
@@ -104,7 +104,7 @@ class TestRestDelivery:
             handler.process(_output_msg({"result": "ok"}, attributes={}))
 
     def test_permanent_failure_stores_error_record(self, monkeypatch):
-        _use_mode(monkeypatch, ExecutionMode.REST_SYNC)
+        _use_mode(monkeypatch, ExecutionMode.REST)
         handler, store = _handler()
         handler.on_permanent_failure(_output_msg({"result": "never"}, attributes={"request_id": "r1"}))
 
@@ -119,7 +119,7 @@ class TestSSEDelivery:
 
     @pytest.mark.parametrize("attributes", [{"request_id": "r1"}, {"request_id": "r1", "user_id": "u1"}])
     def test_chunks_reach_the_store_stream_with_or_without_user_id(self, monkeypatch, attributes):
-        _use_mode(monkeypatch, ExecutionMode.REST_SYNC, "delta")
+        _use_mode(monkeypatch, ExecutionMode.REST_STREAMING)
         handler, store, ws = _ws_handler()
         handler.process(_output_msg({"delta": "he", "session_id": "s1"}, attributes=attributes))
         handler.process(_output_msg({"done": True, "session_id": "s1"}, attributes=attributes))
@@ -130,7 +130,7 @@ class TestSSEDelivery:
 
     @pytest.mark.parametrize("attributes", [{"request_id": "r1"}, {"request_id": "r1", "user_id": "u1"}])
     def test_permanent_failure_emits_error_chunk(self, monkeypatch, attributes):
-        _use_mode(monkeypatch, ExecutionMode.REST_SYNC, "delta")
+        _use_mode(monkeypatch, ExecutionMode.REST_STREAMING)
         handler, store, ws = _ws_handler()
         handler.on_permanent_failure(_output_msg({"delta": "x"}, attributes=attributes))
 
@@ -145,7 +145,7 @@ class TestWebSocketDeltaDelivery:
     """async + delta: every chunk is pushed as STREAM_CHUNK, never routed into the chunk store."""
 
     def test_chunks_broadcast_over_websocket(self, monkeypatch):
-        _use_mode(monkeypatch, ExecutionMode.ASYNC, "delta")
+        _use_mode(monkeypatch, ExecutionMode.WEBSOCKET_STREAMING)
         handler, store, ws = _ws_handler()
         handler.process(_output_msg({"delta": "x", "session_id": "s1"}, attributes={"request_id": "r1", "user_id": "u1"}))
 
@@ -158,7 +158,7 @@ class TestWebSocketDeltaDelivery:
 
     def test_only_the_last_chunk_is_traced(self, monkeypatch, caplog):
         """#911 L2: one trace line per stage per request, however many chunks it has."""
-        _use_mode(monkeypatch, ExecutionMode.ASYNC, "delta")
+        _use_mode(monkeypatch, ExecutionMode.WEBSOCKET_STREAMING)
         handler, _, ws = _ws_handler()
         attributes = {"request_id": "r1", "user_id": "u1"}
         with caplog.at_level(TRACE, logger="ak"):
@@ -172,7 +172,7 @@ class TestWebSocketDeltaDelivery:
         ]
 
     def test_a_chunk_without_user_id_raises_for_retry_instead_of_reaching_the_store(self, monkeypatch):
-        _use_mode(monkeypatch, ExecutionMode.ASYNC, "delta")
+        _use_mode(monkeypatch, ExecutionMode.WEBSOCKET_STREAMING)
         handler, store, ws = _ws_handler()
         with pytest.raises(ValueError, match="user_id"):
             handler.process(_output_msg({"delta": "x", "session_id": "s1"}, attributes={"request_id": "r1"}))
@@ -182,7 +182,7 @@ class TestWebSocketDeltaDelivery:
             next(store.stream("r1", chunk_timeout=0.1))
 
     def test_permanent_failure_broadcasts_the_error_chunk(self, monkeypatch):
-        _use_mode(monkeypatch, ExecutionMode.ASYNC, "delta")
+        _use_mode(monkeypatch, ExecutionMode.WEBSOCKET_STREAMING)
         handler, _, ws = _ws_handler()
         handler.on_permanent_failure(_output_msg({"delta": "x"}, attributes={"request_id": "r1", "user_id": "u1"}))
 
@@ -193,7 +193,7 @@ class TestWebSocketDeltaDelivery:
         assert call["message"]["session_id"] == "s1"
 
     def test_permanent_failure_without_user_id_never_raises_or_stores(self, monkeypatch):
-        _use_mode(monkeypatch, ExecutionMode.ASYNC, "delta")
+        _use_mode(monkeypatch, ExecutionMode.WEBSOCKET_STREAMING)
         handler, store, ws = _ws_handler()
         handler.on_permanent_failure(_output_msg({"delta": "x"}, attributes={"request_id": "r1"}))
 
@@ -204,7 +204,7 @@ class TestWebSocketDeltaDelivery:
 
 class TestAsyncDelivery:
     def test_response_broadcast_as_chat_response(self, monkeypatch):
-        _use_mode(monkeypatch, ExecutionMode.ASYNC)
+        _use_mode(monkeypatch, ExecutionMode.WEBSOCKET)
         handler, _, ws = _ws_handler()
         handler.process(_output_msg({"result": "ok", "session_id": "s1"}, attributes={"request_id": "r1", "user_id": "u1"}))
 
@@ -214,13 +214,13 @@ class TestAsyncDelivery:
         assert call["message_type"] == WebSocketHandlerABC.MessageType.CHAT_RESPONSE
 
     def test_missing_user_id_raises_for_retry(self, monkeypatch):
-        _use_mode(monkeypatch, ExecutionMode.ASYNC)
+        _use_mode(monkeypatch, ExecutionMode.WEBSOCKET)
         handler, _, _ = _ws_handler()
         with pytest.raises(ValueError, match="user_id"):
             handler.process(_output_msg({"result": "ok"}, attributes={"request_id": "r1"}))
 
     def test_permanent_failure_broadcasts_system_response(self, monkeypatch):
-        _use_mode(monkeypatch, ExecutionMode.ASYNC)
+        _use_mode(monkeypatch, ExecutionMode.WEBSOCKET)
         handler, _, ws = _ws_handler()
         handler.on_permanent_failure(_output_msg({"result": "never"}, attributes={"request_id": "r1", "user_id": "u1"}))
 
@@ -231,7 +231,7 @@ class TestAsyncDelivery:
         assert call["message"]["session_id"] == "s1"
 
     def test_permanent_failure_without_attributes_never_raises(self, monkeypatch):
-        _use_mode(monkeypatch, ExecutionMode.ASYNC)
+        _use_mode(monkeypatch, ExecutionMode.WEBSOCKET)
         handler, _, ws = _ws_handler()
         handler.on_permanent_failure(_output_msg({"result": "never"}, attributes={"request_id": "r1"}))
         assert ws.broadcasts == []
@@ -239,7 +239,7 @@ class TestAsyncDelivery:
     @pytest.mark.parametrize("deliver", ["process", "on_permanent_failure"])
     def test_the_messages_endpoint_url_is_passed_to_the_ws_handler(self, monkeypatch, deliver):
         """ECS's API Gateway handler posts to the return address the message carries (#870)."""
-        _use_mode(monkeypatch, ExecutionMode.ASYNC)
+        _use_mode(monkeypatch, ExecutionMode.WEBSOCKET)
         handler, _, ws = _ws_handler()
         attributes = {"request_id": "r1", "user_id": "u1", "endpoint_url": "https://gw.example/prod"}
         getattr(handler, deliver)(_output_msg({"result": "ok"}, attributes=attributes))
@@ -249,7 +249,7 @@ class TestAsyncDelivery:
 
     def test_no_endpoint_url_passes_none(self, monkeypatch):
         """Pod push ignores the value, so a message without one still broadcasts."""
-        _use_mode(monkeypatch, ExecutionMode.ASYNC)
+        _use_mode(monkeypatch, ExecutionMode.WEBSOCKET)
         handler, _, ws = _ws_handler()
         handler.process(_output_msg({"result": "ok"}, attributes={"request_id": "r1", "user_id": "u1"}))
 
@@ -285,31 +285,25 @@ class TestIntegrationDispatch:
         )
 
     @pytest.mark.parametrize(
-        "mode, message_type",
-        [
-            (None, None),
-            (ExecutionMode.REST_SYNC, None),
-            (ExecutionMode.REST_SYNC, "delta"),
-            (ExecutionMode.ASYNC, None),
-            (ExecutionMode.ASYNC, "delta"),
-        ],
+        "mode",
+        [None, ExecutionMode.REST, ExecutionMode.REST_STREAMING, ExecutionMode.WEBSOCKET, ExecutionMode.WEBSOCKET_STREAMING],
     )
-    def test_the_integration_branch_precedes_the_mode_branch(self, monkeypatch, _adapter, mode, message_type):
+    def test_the_integration_branch_precedes_the_mode_branch(self, monkeypatch, _adapter, mode):
         # A platform reply goes to the platform whatever the app's execution mode is; without
         # this ordering an ASYNC app would try to push a Slack reply over a WebSocket.
-        _use_mode(monkeypatch, mode, message_type)
+        _use_mode(monkeypatch, mode)
         handler, _ = _handler()
         handler.process(self._message({"result": "agent says hi", "session_id": "s1"}))
         assert _adapter.delivered == [("agent says hi", {"channel": "C9", "thread_ts": "111.222"})]
 
     def test_nothing_is_written_to_the_response_store(self, monkeypatch, _adapter):
-        _use_mode(monkeypatch, ExecutionMode.REST_SYNC)
+        _use_mode(monkeypatch, ExecutionMode.REST)
         handler, store = _handler()
         handler.process(self._message({"result": "hi", "session_id": "s1"}))
         assert store.get_record("r1") is None
 
     def test_a_failed_run_delivers_an_error_not_the_raw_exception(self, monkeypatch, _adapter, caplog):
-        _use_mode(monkeypatch, ExecutionMode.REST_SYNC)
+        _use_mode(monkeypatch, ExecutionMode.REST)
         handler, _ = _handler()
         with caplog.at_level("ERROR"):
             handler.process(self._message({"error": "KeyError: 'openai_api_key'", "session_id": "s1"}, status_code="500"))
@@ -320,7 +314,7 @@ class TestIntegrationDispatch:
         assert "openai_api_key" in caplog.text, "the raw error belongs in the log, not in the reply"
 
     def test_a_delivery_failure_propagates_for_retry(self, monkeypatch, _adapter):
-        _use_mode(monkeypatch, ExecutionMode.REST_SYNC)
+        _use_mode(monkeypatch, ExecutionMode.REST)
         _adapter.fail_with = RuntimeError("slack unreachable")
         handler, _ = _handler()
         # Raising is what buys the ConsumerLoop's retries and, eventually, on_permanent_failure.
@@ -328,20 +322,20 @@ class TestIntegrationDispatch:
             handler.process(self._message({"result": "hi", "session_id": "s1"}))
 
     def test_an_unresolvable_adapter_does_not_silently_drop_the_reply(self, monkeypatch):
-        _use_mode(monkeypatch, ExecutionMode.REST_SYNC)
+        _use_mode(monkeypatch, ExecutionMode.REST)
         handler, _ = _handler()
         message = _output_msg({"result": "hi"}, attributes={"request_id": "r1", ATTR_INTEGRATION: "carrier-pigeon"})
         with pytest.raises(AKConfigError):
             handler.process(message)
 
     def test_permanent_failure_tells_the_user_instead_of_going_silent(self, monkeypatch, _adapter):
-        _use_mode(monkeypatch, ExecutionMode.REST_SYNC)
+        _use_mode(monkeypatch, ExecutionMode.REST)
         handler, _ = _handler()
         handler.on_permanent_failure(self._message({"result": "hi", "session_id": "s1"}))
         assert _adapter.errors == [(_FakeOutboundAdapter.ERROR_MESSAGE, {"channel": "C9", "thread_ts": "111.222"})]
 
     def test_a_message_without_the_attribute_takes_the_old_path(self, monkeypatch, _adapter):
-        _use_mode(monkeypatch, ExecutionMode.REST_SYNC)
+        _use_mode(monkeypatch, ExecutionMode.REST)
         handler, store = _handler()
         handler.process(_output_msg({"result": "hi", "session_id": "s1"}))
         assert _adapter.delivered == []

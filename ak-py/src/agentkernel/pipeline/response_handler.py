@@ -19,7 +19,7 @@ from .ws.base import WebSocketHandlerABC
 
 class ResponseHandler:
     """Pipeline Response Handler (spec #495 §8): consumes the output queue and delivers replies:
-    response store in REST modes, chunk stream for ``rest_sync + delta`` (SSE), WebSocket push
+    response store in REST modes, chunk stream for ``rest_streaming`` (SSE), WebSocket push
     in async mode (whole replies or chunks). Push targets come from the shared connection store
     (wherever the user's sockets are right now), delivered to the owning gateway pod: in-process
     on the ``in_memory`` transport, pod-to-pod HTTP otherwise.
@@ -278,7 +278,7 @@ class ResponseHandler:
         store = self._get_store()
         if not store.supports_chunk_streaming():
             raise AKConfigError(
-                "rest_sync + delta (SSE) and AG-UI delivery require a chunk-streaming response store (in_memory, redis, valkey, "
+                "rest_streaming (SSE) and AG-UI delivery require a chunk-streaming response store (in_memory, redis, valkey, "
                 "or a BYO store with the capability)"
             )
         self._trace(TraceStage.RESPONSE_DELIVERED, message)

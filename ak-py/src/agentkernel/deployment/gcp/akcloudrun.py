@@ -123,5 +123,5 @@ class CloudRun:
             raise AKConfigError(
                 f"execution.mode {execution.mode.value} is not supported on Cloud Run with the {transport_type} transport: "
                 "its replies are pushed to the instance holding the client's socket, and Cloud Run instances are not "
-                "individually addressable. Use execution.mode rest_sync or rest_async"
+                "individually addressable. Use execution.mode rest, rest_streaming or rest_polling"
             )

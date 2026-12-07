@@ -1,11 +1,12 @@
 import importlib.metadata
 import re
+from collections.abc import Mapping
 from threading import RLock
 from typing import Any, ClassVar, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .model import AccessLevel, AgentIdentitySpec, AgentSurface, ExecutionMode, ReplyMessageType
+from .model import AccessLevel, AgentIdentitySpec, AgentSurface, ExecutionMode
 from .util.config_yaml_util import YamlBaseSettingsModified
 from .util.factory import AKConfigError
 
@@ -911,26 +912,33 @@ class _RealtimeConfig(BaseModel):
 
 
 class _ExecutionConfig(BaseModel):
-    STREAM_MIGRATION_MESSAGE: ClassVar[str] = (
-        "execution.mode 'stream' was removed. For SSE over REST set execution.mode: rest_sync and "
-        "execution.message_type: delta; for chunks over WebSocket set execution.mode: async and "
-        "execution.message_type: delta (env: AK_EXECUTION__MODE, AK_EXECUTION__MESSAGE_TYPE)"
+    #: Removed ``execution.mode`` value -> the clause naming what to use instead. ``rest_sync`` and
+    #: ``async`` name two each: the old value alone never said which half of the pair was meant, and
+    #: guessing would quietly turn a streaming deployment into a whole-reply one.
+    REMOVED_MODES: ClassVar[Mapping[str, str]] = {
+        "stream": "use rest_streaming (SSE over REST) or websocket_streaming (chunks over WebSocket)",
+        "rest_sync": "use rest (one JSON reply) or rest_streaming (SSE)",
+        "rest_async": "use rest_polling",
+        "async": "use websocket (one message per reply) or websocket_streaming (one per chunk)",
+    }
+    MESSAGE_TYPE_REMOVED_MESSAGE: ClassVar[str] = (
+        "execution.message_type was removed: the execution.mode name now carries it. Use mode "
+        "rest_streaming for SSE, websocket_streaming for chunks over WebSocket, or rest / websocket / "
+        "rest_polling for one whole reply (env: AK_EXECUTION__MODE, AK_EXECUTION__MESSAGE_TYPE)"
     )
+
+    #: Modes delivering one message per chunk. Realtime is deliberately absent: it streams, but has
+    #: its own runner and delivery, so a voice turn must never reach the token-streaming path.
+    _STREAMING_MODES: ClassVar[frozenset[ExecutionMode]] = frozenset({ExecutionMode.REST_STREAMING, ExecutionMode.WEBSOCKET_STREAMING})
+    _WEBSOCKET_MODES: ClassVar[frozenset[ExecutionMode]] = frozenset({ExecutionMode.WEBSOCKET, ExecutionMode.WEBSOCKET_STREAMING})
 
     mode: ExecutionMode | None = Field(
         default=None,
         description=(
-            "Invocation mode: rest_sync (REST, wait for the reply), rest_async (REST, submit then "
-            "poll), async (WebSocket only), realtime (persistent realtime sockets, e.g. the LiveKit voice "
-            "edge). Unset runs as rest_sync."
-        ),
-    )
-    message_type: ReplyMessageType | None = Field(
-        default=None,
-        description=(
-            "Reply delivery: complete (one message with the whole reply) or delta (one message per "
-            "chunk: SSE under rest_sync, WebSocket chunks under async). Unset resolves to delta for "
-            "realtime and complete otherwise."
+            "Invocation mode, one name per working reply mode: rest (REST, wait for one JSON reply), "
+            "rest_streaming (REST, SSE chunks), rest_polling (REST, submit then poll), websocket (one "
+            "WebSocket message per reply), websocket_streaming (one WebSocket message per chunk), "
+            "realtime (persistent realtime sockets, e.g. the LiveKit voice edge). Unset runs as rest."
         ),
     )
     # The default carries the transport type explicitly: `type` is mandatory inside a declared
@@ -951,58 +959,42 @@ class _ExecutionConfig(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _reject_legacy_stream(cls, data: Any) -> Any:
-        """Fail the removed ``stream`` mode with the migration message instead of a bare enum error."""
-        if isinstance(data, dict) and data.get("mode") == "stream":
-            raise AKConfigError(cls.STREAM_MIGRATION_MESSAGE)
-        return data
+    def _reject_removed_settings(cls, data: Any) -> Any:
+        """Fail each removed spelling with the name that replaced it, not a bare enum error.
 
-    @model_validator(mode="after")
-    def _check_message_type(self) -> "_ExecutionConfig":
-        """Reject the mode / message_type pairs no transport can deliver.
-
-        Only config-only rules live here; rules that depend on the transport, response store or
-        host run at startup in the entry point that owns them.
+        This runs ``before`` rather than ``after`` because the incoming data is the only place a
+        deleted field is still visible: the model does not forbid extra keys, so by the ``after``
+        stage ``message_type`` has been dropped in silence. Environment variables land here too
+        (``AK_EXECUTION__MESSAGE_TYPE`` arrives as a ``message_type`` key), so one check covers
+        YAML and the environment. ``AKConfigError`` is not a ``ValueError``, so pydantic re-raises
+        it unchanged and the caller sees the migration message rather than a validation wrapper.
         """
-        if self.message_type is None:
-            return self
-        if self.mode == ExecutionMode.REST_ASYNC and self.message_type == ReplyMessageType.DELTA:
-            raise AKConfigError(
-                "execution.mode rest_async with execution.message_type delta is not supported: polling returns one "
-                "stored reply. Use message_type complete, or mode rest_sync (SSE) or async (WebSocket) with delta"
-            )
-        if self.mode == ExecutionMode.REALTIME and self.message_type == ReplyMessageType.COMPLETE:
-            raise AKConfigError(
-                "execution.mode realtime with execution.message_type complete is not supported: realtime always "
-                "streams. Leave message_type unset or set it to delta"
-            )
-        return self
-
-    @property
-    def resolved_message_type(self) -> ReplyMessageType:
-        """``message_type`` if set, else ``DELTA`` for realtime and ``COMPLETE`` otherwise."""
-        if self.message_type is not None:
-            return self.message_type
-        return ReplyMessageType.DELTA if self.mode == ExecutionMode.REALTIME else ReplyMessageType.COMPLETE
+        if not isinstance(data, dict):
+            return data
+        # Checked first: a config carrying both gets told about the setting that no longer exists,
+        # which is the message explaining the new naming.
+        if "message_type" in data:
+            raise AKConfigError(cls.MESSAGE_TYPE_REMOVED_MESSAGE)
+        mode = data.get("mode")
+        replacement = cls.REMOVED_MODES.get(mode) if isinstance(mode, str) else None
+        if replacement:
+            raise AKConfigError(f"execution.mode '{mode}' was removed: {replacement} (env: AK_EXECUTION__MODE)")
+        return data
 
     @property
     def is_websocket(self) -> bool:
-        """Replies are delivered over WebSocket (``async`` mode)."""
-        return self.mode == ExecutionMode.ASYNC
+        """Replies are delivered over WebSocket."""
+        return self.mode in self._WEBSOCKET_MODES
 
     @property
     def is_delta(self) -> bool:
-        """Replies are token-streamed as chunks by ``StreamAgentRunner``.
-
-        False for realtime even though its resolved message type is ``DELTA``: realtime has its own
-        runner and delivery, so a voice turn must never reach the token-streaming path.
-        """
-        return self.resolved_message_type == ReplyMessageType.DELTA and self.mode != ExecutionMode.REALTIME
+        """Replies are token-streamed as chunks by ``StreamAgentRunner``."""
+        return self.mode in self._STREAMING_MODES
 
     @property
     def is_sse(self) -> bool:
-        """Delta replies streamed over REST as SSE (``rest_sync`` or unset mode)."""
-        return self.is_delta and not self.is_websocket
+        """Delta replies streamed over REST as SSE."""
+        return self.mode == ExecutionMode.REST_STREAMING
 
 
 class _SandboxIdentityConfig(BaseModel):

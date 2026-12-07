@@ -101,7 +101,7 @@ class TestRestSurfaceReplaysTheStatus:
     @pytest.fixture
     def handler_and_store(self):
         config = MagicMock()
-        config.execution = _ExecutionConfig(mode=ExecutionMode.REST_SYNC, response_store=_ResponseStoreConfig(type="dynamodb"))
+        config.execution = _ExecutionConfig(mode=ExecutionMode.REST, response_store=_ResponseStoreConfig(type="dynamodb"))
         store = MagicMock()
 
         with (
@@ -170,7 +170,7 @@ class TestRestSurfaceRefusesAUserId:
     @pytest.fixture
     def handler(self):
         config = MagicMock()
-        config.execution = _ExecutionConfig(mode=ExecutionMode.REST_SYNC)
+        config.execution = _ExecutionConfig(mode=ExecutionMode.REST)
         with patch(f"{ROUTER_MODULE}.AKConfig.get", return_value=config), patch(f"{ROUTER_MODULE}.ChatService"):
             yield DefaultEndpointsHandler()
 
@@ -207,7 +207,7 @@ class TestDirectChatRouteRefusesAUserId:
     @pytest.fixture
     def handler(self):
         config = MagicMock()
-        config.execution = _ExecutionConfig(mode=ExecutionMode.REST_SYNC)
+        config.execution = _ExecutionConfig(mode=ExecutionMode.REST)
         with patch(f"{ROUTER_MODULE}.AKConfig.get", return_value=config), patch(f"{ROUTER_MODULE}.ChatService"):
             yield DefaultEndpointsHandler()
 

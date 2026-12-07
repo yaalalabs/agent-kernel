@@ -36,7 +36,7 @@ class DefaultEndpointsHandler:
         Return default endpoint configuration.
         :return: Tuple of (default_chat_path, default_chat_method, default_user_polling_method)
         """
-        default_user_polling_method = "GET" if self._config.execution.mode == ExecutionMode.REST_ASYNC else None
+        default_user_polling_method = "GET" if self._config.execution.mode == ExecutionMode.REST_POLLING else None
         return (
             self._default_chat_path,
             self._default_chat_method,
@@ -47,12 +47,12 @@ class DefaultEndpointsHandler:
         """
         Return route mappings based on execution mode.
         :return: Dictionary mapping paths → HTTP methods → handler functions
-        :raises AKConfigError: For rest_sync + delta (SSE), which this router does not serve
+        :raises AKConfigError: For rest_streaming (SSE), which this router does not serve
         """
         if self._config.execution.is_sse:
             raise AKConfigError(
-                "execution.mode rest_sync with message_type delta (SSE) is not supported on AWS Lambda: the Lambda "
-                "REST router does not stream responses. Use execution.mode async with message_type delta (WebSocket)"
+                "execution.mode rest_streaming (SSE) is not supported on AWS Lambda: the Lambda REST router does not "
+                "stream responses. Use execution.mode websocket_streaming (WebSocket chunks)"
             )
 
         input_queue_url = SQSHandler.get_input_queue_url()
@@ -69,13 +69,13 @@ class DefaultEndpointsHandler:
         # The request Lambda keeps a request's credential and the agent runner Lambda reads it.
         self._require_shared_credential_store()
 
-        if exec_mode == ExecutionMode.REST_SYNC:
-            self._log.info("Initialized REST_SYNC endpoint.")
+        if exec_mode == ExecutionMode.REST:
+            self._log.info("Initialized rest endpoint.")
             return {self._default_chat_path: {self._default_chat_method: self._handle_rest_sync}}
 
-        if exec_mode == ExecutionMode.REST_ASYNC:
-            self._log.info("Initialized REST_ASYNC endpoints.")
-            default_user_polling_method = "GET" if exec_mode == ExecutionMode.REST_ASYNC else None
+        if exec_mode == ExecutionMode.REST_POLLING:
+            self._log.info("Initialized rest_polling endpoints.")
+            default_user_polling_method = "GET" if exec_mode == ExecutionMode.REST_POLLING else None
             return {
                 self._default_chat_path: {
                     self._default_chat_method: self._handle_async_submit,
@@ -276,7 +276,7 @@ class DefaultEndpointsHandler:
 
         def sync_operation(payload: BaseRequest) -> tuple[int, dict[str, Any]]:
             request_id = payload.request_id
-            self._log.info(f"Performing REST_SYNC operation for payload: '{payload}'")
+            self._log.info(f"Performing rest operation for payload: '{payload}'")
             queue_result = self._send_to_queue(payload, event)
             self._log.info(f"Message sent to input queue, response from send_message function: '{queue_result}'")
 
@@ -296,7 +296,7 @@ class DefaultEndpointsHandler:
 
             self._log.log(TRACE, "[%s] request_id=%s", TraceStage.RESPONSE_FOUND, request_id)
             status_code, body = self._record_response(record)
-            self._log.info(f"Returning response for REST_SYNC operation with status_code {status_code}: '{body}'")
+            self._log.info(f"Returning response for rest operation with status_code {status_code}: '{body}'")
 
             return (status_code, body)
 
@@ -312,13 +312,13 @@ class DefaultEndpointsHandler:
         """
 
         def submit_operation(payload: BaseRequest) -> tuple[int, dict[str, Any]]:
-            self._log.info(f"Performing REST_ASYNC submit operation for payload: '{payload}'")
+            self._log.info(f"Performing rest_polling submit operation for payload: '{payload}'")
             queue_result = self._send_to_queue(payload, event)
 
             self._log.info(f"Message sent to input queue, response from send_message function: '{queue_result}'")
             response_body = {"status": "ACCEPTED", "request_id": payload.request_id}
 
-            self._log.info(f"Returning response for REST_ASYNC submit operation: '{response_body}'")
+            self._log.info(f"Returning response for rest_polling submit operation: '{response_body}'")
             return (self._DEFAULT_STATUS_CODE, response_body)
 
         return self._handle_request(event, submit_operation)
@@ -333,7 +333,7 @@ class DefaultEndpointsHandler:
         """
 
         def poll_operation(payload: BaseRequest) -> tuple[int, dict[str, Any]]:
-            self._log.info(f"Performing REST_ASYNC poll operation for payload: '{payload}'")
+            self._log.info(f"Performing rest_polling poll operation for payload: '{payload}'")
 
             request_id = payload.request_id
             record = self._get_record(payload)
@@ -350,7 +350,7 @@ class DefaultEndpointsHandler:
                 )
 
             status_code, response_body = self._record_response(record)
-            self._log.info(f"Returning response for REST_ASYNC poll operation with status_code {status_code}: '{response_body}'")
+            self._log.info(f"Returning response for rest_polling poll operation with status_code {status_code}: '{response_body}'")
             return (status_code, response_body)
 
         return self._handle_request(event, poll_operation)

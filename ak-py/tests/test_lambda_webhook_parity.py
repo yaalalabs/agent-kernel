@@ -57,7 +57,7 @@ class _EdgeOutboundAdapter(OutboundAdapter):
 def _environment(monkeypatch):
     """A deployment LambdaWebhookHost accepts: rest_async on sqs, with the base-path variables set."""
     monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
-    monkeypatch.setenv("AK_EXECUTION__MODE", "rest_async")
+    monkeypatch.setenv("AK_EXECUTION__MODE", "rest_polling")
     monkeypatch.setenv("AK_EXECUTION__QUEUES__TYPE", "sqs")
     for key, value in {"API_BASE_PATH": "api", "API_VERSION": "v1", "AGENT_ENDPOINT": "chat"}.items():
         monkeypatch.setenv(key, value)

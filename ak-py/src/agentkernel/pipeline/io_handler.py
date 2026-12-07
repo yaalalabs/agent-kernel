@@ -93,7 +93,7 @@ class IOHandler:
                 )
         ws_cohosted = single_process and execution.is_websocket
         cls._log.info(
-            f"IOHandler starting: mode={(mode or ExecutionMode.REST_SYNC).value}, message_type={execution.resolved_message_type.value}, "
+            f"IOHandler starting: mode={(mode or ExecutionMode.REST).value}, "
             f"transport={transport_type}, "
             f"topology={'single-process' if single_process else 'multi-process'}, websocket={'co-hosted' if ws_cohosted else 'off'}"
         )
@@ -238,9 +238,9 @@ class IOHandler:
             # the shared store must be able to stream chunks. Building the store does not connect.
             if execution.is_sse and not ResponseStoreFactory.create().supports_chunk_streaming():
                 raise AKConfigError(
-                    f"execution.mode rest_sync with message_type delta (SSE) on the {transport_type} transport needs a "
-                    f"response store that can stream chunks; {response_store_config.type} cannot. Use a chunk-capable "
-                    "store, or execution.mode async with message_type delta (WebSocket)"
+                    f"execution.mode rest_streaming (SSE) on the {transport_type} transport needs a response store that "
+                    f"can stream chunks; {response_store_config.type} cannot. Use a chunk-capable store, or "
+                    "execution.mode websocket_streaming (WebSocket chunks)"
                 )
         if transport_type != "in_memory":
             from ..api.http import RESTAPI  # local import: RESTAPI.run() lazily imports this module

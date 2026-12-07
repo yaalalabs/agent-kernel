@@ -698,7 +698,7 @@ class TestUnknownAgentOnTheChatRoute:
         from agentkernel.core.session.in_memory import InMemorySessionStore
 
         if sse:
-            AKConfig.get().execution = _ExecutionConfig(mode=ExecutionMode.REST_SYNC, message_type="delta")
+            AKConfig.get().execution = _ExecutionConfig(mode=ExecutionMode.REST_STREAMING)
         app = FastAPI()
         with Runtime(InMemorySessionStore()):
             app.include_router(AgentRESTRequestHandler().get_router())
@@ -765,7 +765,7 @@ class TestAnAgentKeptOffRestOnTheChatRoute:
 
         def _post(route: str, fields: dict, sse: bool = False):
             if sse:
-                AKConfig.get().execution = _ExecutionConfig(mode=ExecutionMode.REST_SYNC, message_type="delta")
+                AKConfig.get().execution = _ExecutionConfig(mode=ExecutionMode.REST_STREAMING)
             app = FastAPI()
             with kept_off_rest:
                 app.include_router(AgentRESTRequestHandler().get_router())
@@ -872,7 +872,7 @@ class TestTheAccessGateOnTheChatRoute:
 
         def _post(principal, route: str, fields: dict, sse: bool = False):
             if sse:
-                AKConfig.get().execution = _ExecutionConfig(mode=ExecutionMode.REST_SYNC, message_type="delta")
+                AKConfig.get().execution = _ExecutionConfig(mode=ExecutionMode.REST_STREAMING)
             authorization(grants=[{"subjects": ["user:alice"], "agents": ["assistant"], "level": "read"}])
 
             async def _identity(request: Request):

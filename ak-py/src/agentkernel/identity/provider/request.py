@@ -39,7 +39,7 @@ class RequestAuthenticator:
     retain.
     """
 
-    # Methods that read and never start a run (a catalog listing, a REST_ASYNC poll): nothing would release
+    # Methods that read and never start a run (a catalog listing, a rest_polling poll): nothing would release
     # what the dependency kept for them.
     READ_ONLY_METHODS: ClassVar[frozenset[str]] = frozenset({"GET", "HEAD", "OPTIONS"})
 

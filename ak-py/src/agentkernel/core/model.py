@@ -314,29 +314,29 @@ class AgentPausedReplyAny(AgentReplyAny):
 
 
 class ExecutionMode(str, Enum):
-    """How a request is invoked, which also fixes the transport its reply travels on.
+    """How a request is invoked, which fixes both the transport its reply travels on and how much
+    of the reply each message carries.
 
     The mode is a process-level configuration value (``execution.mode``), read wherever a
     component must branch on it; it is never carried on a request.
 
-    - ``REST_SYNC`` / ``REST_ASYNC``: over REST (JSON reply, submit + poll, or SSE for delta replies).
-    - ``ASYNC``: over WebSocket only.
+    - ``REST``: over REST, one JSON reply the caller waits for.
+    - ``REST_STREAMING``: over REST as SSE, one message per chunk.
+    - ``REST_POLLING``: over REST, submit then poll for the one stored reply.
+    - ``WEBSOCKET``: over WebSocket, one message with the whole reply.
+    - ``WEBSOCKET_STREAMING``: over WebSocket, one message per chunk.
     - ``REALTIME``: a persistent model socket (voice) through an integration gateway.
 
-    How much of the reply each message carries is ``execution.message_type`` (``ReplyMessageType``).
+    One name per working combination: the pairs no transport can deliver (polling a stream, a
+    realtime call that does not stream) have no name, so they cannot be configured.
     """
 
-    REST_SYNC = "rest_sync"
-    REST_ASYNC = "rest_async"
-    ASYNC = "async"
+    REST = "rest"
+    REST_STREAMING = "rest_streaming"
+    REST_POLLING = "rest_polling"
+    WEBSOCKET = "websocket"
+    WEBSOCKET_STREAMING = "websocket_streaming"
     REALTIME = "realtime"
-
-
-class ReplyMessageType(str, Enum):
-    """How much of the reply each delivered message carries (``execution.message_type``)."""
-
-    COMPLETE = "complete"  # one message with the whole reply
-    DELTA = "delta"  # one message per StreamChunk, ending with the done chunk
 
 
 class StreamChunk(BaseModel):

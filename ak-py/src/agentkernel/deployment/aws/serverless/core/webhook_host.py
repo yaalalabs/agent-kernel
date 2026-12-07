@@ -6,7 +6,7 @@ from typing import Any, ClassVar
 from starlette.requests import Request
 
 from .....core.config import AKConfig
-from .....core.model import ExecutionMode, ReplyMessageType
+from .....core.model import ExecutionMode
 from .....core.util.factory import AKConfigError
 from .....integration.adapter.webhook import WebhookRESTRequestHandler
 from .....pipeline.transport.base import QueueTransportFactory
@@ -91,7 +91,7 @@ class LambdaWebhookHost:
 class LambdaWebhookGuard:
     """The cold-start checks LambdaWebhookHost runs (#760): fail at import, not on the first delivery."""
 
-    REST_MODES = (ExecutionMode.REST_SYNC, ExecutionMode.REST_ASYNC)
+    WHOLE_REPLY_REST_MODES = (ExecutionMode.REST, ExecutionMode.REST_POLLING)
     BASE_PATH_ENV = ("API_BASE_PATH", "API_VERSION", "AGENT_ENDPOINT")
 
     def check(self, handler: Any) -> WebhookRESTRequestHandler:
@@ -116,18 +116,16 @@ class LambdaWebhookGuard:
         return handler
 
     def _check_mode(self) -> None:
-        execution = AKConfig.get().execution
-        mode = execution.mode
-        if mode not in self.REST_MODES:
+        """Refuse any mode this host cannot serve.
+
+        One list covers what used to take two checks: platform adapters deliver whole messages, so
+        the streaming modes are simply absent from it rather than caught by a separate test.
+        """
+        mode = AKConfig.get().execution.mode
+        if mode is not None and mode not in self.WHOLE_REPLY_REST_MODES:
             raise AKConfigError(
-                f"LambdaWebhookHost serves webhooks in execution.mode rest_sync or rest_async only; got {mode.value if mode else 'unset'}. "
-                "Lambda routes the other modes' events to WSLambdaRouter"
-            )
-        message_type = execution.resolved_message_type
-        if message_type != ReplyMessageType.COMPLETE:
-            raise AKConfigError(
-                f"LambdaWebhookHost serves webhooks with execution.message_type complete only; got {message_type.value}. "
-                "Platform adapters deliver whole messages"
+                f"LambdaWebhookHost serves webhooks in execution.mode rest or rest_polling only; got {mode.value}. "
+                "Platform adapters deliver whole messages, and Lambda routes the socket modes' events to WSLambdaRouter"
             )
 
     @staticmethod

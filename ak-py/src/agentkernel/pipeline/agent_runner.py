@@ -151,7 +151,7 @@ class AgentRunner:
         """Run one AG-UI request, fanning each event out as its own output message.
 
         Streams because of the marker, not because of ``execution.mode``: IOHandler picks the
-        runner class once from the configured mode, so an app on the default ``rest_sync`` would
+        runner class once from the configured mode, so an app on the default ``rest`` would
         otherwise produce a single non-streamed reply for a surface that is always a stream.
 
         The ``user_id`` guard ``StreamAgentRunner._process_run`` applies does not belong here — that is
@@ -413,7 +413,7 @@ class StreamAgentRunner(AgentRunner):
     """Delta-reply sibling: fans out each streamed chunk as its own output message (spec #495 §8).
 
     Under ``async + delta`` on a broker transport the chunks are pushed over WebSocket, so the
-    USER_ID attribute (the WS-entered marker, spec #495 §2) is required. Under ``rest_sync + delta``
+    USER_ID attribute (the WS-entered marker, spec #495 §2) is required. Under ``rest_streaming``
     the chunks go to the response store and are served over SSE, where no user is needed.
 
     Integration and ``protocol`` traffic takes the single-reply path instead: a messaging platform

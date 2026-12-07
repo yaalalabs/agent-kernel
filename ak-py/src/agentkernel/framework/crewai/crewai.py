@@ -419,9 +419,9 @@ class CrewAIRunner(Runner):
     async def stream(self, agent: Any, session: Session, requests: list[AgentRequest]) -> AsyncGenerator[StreamEvent, None]:
         """
         CrewAI does not support SSE streaming.
-        :raises NotImplementedError: Always raised — use rest_sync mode instead.
+        :raises NotImplementedError: Always raised — use rest mode instead.
         """
-        raise NotImplementedError("CrewAI does not support SSE streaming. Use rest_sync mode.")
+        raise NotImplementedError("CrewAI does not support SSE streaming. Use rest mode.")
         yield  # make this an async generator to satisfy the type contract
 
 

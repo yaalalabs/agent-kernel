@@ -22,7 +22,7 @@ class _Agent:
         self.name = name
 
 
-def _configure(monkeypatch, enabled: bool = True, agents=None, mode: str = "rest_sync", message_type=None):
+def _configure(monkeypatch, enabled: bool = True, agents=None, mode: str = "rest"):
     class _A2UI:
         pass
 
@@ -32,7 +32,7 @@ def _configure(monkeypatch, enabled: bool = True, agents=None, mode: str = "rest
     _A2UI.enabled = enabled
     _A2UI.agents = agents
     _Cfg.a2ui = _A2UI
-    _Cfg.execution = _ExecutionConfig(mode=mode, message_type=message_type)
+    _Cfg.execution = _ExecutionConfig(mode=mode)
     monkeypatch.setattr(AKConfig, "get", classmethod(lambda cls: _Cfg))
 
 
@@ -172,21 +172,21 @@ class TestFactory:
 
         assert isinstance(A2UIPostHookFactory.get(), NoOpA2UIPostHook)
 
-    @pytest.mark.parametrize("mode", ["rest_sync", "async"])
+    @pytest.mark.parametrize("mode", ["rest_streaming", "websocket_streaming"])
     def test_delta_replies_warn_that_the_hook_will_not_fire(self, monkeypatch, caplog, mode):
         """`on_run` is never called for a streamed run, so the block would silently do nothing."""
-        _configure(monkeypatch, enabled=True, mode=mode, message_type="delta")
+        _configure(monkeypatch, enabled=True, mode=mode)
 
         with caplog.at_level("WARNING", logger="ak.a2ui.hook"):
             hook = A2UIPostHookFactory.get()
 
         assert isinstance(hook, A2UIPostHook)
-        assert "execution.message_type is delta" in caplog.text
+        assert "execution.mode streams" in caplog.text
         assert "never called for a streamed run" in caplog.text
 
-    @pytest.mark.parametrize("mode, message_type", [("rest_sync", None), ("async", "complete"), ("realtime", None)])
-    def test_complete_replies_and_realtime_do_not_warn(self, monkeypatch, caplog, mode, message_type):
-        _configure(monkeypatch, enabled=True, mode=mode, message_type=message_type)
+    @pytest.mark.parametrize("mode", ["rest", "websocket", "realtime"])
+    def test_complete_replies_and_realtime_do_not_warn(self, monkeypatch, caplog, mode):
+        _configure(monkeypatch, enabled=True, mode=mode)
 
         with caplog.at_level("WARNING", logger="ak.a2ui.hook"):
             A2UIPostHookFactory.get()
@@ -247,7 +247,7 @@ class TestScopeByName:
 
     def test_labels_ignores_streaming_mode(self, monkeypatch):
         """An A2A request takes the single-reply path, where the hook runs even when the app streams."""
-        _configure(monkeypatch, enabled=True, mode="rest_sync", message_type="delta")
+        _configure(monkeypatch, enabled=True, mode="rest_streaming")
 
         assert A2UIPostHookFactory.labels(AGENT_NAME) is True
 

@@ -31,7 +31,7 @@ class _ServerlessCredentials:
 
 class ServerlessAgentRunner(LambdaSQSConsumer):
     """
-    handle() dispatches to ServerlessStreamAgentRunner when execution.message_type is delta.
+    handle() dispatches to ServerlessStreamAgentRunner when execution.mode streams.
     """
 
     _log = logging.getLogger("ak.aws.agentrunner")
@@ -45,7 +45,7 @@ class ServerlessAgentRunner(LambdaSQSConsumer):
 
     @classmethod
     def handle(cls, event: dict, context) -> dict:
-        """Dispatch to ServerlessStreamAgentRunner when execution.message_type is delta."""
+        """Dispatch to ServerlessStreamAgentRunner when execution.mode streams."""
         if AKConfig.get().execution.is_delta:
             return ServerlessStreamAgentRunner.handle(event, context)
         return super().handle(event, context)
@@ -235,7 +235,7 @@ class ServerlessAgentRunner(LambdaSQSConsumer):
 
 class ServerlessStreamAgentRunner(LambdaSQSConsumer):
     """
-    Lambda SQS consumer that processes chat requests for async + delta (message_type delta).
+    Lambda SQS consumer that processes chat requests for websocket_streaming.
 
     Each streaming chunk from the agent is sent as a separate message to the output SQS queue.
     The ResponseHandler then broadcasts each chunk via WebSocket to the connected client.

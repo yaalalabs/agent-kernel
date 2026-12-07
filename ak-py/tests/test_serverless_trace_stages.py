@@ -42,15 +42,15 @@ def _traces(caplog, logger: str) -> list[tuple[TraceStage, str]]:
     return [(record.args[0], record.args[1]) for record in caplog.records if record.levelno == TRACE and record.name == logger]
 
 
-def _response_handler_config(mode: ExecutionMode, message_type: str | None = None) -> MagicMock:
+def _response_handler_config(mode: ExecutionMode) -> MagicMock:
     config = MagicMock()
-    config.execution = _ExecutionConfig(mode=mode, message_type=message_type)
+    config.execution = _ExecutionConfig(mode=mode)
     return config
 
 
 def test_complete_rest_sync(caplog):
     config = MagicMock()
-    config.execution = _ExecutionConfig(mode=ExecutionMode.REST_SYNC, response_store=_ResponseStoreConfig(type="dynamodb"))
+    config.execution = _ExecutionConfig(mode=ExecutionMode.REST, response_store=_ResponseStoreConfig(type="dynamodb"))
     store = MagicMock()
     store.get_record_with_retry.return_value = {"session_id": "s1", "request_id": "req-1", "status_code": 200, "body": {"result": "ok"}}
     chat_service = MagicMock()
@@ -99,7 +99,7 @@ def test_delta_websocket(caplog):
         patch(f"{WS_MODULE}.ChatService"),
     ):
         ws_config = MagicMock()
-        ws_config.execution = _ExecutionConfig(mode=ExecutionMode.ASYNC, message_type="delta")
+        ws_config.execution = _ExecutionConfig(mode=ExecutionMode.WEBSOCKET_STREAMING)
         ws_config_cls.get.return_value = ws_config
         ws_handler = SystemRoutesHandler()
     ws_handler.get_principal = MagicMock(return_value=Principal(subject="u1", provider="static", namespace="static"))
@@ -120,7 +120,7 @@ def test_delta_websocket(caplog):
         patch(f"{WS_MODULE}.SQSHandler.send_message_to_input_queue", return_value={"MessageId": "m1"}),
         patch.object(ServerlessStreamAgentRunner, "_get_chat_service", return_value=chat_service),
         patch(f"{RUNNER_MODULE}.SQSHandler.send_message_to_output_queue"),
-        patch(f"{RESPONSE_MODULE}.AKConfig.get", return_value=_response_handler_config(ExecutionMode.ASYNC, "delta")),
+        patch(f"{RESPONSE_MODULE}.AKConfig.get", return_value=_response_handler_config(ExecutionMode.WEBSOCKET_STREAMING)),
         patch.object(ResponseHandler, "_get_base_ws_handler", return_value=MagicMock()),
     ):
         assert ws_handler._handle_queue_mode(ws_event)[0] == 200

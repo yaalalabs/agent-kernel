@@ -88,7 +88,7 @@ def test_process_message_async_delta_calls_broadcast_stream_chunk(mock_config_cl
     from agentkernel.deployment.aws.serverless.core.router.ws_lambda import LambdaWSHandler
 
     mock_config = MagicMock()
-    mock_config.execution = _ExecutionConfig(mode=ExecutionMode.ASYNC, message_type="delta")
+    mock_config.execution = _ExecutionConfig(mode=ExecutionMode.WEBSOCKET_STREAMING)
     mock_config_cls.get.return_value = mock_config
 
     ResponseHandler._config = mock_config

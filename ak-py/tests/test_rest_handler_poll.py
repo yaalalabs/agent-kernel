@@ -33,7 +33,7 @@ class _FakeRestHandler(RestHandler):
 def client_and_store():
     config = Mock()
     config.execution = _ExecutionConfig(
-        mode=ExecutionMode.REST_ASYNC,
+        mode=ExecutionMode.REST_POLLING,
         queues=_QueuesConfig(type="sqs", input=_InputQueueConfig(url="https://sqs.example/input")),
         response_store=_ResponseStoreConfig(type="dynamodb", retry_count=1, delay=0),
     )
@@ -96,7 +96,7 @@ def test_poll_not_found_returns_404_with_session_id_in_detail(client_and_store):
 def test_poll_rejected_outside_rest_async_mode(client_and_store):
     """The handler reads self._config bound at construction, so mutate the same mock in place."""
     client, store, config = client_and_store
-    config.execution.mode = ExecutionMode.REST_SYNC
+    config.execution.mode = ExecutionMode.REST
 
     response = client.request("GET", RestHandler.CHAT_POLL_PATH, params={"request_id": "req-1"})
 
