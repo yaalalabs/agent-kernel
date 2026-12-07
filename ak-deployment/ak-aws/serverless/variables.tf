@@ -55,25 +55,15 @@ variable "enable_api_gateway_logs" {
 
 variable "execution_mode" {
   type        = string
-  description = "Execution mode for the deployment. Allowed values: rest_sync, async (always allowed), rest_async (only when queue_mode is true). Set message_type = \"delta\" with async for WebSocket streaming where each chunk is sent individually via SQS."
-  default     = "rest_sync"
+  description = "Execution mode for the deployment. Allowed values: rest, websocket, websocket_streaming (always allowed), rest_polling (only when queue_mode is true). Lambda cannot serve rest_streaming (SSE) — its REST router does not stream responses — or realtime; use websocket_streaming for chunked replies."
+  default     = "rest"
   validation {
-    condition     = contains(["rest_sync", "rest_async", "async"], var.execution_mode)
-    error_message = "execution_mode must be one of: rest_sync, rest_async, async. 'stream' was removed: use async with message_type = \"delta\"."
+    condition     = contains(["rest", "rest_polling", "websocket", "websocket_streaming"], var.execution_mode)
+    error_message = "execution_mode must be one of: rest, rest_polling, websocket, websocket_streaming. Lambda cannot serve rest_streaming (SSE) or realtime. rest_sync -> rest or rest_streaming; rest_async -> rest_polling; async -> websocket or websocket_streaming; stream was removed."
   }
   validation {
-    condition     = var.queue_mode || contains(["rest_sync", "async"], var.execution_mode)
-    error_message = "execution_mode must be rest_sync or async when queue_mode is false."
-  }
-}
-
-variable "message_type" {
-  type        = string
-  description = "Reply delivery: 'complete' (whole reply) or 'delta' (chunks: SSE under rest_sync, WebSocket under async). null leaves it to Agent Kernel's default (delta for realtime, complete otherwise). Injected as AK_EXECUTION__MESSAGE_TYPE."
-  default     = null
-  validation {
-    condition     = contains(["complete", "delta"], coalesce(var.message_type, "complete")) # null passes
-    error_message = "message_type must be null, 'complete' or 'delta'."
+    condition     = var.queue_mode || var.execution_mode != "rest_polling"
+    error_message = "execution_mode rest_polling requires queue_mode = true: it answers from the response store."
   }
 }
 
@@ -131,7 +121,7 @@ variable "create_redis_response_store" {
   default     = false
   nullable    = false
   validation {
-    condition     = !(var.create_redis_response_store && var.execution_mode == "async")
+    condition     = !(var.create_redis_response_store && contains(["websocket", "websocket_streaming"], var.execution_mode))
     error_message = "create_redis_response_store must be false when execution_mode is 'async'. WebSocket mode pushes responses directly over the connection and do not use a response store."
   }
 }
@@ -146,7 +136,7 @@ variable "create_dynamodb_response_store" {
     error_message = "create_redis_response_store and create_dynamodb_response_store cannot both be true."
   }
   validation {
-    condition     = !(var.create_dynamodb_response_store && var.execution_mode == "async")
+    condition     = !(var.create_dynamodb_response_store && contains(["websocket", "websocket_streaming"], var.execution_mode))
     error_message = "create_dynamodb_response_store must be false when execution_mode is 'async'. WebSocket mode pushes responses directly over the connection and do not use a response store."
   }
 }
@@ -157,7 +147,7 @@ variable "create_valkey_response_store" {
   default     = false
   nullable    = false
   validation {
-    condition     = !(var.create_valkey_response_store && var.execution_mode == "async")
+    condition     = !(var.create_valkey_response_store && contains(["websocket", "websocket_streaming"], var.execution_mode))
     error_message = "create_valkey_response_store must be false when execution_mode is 'async'. WebSocket mode pushes responses directly over the connection and do not use a response store."
   }
   validation {
@@ -211,7 +201,7 @@ variable "api_version" {
   description = "API version"
   default     = "v1"
   validation {
-    condition     = var.execution_mode == "async" || (var.api_version != null && length(trimspace(var.api_version)) > 0)
+    condition     = contains(["websocket", "websocket_streaming"], var.execution_mode) || (var.api_version != null && length(trimspace(var.api_version)) > 0)
     error_message = "api_version must not be null, empty, or whitespace-only when execution_mode is not the websocket mode ('async')."
   }
 }
@@ -221,7 +211,7 @@ variable "agent_endpoint" {
   description = "Agent invocation endpoint"
   default     = "chat"
   validation {
-    condition     = var.execution_mode == "async" || (var.agent_endpoint != null && length(trimspace(var.agent_endpoint)) > 0)
+    condition     = contains(["websocket", "websocket_streaming"], var.execution_mode) || (var.agent_endpoint != null && length(trimspace(var.agent_endpoint)) > 0)
     error_message = "agent_endpoint must not be null, empty, or whitespace-only when execution_mode is not the websocket mode ('async')."
   }
 }
@@ -231,7 +221,7 @@ variable "api_base_path" {
   description = "Optional base path segment for the API (e.g., 'api'). Set to null or empty to omit."
   default     = "api"
   validation {
-    condition     = var.execution_mode == "async" || (var.api_base_path != null && length(trimspace(var.api_base_path)) > 0)
+    condition     = contains(["websocket", "websocket_streaming"], var.execution_mode) || (var.api_base_path != null && length(trimspace(var.api_base_path)) > 0)
     error_message = "api_base_path must not be whitespace-only when provided and execution_mode is not the websocket mode ('async'). Use null or empty string to omit."
   }
 }
@@ -242,12 +232,12 @@ variable "ws_chat_route" {
   default     = "chat"
 
   validation {
-    condition     = var.execution_mode != "async" || (var.ws_chat_route != null && length(trimspace(var.ws_chat_route)) > 0)
+    condition     = !contains(["websocket", "websocket_streaming"], var.execution_mode) || (var.ws_chat_route != null && length(trimspace(var.ws_chat_route)) > 0)
     error_message = "ws_chat_route must not be null, empty, or whitespace-only."
   }
 
   validation {
-    condition     = var.execution_mode != "async" || (var.ws_chat_route != null && can(regex("^[a-zA-Z0-9_-]+$", var.ws_chat_route)))
+    condition     = !contains(["websocket", "websocket_streaming"], var.execution_mode) || (var.ws_chat_route != null && can(regex("^[a-zA-Z0-9_-]+$", var.ws_chat_route)))
     error_message = "ws_chat_route must not be null and must contain only alphanumeric characters, hyphens (-), and underscores (_). Note: '$' prefix is reserved for predefined routes."
   }
 }
@@ -260,17 +250,17 @@ variable "ws_routes" {
   default     = []
 
   validation {
-    condition     = var.execution_mode == "async" || length(var.ws_routes) == 0
+    condition     = contains(["websocket", "websocket_streaming"], var.execution_mode) || length(var.ws_routes) == 0
     error_message = "'ws_routes' can only be defined in the 'async' (websocket) execution mode."
   }
 
   validation {
-    condition     = var.execution_mode != "async" || alltrue([for r in var.ws_routes : r.route != null && length(trimspace(r.route)) > 0])
+    condition     = !contains(["websocket", "websocket_streaming"], var.execution_mode) || alltrue([for r in var.ws_routes : r.route != null && length(trimspace(r.route)) > 0])
     error_message = "Routes in 'ws_routes' must not be null, empty, or whitespace-only."
   }
 
   validation {
-    condition     = var.execution_mode != "async" || alltrue([for r in var.ws_routes : r.route != null && can(regex("^[a-zA-Z0-9_-]+$", r.route))])
+    condition     = !contains(["websocket", "websocket_streaming"], var.execution_mode) || alltrue([for r in var.ws_routes : r.route != null && can(regex("^[a-zA-Z0-9_-]+$", r.route))])
     error_message = "Routes in 'ws_routes' must not be null and must contain only alphanumeric characters, hyphens (-), and underscores (_). Note: '$' prefix is reserved for predefined routes."
   }
 }
@@ -300,7 +290,7 @@ variable "gateway_endpoints" {
   }
 
   validation {
-    condition     = var.execution_mode != "async" || length(var.gateway_endpoints) == 0
+    condition     = !contains(["websocket", "websocket_streaming"], var.execution_mode) || length(var.gateway_endpoints) == 0
     error_message = "'gateway_endpoints' cannot be defined in the 'async' (websocket) execution mode."
   }
 }
@@ -321,7 +311,7 @@ variable "authorizer" {
   })
   default = null
   validation {
-    condition     = !(var.execution_mode == "async" && var.authorizer != null)
+    condition     = !(contains(["websocket", "websocket_streaming"], var.execution_mode) && var.authorizer != null)
     error_message = "'authorizer' cannot be defined in the 'async' (websocket) execution mode."
   }
 }
@@ -341,7 +331,7 @@ variable "ws_connection_handler" {
   })
   default = {}
   validation {
-    condition     = var.execution_mode != "async" || try(var.ws_connection_handler.package_path, null) != null
+    condition     = !contains(["websocket", "websocket_streaming"], var.execution_mode) || try(var.ws_connection_handler.package_path, null) != null
     error_message = "ws_connection_handler.package_path is required when execution_mode is 'async'."
   }
 }

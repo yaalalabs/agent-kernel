@@ -58,7 +58,6 @@ module "rest_service" {
 
   # WebSocket mode (async): REST service handles connections and push.
   execution_mode                   = var.execution_mode
-  message_type                     = var.message_type
   websocket_mode                   = local.is_websocket_mode
   websocket_connections_table_name = local.is_websocket_mode ? module.websocket_connections[0].table_name : null
   websocket_connections_table_arn  = local.is_websocket_mode ? module.websocket_connections[0].table_arn : null

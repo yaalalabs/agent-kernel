@@ -102,7 +102,7 @@ locals {
       "${upper(local.default_gateway_endpoint.method)} ${local.default_gateway_endpoint.path}"     = local.default_gateway_endpoint
       "${upper(local.multipart_gateway_endpoint.method)} ${local.multipart_gateway_endpoint.path}" = local.multipart_gateway_endpoint
     },
-    var.queue_mode && var.execution_mode == "rest_async" ? {
+    var.queue_mode && var.execution_mode == "rest_polling" ? {
       "GET ${local.poll_gateway_endpoint.path}" = local.poll_gateway_endpoint
     } : {},
   )

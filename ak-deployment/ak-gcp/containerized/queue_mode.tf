@@ -31,7 +31,6 @@ locals {
       # Both tiers must agree on the reply shape the edge's route expects.
       AK_EXECUTION__MODE = var.execution_mode
     },
-    var.message_type != null ? { AK_EXECUTION__MESSAGE_TYPE = var.message_type } : {},
   ) : {}
 }
 
