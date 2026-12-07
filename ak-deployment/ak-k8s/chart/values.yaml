@@ -59,11 +59,14 @@ secretStore:
   # - name: slack-credentials
 
 execution:
-  # rest_sync (wait for the reply) | rest_async (accept, then poll) | async | realtime
-  # (async delivers over WebSocket and needs wsGateway.enabled).
-  mode: rest_sync
-  # complete (default) or delta; async + delta pushes chunks over WebSocket
-  # messageType: delta
+  # One name per reply mode:
+  #   rest                 one JSON reply, the caller waits
+  #   rest_streaming       SSE; needs a chunk-capable responseStore (redis or valkey)
+  #   rest_polling         accept, then poll
+  #   websocket            one WebSocket message per reply; needs wsGateway.enabled
+  #   websocket_streaming  one WebSocket message per chunk; needs wsGateway.enabled
+  #   realtime             persistent model sockets
+  mode: rest
 
 logging:
   level: INFO
@@ -126,7 +129,7 @@ responseStore:
   # Empty with valkey.enabled uses the in-cluster Valkey (valkey://<release>-valkey:6379).
   url: ""
   prefix: "ak:responses:"
-  # retryCount * delay bounds how long a rest_sync caller waits for a reply.
+  # retryCount * delay bounds how long a rest caller waits for a reply.
   retryCount: 60
   delay: 1
 
