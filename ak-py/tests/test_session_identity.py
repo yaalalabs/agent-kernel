@@ -268,6 +268,19 @@ class TestRestoringAStoredSession:
         assert session.get_owner() == _owner()
         assert session.get("owner") == {"subject": "mallory", "provider": "oidc", "namespace": None}
 
+    def test_the_owner_record_is_copied_in_and_the_caches_stay_live(self):
+        # The record is plain data: kept as handed over, changing the store's entries afterwards would change
+        # who owns the session, and two sessions built from the same entries would share one record.
+        cache = KeyValueCache()
+        entries = {"ak.owner": _owner().model_dump(), "nv_cache": cache}
+
+        session = Session.from_stored("s1", entries)
+        twin = Session.from_stored("s2", entries)
+        entries["ak.owner"]["subject"] = "mallory"
+
+        assert session.get_owner() == _owner() and twin.get_owner() == _owner()
+        assert session.get_non_volatile_cache() is cache
+
     def test_the_entries_handed_over_are_not_changed(self):
         entries = {"ak.owner": _owner().model_dump()}
 

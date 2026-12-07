@@ -2306,7 +2306,9 @@ of design 13.3 are Phase I, under "Documentation, skills and examples".
     authenticated run records `ak.owner`. `603.breaking.4.md` says so, and tells an operator whose
     stored sessions must stay with their owners to clear the session store when upgrading.
   - After the upgrade `owner` is an ordinary key: `from_stored` puts it back as it was stored.
-- Reads (review of PR #1042): `Session.get` and `get_all` return the owner record as a copy. It is
+- Reads (review of PR #1042): `Session.get` and `get_all` return the owner record as a copy, and
+  `Session.from_stored` copies it in (Copilot, on `1b7efb28`), so neither what a store handed over nor
+  what a caller read can change it. It is
   a plain dict, and the stored one handed out would let a caller change the owner by changing what
   it read, around the setters' refusal. The caches are still handed out live.
 

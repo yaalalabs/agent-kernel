@@ -361,7 +361,10 @@ class Session:
         :return: The session.
         """
         session = cls(session_id)
-        session._data.update(entries)
+        # The owner record is copied in, as a read copies it out (the caches stay live): it is plain data, and the
+        # store's own dict kept here would let a change to it, or to another session built from the same
+        # entries, change who owns this one.
+        session._data.update({key: cls._handed_out(key, value) for key, value in entries.items()})
         return session
 
     @classmethod
