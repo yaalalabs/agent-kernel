@@ -260,24 +260,29 @@ const STAGES: StageGroup[] = [
           'Any OpenID Connect issuer, such as Auth0, Keycloak or Okta',
           'Amazon Cognito, Microsoft Entra ID and Firebase',
           'REST, WebSocket, AG-UI, MCP, A2A, the CLI and messaging',
-          "The caller's token kept, encrypted, for the run, so a tool can call another service as the caller",
+          "The caller's token kept, encrypted, for the run and exchanged at your authorization server, so a tool can call another service as the caller",
         ],
         guide: { label: 'Identity and access', to: '/docs/advanced/identity-and-access' },
-        // Drop `next` from the path once a release carries the Credentials section.
-        more: [{ label: 'Credentials for downstream calls', to: '/docs/next/advanced/identity-and-access#credentials-for-downstream-calls' }],
+        // Drop `next` from these paths once a release carries the Credentials section.
+        more: [
+          { label: 'Credentials for downstream calls', to: '/docs/next/advanced/identity-and-access#credentials-for-downstream-calls' },
+          { label: 'Token exchange', to: '/docs/next/advanced/identity-and-access#token-exchange-rfc8693' },
+        ],
       },
       {
         title: 'Authorization',
         summary:
-          'Grants in configuration decide which agents each caller may run and see, and which of their tools. A caller is listed only its own agents, and an agent hidden from it answers like one that does not exist.',
+          'Grants decide which agents each caller may run and see, and which of their tools. They are written in configuration or held by a policy engine you already run. A caller is listed only its own agents, and an agent hidden from it answers like one that does not exist.',
         points: [
           'Grants for users, groups, roles and messaging senders, at read, write or admin',
+          'In configuration, or in Casbin, OpenFGA or any decision point that speaks AuthZEN, asked in the names your policy already uses',
           'Private, internal and public agents',
           'The same answer on REST, A2A, MCP and AG-UI',
           'A tool policy every framework adapter enforces, voice calls included',
         ],
-        // Drop `next` from the path once a release carries the Authorization section.
+        // Drop `next` from these paths once a release carries the Authorization section.
         guide: { label: 'Authorization', to: '/docs/next/advanced/identity-and-access#authorization' },
+        more: [{ label: 'Policy engines', to: '/docs/next/advanced/identity-and-access#policy-engines' }],
       },
       {
         title: 'Secret resolution',

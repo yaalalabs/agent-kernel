@@ -72,6 +72,8 @@ const TESTING = "/docs/testing/automated-testing";
 const SKILLS = "/docs/agent-skills";
 const K8S = "/docs/deployment/onprem-kubernetes";
 const IDENTITY = "/docs/advanced/identity-and-access";
+// Drop `next` from the path once a release carries the Policy engines section.
+const POLICY_ENGINES = "/docs/next/advanced/identity-and-access#policy-engines";
 
 export const INTEGRATION_ROWS: IntegrationRow[] = [
   {
@@ -181,6 +183,9 @@ export const INTEGRATION_ROWS: IntegrationRow[] = [
       { name: "Amazon Cognito", role: "Identity", href: IDENTITY, icon: <FaAws /> },
       { name: "Microsoft Entra ID", role: "Identity", href: IDENTITY, icon: <FaMicrosoft /> },
       { name: "Firebase Authentication", role: "Identity", href: IDENTITY, icon: <SiFirebase /> },
+      { name: "Casbin", role: "Authorization", href: POLICY_ENGINES, logo: "/img/integrations/casbin.svg", title: "Casbin: authorization grants read from a Casbin policy file" },
+      { name: "OpenFGA", role: "Authorization", href: POLICY_ENGINES, logo: "/img/integrations/openfga.svg", title: "OpenFGA: authorization grants held as tuples in an OpenFGA store" },
+      { name: "AuthZEN", role: "Authorization", href: POLICY_ENGINES, icon: <SiOpenid />, title: "AuthZEN: any policy decision point that speaks the OpenID Authorization API, such as Cerbos" },
       { name: "DeepEval", role: "Evaluator", href: TESTING, logo: "/img/integrations/deepeval.svg" },
       { name: "Opik", role: "Evaluator", href: TESTING, logo: "/img/integrations/opik.svg", mono: true, wide: true },
       { name: "TypeSafe JEV", role: "Evaluator", href: TESTING, logo: "/img/integrations/typesafe.png" },

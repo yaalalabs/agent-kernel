@@ -444,7 +444,11 @@ block in the application's configuration, the request-handler Lambda keeps each 
 run it starts, and the `$connect` Lambda keeps a WebSocket connection's, in the credential store; the
 agent-runner Lambda reads it there. Use a store all of them reach (`redis`, `valkey`, or `dynamodb` on a
 table you create, keyed by `credential_key` with TTL on `expiry_time`), grant those functions access to it,
-and give them the `encryption_key` secret: the module provisions none of these. See [Credentials for
+and give them the `encryption_key` secret: the module provisions none of these. With an `rfc8693`
+exchanger, each of those functions builds it, so the request-handler and `$connect` Lambdas need the
+`auth` extra in their package and the secret of the exchanger's default client
+(`rfc8693.client_secret_key`) as well as the agent runner does; an agent's own client secret is read
+only by the agent runner. See [Credentials for
 downstream calls](https://kernel.yaala.ai/docs/next/advanced/identity-and-access#credentials-for-downstream-calls).
 
 ## 📥 Inputs

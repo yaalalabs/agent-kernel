@@ -8,7 +8,7 @@ slug: /
 **The Operating System for Scalable & Compliant Enterprise AI Agents.**
 
 :::tip What's new
-Credentials for downstream calls, authorization and the agent registry are the latest additions.
+Policy engines for authorization (Casbin, OpenFGA, AuthZEN) and token exchange for downstream calls are the latest additions.
 [See everything that is new](./whats-new.md).
 :::
 

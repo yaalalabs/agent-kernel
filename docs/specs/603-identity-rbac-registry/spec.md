@@ -237,7 +237,7 @@ class KeyValueCache(BaseModel):
 ```python
 class Keys(Enum):
     VOLATILE_CACHE = "v_cache"; NON_VOLATILE_CACHE = "nv_cache"; FRAMEWORK_CONTEXT = "framework_context"
-    OWNER = "owner"                      # NEW durable key, SessionOwner
+    OWNER = "owner"                      # NEW durable key, SessionOwner. Superseded by 10.1 (Phase H): "ak.owner"
 
 def get_principal(self) -> Optional[Principal]: ...     # fronts PRINCIPAL_CACHE_KEY in v_cache
 def get_tool_filter(self) -> Optional[ToolFilter]: ...  # fronts TOOL_FILTER_CACHE_KEY in v_cache
@@ -610,6 +610,7 @@ dev only". `TokenExchangerFactory.create(exchanger_config) -> TokenExchanger`: `
 dotted path, else `AKConfigError`; the names `rfc8693`, `entra_obo` and `id_jag` raise
 `AKConfigError(f"identity.credentials.exchangers[].type: {name} is not shipped yet; use a dotted
 path")` so a config written for a later release fails loudly (Q19).
+Superseded by 10.7 (Phase H): `exchange` also takes `agent: AgentIdentitySpec`, and `rfc8693` ships.
 
 **`CredentialBroker`** (`credential/broker.py`):
 
@@ -1261,6 +1262,7 @@ both read the same configuration. Branches, the type matched whatever its case: 
 adapter), `openfga`, `cedar`, `authzen`: each a reserved name that raises
 `AKConfigError(f"authorization.type: {name} is not shipped yet; use a dotted path")` until its
 adapter lands; a dotted path; else `AKConfigError`.
+Superseded by 10.3 to 10.5 (Phase H): `casbin`, `openfga` and `authzen` ship, and `cedar` alone stays reserved.
 `agentkernel.identity` exports `Authorizer`, `AuthorizerCapabilities`, `Decision`,
 `AuthorizerFactory` and `StaticAuthorizer`, lazily.
 
@@ -1323,7 +1325,9 @@ As built (iteration 18), where the gate differs from the outline above:
 - `visible` has an `async` twin as well, since it asks the authorizer. `visible_agents` is the
   authorizer's listing plus the agents a visibility admits, so it agrees with `visible`.
 - `tool_filter(principal, agent, level=None)` takes the level already resolved; a principal with
-  no level has no filter and gets the `PermissionError` of `authorize_agent`.
+  no level has no filter and gets the `PermissionError` of `authorize_agent`. Superseded in part by
+  10.2a (Phase H): the filter is built from one `Authorizer.check_tools` call handed that level,
+  where it was `filter_tools` and then `check_tool` for each refused tool's reason.
 - The synchronous forms work from any context. With no event loop running in the thread they go
   through `run_async_sync`; called from inside a coroutine (`AgentHandler.initialize` under
   `ChatService.execute`) they run the question to completion on a thread of their own with the
@@ -1967,7 +1971,9 @@ is.
   `HTTPException` the design named belongs to the FastAPI dependency), then assigns the principal to
   the body; without a header or an `identity` block the request runs anonymously. The path, not
   the URL, is also what a refusal logs (PR #937 review follow-up): under `authLevel: function` the
-  query string can carry the function key (`?code=`).
+  query string can carry the function key (`?code=`). As built (iteration 27): `develop` removed
+  Azure Functions support, `AzureFunctions.handler` with it (#984, 2026-11-19), so this handler
+  and its cases are gone and the identity page no longer documents it.
 
 #### 8.10 Threads (`integration/thread/`)
 
@@ -2247,6 +2253,772 @@ Shared pieces (`core/`):
 - System-prompt text about system tools stays composed per agent at load time
   (`core/tool.py:256-276`); it is not filtered per run (documented limitation, design section 7).
 
+### 10. Phase H: the session owner record, three engines and token exchange (2026-11-27)
+
+Design section 13 (13.4, 13.1, 13.2) and Q21 to Q25; refinements 26 and 27 below. The examples
+of design 13.3 are Phase I, under "Documentation, skills and examples".
+
+#### 10.1 The session owner record
+
+- `Session.Keys.OWNER` becomes `"ak.owner"`. `Session.RESERVED_PREFIX` is
+  `KeyValueCache.RESERVED_PREFIX` (`"ak."`, `core/util/key_value_cache.py`), one constant for both.
+- `Session.set(key, value)` and `Session.delete(key)` raise `ValueError` for a key that starts with
+  `ak.` and for `v_cache` and `nv_cache`: `"'<key>' is reserved: the runtime owns it; read it through
+  the session's accessors"`. `Session.get` reads every key. Today both write `_data` unchecked
+  (`core/base.py:302-317`).
+- `Session._restore(key, value)` writes `_data` without the check. It is the one path a store
+  rebuilds a session through: `redis.py:51`, `valkey.py:51`, `dynamodb.py:69`, `cosmosdb.py:78` and
+  `firestore.py:74` (all `core/session/`) call it where they call `session.set` today. The in-memory
+  store keeps `Session` objects and rebuilds nothing.
+  - As built (iteration 29, 2026-11-27): a sixth rebuild, the realtime connection's per-turn copy
+    (`RealtimeConnection._rebuild`, `realtime/connection.py`), also wrote through `session.set`; its
+    suite caught it, and it restores through `_restore` too. No other code constructs a `Session`
+    outside the stores.
+  - As built (review of PR #1042, 2026-12-04, refinement 33): the path is public and takes the stored
+    entries whole, `Session.from_stored(session_id, entries) -> Self`, and `_restore` is gone. A bring-your-own
+    `SessionStore` (a dotted path, released in v0.10.2) rebuilt with `Session.set` like the built-ins
+    did, and would have failed on every `load`; a private method was no path for it. The five stores
+    and the realtime copy collect what they read and call it once. It is a constructor, not a method of
+    a session (first written as `Session(session_id).restore(entries)`, changed after CodeRabbit's
+    second round): a method would have let any holder of a session in use write its owner record.
+- The session's own writes go to `_data` directly: the constructor's two caches
+  (`core/base.py:96-97`, through `self.set` today), `_record_owner` (`core/base.py:300`, likewise)
+  and `clear()` (`core/base.py:327-332`, which keeps the owner, as today).
+  `set_framework_context` (`core/base.py:230`) keeps `self.set`: `framework_context` is not reserved.
+- `AccessGate.authorize_session` refuses a session whose `ak.owner` holds a value `get_owner()`
+  cannot read: `PermissionError("Session '<id>' has an owner record that cannot be read")`.
+  `get_owner()` still returns None for it, with its warning, so application code that reads it is
+  unaffected; only the gate's answer changes from admit to refuse.
+  - As built after review (Copilot, on `1b7efb28`): the record is told from no record by its key,
+    `Session.has_owner_record()`, not by its value, so a stored `ak.owner: null` is refused too, and
+    `_record_owner` never replaces a record that is there, readable or not.
+- Nothing outside `core/base.py` writes the cache keys through `Session.set` (checked: no match for
+  `set("v_cache"`, `set("nv_cache"` or `set("owner"` in `ak-py/src`). Framework adapters write under
+  their runner's name, never `ak.`.
+- Data: ~~no release wrote `owner` (absent from v0.10.0 to v0.10.2). A session a `develop` build
+  stored under `owner` loads that key as ordinary data and reads as unowned; its next authenticated
+  run records `ak.owner`.~~ Wrong, corrected in the review of PR #1042 (refinement 33): phase A
+  shipped in v0.10.0, and v0.10.0 to v0.10.2 record the owner under `owner` (`Session.Keys.OWNER`
+  there, written by `Runtime` after an authenticated run).
+  - Nothing migrates all the same (decided 2026-12-04, the rule of design section 10: no
+    compatibility shims and no migration window). A session stored by 0.10.x loads its `owner` entry
+    as ordinary data and has no owner, so the gate admits whoever continues it, and its next
+    authenticated run records `ak.owner`. `603.breaking.4.md` says so, and tells an operator whose
+    stored sessions must stay with their owners to clear the session store when upgrading.
+  - After the upgrade `owner` is an ordinary key: `from_stored` puts it back as it was stored.
+- Reads (review of PR #1042): `Session.get` and `get_all` return the owner record as a copy, and
+  `Session.from_stored` copies it in (Copilot, on `1b7efb28`), so neither what a store handed over nor
+  what a caller read can change it. It is
+  a plain dict, and the stored one handed out would let a caller change the owner by changing what
+  it read, around the setters' refusal. The caches are still handed out live.
+
+#### 10.2 The shared tool policy (refinement 26)
+
+- `TieredAuthorizer(Authorizer)` (new, `identity/authz/tiered.py`): an authorizer whose tool
+  decisions are Open Agent Kernel's tool policy applied to the level its subclass answers.
+  - Owns the `ToolPolicyTable` (moved from `static.py`) and the declared system-tool tiers
+    (`system_tiers`, the static backend's `_system_tool_tiers` default).
+  - Implements `check_tool`, `filter_tools` and the tool half of `validate`, moved unchanged from
+    `StaticAuthorizer` (`static.py:387-408, 348-362, 452-485`: `_policy_refusal`, `_tier`,
+    `_tier_decision`, `_declared_tiers`, `_check_tool_policy`). Subclasses implement `agent_level`
+    and may override `visible_agents` and extend `validate`.
+- `AgentTags` (new, `identity/authz/tags.py`): an agent's tags for a `tag:` grant, the hosted
+  agent's own descriptor first and the registry read once, off the loop, only for an agent hosted
+  elsewhere. Moved from `StaticAuthorizer` (`_tags_of`, `_tags_by_agent`, `_hosted_agent_descriptor`,
+  `_registry_descriptors`, `static.py:283-297, 426-450`); every engine uses it.
+- `StaticAuthorizer(TieredAuthorizer)` keeps its grants and its constructor and `from_config`
+  signatures; `test_authorizer_static.py` passes unchanged, which is the check that the move changed
+  no behaviour.
+- `SubjectMatcher.forms(principal) -> list[str]` (new): the concrete subject forms a principal holds,
+  in the static grammar: `*`; `authenticated` unless anonymous; `user:<subject>` unless anonymous or a
+  shared-channel principal; `group:<g>` per group; `role:<r>` per role; `provider:<provider>`, and for
+  a provider containing colons each prefix that ends in one (`provider:messaging:` for
+  `messaging:slack`). `matches` is unchanged; a test asserts `matches(form, p)` for every `form` in
+  `forms(p)` and for no other valid form built from `p`.
+- An engine's level is asked through `EngineAuthorizer` (10.2a): the mapped names of `admin`, `write`
+  and `read`, about the agent and each of its tags; the highest level any of them allows is the answer,
+  none is `None`. The defaults are `agent:<id>`, `tag:<name>` and the levels' own names.
+- Config: `_TieredAuthorizerConfig(BaseModel)` holds `tools: list[_ToolPolicyConfig]`;
+  `_StaticAuthorizerConfig` subclasses it (its YAML is unchanged); each engine section subclasses
+  `_EngineAuthorizerConfig`, which adds `mapping` (10.2a).
+- As built (iteration 30, 2026-11-30): `SubjectMatcher` moved to `identity/authz/subjects.py`, shared by
+  the engines and re-exported from `static.py`; the table base is `PolicyTable` in `tiered.py`, and
+  `ToolPolicyTable(policies, section)` names its section in errors (`authorization.static.tools[i]`
+  for `static`, word for word as before). `StaticAuthorizer` still builds its grants before the tool
+  policy, so with both unusable the grant's error is the one raised, as before.
+
+#### 10.2a The mapping and `EngineAuthorizer` (design 13.5, refinement 28)
+
+- Config (`core/config.py`), each model `extra="forbid"` and every field described:
+  - `_SubjectMappingConfig`: `everyone` (`"*"`), `authenticated` (`"authenticated"`), `user`
+    (`"user:{subject}"`), `group` (`"group:{name}"`), `role` (`"role:{name}"`), `provider`
+    (`"provider:{name}"`); each `str | None`, null meaning the form is never sent.
+  - `_ResourceMappingConfig`: `agent` (`"agent:{id}"`), `tag` (`"tag:{name}"` or null).
+  - `_LevelMappingConfig`: `read`, `write`, `admin`, each `str | None`, defaulting to its own name.
+  - `_ToolMappingConfig`: `resource` (`"tool:{agent}/{tool}"`), `action` (`"call"`), `names`
+    (`dict[str, str]`, empty by default).
+  - `_AuthorizerMappingConfig`: `subject`, `resource`, `levels` (each defaulted) and
+    `tool: _ToolMappingConfig | None = None`, whose presence hands tool decisions to the engine.
+  - `_EngineAuthorizerConfig(_TieredAuthorizerConfig)`: adds `mapping` (defaulted). A non-empty
+    `tools` beside `mapping.tool` is refused (`AKConfigError`: "authorization.<name>.tools and
+    authorization.<name>.mapping.tool both decide tools; keep one").
+    - As built after review (refinement 33): the section answers `decides_tools_twice()` and
+      `_AuthorizationConfig._check_authorizer_settings` raises, since a validator inside the section
+      could not name the section in its error.
+  - Placeholders, by template: `user` takes `{subject}`, `{namespace}`, `{provider}`; `group`, `role`
+    and `provider` take `{name}`; `everyone` and `authenticated` take none; `agent` takes `{id}`; `tag`
+    takes `{name}`; `tool.resource` and `tool.action` take `{agent}` and `{tool}`.
+  - New fields because the names are facts about an external system; nothing configured can stand in
+    for them. Their reader is `AuthorizerMapping`.
+- `AuthorizerMapping` (`identity/authz/mapping.py`), built from an `_AuthorizerMappingConfig`, or from
+  the plain mapping one validates from, and the section's name:
+  - Construction checks every template: an empty one, a `{...}` that is not one of its placeholders,
+    a brace outside a placeholder, an empty `tool.names` value, or all three levels null is an
+    `AKConfigError` naming the setting (`authorization.openfga.mapping.subject.user`); a key the
+    mapping does not take is one naming `<section>.mapping`. Rendering replaces exactly those tokens
+    in one pass over the template, with no `str.format`, so a template reaches no attribute or index
+    and a value is never read as a template; a brace cannot be escaped.
+  - `subjects(principal) -> tuple[Subject, ...]`: each form of `SubjectMatcher.forms(principal)`
+    rendered through the template of its kind, in that order, a null kind left out, a repeated value
+    kept once (under the first kind). `Subject` is a frozen model: `kind` and `value`. For
+    `provider`, `{name}` is what follows `provider:` in the form, so the prefix forms
+    (`provider:messaging:`) render too.
+  - `subject(form, principal=None) -> Subject | None`: one form in the engine's names, what
+    `subjects` is built on and what a policy row is written from. Only a `user` template reads the
+    principal (`{namespace}`, `{provider}`), which render empty without one. A form that is not a
+    subject is a `ValueError`.
+  - `agent(agent_id) -> str`; `tag(name) -> str | None` (None when `resource.tag` is null);
+    `levels() -> tuple[tuple[AccessLevel, str], ...]`, highest first, the null ones left out.
+  - `tool(agent_id, tool) -> tuple[str, str] | None`: the resource and the action for a tool, `{tool}`
+    being `names.get(tool, tool)`; None when `mapping.tool` is absent.
+  - Properties: `maps_tags` (whether `resource.tag` is set), `decides_tools` (whether `mapping.tool`
+    is present) and `tool_names` (the `names` map, empty without the block).
+  - `typed(value) -> tuple[str, str]` splits a rendered `type:id` at its first colon, for an engine
+    that takes the two apart; a name with no type is a `ValueError`. Such an engine calls
+    `require_typed(*settings)` at construction, which raises `AKConfigError` naming a template that
+    does not begin with a literal type and a colon: the type is literal text, since a placeholder
+    there would let a value choose the type it is checked as. A null setting is skipped.
+    - Added in review (refinement 33): a template with nothing after the colon (`agent:`) is refused
+      too, since every agent would render as the same empty id; and `literal(setting)` returns the
+      name a setting gives when it takes no placeholder, for an engine that checks names when built.
+- `EngineQuestion` (frozen model): `principal: Principal`, `subjects: tuple[Subject, ...]`,
+  `action: str`, `resource: str`. Who the principal is to the engine is `subjects`; the principal
+  itself travels for an engine that decides on attributes (10.5 sends its groups, roles, namespace
+  and whether it is anonymous). Added while building (2026-12-01): 10.5 could not be built from
+  the subjects alone.
+- `EngineAuthorizer(TieredAuthorizer)` (`identity/authz/engine.py`), what the engines share:
+  - `name: ClassVar[str]`, the engine as errors and refusal reasons name it; a subclass that sets
+    none cannot be built (`TypeError`).
+  - Constructor, keyword-only: `section`, `mapping` (the model or a plain mapping), `tools`,
+    `system_tiers` (default `TieredAuthorizer._system_tool_tiers`), `tags: AgentTags | None` (default
+    `AgentTags.of_current_runtime()`). It refuses a non-empty `tools` beside `mapping.tool` itself,
+    naming the section ("`<section>.tools` and `<section>.mapping.tool` both decide tools; keep
+    one"), since a bring-your-own engine has no config model to refuse it.
+  - Abstract `async _allowed(question: EngineQuestion) -> bool`. `async _allowed_many(questions)
+    -> list[bool]` asks each in turn by default; an engine with a batch call overrides it. Only an
+    answer that is `True` approves: an engine's response object is truthy whatever it says.
+  - `agent_level`: one `_allowed_many` over every mapped level and over the agent's resource and, when
+    `resource.tag` is mapped, each of its tags (read through `AgentTags`); the highest level with a
+    yes, else `None`. With `resource.tag` null the tags are not read at all.
+  - `visible_agents`: the candidates' tags in one `AgentTags.of(candidates)`, then one `_allowed_many`
+    over every candidate, level and resource, a question two candidates share (a tag both carry)
+    asked once; a candidate with any yes is visible, in the order given. An engine with a native
+    listing overrides it.
+  - `check_tool` and `filter_tools` without `mapping.tool` are `TieredAuthorizer`'s. With it:
+    - a principal with no level on the agent is refused every tool, the contract's rule, so the level
+      is asked first, once per call; the reason is "Tool '<tool>' requires a level on agent
+      '<agent>'; the current principal has none";
+    - a tool the agent's system tools declare a tier for is decided by that tier against the level
+      (Q27);
+    - any other tool is one question, `mapping.tool(agent_id, tool)`; a no is
+      `Decision(allowed=False, reason="Tool '<tool>' is refused by the <name> policy")`;
+    - `filter_tools` asks the level once and the remaining tools in one `_allowed_many`.
+    - As built (iteration 32): the three are one method, `check_tools` (below), and `check_tool` and
+      `filter_tools` are built on it.
+  - `MAPPING_MODEL: ClassVar[type[_AuthorizerMappingConfig]]` (iteration 32): the configuration model
+    the `mapping` is read as, `_AuthorizerMappingConfig` by default. An engine that cannot take one of
+    the default names sets a subclass that changes that default and nothing else, so its defaults hold
+    however the authorizer is built. `AuthorizerMapping` takes the model as a third argument.
+  - `validate`: `TieredAuthorizer`'s. With `mapping.tool` and `descriptors` given, a `names` key that
+    no descriptor lists among its tools is a finding: "`<section>.mapping.tool.names` names tool
+    '<tool>', which no registered agent has: it renames nothing unless another process hosts the
+    tool". A finding and not an error, since the map is not per agent and another process may host
+    the tool (design 13.5 said an error; refined here).
+  - An exception from `_allowed` or `_allowed_many` that is not an `AuthorizerError` is raised as
+    `AuthorizerError("<name> could not answer: <type>")`, not chained (10.6): it is raised outside
+    the handler, so the engine's exception is neither its cause nor its context. A batch answered
+    with a different number of answers than questions is one too ("<name> could not answer: <n>
+    answers to <m> questions"), and decides nothing.
+- `Authorizer.check_tools(principal, agent_id, tools, level=None) -> dict[str, Decision]` (iteration 32,
+  refinement 30): every tool of a list decided, each with its reason, in the order given and a tool
+  named twice decided once. What the tool filter of a run is built from: `AccessGate.tool_filter_async`
+  calls it once and hands it the level the run was admitted at.
+  - The default (`identity/authz/base.py`) is what the gate did itself until then: `filter_tools`, then
+    `check_tool` for the reason of each tool it left out, a tool the list form left out staying
+    refused whatever `check_tool` answers. A bring-your-own authorizer is asked exactly as before.
+  - `TieredAuthorizer` decides the list from one level, the caller's when it is handed one, and
+    `EngineAuthorizer` with `mapping.tool` from that level and one batch. So a run asks an engine for
+    the level once, where it asked once to be admitted, once in `filter_tools` and once more for each
+    refused tool's reason: a round trip each for a remote engine.
+  - Added in review (refinement 33): a subclass of either that overrides `check_tool` or
+    `filter_tools` and not `check_tools` is asked through the base composition, so its override
+    decides the run's tools. `_decides_lists()` reads the class's order of resolution: the one-call
+    path is taken only when `check_tools` is defined at or below the class that defines the other
+    two. A subclass that changes a tool decision and wants the one call overrides `check_tools`.
+  - Both contracts assert that it gives each tool the decision `check_tool` gives it, and decides the
+    same from a level it is handed.
+- A proprietary system: a dotted-path subclass whose constructor takes the whole `authorization` block
+  (the factory's bring-your-own branch), passes `block.model_extra.get("mapping")` and
+  `block.model_extra.get("tools", [])` to `super().__init__` with `section="authorization"`, and
+  implements `_allowed`. `EngineAuthorizer`, `EngineQuestion`, `Subject` and `AuthorizerMapping` are
+  lazy exports of `agentkernel.identity`.
+- Testing helpers (`identity/authz/testing.py`):
+  - `AuthorizerContract.policy_rows(mapping=None) -> list[tuple[str, str, str]]`: the contract's
+    `GRANTS` as (subject, action, resource) rows in a mapping's names, a grant's level implying the
+    lower ones and `*` agents expanded over `AGENT_IDS`, for a fixture to load into an engine.
+  - `PolicyRows(mapping, descriptors, principals)`, what both contracts build their rows with
+    (`of_grants`, `of_tool_rules`): a `user:` subject is rendered for each contract principal it
+    names, since a `user` template may read a namespace and a provider; a `tag:` entry under a
+    mapping with no tags becomes the agents carrying the tag; a subject form the mapping never sends
+    writes no row, for an engine that expresses it its own way (OpenFGA's public tuples).
+  - `EngineToolContract`, with an `authorizer` fixture holding its own small policy (`GRANTS`,
+    `TOOL_RULES` and `SYSTEM_TIERS` over one agent, loaded through its own `policy_rows` and
+    `system_tiers`): a tool the engine allows is allowed; one it allows someone else, or holds no
+    rule for, is refused with a reason naming the tool and the engine; a principal with no level is
+    refused every tool though the engine holds a rule for it; `filter_tools` equals the walk and
+    keeps the order; a system tool is decided by its declared tier, in both directions.
+
+#### 10.3 `casbin`
+
+- `CasbinAuthorizer(EngineAuthorizer)` (`identity/authz/casbin.py`), `name = "casbin"`, built by
+  `from_config(config, *, system_tiers=None, tags=None)` from `authorization.casbin`
+  (`_CasbinAuthorizerConfig(_EngineAuthorizerConfig)`): `model` (path; default the packaged
+  `identity/authz/casbin_model.conf`), `policy` (path, required; a relative one is read from the
+  working directory), `tools`, `mapping`.
+- One `casbin.SyncedEnforcer` built at construction from the two files (the synchronized enforcer,
+  safe to share across threads). The files are read once: a change needs a restart.
+- The packaged model: request `r = sub, obj, act`; policy `p = sub, obj, act`; roles `g = _, _` (an
+  operator maps one subject to another, `g, group:sre, role:operator`); effect
+  `some(where (p.eft == allow))`; matcher `r.obj == p.obj && r.act == p.act && g(r.sub, p.sub)`, the
+  two comparisons first so a rule for another resource costs no role lookup.
+  - As built (iteration 31, refinement 29): no level order. This section first gave the model a
+    `g2` order, linked at construction (`g2, admin, write`, `g2, write, read`), so that a `write`
+    rule would also answer `read`. It changes no answer: `agent_level` asks every mapped level and
+    takes the highest yes (10.2a), and nothing asks about one level alone. So a `write` rule needs
+    no `read` rule beside it without any order in the model, nothing is added to the enforcer, and
+    the packaged model and one of the operator's own are treated alike.
+- `_allowed_many`: one `asyncio.to_thread` hop for the batch; in it, for each question,
+  `enforce(subject.value, question.resource, question.action)` for each of the question's subjects
+  until one is true. `_allowed` is the batch of one.
+  - As built (refinement 29): off the event loop, where this section said on it. Casbin scans its
+    policy on every `enforce`. Measured with the packaged model (pycasbin 1.43): a miss costs
+    0.1 ms over 50 rules, 0.3 ms over 200 and 3 ms over 2000, and a level is one scan per subject,
+    level and resource (7.6 ms for a caller with seven subjects over 200 rules, 65 ms over 2000).
+- One yes among the subjects is enough, so in a model of the operator's own a deny rule refuses only
+  the subject it names: another subject of the same caller may still be allowed. Stated in the
+  class's docstring and owed to the user docs (iteration 35).
+- Checked at construction, each an `AKConfigError` naming the setting, since Casbin itself loads most
+  of these and fails, or drops the rule without a word, only when it is asked:
+  - a `model` or `policy` path that is not a file ("`authorization.casbin.policy`: '<path>' is not a
+    file");
+  - a model Casbin cannot load, and a policy Casbin cannot load with the model (its own error text
+    follows: these are the operator's files, shown at startup);
+  - a policy line whose rule type the model does not define, named by its line number ("line 3:
+    'x' is not a rule type of the model; it has p and g"). Casbin drops such a line, and with it the
+    grant, or in a model with deny rules the refusal;
+  - a `p` rule with another number of values than the model's policy definition takes, shown;
+  - a grouping rule likewise (review of PR #1042): pycasbin keeps a `g` row with a value too many
+    whole and still links its first two, so `g, user:alice, role:admin, tenant-a` would grant the
+    role outright. Each row is measured against its own definition, a conditional one's parameters
+    included (`g = _, _, (_, _)` takes four);
+  - one question asked of the loaded files (a subject, a resource and an action no rule names),
+    which finds a request of another shape, a matcher that is no expression and a model with no
+    matcher: all three raise only on `enforce`.
+- A model whose request is not (subject, resource, action), such as one with domains, is outside this
+  backend (design 13.5, non-goals); the question asked at construction refuses it.
+- `visible_agents` is the base class's; `capabilities` the default (`lists_resources=False`).
+- Extra `casbin` (`casbin>=1.43.0,<2.0.0`, which brings `simpleeval`); the import inside
+  `require_extra("casbin", "authorization.type: casbin")`. `build.sh` installs every extra but
+  `crewai`, so CI runs the backend's tests once the lock file holds it.
+
+#### 10.4 `openfga`
+
+As built in iteration 32 (2026-12-02, refinement 30). What this section first said and no longer holds
+is noted where it changed.
+
+- `OpenFGAAuthorizer(EngineAuthorizer)` (`identity/authz/openfga.py`), `name = "openfga"`, built by
+  `from_config(config, *, system_tiers=None, tags=None, secrets=None)` from `authorization.openfga`
+  (`_OpenFGAAuthorizerConfig(_EngineAuthorizerConfig)`): `api_url` (required), `store_id` (required),
+  `authorization_model_id` (optional; the store's latest when unset), `api_token_key` (optional secret
+  name, read through `SecretManager`), `timeout` (seconds, default 5, more than 0.1),
+  `membership_relation` (default `member`: the relation between a caller and a group, role, provider
+  or other object it is a member of, a fact of the model), `tools`, `mapping`.
+- Its `mapping` is `_OpenFGAMappingConfig(_AuthorizerMappingConfig)`, whose `subject` is
+  `_OpenFGASubjectMappingConfig(_SubjectMappingConfig)`. The two change two defaults and nothing else:
+  `everyone` is null (a model grants everyone with its own `user:*` tuples, which every check already
+  reaches) and `authenticated` is `access:authenticated` (OpenFGA names an object by type and id).
+  - The class sets `MAPPING_MODEL = _OpenFGAMappingConfig` (10.2a), so an authorizer built with no
+    mapping, or a plain one, still gets these defaults.
+  - Construction calls `require_typed` for every template that names an object (the six subject
+    forms, `resource.agent`, `resource.tag`, `tool.resource`), and refuses `subject.user` set to null:
+    OpenFGA is asked about a user, and the placeholder below takes its type from that template.
+- The SDK's synchronous client (`openfga_sdk.sync.OpenFgaClient`), built at construction (no request
+  is sent) and called through `asyncio.to_thread`: one authorizer serves more than one event loop
+  (`identity/authz/base.py`), and an async client binds to its first.
+- A reference model for the default names is packaged in two forms: `identity/authz/openfga_model.fga`
+  (the DSL, with how a grant is written as a tuple) and `openfga_model.json` (the same model as the API
+  takes it, `fga model transform` of the first, for a loader with no CLI). Types `user`, `group`,
+  `role`, `provider`, `access`, `tag`, `agent` and `tool`; on `agent` and `tag` the relations `admin`,
+  `write` and `read`, each assignable to `user`, `user:*` and the `member` relation of `group`, `role`,
+  `provider` and `access`, `admin` implying `write` implying `read`; on `tool` the relation `call`. An
+  existing model is used as it is, through `mapping`.
+- Who a caller is to OpenFGA: the question's `user` subject is the user of the check; every other
+  subject travels as a contextual tuple (`user`, `membership_relation`, the subject's object), never
+  written to the store. OpenFGA takes at most 100 contextual tuples on a request (its API's field rule);
+  a caller with more is refused with `AuthorizerError`, not decided on some of them, since a model may
+  refuse on a membership as well as grant on one.
+- The three things left to be fixed against OpenFGA itself. Each is pinned by tests, and the first two
+  were run in OpenFGA's own engine (see "How it was checked" below):
+  - **The placeholder user.** A caller with no `user` subject (the anonymous principal, an edge
+    sender) is asked as `<type of the user template>:%no-user`. It is an ordinary user of that type,
+    so a public tuple (`user:*`) reaches it and its memberships are contextual tuples like anyone's.
+    No subject renders to it, since `%` is always encoded (below). A stored tuple can name it; one
+    that did would grant to every caller with no user, so the id is reserved and documented, not
+    enforced. The typed wildcard itself (`user:*`) was the alternative: OpenFGA accepts it as the user
+    of a check and answers for public tuples only, but a membership for it must be a contextual tuple
+    `(user:*, member, ...)`, which only a model that lets everyone be a member accepts.
+  - **The encoding of an id.** OpenFGA 1.23 takes an object as one type, one colon and an id with no
+    second colon, no `#`, no space and no control character (`pkg/tuple/tuple.go`, `IsValidObject`),
+    and its API refuses any whitespace and an object over 256 characters. A `#` in a user is read as
+    a relation of the object (`user:a#b` is "the `b` of `user:a`"), and an id that is exactly `*` is
+    the public wildcard. So `OpenFGAAuthorizer.encode(name)` percent-encodes, in the id only, as UTF-8
+    and in capitals: `%`, `:`, `#`, `*`, whitespace and control characters. Everything else stays (a
+    letter of any script, `@`, `|`, `/`), and no two names share an encoding. `provider:messaging:slack`
+    is `provider:messaging%3Aslack`; an operator writes tuples under the encoded name. A name too long
+    for OpenFGA is refused by it, and that is an `AuthorizerError`.
+  - **The batch.** `_allowed_many` is one `batch_check` of the SDK, which sends the server's batch
+    check (OpenFGA 1.8 or later) in requests of 50 checks, up to 10 at a time; `_allowed` is a batch
+    of one, so there is one path. Each check carries its position as its correlation id, since the
+    answers are a map in no order. A check OpenFGA would not evaluate comes back as an error in its
+    place among the answers (a type or a relation the model does not have): that fails the whole
+    question with `AuthorizerError`, and is never read as a no.
+- `visible_agents` is the base class's: one batch of checks over the candidates.
+  `capabilities.lists_resources` stays false.
+  - This section first said one `list_objects` per mapped level, and design 13.1 named `openfga` the
+    first backend to list natively. Not built: OpenFGA's list stops at a server-side maximum (1000
+    objects by default) and a deadline (3 seconds) without saying it did, and it lists every object of
+    the type, where the candidates are the registry's agents. An agent a caller may run would then be
+    missing from its catalog exactly when the caller reaches many objects of that type, which a
+    mapping onto an existing model's type makes likely. A check per candidate is exact, and for a
+    registry of a few dozen agents it is one or two requests where the list is three. OpenFGA's own
+    guidance for a known, short candidate list is the same (search, then check).
+- A failure: `openfga could not answer: <exception type> (HTTP <status>, <OpenFGA's code>)` for a
+  refused request, the type alone for one that never got an answer, `a check was refused (<code>)`
+  for an error among the answers, and `<n> answers to <m> checks` for a missing one. Never OpenFGA's
+  message, which names what was asked; that is logged at debug level (`ak.identity.authz.openfga`).
+  ~~The SDK's own retry of a 429 or a 5xx (three times, with backoff) is left as it is.~~ A request
+  is made once (`RetryParams(max_retry=0)`, refinement 33): the SDK's three retries each wait out a
+  `Retry-After` on the worker thread, so a decision outlasted its `timeout` many times over. And no
+  transport retry: the configuration's `retries` is 0, since urllib3, under the SDK's synchronous
+  client, otherwise tries a connection three more times (counted: four attempts for one decision).
+  `timeout` bounds a request, not a decision: the SDK sends 50 checks to a request and at most 10
+  requests at once, so a decision of more than 500 checks takes more than one round.
+- Checked at construction, each an `AKConfigError` naming the setting, with nothing sent: an `api_url`
+  that is not an http or https address (the SDK accepts any string), a `store_id` or
+  `authorization_model_id` that is not a ULID, a `timeout` of 0.1 seconds or less (the SDK takes
+  milliseconds and reads 100 or less as seconds), a `membership_relation` OpenFGA could not hold, a
+  token secret that is missing, and whatever else the client's own `is_valid()` refuses.
+  - Added in review (refinement 33): an `api_url` that carries credentials (not repeated in the
+    error; the SDK would drop them and ask with no token) or has no host, and no address with an `@`
+    in it is repeated (`ServiceHttp.quoted`: one that cannot be parsed cannot say it carries
+    credentials); a mapped level, or a
+    `mapping.tool.action` with no placeholder, that OpenFGA could not hold as a relation; and a
+    token secret that is empty. A token sent over plain `http` to another host is a warning, as in
+    10.5.
+  - Not checked: that the model has the types and relations the mapping names. That needs a request
+    at startup, and OpenFGA says so itself on the first question, with a code the error carries.
+- Extra `openfga` (`openfga-sdk>=0.10.6,<0.11.0`); `require_extra("openfga", "authorization.type: openfga")`.
+- How it was checked, since no server could be started in the session that built it:
+  - `FakeOpenFGA` (`tests/test_authorizer_openfga.py`) holds tuples in memory and refuses a name by
+    OpenFGA's own rules, ported from its source.
+  - Every check the adapter makes for every contract principal (378, under the packaged model and
+    under the same model with every type and relation renamed) was run through `fga model test`,
+    whose built-in instance is OpenFGA's own engine, with the fake's answers as the expectations. All
+    agree. The rules for a name, the placeholder and the wildcard were probed the same way.
+  - What that leaves is the HTTP batch check as a server answers it. The `...Live` classes of the
+    same test file run the contracts and those probes against a real server when
+    `AK_TEST_OPENFGA_URL` names one; they have not been run yet.
+
+#### 10.5 `authzen`
+
+As built in iteration 33 (2026-12-02, refinement 31). What this section first said and no longer holds
+is noted where it changed.
+
+- `AuthZENAuthorizer(EngineAuthorizer)` (`identity/authz/authzen.py`), `name = "authzen"`, built by
+  `from_config(config, *, system_tiers=None, tags=None, secrets=None, transport=None)` from
+  `authorization.authzen` (`_AuthZENAuthorizerConfig(_EngineAuthorizerConfig)`): `pdp_url` (required,
+  the decision point's base address), `token_key` (optional secret name, read through `SecretManager`
+  and sent as `Authorization: Bearer`), `timeout` (seconds, default 5, more than 0), `batch_size`
+  (default 50, at least 1), `subject_properties`, `tools`, `mapping`.
+  - The `mapping` is the generic one (`_AuthorizerMappingConfig`): a decision point takes any string
+    for a name, so the default names are Open Agent Kernel's own.
+  - Construction calls `require_typed` for `subject.user`, `resource.agent`, `resource.tag` and
+    `tool.resource`, the names that are taken apart into a type and an id. The other subject forms
+    travel as strings and need no type. `subject.user` set to null is refused: the API requires a
+    subject, and the placeholder below takes its type from that template.
+- The Authorization API 1.0 (OpenID Final Specification, 11 January 2026). An evaluation is
+  `POST {pdp_url}/access/v1/evaluation` with:
+  - `subject`: the `type` and the `id` of the caller's `user` subject, split at its first colon, and
+    `properties` (below);
+  - `resource`: the `type` and the `id` of the question's resource, split the same way;
+  - `action`: `name`, the question's action.
+  No `context` is sent. The answer's `decision` is the result, and it must be a JSON boolean.
+- Who a caller is to a decision point:
+  - **The placeholder subject.** A caller with no `user` subject (the anonymous principal, a messaging
+    or realtime sender) is asked as `<type of the user template>:%no-user`
+    (`AuthZENAuthorizer.PLACEHOLDER_ID`, the id `openfga` uses), and its own subject is not sent at
+    all. Who it is, a policy reads from the properties.
+    - This section first rendered the `user` template for every principal ("whether or not it holds
+      the `user` form") and left a policy to read the forms to tell a sender from a user. That fails
+      open for the policy most likely to be written, one that names a user by its id: the anonymous
+      principal's subject is the string `anonymous`, and a platform id, which a platform may not have
+      verified, can be the subject a provider issued (an email address, for the Gmail poller). It is
+      the collision `static` closes by never matching `user:` for such a caller, and `openfga` by its
+      own placeholder.
+    - The id is reserved, not enforced: an id is sent as it is, so a provider could issue it, and a
+      policy that grants it grants every caller with no user.
+  - **The properties.** `subject_properties` (`_AuthZENSubjectPropertiesConfig`, new) gives the
+    property each fact about the caller is sent as, the fact's own name by default and null for one
+    that is not sent:
+    - `subjects`: every name the caller goes by, in the mapping's names (`*`, `authenticated`,
+      `user:alice`, `group:support`, `role:operator`, `provider:oidc`). What a policy written like
+      `static` grants matches on. This section first called it `forms`;
+    - `groups` and `roles`, as the principal holds them, an empty name left out;
+    - `provider`, `namespace` (left out for a caller that has none: a null property is never sent,
+      the specification's own recommendation, section 11.5) and `anonymous`, a boolean.
+    - Two facts under one name are refused, and with every fact null the subject has no `properties`.
+    - New fields because the names of a policy's attributes are facts about an external system, the
+      reason `mapping` exists (design 13.5), and one of them is not a matter of taste: Cerbos, the
+      decision point of the Phase I example (Q25), takes a caller's roles from the property
+      `cerbos.roles` and from nowhere else, and gives a caller that sends none the one role of its
+      subject type (`internal/svc/authzen_svc.go`, `toPrincipal`, read at `f8b73175ed`).
+- `_allowed_many`: one worker-thread hop for the whole decision, sent in requests of `batch_size`.
+  - A request of more than one question is `POST {pdp_url}/access/v1/evaluations`: the subject once at
+    the top level, as the default of every evaluation; each evaluation its `action` and `resource`,
+    and a `subject` of its own only when it is another caller's; and `options.evaluations_semantic`
+    stated as `execute_all`, since a decision point that stopped at the first yes or no would leave
+    answers out. One question, and the one left over by the batch size, is a single evaluation.
+  - `batch_size` is new. The specification sets no limit and each decision point has its own, which
+    nothing here can read: Cerbos refuses, with a 400, a request naming more than 50 resources or more
+    than 50 actions on one (its defaults, `server.requestLimits`). Fifty evaluations cannot name more
+    than fifty resources, so the default is safe there. A listing is three evaluations per untagged
+    agent with the default levels, so one of more than 16 untagged agents is two requests, and each
+    tag an agent carries adds three more.
+  - The answers are read in the order asked (section 7.2). A top-level `decision` beside them is
+    ignored, as that section allows.
+  - **No batch endpoint.** A decision point that answers the batch with 404, 405 or 501 is asked one
+    evaluation at a time from then on, for the life of the process, and that is logged once, at
+    warning level. The endpoint is optional in the specification (section 9.1.1), which does not say
+    what a decision point without it answers, so each way a server says "no such endpoint" is read
+    so. Any other refusal is an error, and the batch is tried again on the next decision. This section
+    first named 404 alone.
+- What is not read, and why:
+  - A decision's `context`. An evaluation a decision point could not make comes back as a no with the
+    error beside it (section 7.2.1, in a shape the specification does not fix), and is taken as a no:
+    closed, and never a yes.
+  - The decision point's metadata (`/.well-known/authzen-configuration`). The API is asked at its
+    default paths, which is what section 10.1 has a client do when no metadata names another; a
+    decision point that serves it elsewhere is not reached. Not read because the metadata must name
+    the very address it was fetched from or be discarded (section 9.2.3), and a decision point works
+    that address out from the request it sees: Cerbos from the `Host` and `X-Forwarded-Proto` headers,
+    so behind a proxy that ends TLS it names an `http` address and would be discarded anyway.
+  - The search endpoints: `visible_agents` is the base class's one batch over the candidates.
+- One synchronous `httpx.Client`, built at construction (nothing is sent) and kept for the life of the
+  authorizer, asked through `asyncio.to_thread`.
+  - This section first said a short-lived client per call, the `JWKSCache` pattern. Measured with
+    httpx 0.28: building a client costs 3 to 14 ms (its TLS context), and a new one opens a new
+    connection, a handshake for every decision, where a level is asked for every run. A synchronous
+    client belongs to no event loop, which is what the rule is for, and its connection pool is locked
+    for use from several threads.
+  - A redirect is not followed (the token would travel with it). Each request carries an
+    `X-Request-ID` of its own (section 10.1.3), which the debug log repeats beside a refusal.
+  - Added in review (refinement 33): the kept client accepts no cookie (`ServiceHttp.no_cookies()`,
+    `identity/http.py`), so nothing one answer set travels with the next caller's question; and a
+    `pdp_url` that is plain `http` to a host other than this machine is a warning when the
+    authorizer is built (`ServiceHttp.is_plain_to_another_host`), not a refusal: a mesh or a tunnel
+    may encrypt the hop, which nothing here can see.
+- A failure (10.6): `authzen could not answer: HTTP <status>` for any status but 200, the exception's
+  type for a request that got no answer, `an answer that is not a JSON object`, `an answer with no
+  decision` (missing, or anything but a boolean: such an answer is not a no), `an answer with no
+  evaluations` and `<n> answers to <m> evaluations`. Never the body, which may repeat what was asked:
+  its first 500 characters are logged at debug level (`ak.identity.authz.authzen`).
+- Checked at construction, each an `AKConfigError` naming the setting, with nothing sent: a `pdp_url`
+  that is not an http or https address with a host, or has a query or a fragment; one that carries
+  credentials (refused without repeating it, as is any address with an `@` in it); a `timeout` of 0
+  or less; a `batch_size` below 1; a
+  token secret that is missing, empty or not a secret's name; a property name that is empty, unknown
+  or used twice.
+- Extra `auth` (holds `httpx`); `require_extra("auth", "authorization.type: authzen")`.
+- How it was checked:
+  - `DecisionPoint` (`tests/test_authorizer_authzen.py`) is a decision point behind an
+    `httpx.MockTransport`. It reads a request the way sections 5 to 7 and 10.1 of the specification
+    say one is read (the required strings, the defaults of a batch, a batch with no evaluations as a
+    single evaluation, the answers in order) and refuses what a conformant one refuses.
+  - The contract runs over it four times: with the policy matched on `subjects`; through
+    `from_config`; in an existing policy's names, where `subjects` is not sent at all and the policy
+    works out who the caller is from the subject and the renamed attributes alone; and against a
+    decision point with no batch endpoint.
+  - What Cerbos does with a request was read from its source (the role property, the request limits,
+    how it computes its metadata), not run: no decision point was started in the building session.
+    The first run against a real one is the Phase I example (iteration 37).
+
+#### 10.6 Engine errors
+
+- An engine that cannot answer (unreachable, a timeout, a non-2xx answer, an answer that does not
+  parse, too many contextual tuples) raises `AuthorizerError` (new, `identity/errors.py`, an
+  `Exception` beside `AuthenticationError` and `CredentialError`) naming the engine and the failure's
+  type, never a token or a policy. No engine
+  approves on failure: the gate does not catch it, so a run does not start (a 500 on the surface) and
+  a listing fails; a tool gate that cannot read the run's filter refuses the call, as today
+  (`core/tool.py:250-262`).
+
+#### 10.7 `rfc8693` (refinement 27)
+
+As built in iteration 34 (2026-12-02, refinement 32). What this section first said and no longer holds
+is noted where it changed.
+
+- `RFC8693TokenExchanger(TokenExchanger)` (`identity/credential/rfc8693.py`), `cacheable = True`,
+  built by `RFC8693TokenExchanger(config, *, secrets=None, transport=None)` from an `exchangers[]`
+  entry of `type: rfc8693` and its `rfc8693` sub-block (`_RFC8693ExchangerConfig`, unknown keys
+  refused): `token_endpoint` (required), `client_id` and `client_secret_key` (the default client, for
+  an agent that declares none; both or neither), `client_auth` (`basic` or `post`, default `basic`),
+  `subject_token_type` (default `urn:ietf:params:oauth:token-type:access_token`),
+  `requested_token_type` (optional), `timeout` (seconds, default 10, more than 0).
+  - The sub-block is required when `type` is `rfc8693`, and refused under any other type (a model
+    validator on `_ExchangerConfig`). The second rule is new: `type` defaults to `passthrough`, so an
+    entry that carried the block and forgot its type would have forwarded the user's own token to the
+    audience without a word.
+- `TokenExchanger.exchange(inbound, audience, scopes, actor, agent)` gains `agent: AgentIdentitySpec`:
+  `ToolContext.credentials` builds the broker from the run's own agent and passes
+  `agent.descriptor.identity` through `CredentialBroker.for_run(principal, agent_id, identity=None)`
+  and `CredentialManager.broker(principal, agent_id, identity=None)` to every exchange. `passthrough`
+  and `TokenExchangerContract` (a new `agent` fixture) take it; nothing released implements the ABC.
+  - The broker hands over a copy whose `subject` is always set, the agent's id standing in where the
+    descriptor names none (as it does for the run's actor, `core/runtime.py`), so an exchanger can
+    name the agent in an error. The descriptor's own identity is not written to.
+- An exchange: `POST token_endpoint` (form-encoded, `Accept: application/json`) with `grant_type`
+  `urn:ietf:params:oauth:grant-type:token-exchange`, `subject_token` (the inbound credential),
+  `subject_token_type`, `audience`, `scope` (space-joined, when any) and `requested_token_type` (when
+  set). The audience and the scopes are the ones asked for, which the broker takes from the entry when
+  a tool names none. No `actor_token` and no `resource` (design 13.2; Keycloak takes neither in its
+  standard exchange).
+- The client the exchange is made as:
+  - the agent's (`agent.client_id`, and the secret named by `agent.client_secret_key`), else the
+    entry's default; with neither, a `CredentialError` naming the agent, and nothing is sent;
+  - an agent that declares half a client (an id with no secret key, or the reverse) is refused the
+    same way. It is not given the default: that is another identity than the one the operator meant
+    the agent to act as. Read by presence (refinement 33): an empty `client_id` or
+    `client_secret_key` is a client the agent declares and is refused, never a reason for the default;
+  - a secret is read through `SecretManager` (the one handed to the constructor, else the
+    process-wide one) for each exchange, so a rotated one is picked up. A secret that is missing,
+    empty or cannot be read is a `CredentialError` naming the secret's key and whose it is, never its
+    value; a key that is not a secret's name is not repeated, since it may be the secret itself
+    written where its name belongs;
+  - the default client's secret is also read once when the exchanger is built, so one that is missing
+    stops the process at startup (`AKConfigError`), as the cipher key does.
+- How the client authenticates:
+  - `basic`: HTTP Basic, the id and the secret each form-encoded before the two are joined and
+    Base64-encoded, as RFC 6749 section 2.3.1 has it. Not what an HTTP library's own Basic helper
+    sends. An authorization server that follows the RFC decodes them again (Keycloak does,
+    `BasicAuthHelper.RFC6749.parseHeader`, read at `e49d6d32e5`), so a secret sent as it is would
+    arrive as another one wherever it holds a `+` or a `%`;
+  - `post`: `client_id` and `client_secret` in the form, and no `Authorization` header.
+- The answer (RFC 8693 section 2.2.1): only a 200 whose body is a JSON object with a non-empty string
+  `access_token`. `token_type` is kept as it came (`Bearer`, or `N_A` for a token that is not an
+  access token), `Bearer` when the answer gives none. As built after review (refinement 33), the
+  answer is held to what was asked for, since a tool sends the token as a bearer token: an
+  `issued_token_type` other than `requested_token_type` (the access token type when unset) is
+  `"... failed: an answer whose token is not of the type asked for"`, and an access token whose
+  `token_type` is not `Bearer`, whatever its case, is `"... failed: an answer whose token is not a
+  bearer token"`. A field the endpoint leaves out refuses nothing. After CodeRabbit's second round,
+  the presentation is checked whatever was asked for: `Bearer`, or `N_A` (no access token) when
+  `requested_token_type` names another type than an access token; anything else (`DPoP`) is refused. The expiry is `expires_in` from now when it is a
+  finite JSON number; else the token's own `exp` claim when it is a JWT (the unverified read
+  `passthrough` uses, now `TokenExchanger._expiry` on the base class); else now, so the broker hands
+  the token over and keeps no copy. A string, a boolean and a number that is not finite (Python reads
+  `Infinity` from JSON) are not a lifetime: a token that never expired would never leave the store.
+- A refusal is `CredentialError("the token exchange for audience '<audience>' was refused: <error>")`,
+  the `error` code alone and never `error_description`, which may quote what was sent.
+  - `error` is repeated only when it looks like a code (64 characters at most, of letters, digits,
+    `_`, `.` and `-`). Anything else, a sentence or a body that is not an OAuth error at all, is
+    `"... failed: HTTP <status>"`. So is every status but 200, a redirect included, which is not
+    followed: the subject token and the client's secret go to the endpoint that was named.
+    - Added in review (refinement 33): an `error` that holds, or is held in, any credential the
+      request carried is not repeated either, since an opaque token is as code-shaped as a code; nor,
+      after the second round, one that shares a run of 8 characters with a credential in any form it
+      was sent in (`prefix-opaque-token` for `opaque-token-1`). A code held back by mistake costs only
+      its diagnostic: the message falls back to the HTTP status.
+  - The description is logged at debug level (`ak.identity.credential.rfc8693`), its first 500
+    characters, with the subject token and the client's secret struck out first should it quote them.
+    As built after review (refinement 33), each is struck out in every form it travelled in: as it
+    is, form-encoded both ways (`+` and `%20` for a space), and the Basic credential itself.
+    Keycloak's descriptions are what tells an operator why a setup is refused ("Requested audience
+    not available: orders-api"). The body of a failure with no error code is not logged.
+  - An answer with no token is `"... failed: an answer with no token"`, and one that is not a JSON
+    object `"... failed: an answer that is not a JSON object"`.
+  - A transport failure reaches the broker's existing wrapper, which reports its type only.
+- One synchronous `httpx.Client`, built at construction (nothing is sent) and kept for the life of the
+  exchanger, asked through `asyncio.to_thread`, which also keeps a secret store's round trip off the
+  event loop. This section first said a short-lived client per exchange; the measurement of
+  refinement 31 holds here too.
+  - Added in review (refinement 33): the client accepts no cookie, and a `token_endpoint` that is
+    plain `http` to another host is a warning at construction, both as in 10.5.
+- `TokenExchanger.issued_to(agent) -> str` (added in review, refinement 33): the client a token is
+  issued to, the agent's `client_id` by default and, for `rfc8693`, the client `_asking_as` would
+  pick (the entry's default for an agent that declares none, empty for half a client). The broker's
+  cache key includes it, so a token issued to one client is never served to a run that exchanges as
+  another: after an agent is given another client, or between deployments that share a store.
+- `TokenExchanger.issued_by() -> str` (Copilot, on `3ec2f64b`): where and how a token is issued,
+  empty by default; for `rfc8693` the token endpoint, the subject token type and the type asked for.
+  The cache key includes it too, so deployments that share a store and name the same client but
+  exchange at another endpoint, or for another type, never serve each other's tokens.
+- A queue worker builds the capability before it takes a message (added in review, refinement 33):
+  `AgentRunner._build_credentials()` calls `CredentialManager.get()` from `AgentRunner.run()` and from
+  the GCP runner (`CloudRunAgentRunner.run()`), which now also calls `_validate_credential_store`
+  (`test_gcp_cloudrun.py` pins both there). Until then a worker authenticated nobody, so nothing
+  built the block before a run first asked for a token, and a missing encryption key or default
+  client secret was "credentials are unavailable" on that run.
+- Checked at construction, each an `AKConfigError` naming the setting and the audience: a
+  `token_endpoint` that is not an http or https address with a host, or has a fragment (RFC 6749
+  section 3.2; a query is allowed); one that carries credentials (refused without repeating it, as
+  is any address with an `@` in it); a
+  default client whose secret is missing, empty or not a secret's name.
+- Extra `auth`; `require_extra("auth", "identity.credentials.exchangers[].type: rfc8693")`.
+  `RESERVED` keeps `entra_obo` and `id_jag`. `RFC8693TokenExchanger` is a lazy export of
+  `agentkernel.identity`.
+- What Keycloak needs, for the Phase I example (its docs and `StandardTokenExchangeProvider`, read at
+  `e49d6d32e5`): standard token exchange is on by default from 26.2; the requesting client is
+  confidential and has "Standard token exchange" enabled; `audience` is a client id of the same realm;
+  `subject_token_type` must be the access token type; and the subject token must name the requesting
+  client in its `aud`, or the exchange is refused. So each agent's client, or the default client, has
+  to be an audience of the user's token.
+- How it was checked: `TokenEndpoint` (`tests/test_identity_rfc8693.py`) is a token endpoint behind an
+  `httpx.MockTransport` that reads a request as RFC 8693 section 2.1 and RFC 6749 sections 2.3.1 and
+  5.2 say, decoding Basic credentials the way Keycloak does and refusing the way it does (a 400 with
+  `invalid_request` and a description). No authorization server was run in the building session; the
+  first run against one is the Phase I example (iteration 38).
+
+#### 10.8 Phase H config changes
+
+- `_AuthorizationConfig` gains `casbin`, `openfga` and `authzen` sections
+  (`_CasbinAuthorizerConfig`, `_OpenFGAAuthorizerConfig`, `_AuthZENAuthorizerConfig`, each an
+  `_EngineAuthorizerConfig` with `extra="forbid"`, 10.2a, with the mapping models it brings); `_check_authorizer_settings` requires the section
+  `type` names and lists all four in its unknown-key message; the `type` description names the four
+  built-ins and `cedar` as reserved.
+  - As built (iteration 31): `_AuthorizationConfig._SECTIONS` lists the built-in backends
+    (`static`, `casbin` so far). The validator requires the section `type` names for each of them
+    and builds its unknown-key message from the list ("it takes type, static and casbin"). A section
+    of a backend that is not selected is left alone, so a deployment can keep both while it moves
+    from one to the other. `openfga` and `authzen` join the list with their iterations.
+  - As built (iteration 32): `openfga` joined (`_SECTIONS` is `static`, `casbin`, `openfga`; the
+    unknown-key message reads "it takes type, static, casbin and openfga"), with
+    `_OpenFGAAuthorizerConfig`, `_OpenFGAMappingConfig` and `_OpenFGASubjectMappingConfig`. The `type`
+    description names `cedar` and `authzen` as reserved.
+  - As built (iteration 33): `authzen` joined (`_SECTIONS` is `static`, `casbin`, `openfga`,
+    `authzen`; the unknown-key message reads "it takes type, static, casbin, openfga and authzen"),
+    with `_AuthZENAuthorizerConfig` and `_AuthZENSubjectPropertiesConfig`. Two fields beyond what this
+    section planned, each with its reason in 10.5: `batch_size` and `subject_properties`. The `type`
+    description names the four built-ins and `cedar` as the one reserved name.
+- `_ExchangerConfig` gains `rfc8693: _RFC8693ExchangerConfig | None`; its `type` description names
+  `rfc8693`.
+  - As built (iteration 34): as planned, with `_RFC8693ExchangerConfig` refusing unknown keys, an
+    empty string for any of its names, and half a default client; and `_ExchangerConfig` refusing the
+    block under any type but `rfc8693` as well as the type without the block (10.7).
+- Every new field has a description; existing YAML and `AK_*` variables load unchanged.
+
+#### 10.9 Phase H behavioural changes
+
+1. `Session.set` and `Session.delete` refuse `ak.` keys and the two cache keys (released API, so a
+   `breaking` fragment; nothing in the package or its examples writes them).
+2. The owner record is `ak.owner`, and an unreadable one refuses every principal. The key was
+   released as `owner` (10.1), so `603.breaking.4.md` says the record moves, that a session stored
+   by 0.10.x is not carried over (it has no owner until its next authenticated run) and to clear the
+   session store when upgrading if that matters; it also tells the author of a session store to
+   rebuild with `Session.from_stored`.
+3. Three authorizers, each with a `mapping` to an existing model's names and opt-in engine-decided
+   tools (`603.added.2.md`), and `rfc8693`, which is part of the pending credentials entry
+   (`603.added.1.md`, corrected in place: an unreleased capability has one entry).
+4. `TokenExchanger.exchange` takes `agent` (unreleased; no fragment).
+- Non-changes: `StaticAuthorizer`'s decisions, its constructor, its config and its YAML; the broker's
+  cache key and its rules; `passthrough`'s behaviour.
+
+#### 10.10 Phase H tests
+
+- `test_session_identity.py`: the refusals (`set`, `delete` on `ak.owner`, `v_cache`, `nv_cache`),
+  `get` still reading them, `from_stored` accepting them and a session in use having no way to be
+  restored over, the owner record read as a copy, and an
+  `owner` entry (the shape v0.10.x stored included) read as the application's and no owner;
+  `test_sessions_valkey.py` and `test_sessions_dynamodb.py`: a stored owner round-trips through the
+  restore path; `test_session_restore.py`: the Redis, Cosmos DB and Firestore `load` over a fake
+  driver, and a store of an application's own.
+- `test_access_gate.py` (`TestAuthorizeSession`): an unreadable owner refuses the owner's own subject.
+- `test_authorizer_tiered.py` (new): `TieredAuthorizer` over a stub `agent_level`; `SubjectMatcher.forms`
+  against `matches`; `AgentTags`.
+- `test_authorizer_mapping.py` (new): `AuthorizerMapping` (each template and its placeholders, a null
+  form or level left out, a repeated value kept once, the prefix provider forms, `typed` and
+  `require_typed`, every `AKConfigError`).
+- `test_authorizer_engine.py` (new): `EngineAuthorizer` over a table-backed `_allowed`:
+  `AuthorizerContract` twice (the default names, and every name remapped with the policy loaded through
+  `policy_rows`), the highest level winning, a null level never answered, tags asked only when mapped,
+  one `_allowed_many` per level question and per listing, `EngineToolContract`, a system tool by its
+  tier, the `names` finding, an error wrapped as `AuthorizerError`, and a dotted-path subclass built by
+  the factory reading `mapping` from `model_extra`.
+  - As built (iteration 30b): the contract runs a third time with `resource.tag` null (tag grants
+    loaded as the agents carrying the tag, the registry never read), `EngineToolContract` runs in
+    both sets of names, and the file also pins that only `True` approves, a miscounted batch, the
+    engine's exception being neither cause nor context, a question shared by two candidates asked
+    once, and the constructor's refusals.
+- `test_authorizer_casbin.py`, `test_authorizer_openfga.py`, `test_authorizer_authzen.py` (new): each
+  runs `AuthorizerContract` twice (default names and remapped) and `EngineToolContract` with the
+  policy loaded through `policy_rows` (casbin from files written by the fixture; openfga through a fake
+  of the synchronous client, `*` grants as the model's public tuples; authzen through an
+  `httpx.MockTransport` decision point), plus the engine's own cases: the level order, the
+  contextual-tuple limit and encoding, the batch and its 404 fallback, each `AuthorizerError`, the
+  factory branch and its extra.
+  - As built (iteration 32): `test_authorizer_openfga.py` runs `AuthorizerContract` three times (the
+    policy handed over, through `from_config`, and in an existing model's names with a membership
+    relation of its own) and `EngineToolContract` twice, over `FakeOpenFGA`; then who a caller is to
+    OpenFGA (the placeholder, the wildcard, the limit of 100), the encoding, the batch and its
+    correlation ids, each failure, each refused setting, the client it builds, the packaged model in
+    both forms, and the factory. Its `...Live` classes repeat the contracts and the probes against a
+    real server (`AK_TEST_OPENFGA_URL`). `check_tools` is covered in `test_authorizer_static.py` (the
+    default), `test_authorizer_tiered.py`, `test_authorizer_engine.py`, `test_access_gate.py` and
+    `test_runtime_principal.py` (a run asks for the level once), and by both contracts.
+  - As built (iteration 33): `test_authorizer_authzen.py` runs `AuthorizerContract` four times (the
+    policy handed over, through `from_config`, in an existing policy's names with its own attribute
+    names, and against a decision point with no batch endpoint) and `EngineToolContract` twice, over
+    `DecisionPoint`, an `httpx.MockTransport` that reads a request as the specification has it read;
+    then who a caller is to a decision point (the subject, the placeholder, each property and its
+    name), the batch (its shape, the batch size, the single evaluation), the missing batch endpoint,
+    each failure, each refused setting, the client and the factory. The config cases are in
+    `test_config.py` and the factory's in `test_authorizer_static.py`, since neither needs `httpx`.
+- `test_identity_credentials.py`: `RFC8693TokenExchanger` through `TokenExchangerContract` on an
+  `httpx.MockTransport` token endpoint (the form fields, both client auth modes, the agent's client
+  over the default, a refusal carrying only `error`, the expiry fallbacks), the broker passing the
+  agent's identity, `passthrough` ignoring it.
+  - As built (iteration 34): the exchanger has a file of its own, `test_identity_rfc8693.py`, as the
+    OIDC provider and each engine have, so `test_identity_credentials.py` imports no `httpx`. It runs
+    `TokenExchangerContract` twice (as the default client, and as the agent's own with no default)
+    over `TokenEndpoint`, then the request, the client an exchange is made as, how it authenticates,
+    the answer and its expiry, each refusal, each refused setting, the factory, and the exchanger
+    behind the real broker (a token kept per agent, one with no lifetime not kept).
+    `test_identity_credentials.py` keeps what holds for any exchanger: the agent's identity reaching
+    one from `ToolContext.credentials`, `for_run` and `CredentialManager.broker`, the subject filled
+    from the agent's id, `passthrough` ignoring it, the two reserved names and the missing extra.
+- `test_config.py` (`TestAuthorizationConfig`): each engine section required by its type and its
+  unknown keys refused; the mapping's defaults; `tools` beside `mapping.tool` refused; `mapping` under
+  `authorization.static` refused; the `rfc8693` sub-block required by its type.
+
 ### Consumer changes
 
 | Consumer | Deleted | Changed | Verified unchanged |
@@ -2341,6 +3113,7 @@ class _StaticAuthorizerConfig(BaseModel):               # extra="forbid"
     grants: list[_GrantConfig] = []; tools: list[_ToolPolicyConfig] = []
 class _AuthorizationConfig(BaseModel):                  # extra="allow"; after validator below
     type: str = Field(default="static", description="static | dotted path to an Authorizer; casbin, openfga, cedar, authzen reserved")
+    # Superseded by 10.8 (Phase H): casbin, openfga and authzen are built-ins with a section each; cedar is reserved.
     static: Optional[_StaticAuthorizerConfig] = None    # one section per built-in backend
 
 class _RegistryStoreConfig(BaseModel):        # mixin: STORE names the block; a field validator on `ttl`
@@ -2489,7 +3262,7 @@ Each is intentional; the justification is design section 10 unless stated.
     dependency: every `WebhookRESTRequestHandler`, and in single-process async mode the co-hosted
     `PipelineWebSocketHandler` and `PushEndpointHandler` (section 8.2).
 22. `AzureFunctions.handler` answers a refused credential with 401; the base had no
-    authentication on that path.
+    authentication on that path. (Moot since `develop` removed Azure Functions support, #984.)
 23. With no `identity` block an `Authorization` header is ignored without being parsed, so a
     malformed or non-bearer one runs anonymous too.
 24. `AWSWebsocketAPI.get_default_handlers()` raises `AKConfigError` without an identity block,
@@ -2725,8 +3498,9 @@ New files under `ak-py/tests/`:
   `entra`, `firebase` (RSA and EC keys from `cryptography`, a local JWKS over
   `httpx.MockTransport`, discovery cached, unknown `kid` refresh once, cooldown), `static`
   (secret resolution, constant-time compare, namespace `"static"`); `RoleMapperContract` for
-  `mapping` and a dotted mapper; `IdentityProviderFactory` built-in, dotted, unknown and missing
-  extra; `RequestAuthenticator` bearer parsing, anonymous rules, 401 details, `credential_ref`
+  `mapping` and a dotted mapper built by the factory; `IdentityProviderFactory` built-in, dotted,
+  unknown and missing extra (the missing extra, with the OIDC family's branches, in
+  `test_identity_oidc.py`); `RequestAuthenticator` bearer parsing, anonymous rules, 401 details, `credential_ref`
   minting and `release`, the contextvar.
 - `test_identity_credentials.py`: `CredentialStoreContract` over in-memory and the redis-like
   and DynamoDB backends through fake drivers (the `test_schedule_store.py` pattern); cipher round
@@ -2735,7 +3509,7 @@ New files under `ak-py/tests/`:
   a log record (caplog asserted); the inbound entry deleted at run end on the direct and queued
   paths; reserved exchanger names raise.
 - `test_agent_registry.py`: `AgentRegistryContract` over in-memory, redis-like (fake client at
-  `store._driver._client`) and DynamoDB (fake driver); `AgentRegistryFactory` resolution;
+  `registry._driver._client`) and DynamoDB (fake driver); `AgentRegistryFactory` resolution;
   `Runtime.register` delegating and raising `AgentRegistrationError`; `Module.describe`
   (unloaded agent, unknown field, later wins); a skill's description from
   `_tool_descriptions`; the config overlay, on the registry's descriptor and on
@@ -2748,7 +3522,8 @@ New files under `ak-py/tests/`:
   write and on removal, with the fake client's pipeline applying its commands together or not
   at all; no expiry; a store delete that fails keeps the agent hosted and a retry removes the
   record; DynamoDB scans consistent, with the fake paging on an exclusive start key; `is_empty`
-  reading one item or the index alone); `Module.describe` refusing the reported fields and
+  reading one DynamoDB item, or on redis-like the index and an existence check per member, never a
+  document); `Module.describe` refusing the reported fields and
   leaving the descriptor as it was when the registry refuses the registration; one warning per
   class that still defines `get_a2a_card`.
 - `test_authorizer_static.py`: `AuthorizerContract` subclassed twice (the policy handed over as
@@ -2802,10 +3577,18 @@ New files under `ak-py/tests/`:
   authorizer and gate around the test.
 - `test_session_identity.py`: `ak.` keys refused through `set`, `delete`, `update`, `__setitem__`
   and `__delitem__`; `clear()` keeps them and `_clear_all` does not; `get_principal`,
-  `get_tool_filter`, `get_owner` and `ToolContext.access_level` read-only; `access_level` `None`
-  without authorization; owner set once with its namespace and persisted by every store (fake
-  drivers); principal never persisted; ownership 403 on a subject or namespace mismatch;
-  messaging and realtime exemption; `PausedRunState` writes through the reserved path.
+  `get_tool_filter` and `get_owner` read through accessors, and `ToolContext.principal` and
+  `access_level` have no setter; `access_level` `None` without authorization; owner set once with
+  its namespace; `PausedRunState` writes through the reserved path. As built (iteration 26): the
+  owner kept and the principal never stored, by the in-memory store (`test_runtime_principal`),
+  the redis-like stores through Valkey's fake client (`test_sessions_valkey`, and
+  `test_realtime_session_store` after a realtime call) and the DynamoDB store's fake driver
+  (`test_sessions_dynamodb`); Cosmos DB and Firestore store it as any other session key, and since
+  iteration 29 `test_session_restore.py` drives their `load`, and Redis's, over a fake driver
+  (section 10.10). The ownership check (a subject or namespace mismatch, and a shared-channel
+  owner bound to its platform's provider and namespace rather than exempt) is
+  `test_access_gate`'s `TestAuthorizeSession`; the chat service answers it 403
+  (`test_chat_service_core`).
 - `test_runtime_principal.py`: `Runtime.run`/`stream` publishing and unpublishing; the gate order
   (refused before pre-hooks, nothing stored; `TestGate`, iteration 18, which also pins the
   filter per principal, `ToolContext.access_level` read during a run, the single error chunk of
@@ -2818,9 +3601,12 @@ New files under `ak-py/tests/`:
 - `test_tool_gates_<adapter>.py` for `openai`, `pydanticai`, `adk`, `crewai`, `langgraph`,
   `smolagents`, `maf`, `claude` and `realtime`: with a filter published, a denied tool is hidden
   where the framework allows (OpenAI `get_all_tools`, Pydantic AI `prepare_tools`, Claude
-  `disallowed_tools`, LangGraph and smolagents not hidden, MAF not hidden, ADK not hidden), a denied call returns the reason string without
-  raising into the framework, an allowed call runs, the composition with a user-set hook or
-  middleware preserves the user's, and the no-authorization path's native call is
+  `disallowed_tools`, MAF a chat middleware that leaves it out of every request; LangGraph,
+  smolagents and ADK not hidden), a denied call returns the reason string without raising into
+  the framework, an allowed call runs, where the gate is a hook, callback or middleware (OpenAI,
+  Pydantic AI, ADK, CrewAI, MAF, Claude) the application's own is kept (LangGraph and smolagents
+  put the gate in the tool itself and have none to compose with; realtime reuses the OpenAI and
+  ADK gates), and the no-authorization path's native call is
   keyword-for-keyword unchanged (asserted on the mocked native call as the `test_*_runner.py`
   files already do); `ungated_tool_names` for LangGraph (unmarked `StructuredTool` in a
   `ToolNode`) and smolagents (a tool added after wrap).
@@ -2830,7 +3616,9 @@ New files under `ak-py/tests/`:
   `ToolInputGuardrail.run`, Pydantic AI through `FunctionModel` (what a step offers, what the
   model receives), MAF through a scripted chat client (what the function loop ran, what the
   model saw), Claude through the options and the hook the runner builds. Each also pins: the
-  gate ahead of the application's own hook, a run through `Runtime` with a configured block,
+  gate ahead of the application's own hook (Claude's is appended after it: the SDK combines
+  `PreToolUse` decisions as `deny > defer > ask > allow`, so the gate's deny wins in any order),
+  a run through `Runtime` with a configured block,
   and a call approved while paused that the filter denies by the time of the resume (not for
   OpenAI, where that path is read from the SDK and not run). The declared names are pinned
   in `test_tool_gates_openai.py` (handoff targets, agents as tools, what is ungated) and
@@ -2863,7 +3651,9 @@ New files under `ak-py/tests/`:
   `execute*` and `prepare_agent_handler`, the wrappers' 404, `AgentHandler.initialize` loading no
   session), `test_schedule_manager`, `test_schedule_tools` and `test_thread_integration` expect
   the error, the 404 and the `Agent '<name>' not found` text; the unnamed case keeps its
-  `ValueError` and its 400 in each. New beside them: `TestAgentNotFoundError` in
+  `ValueError` and its 400 in `TestAvailability`, `test_chat_service_core` and
+  `test_thread_integration`, while a schedule naming no agent is not checked when it is created
+  (`test_schedule_manager`: the process that fires it resolves the default agent). New beside them: `TestAgentNotFoundError` in
   `test_agent_registry` (one text, a `LookupError` that is not a `KeyError`, the export);
   `test_chat_service_core` pinning that a `KeyError` or an `IndexError` raised inside the run
   stays a 500, and the unmocked path over an empty runtime; `test_api_http`
@@ -2993,8 +3783,11 @@ New files under `ak-py/tests/`:
   listing per caller, among the hosted agents without listing the registry, the hidden agent's
   404 with the unknown agent's body and headers, the 403 before a session is loaded, a hidden
   agent that cannot stream still a 404, the bare route not naming a hidden default, the mount
-  validating the policy; `test_agui_queue_handler` (`TestTheEdgeAnswersForTheCaller`): the same
-  answers at the queue-mode edge with nothing enqueued and one descriptor read.
+  validating the policy; `test_agui_queue_handler` (`TestTheEdgeAnswersForTheCaller`): the
+  listing, the hidden agent's 404, the 403 and a hidden agent that cannot stream, decided from
+  the registry's descriptors at the queue-mode edge with nothing enqueued and one descriptor read.
+  The bare route, its default and the check at mount are the direct handler's, which the queue
+  handler inherits, and its edge half is the direct handler's `_resolve_run_inputs`.
   `test_realtime_pool` (`TestRealtimeRefusedCaller`): one terminal error chunk addressed to the
   room and nothing raised, the next inputs dropped without asking again, the doubling delay, a
   grant given meanwhile opening the call, the end of the call forgetting the refusal, another
@@ -3003,8 +3796,11 @@ New files under `ak-py/tests/`:
 - `test_cli_token.py`: `--token` and `AK_CLI_TOKEN` through the `static` provider; the principal
   on `run_multi`; an invalid token exits.
 - `test_principal_messaging.py`: `IntegrationProducer.enqueue` building the `messaging:` and
-  `realtime:` principals with namespace and claims; Gmail's `authentication_results` claim; the
-  LiveKit edge passing the participant identity; anonymous when the adapter has no sender.
+  `realtime:` principals with namespace and claims; a sender claim such as Gmail's
+  `authentication_results` carried onto the principal (Gmail producing it is
+  `test_gmail_integration`); an edge passing the participant identity (a generic
+  `StatefulEdgeAdapter` here, the LiveKit edge's own in `test_livekit_edge_adapter`); anonymous
+  when the adapter has no sender.
 - `test_schedule_principal.py`: ownership over the real REST wiring, `RESTAPI.build_app` with a
   `static` provider resolving two principals: a task created from a chat request is readable,
   amendable and cancellable by its owner alone, the listing is the caller's own, every route
@@ -3019,7 +3815,7 @@ New files under `ak-py/tests/`:
   and queued bodies carrying it); the ECS and Lambda `$connect` handlers keyed by subject, refusing
   an invalid or missing token and a build without an identity block; ECS and Lambda frames resolving
   the stored principal (401 or `ValueError` without one), the queued, direct and custom routes
-  carrying it; `AzureFunctions.handler` 401 before the body is read, anonymous without a header; the
+  carrying it (the `AzureFunctions.handler` cases left with Azure Functions support, #984); the
   AWS connection store writing and rebuilding the `principal` attribute (`None` for a legacy row);
   the removed `agentkernel.auth` module, `set_auth_handler`, `set_auth_validator`,
   `add_auth_handlers` and `GCPAuthorizer` names, the validator-free entry-point signatures, and
@@ -3124,9 +3920,32 @@ Changed files and the exact targets that move:
   hierarchy moves to `test_thread_router.TestConstruction`, and the `AuthValidatorAuthoriser`
   adapter has nothing left to pin.
 
+As built (iteration 26), where the end state differs from the list above.
+`test_ecs_io_handler.py` and `test_ecs_agent_runner_schedule.py` were deleted when ECS moved
+onto the shared pipeline (#962): an identity block being required is pinned in
+`test_ecs_websocket_routes` and `test_pipeline_io_handler`, and the trigger body's `principal` in
+`test_pipeline_agent_runner_schedule`, which the ECS runner now shares. `test_pipeline_ws` hands
+`PipelineWebSocketHandler` a provider of its own as its `authenticator` rather than configuring
+`static` through the stub. The AG-UI suites install fake providers on
+`IdentityProviderFactory.get`, and the acting-user case reads the run's
+`Session.get_principal()` through a recording runner. `TestActingUserPropagation` is
+`TestPrincipalPropagation`. In `test_akauthorizer` a bare token is answered `Unauthorized` (401,
+decided 2026-11-12), not a Deny. The messaging principal on the body is asserted in
+`test_principal_messaging`, while `test_integration_producer` pins that neither `ATTR_USER_ID`
+nor a body `user_id` is sent. The anonymous principal on an enqueued body is asserted in
+`test_api_a2a_auth` and `test_api_mcp_auth`, and `A2ACardBuilder.build(descriptor)` is called
+from `test_api_a2a_surface` and `test_api_a2a_auth`. A config stub gains the three `None` blocks
+only where its module reads them: `test_api_mcp`'s does not, and `test_api_a2a` and
+`test_cross_surface_parity` have no stub. `TestAgentTools` pins that only agents exposed on `mcp`
+get a tool, since the `mcp.agents` allow-list became `surfaces`. The walk also added the
+`/chat` body `user_id` 400 on the JSON and SSE paths to `test_api_http`
+(`TestUnknownAgentOnTheChatRoute`), and dropped a stale body `user_id` from
+`test_serverless_integration_delivery`'s input record.
+
 Run: `cd ak-py && uv run pytest`. The riskiest consumer, `pipeline/request_handler.py` (precheck
 before enqueue on a store-backed registry with no local agents), gets dedicated cases in
-`test_pipeline_request_handler.py` using a fake registry driver and no registered `Agent`.
+`test_pipeline_request_handler.py` over the `descriptor_only_registry` fixture (a registry that
+knows descriptors and hosts no agent) with no registered `Agent`.
 
 ## Documentation, skills and examples
 
@@ -3142,7 +3961,30 @@ with phase D (2026-11-25, `plan.md`, "Phase D as shipped": the Authorization sec
 `advanced/identity-and-access.md`, the pages of each surface, the configuration reference, the
 READMEs, What's New and the features and landing pages). `plan.md`'s docs and skills iterations
 (27 and 28) cover phases E and F and the `ak-dev-new-authorizer` skill, and the sync skills
-verify the whole before merge.
+verify the whole before merge. The phase H portion landed with iteration 35 (2026-12-03, `plan.md`,
+"Phase H as shipped"): the policy engines, the mapping onto an existing policy system and token
+exchange, across the same surfaces.
+
+- **Phase H, as built (iteration 35)**:
+  - `advanced/identity-and-access.md`: under *Authorization*, *Policy engines* (what an engine is
+    asked, and that one that cannot answer approves nothing), a subsection for each of `casbin`,
+    `openfga` and `authzen`, and *An existing policy system* (the `mapping`, engine-decided tools);
+    the `EngineAuthorizer` subclass and `check_tools` under *Bring your own authorizer*; the engines'
+    checks under *Startup checks* and their reach under *Where the block goes*. Under *Credentials for
+    downstream calls*, *Token exchange (`rfc8693`)* and *Bring your own exchanger*.
+  - What 10.3 owed the user docs is there: a deny rule in a Casbin model of the operator's own
+    refuses only the subject it names.
+  - The landing page's integrations give the engines the role `Authorization`, where the plan said
+    `Identity`: the Guard stage's set is renamed *Identity and access* and takes both roles, so the
+    engines sit beside the identity providers without being called one.
+  - Every configuration block and class the pages show was loaded through the configuration models
+    and built by its factory (a local script, not committed): the Casbin policy asked as the page reads it,
+    the AuthZEN request compared with the JSON shown, the `rfc8693` form and its client, both
+    bring-your-own classes.
+  - Found while writing, not changed: every process that carries `identity.credentials` builds the
+    exchangers (`CredentialManager.from_config`), so the process that only accepts requests needs the
+    default client's secret and the `auth` extra though it never exchanges. Documented as it is;
+    building the exchangers only where agents run is a possible follow-up.
 
 - **Docs site (`docs/docs/`)**: new `advanced/identity-and-access.md`; `api/rest-api.md`
   (the Authentication section 474-499 and the `user_id` context claim 192-207, already
@@ -3223,7 +4065,72 @@ verify the whole before merge.
     (behind API Gateway a built-in `oidc` block sees only the gateway's own token). The local suites join the e2e tier, the cloud suites
     the weekly tier. Landing after the docs and skills iterations, it adds the new examples to the
     examples list and the supported-providers table of `advanced/identity-and-access.md` and to the
-    user skills that list them.
+    user skills that list them. Replanned 2026-11-27 as Phase I (next point): the two
+    `azure-serverless` items are gone with that target (#984).
+  - Phase I examples (design 13.3, replanned 2026-11-27). Every example has `app.py` (or its target's
+    entry points), `config.yaml`, a test, `README.md`, `pyproject.toml` and `build.sh`, the shape of
+    its siblings; a container suite starts its compose stack in a fixture and skips without docker
+    (the `examples/sandbox/broker-*` precedent).
+    - Identity providers. `api/identity/oidc-keycloak`, `api/identity/principal-in-tools` (`static`),
+      `api/identity/custom-provider` (bring-your-own), `api/identity/protocols`, `cli/openai-identity`
+      and `sandbox/identity-provider` as the previous point describes; `aws-serverless/openai-cognito`
+      and `gcp-containerized/openai-firebase` likewise; `azure-containerized/openai-entra` on Azure
+      Container Apps (the `ak-azure/containerized` module): `type: entra` with `tenant_id`, the
+      application id as `AK_IDENTITY__PROVIDER__AUDIENCE`, an `azuread_application` with
+      `api { requested_access_token_version = 2 }` (the provider accepts the v2.0 issuer only), and a
+      test that takes a client-credentials token for `api://<client id>/.default` and asserts the
+      subject and `tid` (skipped when its variables are unset); the two GCP `openai-auth` examples gain
+      the bring-your-own provider for `X-Forwarded-Authorization`.
+    - Authorizers. `api/authorization/static`, `api/authorization/casbin`, `api/authorization/openfga`
+      and `api/authorization/authzen` serve the same two agents (`triage` with tools `lookup_ticket`
+      and `refund`, `refund` tiered `admin`; `billing`, private) to the same two static-provider users
+      (`alice` in group `support`, `bob` in `finance`), each policy in its engine's own form: grants
+      in `config.yaml`; `model.conf` and `policy.csv`; an OpenFGA model and tuples the test writes to a
+      store it creates in an OpenFGA container; Cerbos resource policies in a Cerbos container. Each
+      test asserts the same table: alice runs `triage` and is offered `lookup_ticket` and not `refund`;
+      bob gets the unknown agent's 404 for `billing`, which he may not see; an anonymous caller is
+      refused; the catalog lists only what each caller may see.
+    - An existing policy system (`api/authorization/existing-model`, design 13.5). An OpenFGA container
+      and a `model.fga` written in an enterprise's names: types `employee`, `job_role` (relation
+      `member`) and `ai_agent`, with relations `viewer`, `operator` and `owner` (each implying the one
+      before), `can_view_invoices` and `can_refund`, assignable to `employee` and to `job_role#member`.
+      One agent, `billing`, with tools `lookup_invoice` and `refund`, served to three static-provider
+      users: `alice` (role `FIN_APPROVER`), `bob` (role `SUPPORT`) and `carol` (no role). `config.yaml`
+      is `authorization.type: openfga` with a `mapping`: `subject.user: "employee:{subject}"`,
+      `subject.role: "job_role:{name}"`, the other subject forms and `resource.tag` null,
+      `resource.agent: "ai_agent:{id}"`, `levels` as `viewer`, `operator`, `owner`, and `mapping.tool`
+      with `resource: "ai_agent:{agent}"`, `action: "{tool}"` and `names` turning `lookup_invoice` into
+      `can_view_invoices` and `refund` into `can_refund`. The test writes tuples in those names only
+      (both roles `operator` and `can_view_invoices` on `ai_agent:billing`, `FIN_APPROVER` also
+      `can_refund`) and asserts: alice runs `billing` and is offered both tools; bob runs it, is offered
+      `lookup_invoice` alone, and a call to `refund` is answered `Tool 'refund' is refused by the
+      openfga policy`; carol gets the unknown agent's 404. The store holds no tuple in Open Agent
+      Kernel's default names, so the table passing is the mapping working.
+    - A proprietary policy system (`api/authorization/custom-engine`, design 13.5). No container.
+      `acme_policy.py` stands in for a proprietary service: `AcmePolicy.may(subjects, action, resource)`
+      over a `policy.json` in the service's own names, recording each question it is asked.
+      `authorizer.py` defines `AcmeAuthorizer(EngineAuthorizer)`, selected by
+      `authorization.type: authorizer.AcmeAuthorizer`; its constructor passes the block's `mapping` to
+      the base class and reads its own `policy_file` setting from the block's extras, and `_allowed` is
+      one call to `AcmePolicy.may`. The same agent, users and table as `existing-model`. The test also
+      asserts that every recorded question is in the service's names, and that a policy service that
+      raises stops the run (a 500, no tool run): an engine that cannot answer never approves.
+    - Downstream credentials (`api/identity/token-exchange`). A compose stack of Keycloak 26.2 or later
+      (realm `ak`: a public client `ak-api` that users sign in to, a confidential client
+      `ak-agent` with standard token exchange enabled, a client `orders-api` as the downstream
+      audience), Redis, and a small orders API that accepts only tokens whose `aud` is `orders-api`.
+      `config.yaml` is the `oidc` provider at the realm, `identity.credentials` with the `redis` store
+      and an `encryption_key` named `AK_CREDENTIAL_KEY`, and one exchanger: `audience: orders-api`,
+      `type: rfc8693` with the realm's token endpoint; the agent declares
+      `identity.client_id: ak-agent` and `client_secret_key: AK_AGENT_SECRET`. The agent's tool calls
+      `token_for("orders-api")` and then the orders API. The test asserts the orders API received a
+      token for `orders-api` signed by the realm and not the inbound token, that the inbound
+      credential is in the store encrypted under `ak:cred:` during the run and gone after it (the
+      exchanged token stays cached, encrypted, until 30 seconds before it expires), and that an
+      anonymous run's tool reports `CredentialError`.
+    - CI: the local suites join `.github/test-config.yaml`; the cloud suites the weekly tier of
+      `.github/integration-test-config.yaml`. The docs' examples list, the supported-providers
+      table, the authorization section and the bundled skills link each new example.
 - **Supported providers, wherever they are listed**: the docs site, the READMEs, the user skills
   and the examples name Auth0 as a supported identity provider served by the `oidc` type (decided
   2026-11-10), with its configuration spelled out rather than implied: `issuer:
@@ -3583,3 +4490,127 @@ Mechanism changes found while detailing, each inside a settled decision and mirr
    retains from the request's own header where a run starts, never the authorizer, and both AWS
    WebSocket APIs retain at `$connect` and forget at `$disconnect`; both refuse a store that is not
    shared (section 4, "As built").
+26. **The engines answer levels; the tool policy stays Open Agent Kernel's** (Phase H specification,
+   2026-11-27). Design 13.1 asked each engine `call` on `tool:<agent>/<tool>`. An engine cannot express
+   the tier defaults the contract asserts (a tool with no tier is `read`; a system tool declares its
+   tier), because a relationship store denies an object it holds no tuples for. The tool policy (the
+   `tools` list `static` takes) is therefore applied by a shared `TieredAuthorizer` to the level the
+   engine answers, and `static` becomes one of its subclasses with no change in behaviour (section 10.2).
+27. **The exchanger is handed the agent's identity** (Phase H specification, 2026-11-27). The client
+   credential of an exchange is the agent's own (design 3.1, Q24), but `exchange` received only the
+   actor principal, which carries the agent's subject and no credential. `ToolContext.credentials`
+   builds the broker from the run's own agent, so it passes `descriptor.identity` to each exchange;
+   `TokenExchanger.exchange` gains the argument (section 10.7). Nothing released implements the ABC.
+28. **An engine is asked in configurable names, and may decide tools** (requirement of 2026-11-30,
+   design 13.5). Refinement 26 fixed the names an engine is asked in and kept every tool decision in
+   Open Agent Kernel. A deployment that plugs into a policy system which already exists cannot rewrite
+   that system in those names, and its roles carry permissions per action, which a tier by level
+   cannot express. So the names are a `mapping` whose defaults are refinement 26's, a `mapping.tool`
+   block hands tool decisions to the engine for one section (built-in tools keeping their tier, Q27),
+   and the engines share an `EngineAuthorizer` that a proprietary system subclasses with one method
+   (section 10.2a). `TieredAuthorizer` stays the default path, a departure from house pattern 1 that
+   design 13.5 records.
+29. **The packaged Casbin model has no level order, and Casbin is asked off the event loop** (found
+   building iteration 31, 2026-12-01). Section 10.3 gave the packaged model a `g2` order between the
+   levels, linked at construction, and ran `enforce` on the calling loop as work with no I/O. The
+   order changes no answer, since a level is the highest yes over every mapped level, so it is left
+   out and nothing is written into the enforcer. And `enforce` scans the policy, once per subject,
+   level and resource: tens of milliseconds for a level over a policy of a few thousand rules, which
+   the event loop must not wait out, so a batch runs in one worker-thread hop. Casbin also loads a
+   line of an unknown rule type by dropping it and reports a rule, a request or a matcher it cannot
+   use only when it enforces; each is checked when the authorizer is built.
+30. **OpenFGA lists by checking, and a run asks for its level once** (found building iteration 32,
+   2026-12-02). Three things.
+   - Section 10.4 had `openfga` list agents with `list_objects`, and design 13.1 made it the first
+     backend with `lists_resources`. OpenFGA's list stops at a maximum and a deadline the server sets
+     and does not say when it did, so an agent a caller may run could be missing from its catalog. The
+     candidates are the registry's agents, a known and short list, so a listing is one batch of checks
+     over them: exact, and no more requests for a registry of ordinary size. `lists_resources` stays
+     false for every built-in.
+   - A run asked an authorizer for the same level once to be admitted, again inside `filter_tools`,
+     and once more for the reason of each refused tool. That is free for `static`, a scan for
+     `casbin` and a round trip each for a remote engine, so `Authorizer.check_tools` decides a run's
+     tools in one call and is handed the level the run was admitted at (10.2a). Its default asks a
+     bring-your-own authorizer exactly as the gate did before.
+   - The three points 10.4 left to a running server (the placeholder user, the encoding of an id, the
+     batch) are settled there. No server could be started in the building session, so they were
+     settled from OpenFGA's source and in its own engine through `fga model test`, and the test file
+     carries classes that run against a real server when one is named.
+31. **A decision point is never asked about a sender as a user, and is told a caller's facts under
+   its own names** (found building iteration 33, 2026-12-02). Four things, all in section 10.5.
+   - It had the `user` template rendered for every principal, a messaging sender and the anonymous
+     principal included, and left a policy to read the forms to tell them from a user. A policy that
+     names a user by id, the one most likely to be written, would then reach a sender whose platform
+     id is that user's subject. Such a caller is asked as a placeholder subject, as `openfga` does it,
+     and its own subject is not sent.
+   - The properties of the subject had fixed names. A decision point's policy has names of its own for
+     a caller's attributes, and Cerbos, the decision point of the example (Q25), reads roles from
+     `cerbos.roles` alone. `subject_properties` names each fact, and leaves out the ones set to null.
+   - A batch had no size. A decision point limits a request in a way the API does not expose (Cerbos
+     at 50 resources by default), so a listing over a larger registry would have been refused whole.
+     `batch_size` splits a decision into requests, 50 evaluations by default.
+   - It had a short-lived HTTP client per call. That is a TLS context and a handshake for every
+     decision, where a level is asked for every run, so one synchronous client is kept: it belongs to
+     no event loop, which is what the per-call client was for.
+   - Also settled there: 405 and 501 are read like 404 for a batch endpoint that is not served; the
+     decision point's metadata is not read; an answer with no boolean decision is an error, not a no.
+32. **An exchange is refused here before it is made as the wrong client, and a client's secret is
+   encoded as the RFC has it** (found building iteration 34, 2026-12-02). In section 10.7:
+   - An `rfc8693` block under an entry with no `type` would have been a `passthrough`, the default,
+     forwarding the user's own token to the audience. The block is refused under any other type.
+   - An agent that declares half a client (an id and no secret key, or the reverse) is refused, where
+     "the agent's client, else the default" would have exchanged as the default: another identity
+     than the one meant.
+   - HTTP Basic sends the client's id and secret form-encoded first (RFC 6749 section 2.3.1). Keycloak
+     decodes them again, so a secret with a `+` or a `%` sent as an HTTP library sends it would be
+     refused as wrong.
+   - A lifetime is read only from a finite JSON number, and an `error` is repeated only when it looks
+     like a code: both come from the endpoint, and neither may keep a token for ever or carry one
+     into a message.
+   - One HTTP client is kept, as refinement 31 decided for `authzen`; the default client's secret is
+     looked for once at startup and read again for each exchange; the endpoint's description of a
+     refusal is logged at debug level with the token and the secret struck out.
+33. **What the review of PR #1042 changed** (2026-12-04). Each is written where it applies; this is
+   the list, with the reason for the ones that went another way than the comment asked.
+   - **The restore path is public, and the spec's premise about `owner` is corrected** (10.1). The
+     spec held that no release wrote `owner`; v0.10.0 to v0.10.2 did. A migration was written and
+     then taken out on the same day: backward compatibility of stored sessions is not kept (design
+     section 10), so the breaking fragment says what an upgrade does to them instead.
+     `Session.from_stored` is public, since a session store of an application's own has no other way to
+     put back the owner record, and the owner record is handed out as a copy.
+   - **A Casbin grouping rule is checked like a policy rule** (10.3): pycasbin keeps a `g` row with
+     a value too many and links its first two.
+   - **A kept HTTP client keeps no cookie, and plain `http` to another host is a warning** (10.4,
+     10.5, 10.7). The comments asked for `https` to be required. It is not: a service mesh, a
+     sidecar or a compose network encrypts or confines the hop where nothing here can see, an
+     example on one machine names a container by its host name, and a setting to allow it again
+     would be a new knob whose only use is to turn a check off. Loopback is not warned about.
+   - **OpenFGA is asked once** (10.4): no retry by the SDK, and no setting for one. A retry belongs
+     to whoever can see the whole deadline, and a decision that cannot be had fails closed already.
+     Its address may carry no credentials, and every relation the mapping names is checked as one.
+   - **A typed name needs an id** (10.2a), and an empty token secret is refused (10.4).
+   - **A subclass that changes one tool decision is asked for it** (10.2a). `check_tools` took the
+     one-call path past an override of `check_tool` or `filter_tools`, so the override decided
+     nothing for a run. The base composition is used wherever `check_tools` is not the most derived
+     of the three. The gate's `narrow_async` still asks `filter_tools`.
+   - **The exchanger holds the answer to what it asked for** (10.7): the issued token's type, a
+     bearer token for an access token, a client read by presence, a token cached per client
+     (`TokenExchanger.issued_to`), and an `error` never repeated when it holds what was sent. That
+     last check reads the request, where the comment asked for a list of the codes RFC 6749 and
+     RFC 8693 name: an authorization server's own codes are what tells an operator why it refused,
+     and a list would have turned each into "HTTP 400".
+   - **A queue worker builds the credentials capability when it starts** (10.7), so a missing
+     encryption key stops it where the accepting process already stopped.
+   - **The two-deciders error names its section** (10.2a), and `603.added.3.md` is folded into
+     `603.added.1.md`: neither the credentials of phase F nor `rfc8693` is released, and an
+     unreleased capability gets one entry, corrected in place.
+   - **After the push, CodeRabbit's second round** (five comments and one follow-up, all held):
+     - `Session.restore` became the constructor `Session.from_stored(session_id, entries)` (10.1), so
+       nothing public writes the owner record into a session in use;
+     - OpenFGA makes no transport retry either (`retries = 0`), and the docs say `timeout` bounds a
+       request, not a decision of more than 500 checks (10.4);
+     - an address with an `@` in it is never repeated in an error, by any of the three engines'
+       or the exchanger's checks (10.4, 10.5, 10.7), since one that cannot be parsed cannot say it
+       carries credentials;
+     - an exchanged token presented any way but as a bearer token is refused whatever was asked for,
+       and an `error` sharing 8 characters with a credential is not repeated (10.7).
