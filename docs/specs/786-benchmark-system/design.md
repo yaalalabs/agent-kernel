@@ -398,7 +398,12 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
     still idle then have no event yet: they shut down 10.8-11.9 min after their last invocation in the 2026-12-01
     run, after the 300 s wait, so the last step's environments usually miss their last invocation (a burst step: few
     or no rows; `aws.lambda_report_memory` is complete) (decided 2026-12-02); earlier steps are read at the end of the
-    run, after their environments shut down (decided 2026-12-06). See research/resource-usage.md.
+    run (decided 2026-12-06). See research/resource-usage.md.
+  - **Known limitation (AWS):** [Lambda Insights known issues](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Lambda-Insights-Troubleshooting.html): "if the function stops being invoked for an
+    extended period and there is still event data in the buffer, this data can be delayed until Lambda shuts down the
+    idle sandbox. When Lambda shuts down the sandbox, we flush the buffered data." In the 2026-12-06 run every step,
+    not only the last, still missed some environments' last invocation 65 min later (more than AWS's "as high as 20
+    minutes"), so a longer wait doesn't fix it. Full quote and numbers in the Scratches notes.
 - **Logs Insights time-range splitting** (shared helper, every log-based AWS fetcher; decided 2026-11-27, #914): a
   query cut off at the 10,000-row limit is re-run as `ceil(recordsMatched / 10,000)` sub-ranges, recursively. Each
   sub-query filters `@timestamp` to a half-open range (both `StartQuery` ends are inclusive) and, for a `stats ...

@@ -268,7 +268,10 @@ The standard `AWS/Lambda` metrics have no CPU or memory metric. Two sources, bot
   - Environments still idle at the read have no event yet. Lambda runs read every step at the end of the run, 300 s
     after the last step ended (decided 2026-12-06; was 300 s after each step, decided 2026-12-02), less than the
     8.6-9.5 min measured, so the last step's environments usually miss their last invocation (a burst step: few or no
-    rows); earlier steps are read after their environments shut down. AWS doesn't say when an idle environment shuts down (not verified).
+    rows). In the 2026-12-06 run every step missed some, even read 65 min after it ended, past AWS's "as high as 20
+    minutes" ([known issues](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Lambda-Insights-Troubleshooting.html):
+    buffered data "can be delayed until Lambda shuts down the idle sandbox"). AWS doesn't say when an idle environment
+    shuts down (not verified).
     `aws.lambda_report_memory` gives the same memory and is complete.
 
 Bound: both. `aws.lambda_report_memory` always (free). `aws.lambda_insights` is **on by default**; a per-run config
