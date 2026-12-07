@@ -270,6 +270,8 @@ gateway_endpoints = [
 ]
 ```
 
+A path may have any number of segments. The REST API is built from one OpenAPI document, so every route you list is deployed whole.
+
 The router does no path matching of its own. API Gateway matches the request against its resources and
 sends the matched template in `event["resource"]` and the values in `event["pathParameters"]`, and the
 router looks the template up among the registered routes. So when two templates overlap, API Gateway's

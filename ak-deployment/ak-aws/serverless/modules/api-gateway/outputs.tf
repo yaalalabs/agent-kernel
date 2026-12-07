@@ -39,8 +39,3 @@ output "api_gateway_cloudwatch_log_group_name" {
   description = "Name of the CloudWatch log group for API Gateway (null when access logging is disabled)"
   value       = var.enable_api_gateway_logs ? aws_cloudwatch_log_group.api_gateway[0].name : null
 }
-
-output "api_gateway_authorizer_id" {
-  description = "ID of the API Gateway authorizer (if created)"
-  value       = var.create_authorizer ? aws_api_gateway_authorizer.lambda_authorizer[0].id : null
-}

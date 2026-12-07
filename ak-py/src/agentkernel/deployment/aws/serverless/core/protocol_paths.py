@@ -13,7 +13,7 @@ class ProtocolPaths:
     PREFIXES = (A2A_PREFIX, MCP_PREFIX)
 
     # The (path, method) pairs the application registers with ``Lambda.register``: the API Gateway resource templates the
-    # Terraform ``proxy_routes`` create (``/a2a``, ``/a2a/{proxy+}``, ``/mcp``, ``/mcp/{proxy+}``), each for the methods
+    # routes the Terraform renders for A2A and MCP (``/a2a``, ``/a2a/{proxy+}``, ``/mcp``, ``/mcp/{proxy+}``), each for the methods
     # the protocols use. ``{proxy+}`` stays literal: the router looks a route up by the template API Gateway matched.
     ROUTES = (
         ("/a2a", "GET"),

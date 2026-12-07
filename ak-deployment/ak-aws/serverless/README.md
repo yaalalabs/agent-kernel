@@ -7,7 +7,7 @@ A comprehensive Terraform module for deploying serverless applications on AWS, c
 This module provides a complete serverless deployment solution:
 
 - ⚡ **AWS Lambda**: Configurable functions with multiple deployment options
-- 🌐 **API Gateway**: REST API with Three-Level Resource Creation and Routing
+- 🌐 **API Gateway**: REST API built from an OpenAPI document, with routes of any depth
 - 🔌 **WebSocket API**: Real-time bidirectional communication with connection lifecycle management
 - 📦 **Flexible Deployment**: Support for ZIP packages, S3 storage, and container images
 - 🔒 **Security**: Code signing, IAM roles, and CloudWatch logging
@@ -797,8 +797,8 @@ https://{api-id}.execute-api.{region}.amazonaws.com/{stage}/api/{version}/{endpo
 **Features**:
 - REST API Gateway with Lambda proxy integration
 - Stage name: `agents` (production-ready)
-- `gateway_endpoints` path values are validated and the module creates up to three resource levels per endpoint
-- `enable_a2a_server` / `enable_mcp_server` add `{proxy+}` routes for A2A and MCP (`/a2a`, `/a2a/{proxy+}`, `/mcp`, `/mcp/{proxy+}`), which `gateway_endpoints` cannot express: it allows three path levels and no catch-all
+- `gateway_endpoints` path values are validated and the REST API is built from one OpenAPI document, so a path may have any number of segments
+- `enable_a2a_server` / `enable_mcp_server` add `{proxy+}` routes for A2A and MCP (`/a2a`, `/a2a/{proxy+}`, `/mcp`, `/mcp/{proxy+}`), which carry no API Gateway authorizer (the application authenticates the bearer token itself)
 - CORS support configurable
 - Custom domain support compatible
 - **Custom Authorizer**: Lambda-based request authorization with configurable TTL
