@@ -340,15 +340,22 @@ class ECSWebSocketRequestHandler(ECSWebSocketHandlerBase):
         :param is_chat_request: True for the chat route: ``message`` is parsed into a ``BaseRequest``. False
             (custom routes) leaves ``message`` as the frame's raw JSON body (``dict``), unparsed.
         :return: A fully-resolved WSRouteContext.
-        :raises WSRouteError: If the connection id, principal, or push endpoint cannot be resolved.
+        :raises WSRouteError: 400 if the body cannot be parsed; otherwise if the connection id, principal, or push
+            endpoint cannot be resolved.
         """
         connection_id = self._connection_id(request)
         if not connection_id:
             raise self.WSRouteError(500, "Missing connection id")
 
         raw_body = await request.body()
-        payload = json.loads(raw_body) if raw_body else {}
-        message = BaseRequest.from_payload(payload) if is_chat_request else payload
+        # A body the parser refuses (unreadable JSON, a `user_id`, an internal field) is the caller's error,
+        # answered with its reason; only failures past parsing hide behind the routes' 500.
+        try:
+            payload = json.loads(raw_body) if raw_body else {}
+            message = BaseRequest.from_payload(payload) if is_chat_request else payload
+        except ValueError as e:
+            self._log.warning(f"Rejected request: {e}")
+            raise self.WSRouteError(400, str(e)) from e
         if is_chat_request:
             # As soon as the frame names its request_id: before the principal lookup and validation.
             self._log.log(TRACE, "[%s] request_id=%s", TraceStage.REQUEST_HANDLER_START, message.request_id)

@@ -179,7 +179,8 @@ def test_handle_stream_direct_broadcasts_error_chunk_on_failure():
 
         status, body = handler._handle_stream_direct(event)
 
-    assert status == 500
+    # A ValueError from process_stream_chat_sync is raised at call time, so it is a refusal: 400 (#925).
+    assert status == 400
     assert handler.broadcast.call_count >= 1
     last_call = handler.broadcast.call_args_list[-1]
     msg = last_call.kwargs["message"]
@@ -209,7 +210,8 @@ def test_handle_stream_direct_broadcasts_error_chunk_with_session_id_on_failure(
 
         status, body = handler._handle_stream_direct(event)
 
-    assert status == 500
+    # A ValueError from process_stream_chat_sync is raised at call time, so it is a refusal: 400 (#925).
+    assert status == 400
     last_call = handler.broadcast.call_args_list[-1]
     msg = last_call.kwargs["message"]
     assert last_call.kwargs["message_type"] == handler.MessageType.STREAM_CHUNK
