@@ -91,16 +91,36 @@ class StepPlots(Plots):
 
     def _count_panels(self, axes, windows, x, host: Host, deployment: Deployment) -> None:
         """One worker panel per tier: each count type of each scaling fetcher as its own line."""
-        scaling = [(ct, f.name) for f in host.fetchers.in_step_lists(ScalingInfoFetcher) for ct in sorted(f.count_types)]
+        scaling = [(ct, f) for f in host.fetchers.in_step_lists(ScalingInfoFetcher) for ct in sorted(f.count_types)]
+        periods = sorted({f.period_s for _, f in scaling if f.period_s})
         for ax, tier in zip(axes, list(deployment.resources) or [""], strict=True):
-            drawn = [self.values(windows, f"{tier}.{ct}.{fetcher}") for ct, fetcher in scaling]
-            for i, ((ct, fetcher), values) in enumerate(zip(scaling, drawn, strict=True)):
-                ax.step(x, values, where="post", color=SERIES[i % len(SERIES)], label=f"{ct} ({fetcher})", **DOT)
+            drawn = [self.values(windows, f"{tier}.{ct}.{f.name}") for ct, f in scaling]
+            for i, ((ct, f), values) in enumerate(zip(scaling, drawn, strict=True)):
+                color = SERIES[i % len(SERIES)]
+                if f.period_s:  # no per-window dots: they would read as one reading per window, not one per period
+                    ax.step(x, values, where="post", color=color, label=f"{ct} ({f.name}, one value per {f.period_s:g} s)")
+                else:
+                    ax.step(x, values, where="post", color=color, label=f"{ct} ({f.name})", **DOT)
+            if self.has_data(*drawn):
+                for period_s in periods:
+                    self._period_edges(ax, windows, x, period_s)
             ax.set_title(f"tier: {tier}" if tier else "no tiers", color=INK2)
             ax.set_ylabel("workers")
             self.no_data(ax, self.has_data(*drawn))
             if self.has_data(*drawn):
+                self.zero_based(ax, drawn, integer=True)
                 ax.legend(loc="upper right", ncol=2)
+
+    @staticmethod
+    def _period_edges(ax, windows, x, period_s: float) -> None:
+        """A dotted line at each period edge (the epoch grid the fetchers bin on), so a period's value reads as one number for all of it."""
+        if not len(x):
+            return
+        first = -KeyedCsv.parse_ts(windows[0]["window_start"]).timestamp() % period_s
+        width = x[1] - x[0] if len(x) > 1 else 1.0
+        # at the start of the window holding the edge: that window already takes the later period, so the line meets the step
+        for edge in numpy.arange(first, x[-1] + width, period_s):
+            ax.axvline(numpy.floor(edge / width) * width, color=MUTED, lw=0.8, ls=":", zorder=1)
 
     def _queue_panels(self, axes, windows, x, host: Host, deployment: Deployment) -> None:
         """One panel per queue: waiting and in flight of each queue depth fetcher."""
@@ -114,6 +134,7 @@ class StepPlots(Plots):
             ax.set_ylabel(f"{queue} queue\n(messages)")
             self.no_data(ax, self.has_data(*drawn))
             if self.has_data(*drawn):
+                self.zero_based(ax, drawn, integer=True)
                 ax.legend(loc="upper right", ncol=2)
 
     def _steady_timeline(self, requests, windows, host: Host, deployment: Deployment, name: str) -> Figure:
@@ -127,10 +148,11 @@ class StepPlots(Plots):
         axes[0].set_ylabel("requests / s")
         self.no_data(axes[0], self.has_data(tx, rx))
         if self.has_data(tx, rx):
+            self.zero_based(axes[0], [tx, rx])
             axes[0].legend(loc="upper right", ncol=2)
         latency = {p: self.values(windows, f"latency_{p}") for p in PCTS}
         self.bands(axes[1], x, latency)
-        self.seconds_axis(axes[1])
+        self.seconds_axis(axes[1], headroom=4)  # about half a decade on top, so the legend stays off the bands
         axes[1].set_ylabel("latency per window")
         self.no_data(axes[1], self.has_data(*latency.values()))
         if self.has_data(*latency.values()):
@@ -153,7 +175,7 @@ class StepPlots(Plots):
         axes[0].step([0.0, *done], range(len(done) + 1), where="post", color=SERIES[0])
         axes[0].axhline(len(requests), color=MUTED, lw=1, ls=":")
         timeouts = sum(r["status"] == "timeout" for r in requests)
-        axes[0].set_title(f"N = {len(requests)} sent; {len(done)} answered, {timeouts} timed out", color=INK2)
+        axes[0].set_title(f"N = {len(requests)} sent; {len(done)} answered, {timeouts} timed out", color=INK2, pad=14)  # room for the step-part names
         axes[0].set_ylabel("responses\nreceived so far")
         self.no_data(axes[0], bool(requests))
         self._queue_panels(axes[1 : 1 + len(queues)], windows, x, host, deployment)  # queues are read in burst too, so drawn too

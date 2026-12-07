@@ -1141,6 +1141,10 @@ flowchart TD
      percentiles per window, input queue, output queue, workers per tier. Burst: responses received so far, input queue,
      output queue, workers per tier (queues added 2026-12-01, H5). The graph's note says a queue's in flight counts
      messages received and not yet deleted: Lambda deletes a batch only when all of it is done (notes, K2).
+     Count, queue and Tx / Rx y-axes start at 0 (whole numbers for counts and queues) with headroom for the legend;
+     the latency panel has the same headroom. A worker line from a fetcher with `period_s` is drawn without
+     per-window dots, labelled "one value per <period_s> s", with a dotted line at each period edge, so a minute
+     that starts before the step reads as one minute's value (2026-12-07, run 20261207T054836Z).
   4. `04-every-request.png` (steady only): every request's latency vs send time, per-window percentiles, timeouts on
      the timeout line.
   5. `05-resource-usage.png`: CPU % and memory percentiles per window, one row of panels per tier (Lambda:
@@ -1154,6 +1158,7 @@ flowchart TD
     latency, totals) not split;
   - separate panels, never two y-axes; no threshold or pass/fail lines;
   - billed cost per run by service, drawn when the cost is written (AWS: by `post-run`).
+  - a graph's note wraps to the graph's width, never cut off.
 - No cross-host or cross-mode comparison graphs.
 
 ### Later: summary CSV and graphs comparing the steps
