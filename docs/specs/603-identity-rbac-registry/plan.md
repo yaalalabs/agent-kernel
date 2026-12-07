@@ -2248,6 +2248,32 @@ and one PR (`feature/603-examples`), after Phase H merges. No framework change.
 - **Files:** `examples/api/identity/token-exchange` (Keycloak realm, Redis, the orders API, the app).
 - **Steps:** the spec's "Downstream credentials" sub-point.
 - **Verify:** `uv run pytest -s` there, with docker running.
+- **As built (2026-12-07, on `feature/603-examples`):** one example, `api/identity/token-exchange`: `app.py` (agent
+  `orders`, tool `list_orders`), `orders_api.py` (the downstream API), `config.yaml`, `docker-compose.yaml`
+  (Keycloak 26.2 on port 8180, Redis 7.4), `keycloak/realm.json` (clients `ak-api`, `ak-console`, `ak-agent`,
+  `orders-api`; users `alice` and `bob`), the test (6), `README.md`, `pyproject.toml`, `build.sh`, `.gitignore`
+  and `uv.lock`; no package code changed. What was settled beyond the spec's text is in its "Downstream
+  credentials" point.
+  - Verified with no docker daemon, using the scripted stand-in for the model of iteration 36:
+    - The suite passes (6) against two local stand-ins, not committed: one for Keycloak serving the
+      example's `realm.json` (discovery, keys, the password grant, and standard token exchange with each
+      check `StandardTokenExchangeProvider`, `AbstractTokenExchangeProvider` and `TokenManager` make at tag
+      `26.2.0`: client authentication, the client attribute, the subject token, the requester in its
+      audience, the audience clients, the scope, the audience cut down and checked), and one for Redis
+      (RESP2 and RESP3, expiry, and `MONITOR` lines formatted as Redis formats them). The suite uses services
+      already answering, so the test ran unchanged.
+    - Thirteen breakages each fail it there: the agent's client removed, a `passthrough` exchanger, the
+      `in_memory` store, standard token exchange off for `ak-agent`, `ak-agent` missing from the user's token
+      audience, the `orders-api` audience missing from `ak-agent`'s, `ak-console` tokens naming the agent,
+      the orders API skipping the audience check, the tool hiding the `CredentialError`, and, patched into
+      the package at run time, the store keeping plaintext, the credential never released, the exchanged
+      token not cached, and a credential written without an expiry.
+    - It skips cleanly without docker (6 skipped); isort, black and the examples' ruff rules are clean.
+  - **Not run:** the Keycloak and Redis containers (so Keycloak's own import of the realm and its exchange),
+    and the suite against a real model.
+  - The lock resolves `agentkernel` 0.10.2 from PyPI (tagged 2026-11-20), which has neither the credentials
+    capability (`identity.credentials`, `CredentialError`) nor the `rfc8693` exchanger: re-lock it, with 37's
+    `casbin`, `openfga` and `existing-model`, once a release carries phases F and H.
 
 ### Iteration 39: Identity providers in their cloud deployments
 

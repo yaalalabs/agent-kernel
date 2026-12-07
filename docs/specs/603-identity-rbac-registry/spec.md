@@ -4199,6 +4199,28 @@ exchange, across the same surfaces.
       credential is in the store encrypted under `ak:cred:` during the run and gone after it (the
       exchanged token stays cached, encrypted, until 30 seconds before it expires), and that an
       anonymous run's tool reports `CredentialError`.
+      - As built (iteration 38, 2026-12-07):
+        - The compose stack is Keycloak 26.2 (on port 8180, clear of `oidc-keycloak`'s 8080) and Redis
+          7.4. The orders API (`orders_api.py`: FastAPI, PyJWT against the realm's keys) is a process
+          the test starts beside `app.py`, not a compose service: it needs no image, and it reaches the
+          realm at the `localhost` address the tokens name as their issuer.
+        - What Keycloak's standard token exchange requires of the realm (read from its source at tag
+          `26.2.0`, `StandardTokenExchangeProvider` and `TokenManager`): `ak-api`'s tokens carry
+          `ak-agent` in `aud` (a requester not in the subject token's audience is refused,
+          `access_denied`), and `ak-agent` has an audience mapper for `orders-api` (the new token's
+          audience is the requester's own cut down to the ones requested, and one it lacks is refused).
+          Standard token exchange is on by default in 26.2; the client attribute
+          `standard.token.exchange.enabled` turns it on per client.
+        - The realm adds `ak-console`, a sign-in app whose tokens name `ak-api` but not `ak-agent`: the
+          app accepts them, Keycloak refuses to exchange them, and the tool reports `access_denied`.
+        - The store is watched through Redis's `MONITOR` stream, since the inbound credential lives only
+          for the run: written once with an expiry no longer than `inbound_ttl` and holding no part of
+          the token, read once, deleted when the run ends (the route's second delete finds nothing). The
+          exchanged token is written encrypted with an expiry no longer than its lifetime (300 seconds,
+          `accessTokenLifespan`), and a second run with the same token reads it and writes nothing.
+        - The orders API answers with the user and the client the token was issued to (`azp`), so the
+          test sees `requested-by=ak-agent`; it refuses the user's own token (`InvalidAudienceError`).
+          6 tests.
     - CI: the local suites join `.github/test-config.yaml`; the cloud suites the weekly tier of
       `.github/integration-test-config.yaml`. The docs' examples list, the supported-providers
       table, the authorization section and the bundled skills link each new example.
