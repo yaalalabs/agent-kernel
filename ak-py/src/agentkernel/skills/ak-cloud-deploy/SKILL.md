@@ -323,7 +323,7 @@ deployment scope. Terraform never sets `AK_SECRET__PROVIDER__TYPE`.
 - **Framework credentials resolve the same way**: messaging tokens (`SLACK_BOT_TOKEN`,
   `SLACK_SIGNING_SECRET`, and any empty `whatsapp`/`messenger`/`instagram`/`telegram`/`teams`/`livekit`
   secret field under its `AK_*` name, e.g. `/ak/<prefix>/ak_telegram__bot_token`), `WALLED_API_KEY`, the
-  E2B/Daytona keys and the OpenAI realtime model key need no code — store them in SSM and drop them from
+  E2B/Daytona/boxd keys and the OpenAI realtime model key need no code — store them in SSM and drop them from
   `environment_variables`. The full list is in the Secret Resolution docs.
 - **Terraform does not create the parameters** — create each one yourself as a `SecureString`
   (AWS-managed `alias/aws/ssm` key) at `/ak/<prefix>/<key lowercased>`, e.g.
