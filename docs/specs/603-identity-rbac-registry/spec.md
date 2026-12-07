@@ -4115,6 +4115,23 @@ exchange, across the same surfaces.
       test asserts the same table: alice runs `triage` and is offered `lookup_ticket` and not `refund`;
       bob gets the unknown agent's 404 for `billing`, which he may not see; an anonymous caller is
       refused; the catalog lists only what each caller may see.
+      - As built (iteration 37, 2026-12-07):
+        - The grants: `group:support` write on `triage`, `group:finance` read on `triage`, `user:alice`
+          read on `billing`. So both users are offered `lookup_ticket` and neither `refund`, alice sees
+          both agents and bob `triage` alone, and the anonymous caller gets `404` and an empty catalog.
+          Six tests: each caller's catalog, a run by alice whose tool reports her, `refund` never
+          running, bob's `404`, the anonymous caller, a refused token's `401`.
+        - `casbin` names a `model.conf` that is a copy of the packaged model, to show where a model of
+          the operator's own goes.
+        - `openfga`: the store is seeded by `seed.py` (create the store, write the packaged model as
+          JSON, write the tuples under `OpenFGAAuthorizer.encode` names), which the test calls and an
+          operator runs to get the two ids `config.yaml` leaves to the environment. OpenFGA is published
+          on port 8089, not 8080, which the Keycloak example takes.
+        - `authzen`: the Cerbos policy matches `P.attr.subjects` under the role `user`, the one Cerbos
+          gives a subject that sends no `cerbos.roles` (its type), so it is written in the static
+          grants' names and `subject_properties` keeps its defaults. No `tag` kind: neither agent
+          carries a tag. `policies/agent_test.yaml` is Cerbos's own test of the table, which the server
+          ignores and `cerbos compile` runs.
     - An existing policy system (`api/authorization/existing-model`, design 13.5). An OpenFGA container
       and a `model.fga` written in an enterprise's names: types `employee`, `job_role` (relation
       `member`) and `ai_agent`, with relations `viewer`, `operator` and `owner` (each implying the one

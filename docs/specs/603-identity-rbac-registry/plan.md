@@ -2172,6 +2172,30 @@ and one PR (`feature/603-examples`), after Phase H merges. No framework change.
   tuples under `OpenFGAAuthorizer.encode` names (iteration 32).
 - **Steps:** the spec's "Authorizers" sub-point.
 - **Verify:** `uv run pytest -s` in each (the container ones with docker running).
+- **As built (2026-12-07, on `feature/603-examples`):** four examples sharing one `app.py` and one test
+  table (6 tests), each with `config.yaml`, `README.md`, `pyproject.toml`, `build.sh` and `uv.lock`; no
+  package code changed. The policy's own files: none for `static`; `model.conf` and `policy.csv` for
+  `casbin`; `docker-compose.yaml` (OpenFGA v1.23.0) and `seed.py` for `openfga`; `docker-compose.yaml`
+  (Cerbos 0.58.0), `policies/agent.yaml` and `policies/agent_test.yaml` for `authzen`. What was settled
+  beyond the spec's text is in its "Authorizers" point.
+  - Verified with no docker daemon, using the scripted stand-in for the model of iteration 36 (a local
+    shim, not committed):
+    - `static` and `casbin` pass (6 and 6), and seven breakages of their policies (a grant removed, the
+      `refund` tier dropped, a level raised, a grant to everyone, a grant moved) each fail the suite;
+    - `openfga`: `seed.py`'s tuples, under the packaged model, give the table's level for every caller and
+      agent when asked through the real `OpenFGAAuthorizer` over the repo's `FakeOpenFGA`; `seed()` runs
+      through the real SDK against a local recording stand-in (store, model with its 8 types, the three
+      tuples in the API's shape); the config builds the authorizer with the ids from the environment;
+    - `authzen`: Cerbos's mapping of an AuthZEN question read from its source (`internal/svc/authzen_svc.go`
+      at `v0.58.0`); the policy and its test file validate against Cerbos's JSON schemas for both (and a
+      broken copy of each does not); the config builds the authorizer;
+    - both container suites skip cleanly without a docker daemon; isort, black and the examples' ruff
+      rules are clean.
+  - **Not run:** the OpenFGA and Cerbos containers (so the CEL conditions and the live batch checks), and
+    any suite against a real model. Running the vendors' CLIs offline (`fga model test`,
+    `cerbos compile`) was refused by the session's permission check.
+  - The `casbin` and `openfga` locks resolve `agentkernel` 0.10.2 from PyPI, which has neither extra, so
+    they hold neither SDK: re-lock both once a release carries the extras.
 
 ### Iteration 37b: Examples of an existing policy system
 
