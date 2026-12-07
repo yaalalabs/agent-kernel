@@ -296,7 +296,7 @@ variable "gateway_endpoints" {
 }
 
 variable "authorizer" {
-  description = "Authorizer configuration object. Optional when execution_mode is 'rest_sync' or 'rest_async', must be null when execution_mode is 'async'."
+  description = "Authorizer configuration object. Optional in the REST modes, must be null in the WebSocket modes."
   type = object({
     description           = optional(string, "API Gateway Lambda Authorizer")
     function_name         = string
@@ -317,7 +317,7 @@ variable "authorizer" {
 }
 
 variable "ws_connection_handler" {
-  description = "WebSocket connection handler configuration object. Required when execution_mode is 'async', must be empty ({}) or null when execution_mode is 'rest_sync' or 'rest_async'. Only supports LocalZip package type."
+  description = "WebSocket connection handler configuration object. Required in the WebSocket modes, must be empty ({}) or null in the REST modes. Only supports LocalZip package type."
   type = object({
     function_name                     = optional(string, "ws-connection-handler")
     function_description              = optional(string, "WebSocket connection handler Lambda for $connect and $disconnect routes")

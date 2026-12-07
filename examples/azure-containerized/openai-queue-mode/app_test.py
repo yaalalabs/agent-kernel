@@ -1,4 +1,4 @@
-"""rest_sync through APIM: each turn goes edge -> Service Bus input -> agent runner -> output -> edge.
+"""rest mode through APIM: each turn goes edge -> Service Bus input -> agent runner -> output -> edge.
 
 Both turns share one session, so the second one also proves the runner reads the history the first wrote.
 """

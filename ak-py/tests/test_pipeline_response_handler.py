@@ -115,7 +115,7 @@ class TestRestDelivery:
 
 
 class TestSSEDelivery:
-    """rest_sync + delta: every chunk goes to the chunk store for the SSE generator."""
+    """rest_streaming: every chunk goes to the chunk store for the SSE generator."""
 
     @pytest.mark.parametrize("attributes", [{"request_id": "r1"}, {"request_id": "r1", "user_id": "u1"}])
     def test_chunks_reach_the_store_stream_with_or_without_user_id(self, monkeypatch, attributes):

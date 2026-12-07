@@ -522,7 +522,7 @@ if __name__ == "__main__":
 
 ## Streaming
 
-Set `execution.mode: rest_streaming` in `config.yaml` (or `AK_EXECUTION__MODE=rest` and `AK_EXECUTION__MESSAGE_TYPE=delta`) to enable streaming. With this combination, `POST /api/v1/chat` and `POST /api/v1/chat-multipart` return a `text/event-stream` (SSE) response instead of JSON; no other code changes are required. Other combinations don't stream on the REST chat route: `rest` and `rest_polling` with `complete` answer with JSON, and `async` rejects it with a 400 that points to `/ws`.
+Set `execution.mode: rest_streaming` in `config.yaml` (or `AK_EXECUTION__MODE=rest_streaming`) to enable streaming. With this combination, `POST /api/v1/chat` and `POST /api/v1/chat-multipart` return a `text/event-stream` (SSE) response instead of JSON; no other code changes are required. Other combinations don't stream on the REST chat route: `rest` and `rest_polling` with `complete` answer with JSON, and `async` rejects it with a 400 that points to `/ws`.
 
 On the queue pipeline with a broker transport (`sqs`, `kafka`, `nats`, `pubsub`, `servicebus`):
 

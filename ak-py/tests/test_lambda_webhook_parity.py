@@ -55,7 +55,7 @@ class _EdgeOutboundAdapter(OutboundAdapter):
 
 @pytest.fixture(autouse=True)
 def _environment(monkeypatch):
-    """A deployment LambdaWebhookHost accepts: rest_async on sqs, with the base-path variables set."""
+    """A deployment LambdaWebhookHost accepts: rest_polling on sqs, with the base-path variables set."""
     monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
     monkeypatch.setenv("AK_EXECUTION__MODE", "rest_polling")
     monkeypatch.setenv("AK_EXECUTION__QUEUES__TYPE", "sqs")

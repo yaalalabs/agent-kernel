@@ -5,7 +5,7 @@ IOHandler.run. It verifies the Slack signature, acknowledges the message ("think
 enqueues it with its return address; the agent runs behind the Input Queue, so Slack gets its 200
 well inside its 3-second deadline.
 
-Building the host runs its checks on cold start: rest_sync/rest_async mode, the sqs transport, the
+Building the host runs its checks on cold start: rest/rest_polling mode, the sqs transport, the
 API_BASE_PATH/API_VERSION/AGENT_ENDPOINT variables Terraform sets, and the adapter's verification
 secret. A deployment that could not work fails its init instead of dropping deliveries.
 """

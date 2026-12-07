@@ -892,7 +892,7 @@ Configure queue-backed and serverless execution behavior.
     under `async`). `rest_polling` + `delta` and `realtime` + `complete` fail at config load. AWS
     Lambda (REST router init) and ECS queue mode (`terraform plan`) refuse `rest_streaming`;
     use `websocket_streaming` there
-  - **Environment Variable**: `AK_EXECUTION__MESSAGE_TYPE`
+  - **Environment Variable**: `AK_EXECUTION__MODE`
 
 - **Queues**
   - **Field**: `execution.queues`

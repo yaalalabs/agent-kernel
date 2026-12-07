@@ -74,7 +74,7 @@ locals {
   } : {}
   gateway_endpoints_map = merge(local.default_gateway_map, local.mcp_gateway_map, local.user_gateway_map)
 
-  # rest_async polling: the backend path is hardcoded, not derived from the external path.
+  # rest_polling: the backend path is hardcoded, not derived from the external path.
   poll_gateway_endpoint = {
     path           = local.default_endpoint_path
     method         = "GET"

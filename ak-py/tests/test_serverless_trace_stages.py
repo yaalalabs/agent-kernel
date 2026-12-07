@@ -48,7 +48,7 @@ def _response_handler_config(mode: ExecutionMode) -> MagicMock:
     return config
 
 
-def test_complete_rest_sync(caplog):
+def test_complete_rest(caplog):
     config = MagicMock()
     config.execution = _ExecutionConfig(mode=ExecutionMode.REST, response_store=_ResponseStoreConfig(type="dynamodb"))
     store = MagicMock()

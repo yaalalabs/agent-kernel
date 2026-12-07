@@ -149,14 +149,14 @@ CHAT = RequestHandler.CHAT_PATH
 
 
 class TestRestSyncParity:
-    def test_rest_sync_success(self, monkeypatch, dummy_agent, workers):
+    def test_rest_success(self, monkeypatch, dummy_agent, workers):
         _configure(monkeypatch, mode="rest")
         workers()
         response = _client().post(CHAT, json={"prompt": "hello", "session_id": "s1", "agent": AGENT_NAME})
         assert response.status_code == 200
         assert response.json() == {"result": "ok:hello", "session_id": "s1"}
 
-    def test_mode_unset_behaves_as_rest_sync(self, monkeypatch, dummy_agent, workers):
+    def test_mode_unset_behaves_as_rest(self, monkeypatch, dummy_agent, workers):
         _configure(monkeypatch, mode=None)
         workers()
         response = _client().post(CHAT, json={"prompt": "hello", "session_id": "s1", "agent": AGENT_NAME})
@@ -445,7 +445,7 @@ class TestTraceStages:
     The edge, runner and Response Handler run on their own threads, so order is checked per component.
     """
 
-    def test_complete_rest_sync(self, monkeypatch, dummy_agent, workers, caplog):
+    def test_complete_rest(self, monkeypatch, dummy_agent, workers, caplog):
         _configure(monkeypatch, mode="rest")
         workers()
         with caplog.at_level(TRACE, logger="ak"):
@@ -1199,7 +1199,7 @@ class TestProtocolRequest:
 
     @pytest.mark.asyncio
     async def test_execution_mode_never_skips_the_wait(self, monkeypatch):
-        """REST_ASYNC answers the REST route with a request id; a protocol caller still gets the reply."""
+        """rest_polling answers the REST route with a request id; a protocol caller still gets the reply."""
         _configure(monkeypatch, mode="rest_polling")
         store = FakeStore(record={"body": {"result": "ok"}})
 

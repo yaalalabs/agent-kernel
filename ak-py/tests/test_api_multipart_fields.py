@@ -154,10 +154,10 @@ class TestPrincipalComesFromTheSurface:
         assert response.json()["detail"] == "scheduling requires an authenticated principal"
 
 
-class TestReplyMessageType:
-    """The direct REST handler streams SSE only for rest_sync + delta (#641)."""
+class TestStreamingMode:
+    """The direct REST handler streams SSE only in rest_streaming mode (#641, renamed #1045)."""
 
-    def test_rest_sync_delta_streams_sse_on_chat(self):
+    def test_rest_streaming_streams_sse_on_chat(self):
         with _mounted(ExecutionMode.REST_STREAMING) as (client, captured):
             response = client.post(AgentRESTRequestHandler.CHAT_PATH, json={"prompt": "hello", "session_id": "s-1"})
 
@@ -166,7 +166,7 @@ class TestReplyMessageType:
         assert '"delta": "hi"' in response.text
         assert captured[0].prompt == "hello"
 
-    def test_rest_sync_delta_streams_sse_on_multipart(self):
+    def test_rest_streaming_streams_sse_on_multipart(self):
         with _mounted(ExecutionMode.REST_STREAMING) as (client, _):
             response = client.post(AgentRESTRequestHandler.CHAT_MULTIPART_PATH, data={"prompt": "hello"})
 

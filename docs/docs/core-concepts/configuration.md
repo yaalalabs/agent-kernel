@@ -1047,7 +1047,6 @@ export AK_GUARDRAIL__OUTPUT__VERSION=1  # AWS Bedrock guardrail version
 ```bash
 # Execution mode
 export AK_EXECUTION__MODE=rest  # Options: 'rest', 'rest_polling', 'async', 'realtime'
-export AK_EXECUTION__MESSAGE_TYPE=complete  # Options: 'complete', 'delta' (unset: delta for realtime, complete otherwise)
 
 # Queue configuration
 export AK_EXECUTION__QUEUES__INPUT__URL=https://sqs.us-east-1.amazonaws.com/123456789012/agent-input

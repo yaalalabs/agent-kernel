@@ -419,7 +419,7 @@ from agentkernel.core.config import _ExecutionConfig, _QueuesConfig, _ResponseSt
 
 config = Mock()
 config.execution = _ExecutionConfig(
-    mode=ExecutionMode.ASYNC,
+    mode=ExecutionMode.WEBSOCKET_STREAMING,
     queues=_QueuesConfig(type="sqs"),
     response_store=_ResponseStoreConfig(type="dynamodb"),
 )

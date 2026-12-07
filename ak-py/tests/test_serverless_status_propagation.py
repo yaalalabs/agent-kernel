@@ -116,7 +116,7 @@ class TestRestSurfaceReplaysTheStatus:
         return {"body": json.dumps({"request_id": "req-1", "prompt": "hi", "session_id": "s1"})}
 
     @pytest.mark.parametrize("stored_status,expected_status", [(200, 200), (202, 202), (400, 400)])
-    def test_rest_sync_answers_with_the_stored_status(self, handler_and_store, stored_status, expected_status):
+    def test_rest_answers_with_the_stored_status(self, handler_and_store, stored_status, expected_status):
         handler, store = handler_and_store
         body = {"status": "SCHEDULED", "session_id": "s1"}
         store.get_record_with_retry.return_value = {"session_id": "s1", "request_id": "req-1", "status_code": stored_status, "body": body}

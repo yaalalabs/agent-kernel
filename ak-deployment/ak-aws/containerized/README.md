@@ -605,7 +605,7 @@ execution_mode = "realtime"
 ```
 
 > **App contract**: WebSocket mode assumes the container image supports the same
-> `AK_EXECUTION__MODE = async` behavior (with either `AK_EXECUTION__MESSAGE_TYPE`) as the
+> `AK_EXECUTION__MODE = websocket` or `websocket_streaming` behavior as the
 > serverless deployment, exposes an HTTP ingress route for forwarded frames, reads the `x-ws-*`
 > headers, and reads `AK_WEBSOCKET_API__ENDPOINT_URL` for `PostToConnection`. Verify these before use.
 

@@ -271,8 +271,8 @@ class TestStreamAgentRunner:
         with pytest.raises(ValueError, match="user_id"):
             runner.process(_input_msg(attributes={"request_id": "r1"}))
 
-    def test_rest_sync_delta_needs_no_user_id_on_broker_transport(self, monkeypatch):
-        """rest_sync + delta chunks go to the response store for SSE: a REST-entered message
+    def test_rest_streaming_needs_no_user_id_on_broker_transport(self, monkeypatch):
+        """rest_streaming chunks go to the response store for SSE: a REST-entered message
         carries no USER_ID and is valid."""
         monkeypatch.setattr("agentkernel.core.config.AKConfig.get", classmethod(lambda cls: _cfg("rest_streaming")))
         monkeypatch.setattr(QueueTransportFactory, "resolve_type", staticmethod(lambda: "kafka"))

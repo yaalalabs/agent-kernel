@@ -108,7 +108,7 @@ Both modes keep the scalable multi-Lambda architecture (`request_handler`, `agen
 
 After deployment, you can test the scalable agent:
 
-### REST_SYNC Mode (default):
+### rest Mode (default):
 1. **Submit the request**:
    ```bash
    curl -X POST https://your-api-gateway-url/api/v1/chat \
@@ -135,7 +135,7 @@ After deployment, you can test the scalable agent:
      -d '{"query": "status"}'
    ```
 
-### REST_ASYNC Mode (optional)
+### rest_polling Mode (optional)
 
 1. **Submit the request**:
    ```bash

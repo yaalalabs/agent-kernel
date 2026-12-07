@@ -90,7 +90,7 @@ locals {
   }
 
   # Default endpoints map
-  # rest_async polling in queue mode: GET on the chat path reads a stored reply.
+  # rest_polling in queue mode: GET on the chat path reads a stored reply.
   poll_gateway_endpoint = {
     path           = local.default_endpoint_path
     method         = "GET"
@@ -98,7 +98,7 @@ locals {
   }
 
   # The multipart route is served in every mode (in queue mode the edge saves uploads and queues
-  # only their ids, #871); queue mode adds the poll route for rest_async.
+  # only their ids, #871); queue mode adds the poll route for rest_polling.
   default_gateway_map = merge(
     {
       "${upper(local.default_gateway_endpoint.method)} ${local.default_gateway_endpoint.path}"     = local.default_gateway_endpoint

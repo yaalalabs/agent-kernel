@@ -18,7 +18,7 @@ The serverless stack supports four execution modes (`execution.mode` / Terraform
 | `async` | `complete` (default) | WebSocket | Single `CHAT_RESPONSE` push when the agent finishes | Request handler, agent runner, response handler, WS connection handler |
 | `async` | `delta` | WebSocket | One `STREAM_CHUNK` push per token (`ServerlessStreamAgentRunner`) | Request handler, agent runner (stream), response handler, WS connection handler |
 
-`execution_mode = "stream"` was removed and fails at `terraform plan`; use `execution_mode = "websocket_streaming"` (in `config.yaml`: `execution.mode: async`, a streaming `execution.mode`).
+`execution_mode = "stream"` was removed and fails at `terraform plan`; use `execution_mode = "websocket_streaming"` (in `config.yaml`: `execution.mode: websocket_streaming`). (`async`, a streaming `execution.mode`).
 
 :::info No SSE on Lambda
 Token streaming on AWS serverless is delivered over **WebSocket**, not SSE; API Gateway REST endpoints can't stream SSE from standard Lambda integrations, so `rest_streaming` is refused when the REST router starts. For SSE streaming use the self-hosted/containerized REST server instead. See [Execution Flow](../architecture/execution-flow) for end-to-end sequence diagrams of each mode.

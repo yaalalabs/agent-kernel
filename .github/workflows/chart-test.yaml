@@ -123,7 +123,7 @@ jobs:
           grep -q 'mountPath: /var/run/secrets/agentkernel/slack-credentials' <<<"$io"
           echo "--- secretStore: websocket tier never mounts"
           ws=$(helm template smoke "$CHART_DIR" -f "$CHART_DIR/values-baremetal.yaml" "${STORE[@]}" \
-            --set execution.mode=async --set wsGateway.enabled=true --set wsGateway.auth.token=render \
+            --set execution.mode=websocket --set wsGateway.enabled=true --set wsGateway.auth.token=render \
             --show-only templates/deployment-ws-gateway.yaml)
           if grep -q '/var/run/secrets/agentkernel' <<<"$ws"; then echo "ws-gateway must not mount"; exit 1; fi
           echo "--- secretStore: expected failures"

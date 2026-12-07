@@ -99,7 +99,7 @@ def client(pipeline):
 
 @pytest.mark.asyncio
 async def test_support_agent_over_nats(client):
-    """A rest_sync request: published to a partition subject on AGENT_REQUESTS, answered from
+    """A rest request: published to a partition subject on AGENT_REQUESTS, answered from
     AGENT_REPLIES via Valkey."""
     response = await client.send("I am Andy Dufresne. I did some deposits.")
     Test.compare(

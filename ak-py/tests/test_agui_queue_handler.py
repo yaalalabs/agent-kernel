@@ -280,7 +280,7 @@ class TestTheMarkerSurvivesTheRunnerHop:
         assert outputs, "the runner produced no output messages"
         assert all(ATTR_AGUI in out.attributes for out in outputs)
 
-    def test_the_marker_routes_the_runner_to_the_streaming_path_under_rest_sync(self, monkeypatch):
+    def test_the_marker_routes_the_runner_to_the_streaming_path_under_rest(self, monkeypatch):
         """IOHandler picks the runner class from execution.mode; the marker has to beat it."""
         _use_mode(monkeypatch, ExecutionMode.REST)
         outputs, _ = _run_through_runner(Session("t-1"), _text_run())

@@ -82,7 +82,7 @@ curl -s "http://localhost:8000/api/v1/chat?request_id=<id>&session_id=s2"
 Each token is fanned out as its own output-queue message and bridged to the open SSE response.
 
 ```bash
-AK_EXECUTION__MODE=rest AK_EXECUTION__MESSAGE_TYPE=delta uv run app.py
+AK_EXECUTION__MODE=rest_streaming uv run app.py
 ```
 
 ```bash

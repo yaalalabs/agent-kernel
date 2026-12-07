@@ -31,7 +31,7 @@ triage_agent = Agent(
 
 OpenAIModule([triage_agent, math_agent, history_agent])
 
-# Dispatches to StreamAgentRunner per config.yaml's execution.mode: rest_sync + message_type: delta,
+# Dispatches to StreamAgentRunner per config.yaml's execution.mode: rest_streaming,
 # so each token delta is fanned onto the Output Queue and the IO container streams it as an SSE event.
 handler = AgentRunner.run
 

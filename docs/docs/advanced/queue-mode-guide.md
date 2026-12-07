@@ -142,7 +142,7 @@ ak.pipeline.io_handler - INFO - IOHandler starting: mode=rest, transport=in_memo
 
 All three REST delivery options work locally: `rest`, `rest_polling` accept-then-poll, and
 `rest_streaming` over SSE: switchable per run with `AK_EXECUTION__MODE` and
-`AK_EXECUTION__MESSAGE_TYPE`. The WebSocket mode (`async`, either message type) works
+`AK_EXECUTION__MODE`. The WebSocket modes (`websocket`, `websocket_streaming`) work
 locally too: boot with `IOHandler.run()` instead of `RESTAPI.run()` (the gateway
 handlers are co-hosted in the single process; the mode needs an `identity` block in `config.yaml`,
 since the handshake authenticates through it) and see

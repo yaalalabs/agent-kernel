@@ -104,7 +104,7 @@ class TestTopologyValidation:
             IOHandler._validate_topology("sqs", _cfg(ExecutionMode.REST))
 
     def test_broker_default_mode_without_shared_response_store_rejected(self):
-        # An unset mode runs as REST_SYNC through the pipeline, so it needs the shared store too.
+        # An unset mode runs as rest through the pipeline, so it needs the shared store too.
         with pytest.raises(AKConfigError, match="shared response store"):
             IOHandler._validate_topology("sqs", _cfg())
 

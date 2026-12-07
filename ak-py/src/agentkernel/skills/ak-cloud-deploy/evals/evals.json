@@ -26,12 +26,12 @@
     },
     {
       "id": "deploy-aws-serverless-rest-async",
-      "name": "Deploy to AWS Lambda rest_async scalable mode",
-      "input": "Deploy to AWS Lambda in rest_async scalable mode with queue processing",
+      "name": "Deploy to AWS Lambda rest_polling scalable mode",
+      "input": "Deploy to AWS Lambda in rest_polling scalable mode with queue processing",
       "expected_outputs": [
         "yaalalabs/ak-serverless/aws",
         "queue_mode = true",
-        "execution_mode = \"rest_async\"",
+        "execution_mode = \"rest_polling\"",
         "request_handler",
         "agent_runner",
         "response_handler",
@@ -40,12 +40,12 @@
     },
     {
       "id": "deploy-aws-serverless-rest-sync-scalable",
-      "name": "Deploy to AWS Lambda rest_sync scalable queue mode",
-      "input": "Deploy to AWS Lambda in rest_sync scalable mode",
+      "name": "Deploy to AWS Lambda rest scalable queue mode",
+      "input": "Deploy to AWS Lambda in rest scalable mode",
       "expected_outputs": [
         "yaalalabs/ak-serverless/aws",
         "queue_mode = true",
-        "execution_mode = \"rest_sync\"",
+        "execution_mode = \"rest\"",
         "request_handler",
         "agent_runner",
         "response_handler",
@@ -211,7 +211,7 @@
     {
       "id": "deploy-authorization-every-process",
       "name": "Deploy an authorization policy to every process of a queued Lambda deployment",
-      "input": "Deploy my agents to AWS Lambda in rest_async queue mode, and only the ops group may use the deploy agent",
+      "input": "Deploy my agents to AWS Lambda in rest_polling queue mode, and only the ops group may use the deploy agent",
       "expected_outputs": [
         "yaalalabs/ak-serverless/aws",
         "queue_mode = true",
@@ -228,7 +228,7 @@
     {
       "id": "deploy-authorization-policy-engine",
       "name": "Deploy a Casbin policy to every process of a queued Lambda deployment",
-      "input": "Deploy my agents to AWS Lambda in rest_async queue mode. Who may use which agent is decided by our Casbin policy file",
+      "input": "Deploy my agents to AWS Lambda in rest_polling queue mode. Who may use which agent is decided by our Casbin policy file",
       "expected_outputs": [
         "yaalalabs/ak-serverless/aws",
         "queue_mode = true",

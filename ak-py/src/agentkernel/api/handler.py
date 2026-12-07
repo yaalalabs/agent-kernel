@@ -104,7 +104,7 @@ class AgentRESTRequestHandler(RESTRequestHandler):
     API routers that expose endpoints to interact with Agent Kernel.
     Endpoints:
     - GET /api/v1/agents: List available agents
-    - POST /api/v1/chat: Run an agent (streams SSE when execution.message_type is delta, otherwise returns JSON)
+    - POST /api/v1/chat: Run an agent (streams SSE in rest_streaming mode, otherwise returns JSON)
     - POST /api/v1/chat-multipart: Same as /api/v1/chat but accepts multipart form data with file/image uploads
     """
 

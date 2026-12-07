@@ -47,7 +47,7 @@ If missing, suggest `ak-init` first.
 - Synchronous HTTP (`rest`, supports standard or queue/scalable mode; AWS serverless or containerized)
 - Asynchronous REST (`rest_polling`, queue/scalable mode; AWS serverless or containerized)
 - WebSocket full-response (`websocket`, works with or without queue mode — `queue_mode = false` runs the agent inline, `queue_mode = true` enqueues to a separately-scalable Agent Runner) — AWS serverless or AWS containerized/ECS
-- WebSocket token streaming (`websocket_streaming`, works with or without queue mode, same as `async` above) — AWS serverless or AWS containerized/ECS; also available via SSE (`POST /api/v1/chat` with `execution.mode: rest_streaming`) wherever the built-in FastAPI REST server runs: local/self-hosted, AWS ECS single-container (non-queue) REST, AWS ECS queue mode (the gateway is a REST API that streams; needs a Redis or Valkey `execution.response_store`, since DynamoDB cannot stream chunks, and an ECS deployment created before that gateway landed must re-apply Terraform to get it: config alone leaves the old HTTP API buffering), Azure Container Apps, GCP Cloud Run — not on AWS Lambda (refused at startup) or Azure Functions. The old `stream` mode was removed: `execution_mode = "stream"` fails at `terraform plan` and `execution.mode: stream` fails at config load
+- WebSocket token streaming (`websocket_streaming`, works with or without queue mode, same as `websocket` above) — AWS serverless or AWS containerized/ECS; also available via SSE (`POST /api/v1/chat` with `execution.mode: rest_streaming`) wherever the built-in FastAPI REST server runs: local/self-hosted, AWS ECS single-container (non-queue) REST, AWS ECS queue mode (the gateway is a REST API that streams; needs a Redis or Valkey `execution.response_store`, since DynamoDB cannot stream chunks, and an ECS deployment created before that gateway landed must re-apply Terraform to get it: config alone leaves the old HTTP API buffering), Azure Container Apps, GCP Cloud Run — not on AWS Lambda (refused at startup) or Azure Functions. The old `stream` mode was removed: `execution_mode = "stream"` fails at `terraform plan` and `execution.mode: stream` fails at config load
 4. Scalability (AWS serverless only): standard or queue/scalable mode?
 5. Session store: Redis, Valkey (AWS only), DynamoDB (AWS), Cosmos DB (Azure), Firestore (GCP)?
 6. Security: which identity provider authenticates callers (the `identity` block in `config.yaml`: `static`, `oidc` for Auth0, Keycloak, Okta or any OIDC issuer, `cognito`, `entra`, `firebase`, or your own), and on AWS serverless, is the API Gateway `authorizer` wanted (see Deploying the Identity Provider)?
@@ -840,7 +840,7 @@ dependencies = [
 
 Use this when the client should receive each stream event as soon as it is produced, instead of waiting for the full response.
 
-Same Terraform shape as WebSocket Async (`request_handler`, `agent_runner`, `response_handler`, `ws_connection_handler`, `ws_routes`) — only `execution_mode` changes, from `"websocket"` to `"websocket_streaming"`. This replaces the removed `execution_mode = "stream"`, which now fails at `terraform plan`:
+Same Terraform shape as WebSocket (`request_handler`, `agent_runner`, `response_handler`, `ws_connection_handler`, `ws_routes`) — only `execution_mode` changes, from `"websocket"` to `"websocket_streaming"`. This replaces the removed `execution_mode = "stream"`, which now fails at `terraform plan`:
 
 ```hcl
 module "serverless_agents" {
@@ -867,7 +867,7 @@ module "serverless_agents" {
 }
 ```
 
-**`config.yaml`** — Terraform injects `AK_EXECUTION__MODE=async` and `AK_EXECUTION__MESSAGE_TYPE=delta`, so nothing beyond the WebSocket async config is required. The equivalent `config.yaml` (e.g. to run the same image without Terraform) is:
+**`config.yaml`** — Terraform injects `AK_EXECUTION__MODE=websocket_streaming`, so nothing beyond the WebSocket config is required. The equivalent `config.yaml` (e.g. to run the same image without Terraform) is:
 
 ```yaml
 execution:
@@ -1198,10 +1198,10 @@ message per chunk instead of one for the full reply; in direct mode the chat rou
 `ChatService.process_stream_chat_async()` and broadcasts each chunk inline. See
 `examples/aws-containerized/openai-stream` (direct mode) or
 `examples/aws-containerized/openai-stream-queue-mode` (queue mode) for full streaming examples.
-`execution_mode = "stream"` was removed (fails at `terraform plan`), and `rest` +
+`execution_mode = "stream"` was removed (fails at `terraform plan`), and `rest_streaming` +
 `rest_streaming` (SSE) works in ECS queue mode, where the gateway is a REST API with
 `responseTransferMode: STREAM`; it needs a Redis or Valkey `execution.response_store`, because
-DynamoDB cannot stream chunks. Terraform injects `AK_EXECUTION__MESSAGE_TYPE` into both the REST service and
+DynamoDB cannot stream chunks. Terraform injects `AK_EXECUTION__MODE` into both the REST service and
 the agent runner in every mode, so the two containers always agree.
 
 **`app.py`** (direct/single-container variant; register custom routes before calling `run()`):

@@ -93,7 +93,7 @@ def test_poll_not_found_returns_404_with_session_id_in_detail(client_and_store):
     assert response.json()["detail"]["session_id"] == "s-1"
 
 
-def test_poll_rejected_outside_rest_async_mode(client_and_store):
+def test_poll_rejected_outside_rest_polling_mode(client_and_store):
     """The handler reads self._config bound at construction, so mutate the same mock in place."""
     client, store, config = client_and_store
     config.execution.mode = ExecutionMode.REST

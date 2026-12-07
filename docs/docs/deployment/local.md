@@ -117,7 +117,7 @@ Previously an AWS-only mode, now identical locally.
 
 ### Streaming locally
 
-Set a streaming `execution.mode` in `config.yaml` (or `AK_EXECUTION__MESSAGE_TYPE=delta`), with `execution.mode` unset or `rest`, and the same endpoint returns a Server-Sent Events stream of token chunks, handy for testing streaming UIs locally. See [REST API: Streaming](../api/rest-api#streaming).
+Set `execution.mode: rest_streaming` in `config.yaml` (or `AK_EXECUTION__MODE=rest_streaming`), and the same endpoint returns a Server-Sent Events stream of token chunks, handy for testing streaming UIs locally. See [REST API: Streaming](../api/rest-api#streaming).
 
 ## Configuration
 

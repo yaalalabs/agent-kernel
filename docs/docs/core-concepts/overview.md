@@ -291,7 +291,6 @@ Common configuration options:
 | `AK_SESSION__REDIS__URL` | Redis connection URL | `redis://localhost:6379` |
 | `AK_SESSION__DYNAMODB__TABLE_NAME` | DynamoDB table name | - |
 | `AK_EXECUTION__MODE` | Execution mode (`rest`, `rest_polling`, `async`, `realtime`) | - (runs as `rest`) |
-| `AK_EXECUTION__MESSAGE_TYPE` | Reply delivery (`complete`: one whole reply, `delta`: one message per chunk) | - (`delta` for `realtime`, `complete` otherwise) |
 
 [Learn more about Configuration →](./configuration)
 

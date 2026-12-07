@@ -168,7 +168,7 @@ if __name__ == "__main__":
     file: 'config.yaml',
     language: 'yaml',
     code: `execution:
-  mode: rest_sync
+  mode: rest
   queues:
     type: sqs
     input:
