@@ -80,6 +80,7 @@ execution:
 - `rest_websocket` is new. `realtime` is unchanged.
 - `rest_reply`: REST chat waits on the call (JSON or SSE), or polls. Only with `rest` and `rest_websocket`. Unset
   means `wait`.
+  - `poll` needs queue mode, as `rest_async` does today (`containerized/variables.tf:304-305`).
   - Its own field because "which APIs" and "how REST replies" are separate choices; one field would need
     `rest_websocket_sync`, `rest_websocket_async` and so on.
 - `message_type` covers both APIs: `delta` is chunks on the WebSocket and SSE on REST. `poll` + `delta` and
@@ -113,8 +114,11 @@ execution:
   | `rest_websocket` | push                      | REST call (store or SSE)                          |
   | `rest`           | REST call (scheduled run) | REST call                                         |
 
+- This changes the response handler's push branch (`pipeline/response_handler.py:100`): it now tests "has the
+  WebSocket and marker", and runs before the `is_sse` branch.
 - Lambda's response handler does the same with `endpoint_url` (`akresponsehandler.py:162`). Slack, A2A/MCP and
   AG-UI are unchanged.
+- Scheduled runs differ by platform: they have `user_id` but never `endpoint_url` (see Decided).
 
 ### Agent runner
 
@@ -138,8 +142,8 @@ Three checks decide where a reply goes. None changes how agents run.
 - About 70 places in about 20 files read the mode. Each changes to ask what it means: "has the WebSocket?", "has
   REST?", "does REST chat poll?" or "is this `realtime`?".
 - `is_sse` is "`delta` and not WebSocket" (`core/config.py:1002-1004`), which is false under `rest_websocket`: REST
-  chat would get JSON, not SSE. Redefine it as "`delta` and has REST". Its 8 readers don't change, and every
-  existing mode gets the same answer.
+  chat would get JSON, not SSE. Redefine it as "`delta` and has REST". Its 8 readers keep their code; only the
+  response handler's push branch before it changes (see the routing table). Every existing mode gets the same answer.
 
 ### Startup checks and the response store
 
@@ -147,12 +151,12 @@ Three checks decide where a reply goes. None changes how agents run.
   - WebSocket: push token and shared connection store.
   - REST: shared response store, chunk-capable for SSE.
   - A2A and MCP: shared store in every mode, as today.
-- So in queue mode `rest` and `rest_websocket` need a response store. `websocket` needs one only when A2A or MCP is
-  enabled.
-  - A2A and MCP are HTTP-only; no WebSocket code path serves them. Under `websocket` they are reachable only on
+- So in queue mode `rest` and `rest_websocket` need a response store. `websocket` needs one only when A2A, MCP or
+  AG-UI is enabled (AG-UI: chunk-capable, `integration/agui/queue_handler.py:87-91`).
+  - All three are HTTP-only; no WebSocket code path serves them. Under `websocket` they are reachable only on
     Kubernetes, where the IO service still serves HTTP routes. On AWS, use `rest` or `rest_websocket`.
-  - The A2A/MCP store check reads config, not the mode (`pipeline/io_handler.py:245-256`), so on AWS `websocket` it
-    still asks for a store nobody can reach. Same as `async` today.
+  - Their store checks read config, not the mode (`pipeline/io_handler.py:245-256`), so on AWS `websocket` they
+    still ask for a store nobody can reach. Same as `async` today.
 - The user picks the store type in `config.yaml`; Terraform passes connection details only. A wrong type fails at
   startup (e.g. AG-UI with DynamoDB, `integration/agui/queue_handler.py:87-91`).
 
@@ -162,9 +166,12 @@ Three checks decide where a reply goes. None changes how agents run.
   `connectionId` → WebSocket. Not `routeKey`, which HTTP API events also have. Routers are built on first use.
 - `Lambda.register` with a method is an HTTP route, without one a WebSocket route.
 - `LambdaWebhookGuard` accepts `rest` and `rest_websocket`.
-- One Lambda holds for `complete`. With `delta` it likely doesn't: in #1025 the REST chat Lambda is a streaming web
-  app behind the Lambda Web Adapter, while the WebSocket API needs the normal handler. Unverified whether one Web
-  Adapter Lambda can take WebSocket events. Decided with #894.
+- `rest_websocket` + `delta` is refused on Lambda until #894. With it, the REST router would fail every REST event,
+  Slack included (`rest_lambda.py:52-56`), while WebSocket events still work. Refused up front: a Terraform
+  validation on the serverless stack, and a clear startup error from `Lambda.handler`.
+- One Lambda holds for `complete`. With `delta` (after #894) it likely doesn't: in #1025 the REST chat Lambda is a
+  streaming web app behind the Lambda Web Adapter, while the WebSocket API needs the normal handler. Unverified
+  whether one Web Adapter Lambda can take WebSocket events. Decided with #894.
 
 ### AWS Terraform (Lambda and ECS)
 
@@ -178,6 +185,7 @@ Three checks decide where a reply goes. None changes how agents run.
   `ws_routes` needs the WebSocket API (`serverless/variables.tf:262-265`, `:302-305`, `:323-326`;
   `containerized/variables.tf:85-88`).
   - Caveat: #1025 refused SSE with an `authorizer`. It may not hold for REST + `delta` on Lambda; settled with #894.
+  - New on the serverless stack: `rest_websocket` + `message_type = "delta"` is refused until #894 (see Lambda).
 - ECS `enable_mcp_server` and `create_dynamodb_thread_table` add routes to the REST API. Under `websocket` there is
   none, so a `check` block warns rather than fails, keeping today's `async` plans valid (the repo already uses
   `check` blocks, e.g. `containerized/state.tf:103`).
@@ -199,10 +207,14 @@ Three checks decide where a reply goes. None changes how agents run.
 - The read routes mount automatically. They are HTTP routes, so on AWS reading threads needs the REST API (`rest` or
   `rest_websocket`). Under `websocket`, WebSocket chat still records threads, but nothing can read them; Terraform
   warns (above). Reading threads over the WebSocket would be a separate feature.
-- Recording needs an identity provider (threads are keyed on the caller); that check moves with it.
-- WebSocket chat (queue mode) records the user message, then queues with the `thread` flag, as REST does
-  (`integration/thread/thread_chat.py:337-339`). The recording code moves into a shared helper that raises plain
-  errors, so each API turns them into its own error reply. Scheduled requests and WS direct mode are skipped.
+- Recording needs an identity provider (threads are keyed on the caller). A `thread` block without one logs a
+  warning and records nothing, so existing deployments still start. Passing `ThreadRequestHandler` keeps today's
+  strict check.
+- ECS and Kubernetes only. On Lambda the runner doesn't record replies (`akagentrunner.py`) and there are no thread
+  read routes (Non-goals).
+- WebSocket chat (ECS and Kubernetes, queue mode) records the user message, then queues with the `thread` flag, as
+  REST does (`integration/thread/thread_chat.py:337-339`). The recording code moves into a shared helper that raises
+  plain errors, so each API turns them into its own error reply. Scheduled requests and WS direct mode are skipped.
 - Known gap, same as REST today: a client retry records the user message twice (#1032).
 
 ### Behaviour changes
@@ -212,17 +224,22 @@ Three checks decide where a reply goes. None changes how agents run.
   runs beside the IO service.
 - A REST app with a `thread` block but the plain chat handler now records threads. Today the block does nothing
   there, so this should be rare (not checked against real usage).
-- WebSocket chat with a `thread` block now records threads.
+- WebSocket chat with a `thread` block now records threads (ECS and Kubernetes).
+- A `thread` block with no identity provider: a startup warning, no recording. Today such a deployment starts with
+  the block unused, so it still starts.
+- Lambda `rest_websocket` + `delta`: refused until #894.
 
 ### Tests, docs and examples
 
 - Config: new values; old values map and warn; bad `rest_reply` and `poll` + `delta` fail.
 - Python: each row of the routing table; REST chat served under `rest_websocket` and refused under `websocket`;
   check 1 skipped under `rest_websocket`, kept under `websocket`; check 2 keeps `endpoint_url`; `is_sse` per mode;
-  `IOHandler` checks under `rest_websocket`; Lambda per-event router and `register`; thread helper and recording.
+  `IOHandler` checks under `rest_websocket`; Lambda per-event router and `register`; Lambda refuses
+  `rest_websocket` + `delta`; thread helper and recording; a `thread` block with no identity provider warns and
+  records nothing.
 - Terraform `plan`: old modes match today; `rest_websocket` creates both APIs, accepts both route lists and creates
   the store; `websocket` still refuses `gateway_endpoints` and warns on MCP and the thread table; `poll` adds the
-  `GET` route.
+  `GET` route and fails without a queue; serverless refuses `rest_websocket` + `delta`.
 - Helm: `execution.restReply` reaches the config map.
 - Examples: ECS `rest_websocket` with WebSocket chat, Slack and AG-UI; Kubernetes `rest_websocket`.
 - Docs and the `ak-dev-architecture` skill: the modes, per-request delivery, Lambda routing, threads, AG-UI needing
@@ -236,6 +253,7 @@ Three checks decide where a reply goes. None changes how agents run.
   stays.)
 - SSE on Lambda (#894), A2A/MCP on Lambda (#932), AG-UI over WebSocket (#1010), safe-to-repeat thread recording
   (#1032), threads in WS direct mode.
+- Threads on Lambda: no recording in the Lambda runner and no read routes there.
 - No store for Slack-only REST traffic: REST chat is always on with the REST API, so the store stays required.
 - How scheduled replies reach users. A scheduled run has no return address (`schedule/provider/local.py:228`): its
   reply is pushed only to open sockets or left in the store, and never posted to Slack. That belongs to scheduling.
@@ -250,8 +268,12 @@ Three checks decide where a reply goes. None changes how agents run.
 - **Routes stay an allowlist.** App routes are listed in `gateway_endpoints` / `ws_routes`, as today. No catch-all
   `/{proxy+}`, which would expose every route the app serves; it can come later as an opt-in. So "routes in app
   code just work" is only partly met. Built-in routes (MCP, threads on ECS) are still added when the REST API exists.
-- **Scheduled runs follow the routing table**: a signed-in user's run is pushed under `websocket` and
-  `rest_websocket`, as `async` does today, and stored under `rest`.
+- **Scheduled runs follow the routing table**, which differs by platform because of the marker:
+  - ECS and Kubernetes: a signed-in user's run carries `user_id`, so it is pushed under `websocket` and
+    `rest_websocket`, as `async` does today, and stored under `rest`.
+  - Lambda: never pushed, because scheduled runs carry no `endpoint_url` (`schedule/provider/local.py:228`). Stored
+    under `rest` and `rest_websocket`; under `websocket` delivery fails, as I read `async` does today (from code,
+    not run).
 
 ## Open questions
 
