@@ -103,11 +103,14 @@ execution:
 - The Kubernetes gateway runs under `websocket` and `rest_websocket`, and still refuses `rest`
   (`pipeline/ws/gateway.py:85-88`).
 - No new queue attribute (the runner forwards a fixed list and would drop it, `pipeline/agent_runner.py:34`). The
-  marker already exists:
-  - ECS and Kubernetes: `user_id`, set by the WebSocket entry (`pipeline/ws/handler.py:278`).
-  - Lambda: `endpoint_url`. Not `user_id`, which the Lambda runner fills in for REST too (`akagentrunner.py:101-105`).
-- The runner also fills in `user_id` for scheduled runs (`pipeline/agent_runner.py:370-374`), so a reply is pushed
-  only when the mode has the WebSocket **and** the marker is there:
+  marker is the address each platform pushes with, and the WebSocket entry already sets it:
+  - Kubernetes: `user_id` (`pipeline/ws/handler.py:278`); pod push finds the socket by user.
+  - AWS, ECS and Lambda: `endpoint_url`. API Gateway push needs it
+    (`deployment/aws/core/websocket_service.py:232-233`); ECS sets it in `_enqueue_chat`
+    (`deployment/aws/containerized/core/api/websocket_api.py:375-389`). `user_id` can't be the marker on AWS: the
+    Lambda runner fills it in for REST too (`akagentrunner.py:101-105`).
+- Scheduled runs get `user_id` from the runner (`pipeline/agent_runner.py:370-374`) but never `endpoint_url`, so a
+  reply is pushed only when the mode has the WebSocket **and** the marker is there:
 
   | Mode             | Marker                    | No marker                                         |
   |------------------|---------------------------|---------------------------------------------------|
@@ -117,9 +120,11 @@ execution:
 
 - This changes the response handler's push branch (`pipeline/response_handler.py:100`): it now tests "has the
   WebSocket and marker", and runs before the `is_sse` branch.
-- Lambda's response handler does the same with `endpoint_url` (`akresponsehandler.py:162`). Slack, A2A/MCP and
-  AG-UI are unchanged.
-- Scheduled runs differ by platform: they have `user_id` but never `endpoint_url` (see Decided).
+- Lambda's response handler does the same (`akresponsehandler.py:162`). Slack, A2A/MCP and AG-UI are unchanged.
+- Failed replies follow the same table. Today the permanent-failure path picks by mode
+  (`pipeline/response_handler.py:141-158`, `akresponsehandler.py:205`), so under `rest_websocket` a failed REST reply
+  would go to the socket and the REST caller would wait until it timed out.
+- So only Kubernetes can push scheduled runs (see Decided).
 
 ### Agent runner
 
@@ -226,7 +231,7 @@ Three checks decide where a reply goes. None changes how agents run.
   runs beside the IO service.
 - A REST app with a `thread` block but the plain chat handler now records threads. Today the block does nothing
   there, so this should be rare (not checked against real usage).
-- WebSocket chat with a `thread` block now records threads (ECS and Kubernetes).
+- WebSocket chat with a `thread` block now records threads (ECS and Kubernetes, queue mode).
 - A `thread` block with no identity provider: a startup warning, no recording. Today such a deployment starts with
   the block unused, so it still starts.
 - Lambda `rest_websocket` + `delta`: refused until #894.
@@ -234,11 +239,11 @@ Three checks decide where a reply goes. None changes how agents run.
 ### Tests, docs and examples
 
 - Config: new values; old values map and warn; bad `rest_reply` and `poll` + `delta` fail.
-- Python: each row of the routing table; REST chat served under `rest_websocket` and refused under `websocket`;
-  check 1 skipped under `rest_websocket`, kept under `websocket`; check 2 keeps `endpoint_url`; `is_sse` per mode;
-  `IOHandler` checks under `rest_websocket`; Lambda per-event router and `register`; Lambda refuses
-  `rest_websocket` + `delta`; thread helper and recording; a `thread` block with no identity provider warns and
-  records nothing.
+- Python: each row of the routing table, for replies and for permanent failures; REST chat served under
+  `rest_websocket` and refused under `websocket`; check 1 skipped under `rest_websocket`, kept under `websocket`;
+  check 2 keeps `endpoint_url`; `is_sse` per mode; `IOHandler` checks under `rest_websocket`; Lambda per-event
+  router and `register`; Lambda refuses `rest_websocket` + `delta`; thread helper and recording; a `thread` block
+  with no identity provider warns and records nothing.
 - Terraform `plan`: old modes match today; `rest_websocket` creates both APIs, accepts both route lists and creates
   the store; `websocket` still refuses `gateway_endpoints` and warns on MCP and the thread table; `poll` adds the
   `GET` route; `poll` and `rest_websocket` fail without a queue; serverless refuses `rest_websocket` + `delta`.
@@ -271,11 +276,11 @@ Three checks decide where a reply goes. None changes how agents run.
   `/{proxy+}`, which would expose every route the app serves; it can come later as an opt-in. So "routes in app
   code just work" is only partly met. Built-in routes (MCP, threads on ECS) are still added when the REST API exists.
 - **Scheduled runs follow the routing table**, which differs by platform because of the marker:
-  - ECS and Kubernetes: a signed-in user's run carries `user_id`, so it is pushed under `websocket` and
-    `rest_websocket`, as `async` does today, and stored under `rest`.
-  - Lambda: never pushed, because scheduled runs carry no `endpoint_url` (`schedule/provider/local.py:228`). Stored
-    under `rest` and `rest_websocket`; under `websocket` delivery fails, as I read `async` does today (from code,
-    not run).
+  - Kubernetes: a signed-in user's run carries `user_id`, so it is pushed under `websocket` and `rest_websocket`, as
+    `async` does today, and stored under `rest`.
+  - ECS and Lambda: never pushed, because scheduled runs carry no `endpoint_url` (`schedule/provider/local.py:228`).
+    Stored under `rest` and `rest_websocket`; under `websocket` delivery fails, as I read `async` does today (from
+    code, not run).
 
 ## Open questions
 
