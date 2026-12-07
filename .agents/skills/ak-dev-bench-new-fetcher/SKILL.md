@@ -201,12 +201,16 @@ Add the object to **one** storing list of the host's `FetcherSchedule` in `hosts
 
 Results need no change: columns and graphs are laid out from the host's lists by family.
 
+**One fetcher per family per host.** A host binds at most one fetcher of each family: plot merges a family's CSVs
+per request and stage, so a second one would overwrite the first. Keep alternatives written but unbound;
+`FetcherSchedule.validate()` refuses two of one family.
+
 **One CSV per fetcher, never shared.** Each fetcher writes only its own `<family>.<fetcher>.csv`; two fetchers must
 never write the same CSV, or data is lost (a re-read deletes the fetcher's file). A fetcher is in **at most one
 storing list** (`during_step`, `after_step`, `after_all_steps`, `after_teardown`): in two, the later list's re-read
 deletes what the earlier one stored (a live-only source such as SQS loses the whole step's history).
-`cooldown_checks` stores nothing, so a fetcher can also sit there. Need the same source in two storing lists? Make
-two fetchers with different names, so each has its own file. `FetcherSchedule.validate()` refuses a fetcher in two storing lists before anything is deployed.
+`cooldown_checks` stores nothing, so a fetcher can also sit there. A source can't be stored from two lists: a second
+fetcher of the same family is refused (one fetcher per family). `FetcherSchedule.validate()` refuses a fetcher in two storing lists before anything is deployed.
 
 `per_step` (a `BaseFetcher` class flag) says whether the data belongs to one step (`True`, the default) or the whole
 run (`False`). The family sets it (only `CostFetcher` is `False`); override it in the subclass only if this fetcher's

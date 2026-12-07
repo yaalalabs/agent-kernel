@@ -213,8 +213,11 @@ fetchers in `after_all_steps`. Which list a fetcher goes in:
   never write the same CSV, or data is lost (a re-read deletes the fetcher's file). A fetcher is in **at most one
   storing list** (`during_step`, `after_step`, `after_all_steps`, `after_teardown`): in two, the later list's re-read
   deletes what the earlier one stored (a live-only source such as SQS loses the whole step's history).
-  `cooldown_checks` stores nothing, so a fetcher can also sit there. Need the same source in two storing lists? Make
-  two fetchers with different names, so each has its own file.
+  `cooldown_checks` stores nothing, so a fetcher can also sit there. A source can't be stored from two lists: a second
+  fetcher of the same family is refused (one fetcher per family).
+- **One fetcher per family per host.** Plot merges a family's CSVs per request and stage (trace columns carry no
+  fetcher name), so a second fetcher of the same family would overwrite the first. Keep alternatives written but
+  unbound; `FetcherSchedule.validate()` refuses two of one family before anything is deployed.
 - **Fetcher names are unique per host.** The name is its CSV's file name and keys the columns, so two fetchers
   with one name would write one file and lose data. `FetcherSchedule.validate()` refuses a missing name and two distinct fetchers with one
   name, and one fetcher in two storing lists (the same object in a storing list and `cooldown_checks` is fine).

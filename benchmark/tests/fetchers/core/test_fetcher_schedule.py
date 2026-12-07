@@ -45,7 +45,13 @@ def test_validate_refuses_a_whole_run_fetcher_in_a_step_list(list_name):
 
 
 def test_validate_accepts_a_whole_run_fetcher_in_after_all_steps_and_after_teardown():
-    FetcherSchedule(after_all_steps=[MockCostFetcher("a")], after_teardown=[MockCostFetcher("b")]).validate("h")
+    FetcherSchedule(after_all_steps=[MockCostFetcher("a")]).validate("h")
+    FetcherSchedule(after_teardown=[MockCostFetcher("b")]).validate("h")
+
+
+def test_validate_refuses_two_fetchers_of_one_family():
+    with pytest.raises(HostRefused, match="host 'h': fetchers 'a' and 'b' are both resource-usage fetchers; bind only one"):
+        FetcherSchedule(during_step=[MockResourceFetcher("a")], after_all_steps=[MockResourceFetcher("b")]).validate("h")
 
 
 def test_in_step_lists_finds_per_step_fetchers_in_after_all_steps():
