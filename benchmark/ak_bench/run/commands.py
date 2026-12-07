@@ -316,7 +316,7 @@ class Plot(Command):
                     continue
                 run_log.info(f"drawing the graphs of {step_dir}")
                 StepPlots(run_log).draw(step_dir, test_type, host, deployment)
-        run_log.info(f"drawing the cost graph of {deployment_dir} (if cost.csv exists)")
+        run_log.info(f"drawing the cost graph of {deployment_dir} (if a cost CSV exists)")
         CostReport(run_log).draw(deployment_dir)
         run_log.info(f"graphs of {data['deployment_id']} done")
 

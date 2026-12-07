@@ -130,6 +130,6 @@ def test_constructing_makes_no_client():
 def test_fetch_and_store_writes_cost_csv(stub, run_info, tmp_path):
     expect(stub, run_info, [day(DAY1, DAY2, ("AWS Lambda", "USE2-Request", "0.25"))])
     CostExplorerCostFetcher(FakeClients(stub.client)).fetch_and_store(run_info, DEPLOYMENT, START, END, tmp_path)
-    lines = (tmp_path / "cost.csv").read_text().splitlines()
+    lines = (tmp_path / "cost.aws.cost_explorer.csv").read_text().splitlines()
     assert lines[0] == "period_start,period_end,service,usd,metric,fetcher"
     assert len(lines) == 2 and lines[1].endswith(",AWS Lambda,0.25,UnblendedCost,aws.cost_explorer")

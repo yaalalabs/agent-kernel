@@ -75,10 +75,10 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   [May 2026 limits](https://aws.amazon.com/about-aws/whats-new/2026/05/cloudwatch-logs-query-results/)). A steady
   1000-client step sends about 100,000 requests (1000 clients × 300 s ÷ 3 s average gap), about 8 trace lines each,
   so the trace read must split its time range too, not only the resource reads.
-- **Billed cost has a home but no AWS fetcher.** The `CostFetcher` family and its `store()` writing `cost.csv` exist
+- **Billed cost has a home but no AWS fetcher.** The `CostFetcher` family and its `store()` writing `cost.<fetcher>.csv` exist
   (`benchmark/ak_bench/fetchers/core/cost.py:24-32`); `post-run` runs the host's `after_teardown` list for (deploy
   start, teardown) and draws only those fetchers' graphs (`FetcherGraphs`, `run/commands.py:325-330`); `finish`
-  prints whether post-run is needed (`:307`); the cost graph draws `cost.csv` (`results/graphs/cost_graph.py:10-18`). The `lambda` host's
+  prints whether post-run is needed (`:307`); the cost graph draws `cost.<fetcher>.csv` (`results/graphs/cost_graph.py:10-18`). The `lambda` host's
   `after_teardown` is empty (`hosts/aws.py:28`, "Cost Explorer comes with #916"), so a Lambda run has no billed cost.
 - The example config sets `fetchers.aws.ecs_api` (`benchmark/ak-bench.example.yaml:25`), and `deploy` refuses a
   `fetchers.<name>` key that the deployed host doesn't have, so the example can't deploy `lambda` until `ecs` exists.
@@ -302,7 +302,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   - one `fetch()` covers every tier in `deployment.resources`;
   - reduced in the query per log stream × bin (`stats ... by @logStream, bin(<bin_s>)`), never raw invocations;
   - `bin_s` constructor parameter, default 60 s (whole minutes from 1 to 60 like `aws.lambda_log_streams`, fetchers don't read
-    `step_run.time_window_s`); each sample's `ts` = the bin's end;
+    `step_run.throughput_latency_window_s`); each sample's `ts` = the bin's end;
   - `metrics = {(mem_mb, max), (mem_mb, avg), (mem_pct, max), (mem_pct, avg)}`, so the columns exist even when nothing
     was stored;
   - time-range splitting through `LogsInsights`;
@@ -336,7 +336,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 
 ### Billed cost: `CostExplorerCostFetcher` (`aws.cost_explorer`, `cost/cost_explorer.py`)
 
-#786 "Cost" is the source; this pins down the Lambda host's part. No harness change: `post-run`, `cost.csv`, the
+#786 "Cost" is the source; this pins down the Lambda host's part. No harness change: `post-run`, `cost.<fetcher>.csv`, the
 `CostFetcher` contract and the cost graph exist (see Motivation).
 
 - A `CostFetcher` in `benchmark/ak_bench/fetchers/aws/cost/cost_explorer.py`; `name = "aws.cost_explorer"`; takes
@@ -357,10 +357,10 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   even if Cost Explorer attributes them to the tag: they are the benchmark's own fetchers measuring, not AK running
   (#786 Cost).
 - Constructing it makes no cloud call, so `hosts/aws.py` still imports without a region or credentials.
-- Errors are raised, never swallowed (`FetcherInvoker` logs them; `cost.csv` isn't written).
+- Errors are raised, never swallowed (`FetcherInvoker` logs them; `cost.<fetcher>.csv` isn't written).
 - **When it runs:** only through `ak-bench post-run`, which the person runs about a day after `finish`, once Cost
   Explorer has the bill. `finish` then says post-run is needed for the `lambda` host (`post-run needed:
-  aws.cost_explorer`). `post-run` writes `cost.csv` in the deployment folder and draws only the billed cost graph
+  aws.cost_explorer`). `post-run` writes `cost.<fetcher>.csv` in the deployment folder and draws only the billed cost graph
   (`cost-by-service.png`, through #912's fetcher family → graph map); it can be run again.
 - **Whole deployment only:** every step together, never per step (one tag value per deployment, #786 Cost).
 - **Prerequisites and permissions** (in the folder README and `benchmark/README.md`):
@@ -369,7 +369,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   - the harness caller needs `ce:GetCostAndUsage`.
 - **Cost notes:** Cost Explorer bills $0.01 per API request (each page is a request); a post-run reads one or two
   pages per deployment. The `/aws/lambda-insights` log group is shared and untagged, so its ingestion isn't in
-  `cost.csv` (see "Left after teardown"; checked under R7).
+  `cost.<fetcher>.csv` (see "Left after teardown"; checked under R7).
 
 ### `lambda` host (`benchmark/ak_bench/hosts/aws.py`)
 
@@ -402,7 +402,7 @@ later. On this host (fetchers moved to `after_all_steps` 2026-12-06, so a run wa
   `[started, ended]`, into its step folder; the next `plot` builds the step CSVs from them.
 - **Finish:** `destroy.sh` only; prints `post-run needed: aws.cost_explorer`. `terraform destroy` deletes the
   functions' log groups, which `after-all-steps` reads, so it runs before `finish` (as `run` does).
-- **Post-run:** `aws.cost_explorer` writes `cost.csv` and only the cost-by-service graph is drawn.
+- **Post-run:** `aws.cost_explorer` writes `cost.<fetcher>.csv` and only the cost-by-service graph is drawn.
 - A failed step, after-all-steps or plot in `run` leaves the Lambda deployment up (billing) and prints the `finish`
   command.
 
@@ -421,7 +421,12 @@ Lambda work and progress logging only. Each is described in the #912 spec and th
   `run-metadata.json`; this issue's `deploy.sh` acts on the flag;
 - late cloud data in the fetcher contract: `BaseFetcher.period_s` and `has_data_after()`, used by this issue's
   CloudWatch and Logs Insights fetchers;
-- `during_step` polls run start to start, and a polled series is carried 1.5 × its poll interval;
+- `during_step` polls run start to start (`poll_interval_s: 0` = read again as soon as the last read returns);
+- `per-time-window.csv` keeps every value at the time it describes (decided 2026-12-07): one row per window start and
+  one per reading time, keyed by `ts`; a point reading on the row at its `ts`, a span value (`period_s`) on the row
+  at its period start (clipped to the step start); nothing carried forward; the request columns on the window rows
+  only; `step_run.time_window_s` renamed `throughput_latency_window_s`. The graphs draw each reading at its exact
+  time (a failed poll leaves no reading: the line joins over it) and a span value flat across its period;
 - graph fixes: a line style per fetcher, y-axes from 0, queue panels in the burst timeline, the stage-breakdown average
   and the in-flight caption.
 
@@ -447,7 +452,7 @@ Lambda work and progress logging only. Each is described in the #912 spec and th
     events;
   - `aws.cost_explorer` (stubbed Cost Explorer responses): the request (tag key and value, `UnblendedCost`, `DAILY`,
     grouping, the window's first and last day), the mapping to `CostItem` rows, pagination, the excluded Logs Insights
-    charges, an empty deployment record, and `fetch_and_store` writing `cost.csv`;
+    charges, an empty deployment record, and `fetch_and_store` writing `cost.<fetcher>.csv`;
   - `LogsInsights`: a cut-off result split by `recordsMatched`, split points on `align_s`, the half-open
     `@timestamp` filter on every sub-query, recursion, the smallest-range limit, failed status raises;
   - `AwsClients`: one client per (service, region) under concurrent calls.
@@ -510,7 +515,7 @@ Lambda work and progress logging only. Each is described in the #912 spec and th
   memory from both fetchers; CPU empty); the cool-down check order; `lambda_insights: false` path; cloud-free tests;
   first real run answers R1-R4; its run log shows deploy → steps (no after-step wait) → after-all-steps (one wait, then
   4 fetchers per step) → plot → finish, and
-  `finish` runs only `destroy.sh`; `post-run` about a day after `finish` writes `cost.csv` and only the billed cost
+  `finish` runs only `destroy.sh`; `post-run` about a day after `finish` writes `cost.<fetcher>.csv` and only the billed cost
   graph, and answers R7.
 
 ## Non-goals

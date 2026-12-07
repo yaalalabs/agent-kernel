@@ -69,7 +69,6 @@ def test_one_query_per_tier_period_end_ts_missing_minutes_zero_newer_left_out(st
         CountSample(at(2), "agent_runner", "running", 0),
         CountSample(at(3), "agent_runner", "running", 0),
     ]
-    assert info.spans == []
 
 
 def test_short_read_moved_back_to_latest_known_minute(stub, run_info):

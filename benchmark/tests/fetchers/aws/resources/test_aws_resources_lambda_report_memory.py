@@ -93,7 +93,7 @@ def test_fetch_and_store_writes_resource_usage_csv(stub, run_info, tmp_path):
     expect(stub, "/aws/lambda/b-req", [])
     expect(stub, "/aws/lambda/b-runner", [row("s9", "2026-11-29 10:00:00.000", "256000000", "128000000", "512000000")])
     LambdaReportMemoryResourceFetcher(FakeClients(stub.client)).fetch_and_store(run_info, DEPLOYMENT, T0, END, tmp_path)
-    with (tmp_path / "resource-usage.csv").open(newline="") as f:
+    with (tmp_path / "resource-usage.aws.lambda_report_memory.csv").open(newline="") as f:
         data = list(csv.DictReader(f))
     assert [(r["tier"], r["worker"], r["metric"], r["stat"], r["value"], r["fetcher"]) for r in data] == [
         ("runner", "s9", "mem_mb", "max", "256.0", "aws.lambda_report_memory"),

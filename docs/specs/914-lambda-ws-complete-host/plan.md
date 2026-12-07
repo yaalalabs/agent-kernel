@@ -88,7 +88,7 @@ acceptance run, not in CI.
   2. `LambdaReportMemoryResourceFetcher`: per-tier REPORT query, MB (÷ 10⁶) and `%` maths.
   3. `LambdaInsightsResourceFetcher`: one query on `/aws/lambda-insights`, `per_log_stream`, function → tier, only
      `ResourceNotFoundException` caught.
-  4. Tests per the Testing table, including `fetch_and_store` writing `resource-usage.csv`.
+  4. Tests per the Testing table, including `fetch_and_store` writing `resource-usage.<fetcher>.csv`.
 - **Verify:** `uv run pytest -q tests/fetchers/aws/resources`.
 
 ## Iteration 6: `lambda` host and registry
@@ -142,7 +142,7 @@ acceptance run, not in CI.
 
 ## Iteration 9: Billed cost (`aws.cost_explorer`)
 
-- **Goal:** `post-run` on a `lambda` deployment writes `cost.csv` (UnblendedCost per day × service, by the
+- **Goal:** `post-run` on a `lambda` deployment writes `cost.<fetcher>.csv` (UnblendedCost per day × service, by the
   `ak-bench-run-id` tag) and only the billed cost graph; R7 answered.
 - **Files:** new `ak_bench/fetchers/aws/cost/{__init__,cost_explorer}.py`; `ak_bench/hosts/aws.py`; new
   `tests/fetchers/aws/cost/test_aws_cost_cost_explorer.py`; `tests/hosts/test_aws_hosts.py`;
@@ -155,16 +155,16 @@ acceptance run, not in CI.
   3. Tests:
      - new `tests/fetchers/aws/cost/test_aws_cost_cost_explorer.py` per the spec's Testing row: the request filter
        (tag key and value, metric, granularity, grouping, window), the mapping to `CostItem` rows, pagination, the
-       excluded Logs Insights charges, an empty deployment record, `fetch_and_store` writing `cost.csv`; no
+       excluded Logs Insights charges, an empty deployment record, `fetch_and_store` writing `cost.<fetcher>.csv`; no
        `__init__.py` in the new test folder;
      - `tests/hosts/test_aws_hosts.py`: `LAMBDA_LISTS["after_teardown"] = ["aws.cost_explorer"]`; post-run's
        graphs for that list are `cost-by-service.png` only (#912's `FetcherGraphs`).
-  4. Folder README: cost prerequisites (tag activation, `ce:GetCostAndUsage`), the `post-run` line, no-`cost.csv`
+  4. Folder README: cost prerequisites (tag activation, `ce:GetCostAndUsage`), the `post-run` line, no-`cost.<fetcher>.csv`
      advice, the untagged log group (spec: Folder `README.md`); `benchmark/README.md`: `ce:GetCostAndUsage` and the
      tag prerequisite; the changelog fragment mentions the billed cost.
   5. Activate `ak-bench-run-id` as a cost allocation tag before iteration 10's deploy, if not yet.
   6. By hand, about a day after iteration 10's `finish` (which prints `post-run needed: aws.cost_explorer`):
-     `ak-bench post-run --deployment $DEP`; check `cost.csv` (rows per day × service, the deploy-to-teardown days,
+     `ak-bench post-run --deployment $DEP`; check `cost.<fetcher>.csv` (rows per day × service, the deploy-to-teardown days,
      no Logs Insights `DataScanned-Bytes` charge) and `graphs/cost-by-service.png`; run it again and check the rows
      are replaced, not doubled.
   7. Answer R7: compare the tagged services with what the deployment creates (Lambda, SQS, API Gateway, CloudWatch
@@ -236,6 +236,7 @@ Everything in design.md "Docs, skills, changelog and config". Every #914 change 
 
 - **Goal:** the window that contains `t_load_up` is `load` in `per-time-window.csv`; one `TimeGrid` replaces the slot
   maths in `WindowGrid`, `fill_periods`, `DelayedPeriods` and `LogsInsights._split_points` (spec: Slot maths).
+  `fill_periods` and the carry-forward went on 2026-12-07: readings sit at their own time (`WindowGrid.place`).
 - **Files:** new `ak_bench/time_grid.py`, `tests/test_time_grid.py`; `ak_bench/results/csv/per_window.py`;
   `ak_bench/fetchers/aws/common/{periods,cloudwatch_logs}.py`; `tests/results/test_results.py`; the #912 spec's
   Per-time-window CSV; the bench skills naming `WindowGrid`.
@@ -258,5 +259,5 @@ Everything in design.md "Docs, skills, changelog and config". Every #914 change 
 
 - `cd benchmark && uv run pytest -q && uv run ruff check . && uv run ruff format --check .`
 - Iteration 10's acceptance list holds.
-- Billed cost: `finish` printed `post-run needed: aws.cost_explorer`; `post-run` about a day later wrote `cost.csv`
+- Billed cost: `finish` printed `post-run needed: aws.cost_explorer`; `post-run` about a day later wrote `cost.<fetcher>.csv`
   and only the cost graph for the deployment; R7 recorded.

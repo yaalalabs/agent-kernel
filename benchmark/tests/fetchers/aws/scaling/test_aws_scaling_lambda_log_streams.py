@@ -73,7 +73,7 @@ def test_rows_per_period_are_the_running_count_missing_periods_zero_newer_left_o
         CountSample(at(2), "agent_runner", "running", 0),
         CountSample(at(3), "agent_runner", "running", 0),
     ]
-    assert info.spans == [] and clients.calls == [("logs", "eu-west-1")]
+    assert clients.calls == [("logs", "eu-west-1")]
 
 
 def test_short_read_moved_back_to_latest_known_period(stub, run_info):

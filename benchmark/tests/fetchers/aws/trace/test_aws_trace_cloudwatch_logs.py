@@ -89,5 +89,5 @@ def test_empty_logs_make_no_call_and_need_no_region(run_info):
 def test_fetch_and_store_writes_stage_timestamps_csv(stub, run_info, tmp_path):
     expect(stub, [trace("2026-11-29T10:00:01.000Z", "REQUEST_HANDLER_START", "req-1")])
     CloudWatchLogsTraceFetcher(FakeClients(stub.client)).fetch_and_store(run_info, DEPLOYMENT, T0, END, tmp_path)
-    lines = (tmp_path / "stage-timestamps.csv").read_text().splitlines()
+    lines = (tmp_path / "stage-timestamps.aws.cloudwatch_logs.csv").read_text().splitlines()
     assert lines[0] == "request_id,stage,ts" and len(lines) == 2 and lines[1].startswith("req-1,")

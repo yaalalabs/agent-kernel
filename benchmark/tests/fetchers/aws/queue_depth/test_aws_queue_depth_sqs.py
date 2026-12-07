@@ -72,5 +72,5 @@ def test_fetch_and_store_writes_queue_depth_csv(stub, run_info, tmp_path):
     expect(stub, URLS["input"], 1, 2)
     expect(stub, URLS["output"], 3, 4)
     SqsQueueDepthFetcher(FakeClients(stub.client)).fetch_and_store(run_info, DEPLOYMENT, T0, END, tmp_path)
-    lines = (tmp_path / "queue-depth.csv").read_text().splitlines()
+    lines = (tmp_path / "queue-depth.sqs.csv").read_text().splitlines()
     assert lines[0] == "ts,queue,waiting,in_flight,fetcher" and len(lines) == 3 and lines[1].endswith(",input,1,2,sqs")

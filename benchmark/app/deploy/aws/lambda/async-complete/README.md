@@ -109,7 +109,7 @@ uv run ak-bench step --deployment $DEP --test-type burst  --step 10
 uv run ak-bench after-all-steps --deployment $DEP                           # reads every step's cloud data (see below)
 uv run ak-bench plot --deployment $DEP                                      # any time, as often as you like
 uv run ak-bench finish --deployment $DEP                                    # destroy.sh only: reads no data, draws no graphs
-uv run ak-bench post-run --deployment $DEP                                  # about a day after finish: billed cost (cost.csv + its graph only)
+uv run ak-bench post-run --deployment $DEP                                  # about a day after finish: billed cost (cost.aws.cost_explorer.csv + its graph only)
 ```
 
 **When the cloud data is read:** a step reads only the SQS queue depth. The trace lines, `ConcurrentExecutions`,
@@ -123,7 +123,7 @@ trace and `REPORT` lines are gone after teardown (`finish` warns if steps were n
 `post-run` reads the deployment's billed cost from Cost Explorer (UnblendedCost per UTC day × service, by the
 `ak-bench-run-id` tag), for the whole deployment, never one step, and draws only the cost-by-service graph (the step
 graphs are `plot`'s). It can be run again: a later run picks up late
-charges and replaces the earlier rows. No `cost.csv` after `post-run`: check the tag activation, wait for Cost Explorer
+charges and replaces the earlier rows. No `cost.aws.cost_explorer.csv` after `post-run`: check the tag activation, wait for Cost Explorer
 (up to a day or more), and run `post-run` again.
 
 Check that teardown left nothing behind (empty list; deleted resources can show for a few minutes):
@@ -153,4 +153,4 @@ after one `init` has filled it.
 The account-wide `/aws/lambda-insights` log group: the Lambda Insights extension creates it, every function in the
 account that uses Lambda Insights writes to it, and it carries no run tag. Everything else is removed by
 `terraform destroy`, including each function's `/aws/lambda/<function>` log group with the trace and `REPORT` lines
-(so `after-all-steps` must run before `finish`). The log group's charges aren't in `cost.csv` (untagged and shared).
+(so `after-all-steps` must run before `finish`). The log group's charges aren't in `cost.aws.cost_explorer.csv` (untagged and shared).
