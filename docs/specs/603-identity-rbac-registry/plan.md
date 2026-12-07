@@ -2336,6 +2336,65 @@ and one PR (`feature/603-examples`), after Phase H merges. No framework change.
   (examples change nothing in the package). Write "Phase I as shipped".
 - **Verify:** `make lint-check-all`'s checks; the docs build; the Phase I end, the last of the change: the
   full `ak-py` suite.
+- **As built (2026-12-07, on `feature/603-examples`):** no example and no package code changed. What was
+  settled beyond the spec's text is in its CI point.
+  - CI: `.github/test-config.yaml` gains the thirteen local suites (78 entries to 91),
+    `.github/integration-test-config.yaml` the three cloud ones in the weekly tier (25 to 28), and
+    `.github/scripts/run_single_test.py` the Identity Platform check (`gcp_identity_platform_env`, called
+    once before a GCP deploy's attempts). `.github/INTEGRATION_TESTS.md` records the check and what the
+    CI login needs.
+  - Docs: the identity page (the providers table's *Example* column; the token exchange, authorization
+    and existing-policy examples where those sections are; the GCP deployment point and the
+    `GCPAuthorizer` migration row; the *Examples* section grouped), the AWS serverless, Azure
+    containerized (an *Authentication (Entra ID)* section) and both GCP deployment guides, and
+    `examples/overview.md`.
+  - Skills: `ak-add-capabilities` (identity, granting access, downstream credentials, the sandbox's user
+    mode) and `ak-cloud-deploy` (the AWS serverless, Azure and GCP points, both example lists); dev skills
+    `ak-dev-new-identity-provider` and `ak-dev-new-authorizer` (an example step and a checklist line
+    each) and `ak-dev-architecture` (where the examples run). No eval names an example, so none changed.
+  - Verified: both matrices generated (the e2e one lists the thirteen; the weekly one each cloud's new
+    suite, Firebase with the usual GCP stagger) and `validate_integration_config.py` passes. The
+    Identity Platform check, run against a faked `gcloud` and admin API (a local script, not committed),
+    sets the variable on a returned configuration only, and leaves it unset on a 404, an unreachable
+    API, a missing `gcloud`, and an example without the variable. isort, black and ruff are clean on
+    `ak-py` and on the eighteen Phase I example folders, `terraform fmt -check` on the three new
+    `deploy/` folders. The docs build passes; its one broken-anchor warning (`/features` to
+    `sandbox#boxd-setup`) was there before.
+  - The Phase I end, the last of the change: the full `ak-py` suite in the venv (the editable checkout)
+    passes, 9422 passed and 144 skipped.
+  - **Not run:** the e2e and weekly workflows themselves.
+
+### Phase I as shipped
+
+What Phase I delivered (iterations 36 to 40 with 37b, 2026-12-04 to 2026-12-07), on
+`feature/603-examples`. No package code changed, so no changelog fragment.
+
+- **Identity examples that run locally (36).** `oidc` against Keycloak (Auth0 and Okta as configurations
+  of the same app), `static`, a bring-your-own provider, MCP and A2A, the CLI and the sandbox's default
+  resolver.
+- **Authorization (37, 37b).** One example per backend over the same policy and test table, then a
+  policy in an enterprise's own names reached through a `mapping`, and an `EngineAuthorizer` subclass
+  for a policy service of its own.
+- **Downstream credentials (38).** Keycloak's standard token exchange, a Redis store, an orders API that
+  accepts only tokens for itself.
+- **The cloud providers in their deployments (39).** Cognito on AWS Lambda, Entra ID on Azure Container
+  Apps, Firebase on Cloud Run in queue mode, and the two GCP `openai-auth` examples recovering the caller
+  behind API Gateway from `X-Forwarded-Authorization`.
+- **CI, docs and skills (40).** As above.
+- **Not verified against the real thing, each said in its iteration:**
+  - no docker daemon in the building sessions: four of the five container suites ran against local
+    stand-ins (Keycloak, Redis, OpenFGA), and `authzen` against none (its policy checked against
+    Cerbos's schemas only), so their first real runs are the e2e job's;
+  - nothing was deployed: the three cloud suites and the GCP pair ran against stand-ins for the
+    issuers and gateways, with `terraform validate` as the only check of their Terraform;
+  - no suite ran against a real model; a scripted stand-in answered.
+- **Before the weekly jobs can pass:** the CI login's permissions in `.github/INTEGRATION_TESTS.md`
+  (Cognito; the Graph permission for Entra; Identity Platform and its API for Firebase).
+- **Left open:** re-locking every Phase I example once a release carries #603 (the locks resolve 0.10.2,
+  which has neither the authorization layer, the credentials capability nor
+  `RequestAuthenticator.bearer_token`; CI installs the branch's wheel); the same `overwrite_path` bug in
+  `gcp-serverless/openai` and `gcp-serverless/openai-firestore`, outside #603; Q28, which only decides
+  whether `existing-model` moves off OpenFGA.
 
 ### Reference: the 2026-11-10 example plan
 

@@ -370,6 +370,47 @@ def purge_gcp_orphan_firestore(deploy_path: Path) -> None:
     )
 
 
+def gcp_identity_platform_env(deploy_path: Path) -> dict:
+    """TF_VAR_identity_platform_enabled=true when the example declares the variable and its project has Identity Platform.
+
+    Identity Platform is enabled once per project and never disabled: google_identity_platform_config's delete only
+    drops it from the state, and enabling it again fails ("Identity Platform has already been enabled for this
+    project"). An example that declares identity_platform_enabled imports the configuration when it is true. The
+    Identity Toolkit admin API is asked for the configuration with the job's gcloud credentials, as the provider reads
+    it; anything but the configuration (a 404 for a project without it, an error) leaves the example's default,
+    which creates it.
+    """
+    variables = deploy_path / 'variables.tf'
+    if not variables.exists() or 'variable "identity_platform_enabled"' not in variables.read_text():
+        return {}
+    project = _read_tfvar(deploy_path, 'project_id')
+    if not project:
+        print("::warning::Could not resolve project_id from terraform.tfvars; leaving identity_platform_enabled unset")
+        return {}
+    try:
+        token = subprocess.run(['gcloud', 'auth', 'print-access-token'],
+                               check=True, capture_output=True, text=True).stdout.strip()
+    except (subprocess.CalledProcessError, FileNotFoundError) as e:
+        print(f"::warning::Could not get a gcloud access token ({e}); leaving identity_platform_enabled unset")
+        return {}
+    request = urllib.request.Request(
+        f"https://identitytoolkit.googleapis.com/admin/v2/projects/{project}/config",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30):
+            pass
+    except urllib.error.HTTPError as e:
+        print(f"Identity Platform is not enabled on {project} (HTTP {e.code}): Terraform enables it", flush=True)
+        return {}
+    except (urllib.error.URLError, OSError) as e:
+        print(f"::warning::Could not ask whether Identity Platform is enabled on {project} ({e}); "
+              "leaving identity_platform_enabled unset")
+        return {}
+    print(f"Identity Platform is already enabled on {project}: Terraform imports its configuration", flush=True)
+    return {'TF_VAR_identity_platform_enabled': 'true'}
+
+
 def sweep_azure_orphan_container_env(deploy_path: Path, tf_env: dict) -> None:
     """Self-heal a Container Apps environment that exists in Azure but not in terraform state.
 
@@ -521,6 +562,9 @@ def deploy_gcp_resources(path: str, deploy_dir: str = 'deploy', vpc_id: str = No
         env=tf_env
     ):
         return False
+
+    # Asked once, before the first attempt: a retry finds the configuration in the state, where the import does nothing.
+    tf_env.update(gcp_identity_platform_env(deploy_path))
 
     max_attempts = 3
     for attempt in range(1, max_attempts + 1):

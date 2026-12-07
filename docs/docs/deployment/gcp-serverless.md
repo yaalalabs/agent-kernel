@@ -184,7 +184,8 @@ module "serverless_agent" {
 ```
 
 `enable_jwt_auth` makes API Gateway verify Google-issued identity tokens for `jwt_audiences` before
-Cloud Run sees the request; the application itself runs every request as the anonymous principal.
+Cloud Run sees the request; without an identity provider that reads the forwarded header (below), the
+application runs every request as the anonymous principal.
 
 A built-in `identity` block does not recover that caller behind the gateway. API Gateway calls Cloud
 Run with its own Google-signed token in `Authorization`, copies the caller's original header to
@@ -198,6 +199,11 @@ token from `X-Forwarded-Authorization` against the issuer and audience the gatew
 `allow_unauthenticated_invocation = false`, which leaves the gateway as the one caller Cloud Run
 accepts; with the default public Cloud Run URL a client can send that header directly. See
 [Identity and Access](../advanced/identity-and-access.md).
+
+[`examples/gcp-serverless/openai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-auth) does this: `provider.py` subclasses
+`OIDCIdentityProvider` to verify the token in `X-Forwarded-Authorization` (Google's issuer, its JWK set
+and the gateway's audience, set in `config.yaml`), Cloud Run keeps
+`allow_unauthenticated_invocation = false`, and a `whoami` route returns the caller the app sees.
 
 ## Session Configuration
 
@@ -342,7 +348,7 @@ terraform apply
 See working examples in the repository:
 
 - [`examples/gcp-serverless/openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai): Basic deployment with Redis
-- [`examples/gcp-serverless/openai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-auth): With JWT authentication at the API Gateway
+- [`examples/gcp-serverless/openai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-auth): With JWT authentication at the API Gateway, and the caller recovered in the app from `X-Forwarded-Authorization`
 - [`examples/gcp-serverless/openai-firestore`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-firestore): With Firestore sessions
 - [`examples/gcp-serverless/openai-queue-mode`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-queue-mode): Queue mode, edge + push-driven agent runner over Pub/Sub
 

@@ -60,6 +60,10 @@ Python script that runs a single test. Used by the parallel GitHub Actions jobs.
 - `seed-secrets` writes `OPENAI_API_KEY` from the job env to SSM (`/ak/<prefix>/openai_api_key`, SecureString)
   for examples whose `config.yaml` uses the `aws_ssm` secret provider; a no-op for every other example.
   The CI role needs `ssm:PutParameter` on `arn:aws:ssm:<region>:<account>:parameter/ak/*`
+- A GCP deploy of an example that declares `identity_platform_enabled` (`gcp-containerized/openai-firebase`)
+  asks the Identity Toolkit admin API whether the project already has Identity Platform, and sets
+  `TF_VAR_identity_platform_enabled=true` when it does, so Terraform imports the configuration rather than
+  failing to enable it again (it cannot be disabled, `terraform destroy` included)
 - Used by GitHub Actions matrix strategy for parallel execution
 - Detailed logging and error reporting
 
@@ -93,6 +97,19 @@ python .github/scripts/validate_integration_config.py
 ### Weekly Tests
 Same as nightly, but with full AWS resource lifecycle (destroy → deploy → test).
 The workflows use OIDC to assume the IAM role for AWS access, which is more secure than storing access keys.
+
+The identity provider examples create their identity resources with the CI login, which needs, beyond what
+every other example needs:
+
+- `aws-serverless/openai-cognito`: Cognito user pools, app clients, groups and users (`cognito-idp:*` in the
+  region).
+- `azure-containerized/openai-entra`: two app registrations and their service principals, owned by the CI
+  principal: the Microsoft Graph application permission `Application.ReadWrite.OwnedBy`, admin-consented.
+- `gcp-containerized/openai-firebase`: the Identity Toolkit API enabled and Identity Platform configured on the
+  project (`roles/identityplatform.admin`, and `roles/serviceusage.serviceUsageAdmin` to enable the API).
+
+Each suite reads what it needs beyond `AK_TEST_ENDPOINT` (the user pool client, a test client's secret, the web
+API key) from `terraform output -json` in the example's `deploy/`.
 
 ## Maintenance
 

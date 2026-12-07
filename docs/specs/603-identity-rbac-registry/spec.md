@@ -4255,6 +4255,25 @@ exchange, across the same surfaces.
     - CI: the local suites join `.github/test-config.yaml`; the cloud suites the weekly tier of
       `.github/integration-test-config.yaml`. The docs' examples list, the supported-providers
       table, the authorization section and the bundled skills link each new example.
+      - As built (iteration 40, 2026-12-07):
+        - The local suites are `api` entries (the CLI one `cli`), whatever they start: the e2e runner
+          treats every local type alike, and its runners have docker, so the five container suites
+          run there rather than skip.
+        - The weekly runner sets `TF_VAR_identity_platform_enabled=true` for an example that declares
+          the variable when the Identity Toolkit admin API returns the project's configuration, so
+          the Firebase example's first run creates Identity Platform and every later one imports it.
+          Anything else leaves the default (create).
+        - What the CI login needs for the three cloud suites (Cognito resources; the Graph permission
+          `Application.ReadWrite.OwnedBy` for the Entra app registrations; Identity Platform and the
+          Identity Toolkit API) is recorded in `.github/INTEGRATION_TESTS.md`, not granted by the
+          change.
+        - The supported-providers table gains an *Example* column; the identity page's examples list
+          is grouped (providers, the principal, authorization, downstream credentials, then the
+          deployments on `static`). The GCP guides and the identity page no longer say the GCP apps
+          run as the anonymous principal, the Azure Container Apps guide gains an Entra section, and
+          the examples overview lists the new examples.
+        - `ak-dev-new-identity-provider` and `ak-dev-new-authorizer` gain an example step, the shape
+          these examples set.
 - **Supported providers, wherever they are listed**: the docs site, the READMEs, the user skills
   and the examples name Auth0 as a supported identity provider served by the `oidc` type (decided
   2026-11-10), with its configuration spelled out rather than implied: `issuer:
