@@ -6,7 +6,7 @@
 # chart's kafka.enabled renders them as Strimzi KafkaTopic CRs.
 
 execution:
-  mode: rest_sync              # rest_sync (wait for the reply) | rest_async (accept, then poll)
+  mode: rest
 
   queues:
     type: kafka

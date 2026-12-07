@@ -11,8 +11,7 @@ module "serverless_agents" {
 
   # async + delta delivers each token chunk directly via WebSocket
   queue_mode     = true
-  execution_mode = "async"
-  message_type   = "delta"
+  execution_mode = "websocket_streaming"
 
   # Memory DB Config
   create_redis_cluster = true

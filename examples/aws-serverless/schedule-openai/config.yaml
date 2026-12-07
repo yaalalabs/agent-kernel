@@ -28,7 +28,7 @@ schedule:
 # Scheduling requires the queue pipeline: EventBridge Scheduler delivers each occurrence into the
 # Input Queue, which is where the agent-runner Lambda picks it up.
 execution:
-  mode: rest_sync
+  mode: rest
   queues:
     # The transport every component of this deployment runs on. Mandatory: the queue URLs
     # below are injected per component, so only this declaration tells each process which
