@@ -1,0 +1,6 @@
+services:
+  openfga:
+    image: openfga/openfga:v1.23.0
+    command: run
+    ports:
+      - "8089:8080"

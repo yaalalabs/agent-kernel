@@ -40,19 +40,12 @@ def seed(api_url: str = API_URL) -> dict[str, str]:
     """Create the store, write the model and the grants, and return the settings app.py reads."""
     client = OpenFgaClient(ClientConfiguration(api_url=api_url))
     try:
-        store_id = client.create_store(
-            CreateStoreRequest(name="oak-authorization-example")
-        ).id
+        store_id = client.create_store(CreateStoreRequest(name="oak-authorization-example")).id
         client.set_store_id(store_id)
-        model = json.loads(
-            OpenFGAAuthorizer.PACKAGED_MODEL.with_suffix(".json").read_text()
-        )
+        model = json.loads(OpenFGAAuthorizer.PACKAGED_MODEL.with_suffix(".json").read_text())
         model_id = client.write_authorization_model(model).authorization_model_id
         client.write_tuples(
-            [
-                ClientTuple(user=user, relation=relation, object=object_)
-                for user, relation, object_ in GRANTS
-            ]
+            [ClientTuple(user=user, relation=relation, object=object_) for user, relation, object_ in GRANTS]
         )
     finally:
         client.close()

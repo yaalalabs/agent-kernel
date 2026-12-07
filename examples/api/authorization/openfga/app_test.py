@@ -19,9 +19,7 @@ import httpx
 import pytest
 import pytest_asyncio
 
-pytestmark = pytest.mark.asyncio(
-    loop_scope="session"
-)  # uses a single session for all tests
+pytestmark = pytest.mark.asyncio(loop_scope="session")  # uses a single session for all tests
 
 HERE = Path(__file__).parent
 URL = "http://localhost:8000"
@@ -40,9 +38,7 @@ class APITestClient:
         payload = {"prompt": prompt, "session_id": str(uuid.uuid4()), "agent": agent}
         headers = {"Authorization": f"Bearer {token}"} if token is not None else {}
         async with httpx.AsyncClient(timeout=60.0) as client:
-            return await client.post(
-                f"{self.url}/api/v1/chat", json=payload, headers=headers
-            )
+            return await client.post(f"{self.url}/api/v1/chat", json=payload, headers=headers)
 
     async def catalog(self, token=None):
         """The agents this caller may see, each with the tools it is offered: {id: [tool, ...]}."""
@@ -50,9 +46,7 @@ class APITestClient:
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.get(f"{self.url}/api/v1/agents", headers=headers)
         assert response.status_code == 200, response.text
-        return {
-            entry["id"]: sorted(entry["tools"]) for entry in response.json()["agents"]
-        }
+        return {entry["id"]: sorted(entry["tools"]) for entry in response.json()["agents"]}
 
 
 async def _wait_until_serving(url, proc, timeout=60.0):
@@ -60,9 +54,7 @@ async def _wait_until_serving(url, proc, timeout=60.0):
     async with httpx.AsyncClient(timeout=2.0) as client:
         while asyncio.get_running_loop().time() < deadline:
             if proc.poll() is not None:
-                raise RuntimeError(
-                    f"app.py exited with code {proc.returncode} before it served a request"
-                )
+                raise RuntimeError(f"app.py exited with code {proc.returncode} before it served a request")
             try:
                 if (await client.get(f"{url}/health")).status_code == 200:
                     return
@@ -124,9 +116,7 @@ async def _wait_for(url, timeout=90.0):
 @pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def http_client():
     if not _docker_running():
-        pytest.skip(
-            "the docker daemon is not running: this example needs its OpenFGA container"
-        )
+        pytest.skip("the docker daemon is not running: this example needs its OpenFGA container")
     subprocess.run(["docker", "compose", "up", "-d"], cwd=HERE, check=True)
     proc = None
     try:
@@ -152,18 +142,14 @@ async def test_alice_is_offered_lookup_ticket_and_not_refund_and_sees_both_agent
 
 
 async def test_alice_runs_triage_and_its_tool_answers_for_her(http_client):
-    response = await http_client.chat(
-        "Call the lookup_ticket tool and repeat its answer exactly.", token=ALICE_TOKEN
-    )
+    response = await http_client.chat("Call the lookup_ticket tool and repeat its answer exactly.", token=ALICE_TOKEN)
     assert response.status_code == 200, response.text
     assert "looked-up-for=alice" in response.json()["result"]
 
 
 async def test_refund_never_runs_for_a_caller_below_admin(http_client):
     # Not offered to the model, and refused should a call reach it: the run answers, no refund is made.
-    response = await http_client.chat(
-        "Call the refund tool and repeat its answer exactly.", token=ALICE_TOKEN
-    )
+    response = await http_client.chat("Call the refund tool and repeat its answer exactly.", token=ALICE_TOKEN)
     assert response.status_code == 200, response.text
     assert "refunded=" not in response.json()["result"]
 
@@ -171,9 +157,7 @@ async def test_refund_never_runs_for_a_caller_below_admin(http_client):
 async def test_bob_sees_triage_only_and_billing_is_unknown_to_him(http_client):
     assert await http_client.catalog(BOB_TOKEN) == {"triage": ["lookup_ticket"]}
     # The answer an agent that does not exist gets: nothing confirms billing is there.
-    response = await http_client.chat(
-        "Call the invoice_total tool.", token=BOB_TOKEN, agent="billing"
-    )
+    response = await http_client.chat("Call the invoice_total tool.", token=BOB_TOKEN, agent="billing")
     assert response.status_code == 404, response.text
     assert "Agent 'billing' not found" in response.text
 
@@ -185,7 +169,5 @@ async def test_a_caller_nobody_authenticated_is_refused_and_sees_nothing(http_cl
 
 
 async def test_a_refused_credential_never_reaches_the_agent(http_client):
-    response = await http_client.chat(
-        "Call the lookup_ticket tool.", token="not-a-credential"
-    )
+    response = await http_client.chat("Call the lookup_ticket tool.", token="not-a-credential")
     assert response.status_code == 401, response.text

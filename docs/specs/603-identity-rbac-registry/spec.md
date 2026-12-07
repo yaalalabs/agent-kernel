@@ -4148,6 +4148,20 @@ exchange, across the same surfaces.
       `lookup_invoice` alone, and a call to `refund` is answered `Tool 'refund' is refused by the
       openfga policy`; carol gets the unknown agent's 404. The store holds no tuple in Open Agent
       Kernel's default names, so the table passing is the mapping working.
+      - As built (iteration 37b, 2026-12-07):
+        - The static provider issues the job roles directly (`roles` on each principal, no role
+          mapper); the README points at `identity.role_mapper.pass_through` for an `oidc` deployment.
+          The memberships are not written to the store: they travel as contextual tuples
+          (`employee:alice member job_role:FIN_APPROVER`).
+        - `seed.py` creates the store, writes `model.json` (`model.fga` as the API takes it; the README
+          names `fga model transform`) and the five grant tuples, and prints the two ids `config.yaml`
+          leaves to the environment, as the `openfga` example's does. OpenFGA is on port 8089.
+        - `subject.authenticated` is null as well: its OpenFGA default (`access:authenticated`) names a type
+          the model lacks, and OpenFGA refuses such a check, which fails the request.
+        - The refusal reason is asserted through the authorizer `config.yaml` builds, asked in the test
+          process of the same store for bob (authenticated by the configured provider): a denied tool is
+          not offered to the model, so no run reaches the gate's answer. Over HTTP, bob's run makes no
+          refund. A sixth test covers a caller with no token (an empty catalog, a 404).
     - A proprietary policy system (`api/authorization/custom-engine`, design 13.5). No container.
       `acme_policy.py` stands in for a proprietary service: `AcmePolicy.may(subjects, action, resource)`
       over a `policy.json` in the service's own names, recording each question it is asked.
@@ -4157,6 +4171,21 @@ exchange, across the same surfaces.
       one call to `AcmePolicy.may`. The same agent, users and table as `existing-model`. The test also
       asserts that every recorded question is in the service's names, and that a policy service that
       raises stops the run (a 500, no tool run): an engine that cannot answer never approves.
+      - As built (iteration 37b, 2026-12-07):
+        - Acme's names: `employees/{subject}`, `roles/{name}`, `agents/{id}`, the levels `agents.view`,
+          `agents.operate` and `agents.own`, and the tools as the permissions `invoices.read` and
+          `refunds.create` on `agents/{agent}`. Every other subject form and `resource.tag` are null.
+          `policy.json` holds role bindings (`members`, `resource`, `permissions`).
+        - The record is an audit log the service keeps, one JSON line per question with its answer, in the
+          file the block's `audit_log` setting names; the test points it at a file of its own with
+          `AK_AUTHORIZATION__AUDIT_LOG`, which reaches the block's extras like any setting.
+        - `AcmePolicy` reads the policy for every question, as the service would answer from its current
+          policy. So the failing service is a second app (port 8001) whose policy file, present at startup,
+          is deleted once it serves: the chat is a 500 naming `acme could not answer: FileNotFoundError`.
+          A policy file missing at startup is an `AKConfigError` naming `authorization.policy_file`.
+        - `_allowed` asks the service on a worker thread (`asyncio.to_thread`), since it blocks.
+        - The refusal reason (`Tool 'refund' is refused by the acme policy`) is asserted as in
+          `existing-model`, through the authorizer `config.yaml` builds, in the test process.
     - Downstream credentials (`api/identity/token-exchange`). A compose stack of Keycloak 26.2 or later
       (realm `ak`: a public client `ak-api` that users sign in to, a confidential client
       `ak-agent` with standard token exchange enabled, a client `orders-api` as the downstream

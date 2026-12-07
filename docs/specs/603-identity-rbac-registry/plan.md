@@ -2196,6 +2196,10 @@ and one PR (`feature/603-examples`), after Phase H merges. No framework change.
     `cerbos compile`) was refused by the session's permission check.
   - The `casbin` and `openfga` locks resolve `agentkernel` 0.10.2 from PyPI, which has neither extra, so
     they hold neither SDK: re-lock both once a release carries the extras.
+  - Later (iteration 37b, 2026-12-07): the `openfga` suite passes (6) against the local stand-in for the
+    OpenFGA HTTP API written for 37b; the four `pyproject.toml` files gain the `[tool.black]` block (line
+    length 120) and the two `mypy` settings every other example has, the code is reformatted to it, and each
+    example gains the `.gitignore` the iteration 36 examples have.
 
 ### Iteration 37b: Examples of an existing policy system
 
@@ -2207,6 +2211,35 @@ and one PR (`feature/603-examples`), after Phase H merges. No framework change.
 - **Steps:** the spec's "An existing policy system" and "A proprietary policy system" sub-points. The
   first runs on OpenFGA until Q28 names another system.
 - **Verify:** `uv run pytest -s` in each (the first with docker running; the second needs no service).
+- **As built (2026-12-07, on `feature/603-examples`):** two examples sharing one `app.py` (agent `billing`,
+  tools `lookup_invoice` and `refund`) and one table, each with `config.yaml`, `README.md`, `pyproject.toml`,
+  `build.sh`, `.gitignore` and `uv.lock`; no package code changed. `existing-model` adds `model.fga`,
+  `model.json`, `seed.py` and `docker-compose.yaml` (OpenFGA v1.23.0 on port 8089), with 6 tests;
+  `custom-engine` adds `acme_policy.py`, `authorizer.py` and `policy.json`, with 8 tests. What was settled
+  beyond the spec's text is in its two sub-points.
+  - Verified with no docker daemon, using the scripted stand-in for the model of iteration 36:
+    - `custom-engine` passes (8). Eight breakages each fail it: `mapping.tool` removed, `refund` renamed to a
+      permission the policy lacks, `SUPPORT` given `refunds.create`, roles never sent, the user in OAK's
+      default name (caught by the audit-log test alone), a service failure turned into an approval or into
+      a quiet refusal (caught by the failing-service test), and the audit line not written. Its app also
+      stops at startup, naming `authorization.policy_file`, when the policy file is missing.
+    - `existing-model` skips cleanly without docker, and passes (6) against a local stand-in for the
+      OpenFGA HTTP API (not committed: stores, models, writes, `batch-check`, `healthz`; it evaluates
+      direct tuples, usersets, `user:*` and unions with computed usersets, and answers a check naming a
+      type, relation or user type the model does not allow with an error, as OpenFGA does), the docker
+      calls taken out of a copy of the test. Seven breakages each fail it there: `mapping.tool` removed,
+      `refund` named as itself, `SUPPORT` given `can_refund`, `FIN_APPROVER` losing it, roles in OAK's
+      default name, `authenticated` left at its default, and the write level in OAK's default name.
+    - Offline, through the real `OpenFGAAuthorizer` over the repo's `FakeOpenFGA` loaded with the example's
+      model: every caller's level, tool decisions and listing match the table, and every user, relation,
+      object and contextual tuple sent is in the model's names. `seed()` runs through the real SDK against a
+      recording stand-in (the store, `model.json` as is, the five tuples), and a parse of `model.fga` gives
+      the same types, direct user types and implications as `model.json`.
+    - isort, black and the examples' ruff rules are clean.
+  - **Not run:** the OpenFGA container (the real server's validation of `model.json` included), and either
+    suite against a real model.
+  - The `existing-model` lock resolves `agentkernel` 0.10.2, which has no `openfga` extra: re-lock it, with
+    iteration 37's `casbin` and `openfga`, once a release carries the extras.
 
 ### Iteration 38: Token exchange and the credential store
 

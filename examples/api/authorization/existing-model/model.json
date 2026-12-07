@@ -1,0 +1,128 @@
+{
+  "schema_version": "1.1",
+  "type_definitions": [
+    {
+      "type": "employee"
+    },
+    {
+      "type": "job_role",
+      "relations": {
+        "member": {
+          "this": {}
+        }
+      },
+      "metadata": {
+        "relations": {
+          "member": {
+            "directly_related_user_types": [
+              {
+                "type": "employee"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "type": "ai_agent",
+      "relations": {
+        "owner": {
+          "this": {}
+        },
+        "operator": {
+          "union": {
+            "child": [
+              {
+                "this": {}
+              },
+              {
+                "computedUserset": {
+                  "relation": "owner"
+                }
+              }
+            ]
+          }
+        },
+        "viewer": {
+          "union": {
+            "child": [
+              {
+                "this": {}
+              },
+              {
+                "computedUserset": {
+                  "relation": "operator"
+                }
+              }
+            ]
+          }
+        },
+        "can_view_invoices": {
+          "this": {}
+        },
+        "can_refund": {
+          "this": {}
+        }
+      },
+      "metadata": {
+        "relations": {
+          "owner": {
+            "directly_related_user_types": [
+              {
+                "type": "employee"
+              },
+              {
+                "type": "job_role",
+                "relation": "member"
+              }
+            ]
+          },
+          "operator": {
+            "directly_related_user_types": [
+              {
+                "type": "employee"
+              },
+              {
+                "type": "job_role",
+                "relation": "member"
+              }
+            ]
+          },
+          "viewer": {
+            "directly_related_user_types": [
+              {
+                "type": "employee"
+              },
+              {
+                "type": "job_role",
+                "relation": "member"
+              }
+            ]
+          },
+          "can_view_invoices": {
+            "directly_related_user_types": [
+              {
+                "type": "employee"
+              },
+              {
+                "type": "job_role",
+                "relation": "member"
+              }
+            ]
+          },
+          "can_refund": {
+            "directly_related_user_types": [
+              {
+                "type": "employee"
+              },
+              {
+                "type": "job_role",
+                "relation": "member"
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
