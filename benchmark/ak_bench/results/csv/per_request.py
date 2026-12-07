@@ -5,6 +5,7 @@ from typing import Any, ClassVar
 
 from agentkernel.core import TraceStage
 
+from ak_bench.fetchers.core.trace import TraceFetcher
 from ak_bench.load.driver.base import ClientDriver
 from ak_bench.load.records import RequestRecord
 from ak_bench.results.common.keyed_csv import KeyedCsv
@@ -38,12 +39,12 @@ class ClientRequests:
         """Replaces client-requests.csv with one row per request."""
         # Microseconds, so `plot` puts each request in the same time window the step's own clock would
         rows = ({c: KeyedCsv.cell(getattr(r, c), "microseconds") for c in cls.COLUMNS} for r in records)
-        KeyedCsv(step_dir / cls.FILE, cls.COLUMNS, ["request_id"]).replace(rows)
+        KeyedCsv(step_dir / cls.FILE, cls.COLUMNS).replace(rows)
 
     @classmethod
     def read(cls, step_dir: Path) -> list[dict[str, Any]]:
         """The rows with times as datetimes and latency_s as a float (None when empty)."""
-        rows = KeyedCsv(step_dir / cls.FILE, [], []).read()
+        rows = KeyedCsv(step_dir / cls.FILE, []).read()
         for row in rows:
             row |= {c: KeyedCsv.parse_ts(row[c]) for c in cls.TIMES}
             row["latency_s"] = float(row["latency_s"]) if row["latency_s"] else None
@@ -51,7 +52,7 @@ class ClientRequests:
 
 
 class PerRequestWriter:
-    """Joins client-requests.csv to stage-timestamps.csv by request id and writes per-request.csv."""
+    """Joins client-requests.csv to the stage-timestamps CSVs by request id and writes per-request.csv."""
 
     COLUMNS: ClassVar[list[str]] = [
         "request_id",
@@ -73,10 +74,10 @@ class PerRequestWriter:
     def write(self, step_dir: Path) -> list[dict[str, Any]]:
         """Replaces per-request.csv and returns its rows (datetimes and floats, not CSV cells)."""
         stages: dict[str, dict[str, datetime]] = defaultdict(dict)
-        for row in KeyedCsv(step_dir / "stage-timestamps.csv", [], []).read():
+        for row in KeyedCsv.family_rows(step_dir, TraceFetcher.family_file):
             stages[row["request_id"]][row["stage"]] = KeyedCsv.parse_ts(row["ts"])
         rows = [self._row(r, stages.get(r["request_id"], {})) for r in ClientRequests.read(step_dir)]
-        KeyedCsv(step_dir / "per-request.csv", self.COLUMNS, ["request_id"]).replace(rows)
+        KeyedCsv(step_dir / "per-request.csv", self.COLUMNS).replace(rows)
         return rows
 
     def _row(self, r: dict[str, Any], ts: dict[str, datetime]) -> dict[str, Any]:

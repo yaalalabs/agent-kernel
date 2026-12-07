@@ -10,7 +10,7 @@ from ak_bench.errors import BenchConfigError
 from ak_bench.hosts.registry import HostRegistry
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "ak-bench.example.yaml"
-REQUIRED = {"step_run": {"time_window_s": 1}, "fetchers": {"default": {"poll_interval_s": 5}}}
+REQUIRED = {"step_run": {"throughput_latency_window_s": 1}, "fetchers": {"default": {"poll_interval_s": 5}}}
 
 
 @pytest.fixture(autouse=True)
@@ -62,7 +62,7 @@ def test_example_fetcher_keys_fit_the_lambda_host():
 @pytest.mark.parametrize(
     "data, key",
     [
-        ({"fetchers": REQUIRED["fetchers"], "step_run": {}}, "step_run.time_window_s"),
+        ({"fetchers": REQUIRED["fetchers"], "step_run": {}}, "step_run.throughput_latency_window_s"),
         ({"step_run": REQUIRED["step_run"], "fetchers": {"sqs": {"poll_interval_s": 5}}}, "fetchers.default.poll_interval_s"),
         ({"step_run": REQUIRED["step_run"], "fetchers": {"default": {}}}, "fetchers.default.poll_interval_s"),
         ({"step_run": REQUIRED["step_run"]}, "fetchers"),
@@ -79,7 +79,7 @@ def test_unknown_top_level_key_is_named(tmp_path):
 
 
 def test_unknown_key_is_named(tmp_path):
-    data = {**REQUIRED, "step_run": {"time_window_s": 1, "befor_window_s": 2}}
+    data = {**REQUIRED, "step_run": {"throughput_latency_window_s": 1, "befor_window_s": 2}}
     with pytest.raises(BenchConfigError, match=r"step_run\.befor_window_s"):
         load(write(tmp_path, data))
 
@@ -130,14 +130,27 @@ def test_poll_interval_for():
 
 
 @pytest.mark.parametrize("width", [0, -1, 1e-7])
-def test_time_window_must_be_positive(width):
-    with pytest.raises(ValueError, match="time_window_s"):
-        BenchConfig.model_validate({**REQUIRED, "step_run": {"time_window_s": width}})
+def test_throughput_latency_window_must_be_positive(width):
+    with pytest.raises(ValueError, match="throughput_latency_window_s"):
+        BenchConfig.model_validate({**REQUIRED, "step_run": {"throughput_latency_window_s": width}})
+
+
+def test_old_time_window_key_is_refused_naming_the_new_one():
+    with pytest.raises(ValueError, match="time_window_s was renamed to step_run.throughput_latency_window_s"):
+        BenchConfig.model_validate({**REQUIRED, "step_run": {"time_window_s": 1, "throughput_latency_window_s": 1}})
+
+
+def test_poll_interval_0_is_kept_and_below_0_refused():
+    config = BenchConfig.model_validate({**REQUIRED, "fetchers": {"default": {"poll_interval_s": 5}, "sqs": {"poll_interval_s": 0}}})
+    assert config.fetchers.poll_interval_for("sqs", 60) == 0
+    assert config.fetchers.poll_interval_for("aws.ecs_api", 0) == 0  # the fetcher's own 0 is not swapped for the default
+    with pytest.raises(ValueError, match="poll_interval_s"):
+        BenchConfig.model_validate({**REQUIRED, "fetchers": {"default": {"poll_interval_s": -1}}})
 
 
 def test_after_all_steps_wait_must_not_be_negative():
     with pytest.raises(ValueError, match="after_all_steps_wait_s"):
-        BenchConfig.model_validate({**REQUIRED, "step_run": {"time_window_s": 1, "after_all_steps_wait_s": -1}})
+        BenchConfig.model_validate({**REQUIRED, "step_run": {"throughput_latency_window_s": 1, "after_all_steps_wait_s": -1}})
 
 
 def test_check_names_refuses_unknown_name_listing_known():
@@ -181,15 +194,15 @@ def test_mock_agent_half_set_loads(tmp_path):
 
 
 def test_fast_config(fast_config):
-    assert fast_config.step_run.time_window_s == 0.1
+    assert fast_config.step_run.throughput_latency_window_s == 0.1
     assert fast_config.fetchers.poll_interval_for("x") == 0.05
 
 
 def test_env_vars_override_the_file(tmp_path, monkeypatch):
-    monkeypatch.setenv("AK_BENCH_STEP_RUN__TIME_WINDOW_S", "7")
+    monkeypatch.setenv("AK_BENCH_STEP_RUN__THROUGHPUT_LATENCY_WINDOW_S", "7")
     monkeypatch.setenv("AK_BENCH_LOAD_STEPS", "[2, 4]")
     config = load(write(tmp_path, REQUIRED))
-    assert config.step_run.time_window_s == 7
+    assert config.step_run.throughput_latency_window_s == 7
     assert config.load_steps == [2, 4]
 
 
@@ -211,7 +224,7 @@ def test_cli_config_flag_sets_the_path(tmp_path):
     path = write(tmp_path, REQUIRED)
     # The config loads from --config; the plot is then refused (no deployments) with exit code 1
     assert BenchCli().run(["--config", str(path), "--results-dir", str(tmp_path), "plot", "--run-id", "r"]) == 1
-    assert BenchConfig.get().step_run.time_window_s
+    assert BenchConfig.get().step_run.throughput_latency_window_s
     assert os.environ["AK_BENCH_CONFIG_PATH_OVERRIDE"] == str(path)
 
 

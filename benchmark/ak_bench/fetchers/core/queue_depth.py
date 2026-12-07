@@ -21,9 +21,10 @@ class QueueInfo:
 
 class QueueDepthFetcher(BaseFetcher[QueueInfo]):
     result_type = QueueInfo
+    family_file = "queue-depth"
 
     def store(self, result: QueueInfo, results: Path) -> None:
-        KeyedCsv(results / "queue-depth.csv", ["ts", "queue", "waiting", "in_flight", "fetcher"], ["ts", "queue", "fetcher"]).upsert(
+        KeyedCsv(self.csv_path(results), ["ts", "queue", "waiting", "in_flight", "fetcher"]).append(
             {**asdict(sample), "fetcher": self.name} for sample in result.samples
         )
 

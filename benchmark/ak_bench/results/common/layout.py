@@ -15,7 +15,7 @@ class ResultsLayout:
         return self.run_dir() / "run.log"
 
     def deployment_dir(self, platform: str, host: str, mode: str, message_type: str) -> Path:
-        """Holds state.json, run-metadata.json and cost.csv."""
+        """Holds state.json, run-metadata.json and the cost CSVs."""
         return self.run_dir() / platform / host / mode / message_type
 
     def test_type_dir(self, platform: str, host: str, mode: str, message_type: str, test_type: str) -> Path:

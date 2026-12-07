@@ -271,10 +271,10 @@ class AfterAllSteps(Command):
                 continue
             run_log.info(f"step {key}: {len(per_step)} fetchers")
             for f in per_step:
-                invoker.fetch_and_store(f, "after_all_steps", self._time(times["started"]), self._time(times["ended"]), step_dir)
+                invoker.fetch_and_store(f, "after_all_steps", self._time(times["started"]), self._time(times["ended"]), step_dir, replace=True)
         for f in fetchers:
             if not f.per_step:
-                invoker.fetch_and_store(f, "after_all_steps", self._time(data["deploy_started"]), end, state.path.parent)
+                invoker.fetch_and_store(f, "after_all_steps", self._time(data["deploy_started"]), end, state.path.parent, replace=True)
         with state.update() as d:
             d["after_all_steps_at"] = KeyedCsv.cell(end)
 
@@ -295,7 +295,7 @@ class Plot(Command):
                 self.draw(state)
 
     def draw(self, state: DeploymentState) -> None:
-        """Builds every step's CSVs, draws its graphs from them, then the cost graph when cost.csv exists. The caller holds the lock."""
+        """Builds every step's CSVs, draws its graphs from them, then the cost graph when a cost CSV exists. The caller holds the lock."""
         data = state.read()
         run_log = self._run_log(data["run_id"], "plot")
         host, deployment, deployment_dir = HostRegistry.get(data["host"]), self._deployment(data), state.path.parent
@@ -364,7 +364,7 @@ class PostRun(Command):
         fetchers = HostRegistry.get(data["host"]).fetchers.after_teardown
         run_log.info(f"post-run of {data['deployment_id']}: after_teardown fetchers {', '.join(f.name for f in fetchers) or 'none'}")
         for f in fetchers:
-            invoker.fetch_and_store(f, "after_teardown", start, end, state.path.parent)
+            invoker.fetch_and_store(f, "after_teardown", start, end, state.path.parent, replace=True)
         FetcherGraphs(run_log).draw(fetchers, state.path.parent)
 
 

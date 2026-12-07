@@ -118,10 +118,15 @@ Contract (`fetchers/core/base.py`):
 - **Window:** `fetch()` gets `(start, end)` from the list it is in (see the architecture skill). Read exactly that
   window when the source has history. A source with only a current value (SQS depth, a describe call) returns one
   sample at `end` and belongs in `during_step`.
-- **Timestamps:** timezone-aware UTC `datetime`. A value the source gives per period (a metric datapoint, a
-  `bin()` row) gets `ts` = the **end** of the period, because it is only known once the period is over. Such a
-  fetcher sets `self.period_s` (a `BaseFetcher` attribute): `per-time-window.csv` then fills each sample across the
-  period **before** its `ts` (`WindowGrid.fill_periods`), however many samples there are.
+- **Timestamps:** timezone-aware UTC `datetime`, with the precision the source has. Every value is stored and drawn at the time it describes, with the precision its source has. Never squeeze a value into wider time slots than its own: a sub-second reading stays sub-second, a per-minute value is drawn across its minute. Pick one of two kinds:
+  - **Point reading** (`period_s = None`, the default): true at one moment (SQS queue depth). `per-time-window.csv`
+    keeps it on its own row at its exact `ts`, never grouped into a window.
+  - **Span value**: a value the source gives per period (a metric datapoint, a `bin()` row) gets `ts` = the **end**
+    of the period, because it is only known once the period is over, and the fetcher sets `self.period_s` (a
+    `BaseFetcher` attribute). `per-time-window.csv` puts it on the row at its period start (`ts - period_s`, clipped to
+    the step start) and the graphs draw it flat across the whole period.
+  - A fetcher that reads several workers in one read stamps them all with **one** `ts`, so they combine on one row
+    (p0..p100, min / avg / max are taken over the values of one moment or period only).
 - **Late data:** a source that publishes with a delay must not report a recent period as 0. Clip the read to
   `now - <delay>` (a constructor parameter with a measured default) so a missing recent period is left out, not zero
   (`DelayedPeriods` in `fetchers/aws/common/periods.py` does this on an epoch `TimeGrid`; use `TimeGrid`, never
@@ -132,9 +137,9 @@ Contract (`fetchers/core/base.py`):
   (scaling: every tier's newest sample is at or after the load end) keeps a delayed read from passing before the
   source has published the load; a new family with delayed data overrides `has_data_after()` the same way.
 - **One sample per period, zeros included** for a fetcher that isn't polled (`after_step` etc.). Leaving idle periods
-  out makes gaps show as empty cells. Without `period_s`, a non-polled series carries each value forward only for its
-  smallest gap between samples (`WindowGrid.fill`), and a series of one sample fills only its own window. A polled
-  (`during_step`) series carries for 1.5 × its poll interval instead (polls run start to start).
+  out leaves a gap in a span-value line, and a point-reading line joins straight over it, hiding the idle time.
+  Nothing is carried forward: a value fills only its own row. A failed poll stores nothing, so the point-reading line
+  joins the readings on either side of it; the failure is an `ERROR` line in the run log.
 - **Outside the steps the deployment can be empty.** `after-all-steps` or `post-run` on a deployment whose
   `deploy.sh` never finished passes `Deployment("", {}, {}, {}, {})`. A fetcher meant for `after_all_steps` / `after_teardown` (cost) should work from
   `run.deployment_id` alone, and every fetcher must cope with empty `resources` / `queues` / `logs` (return an empty
@@ -143,7 +148,7 @@ Contract (`fetchers/core/base.py`):
 - **Tiers:** loop over `deployment.resources` (scaling, resources), `deployment.queues` (queue depth) or
   `deployment.logs` (trace / log-based). Read the ids from there, never build names from tier names. If you need a
   new id, it is a new key in the host's `deployment.json` (see `ak-dev-bench-new-host`).
-- **Stateless and thread-safe.** The same object can be in several lists and in several hosts, and `fetch()` can run
+- **Stateless and thread-safe.** The same object can be in a storing list plus `cooldown_checks` and in several hosts, and `fetch()` can run
   in two threads at once (a `during_step` poll and the cool-down check). No per-call state on `self`; share only
   thread-safe clients (boto3 clients are, boto3 `Session` objects are not).
 - **No cloud call at construction.** Host bundles are built at import time of `hosts/<platform>.py`, which every
@@ -161,8 +166,7 @@ Family-specific fields:
 - `ScalingInfoFetcher`: `count_types` lists the `count_type`s it emits (`"running"`, `"desired"`). For
   `cooldown_checks` it must return a `running` sample for **every** tier on every read: `is_settled()` compares each
   tier's latest `running` with its starting value, so a tier missing from a read means "not settled". Declared types lay
-  out empty columns when nothing was stored. `WorkerSpan(tier, worker, started, stopped | None, extra)`: spans are
-  merged by worker id (latest wins), so a `during_step` fetcher may return every worker it sees each poll.
+  out empty columns when nothing was stored.
 - `ResourceUsageFetcher`: `metrics = frozenset({(metric, stat), ...})`, e.g. `("cpu_pct", "max")`. `stat` is
   `value` (one value per worker → p0..p100 columns), or `min` / `avg` / `max` (one column). Another stat is
   averaged; give `results/csv/resource_columns.py` a rule for it if that's wrong. `worker=None` for tier-level values.
@@ -186,8 +190,8 @@ Family-specific fields:
 
 ## Step 5: Bind it to a host
 
-Add the object to one or more of the host's `FetcherSchedule` lists in `hosts/<platform>.py` (see
-`ak-dev-bench-new-host`). Place it where its data exists:
+Add the object to **one** storing list of the host's `FetcherSchedule` in `hosts/<platform>.py` (see
+`ak-dev-bench-new-host`), plus `cooldown_checks` if it decides when the cool-down ends. Place it where its data exists:
 
 - current value only, no history (queue depth, running count) → `during_step` (and `cooldown_checks` if it can say "settled");
 - history kept longer than the run, arriving within minutes (logs, most metrics) → `after_all_steps`: one wait at the end
@@ -197,6 +201,13 @@ Add the object to one or more of the host's `FetcherSchedule` lists in `hosts/<p
 - scaling or queue depth fetcher that should end the cool-down → `cooldown_checks` (scaling needs `"running"`).
 
 Results need no change: columns and graphs are laid out from the host's lists by family.
+
+**One CSV per fetcher, never shared.** Each fetcher writes only its own `<family>.<fetcher>.csv`; two fetchers must
+never write the same CSV, or data is lost (a re-read deletes the fetcher's file). A fetcher is in **at most one
+storing list** (`during_step`, `after_step`, `after_all_steps`, `after_teardown`): in two, the later list's re-read
+deletes what the earlier one stored (a live-only source such as SQS loses the whole step's history).
+`cooldown_checks` stores nothing, so a fetcher can also sit there. Need the same source in two storing lists? Make
+two fetchers with different names, so each has its own file. `FetcherSchedule.validate()` refuses a fetcher in two storing lists before anything is deployed.
 
 `per_step` (a `BaseFetcher` class flag) says whether the data belongs to one step (`True`, the default) or the whole
 run (`False`). The family sets it (only `CostFetcher` is `False`); override it in the subclass only if this fetcher's
@@ -232,5 +243,5 @@ a `cloudwatch_metric.py`).
 - [ ] Only `fetch()` written; returns the family type; `name` set and unique; `count_types` / `metrics` declared
 - [ ] Loops over the deployment's tiers / queues / logs; timestamps UTC, period values at period end; late data clipped
 - [ ] Stateless, thread-safe, no cloud call in `__init__`; errors raise
-- [ ] Bound in the host's lists where its data exists
+- [ ] Bound in one storing list where its data exists (plus `cooldown_checks` if needed); writes only its own CSV
 - [ ] Cloud-free tests pass; ruff clean; #786 design updated

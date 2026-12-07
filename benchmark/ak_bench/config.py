@@ -26,9 +26,17 @@ class StepRunConfig(BaseModel):
     after_step_wait_s: float = 60
     after_all_steps_wait_s: float = Field(default=0, ge=0)  # counted from the last step's end; at least the slowest fetcher's data delay
     client_timeout_s: float = 300
-    time_window_s: float = Field(ge=1e-6)  # timedelta rounds anything smaller to 0
+    throughput_latency_window_s: float = Field(ge=1e-6)  # timedelta rounds anything smaller to 0
     cooldown_poll_interval_s: float = 10
     cooldown_lookback_s: float = 180
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_old_name(cls, data: object) -> object:
+        """Names the new key, so a config from before the rename fails with the fix in the message."""
+        if isinstance(data, dict) and "time_window_s" in data:
+            raise ValueError("step_run.time_window_s was renamed to step_run.throughput_latency_window_s")
+        return data
 
 
 class SteadyTrafficConfig(BaseModel):
@@ -48,7 +56,7 @@ class SteadyTrafficConfig(BaseModel):
 class FetcherSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    poll_interval_s: float = Field(gt=0)
+    poll_interval_s: float = Field(ge=0)  # 0 = read again as soon as the last read returns
 
 
 class FetchersConfig(RootModel[dict[str, FetcherSettings]]):
@@ -63,7 +71,7 @@ class FetchersConfig(RootModel[dict[str, FetcherSettings]]):
         """fetchers.<name>, else the fetcher's own poll_interval_s, else fetchers.default."""
         if name in self.root:
             return self.root[name].poll_interval_s
-        return own or self.root["default"].poll_interval_s
+        return own if own is not None else self.root["default"].poll_interval_s
 
     def check_names(self, known: set[str]) -> None:
         for name in self.root:
@@ -102,7 +110,7 @@ class MockAgentConfig(BaseModel):
 class BenchConfig(BaseSettings):
     """Loaded like AKConfig (without AK's internal loader): ak-bench.yaml in the working directory (path override
     AK_BENCH_CONFIG_PATH_OVERRIDE, which `--config` sets) and `AK_BENCH_`-prefixed environment variables, nested keys joined with `__`
-    (e.g. AK_BENCH_STEP_RUN__TIME_WINDOW_S). Read it with BenchConfig.get().
+    (e.g. AK_BENCH_STEP_RUN__THROUGHPUT_LATENCY_WINDOW_S). Read it with BenchConfig.get().
     """
 
     yaml_file_env_var: ClassVar[str] = "AK_BENCH_CONFIG_PATH_OVERRIDE"

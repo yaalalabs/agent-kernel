@@ -106,7 +106,7 @@ class StepMetadataWriter:
                 "cooldown_lookback_s": cfg.cooldown_lookback_s,
                 "poll_intervals_s": {f.name: config.fetchers.poll_interval_for(f.name, f.poll_interval_s) for f in host.fetchers.all()},
                 "client_timeout_s": cfg.client_timeout_s,
-                "time_window_s": cfg.time_window_s,
+                "throughput_latency_window_s": cfg.throughput_latency_window_s,
                 "percentile_method": METHOD,
                 "seed": record.seed,
                 # Microseconds, so `plot` lays the windows out on the step's own clock (client-requests.csv matches)

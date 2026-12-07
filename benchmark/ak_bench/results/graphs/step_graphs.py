@@ -16,12 +16,52 @@ from ak_bench.results.csv.per_request import DURATION_STAGES
 from ak_bench.results.graphs.plots import AXIS, BOX_NOTE, DOT, INK2, MUTED, PCTS, SERIES, Plots
 
 
+class Timeline:
+    """per-time-window.csv on one time axis, in seconds from the step start (the first window row)."""
+
+    def __init__(self, rows: list[dict[str, str]], host: Host, ended: str | None = None):
+        # a folder `plot` can't rebuild keeps its old file: one row per window, no ts column
+        self.rows = [r if r.get("ts") else r | {"ts": r["window_start"]} for r in rows]
+        self.windows = [r for r in self.rows if r.get("window_start")]
+        self.t0 = KeyedCsv.parse_ts(self.windows[0]["ts"]) if self.windows else None
+        self.x = numpy.array([(KeyedCsv.parse_ts(r["ts"]) - self.t0).total_seconds() for r in self.rows]) if self.t0 else numpy.array([])
+        self.wx = self.x[[bool(r.get("window_start")) for r in self.rows]] if self.t0 else numpy.array([])
+        # the step's real end from step-metadata.json; without it, the last row's time
+        self.end = (KeyedCsv.parse_ts(ended) - self.t0).total_seconds() if ended and self.t0 else float(self.x.max()) if len(self.x) else 0.0
+        self.periods = {f.name: f.period_s for f in host.fetchers.all() if f.period_s}
+
+    def series(self, column: str, fetcher: str) -> tuple[numpy.ndarray, numpy.ndarray]:
+        """The rows where the column has a value, as (x, y): a point reading at its time, a span value flat across its period.
+
+        A failed poll has no row, so the line joins the readings on either side of it (the failure is in the run log).
+        """
+        y = Plots.values(self.rows, column)
+        x, y = self.x[numpy.isfinite(y)], y[numpy.isfinite(y)]
+        if (period := self.periods.get(fetcher)) is not None:
+            return self.spans(x, y, self.t0.timestamp() if self.t0 else 0.0, period, self.end)
+        return x, y
+
+    @staticmethod
+    def spans(x: numpy.ndarray, y: numpy.ndarray, t0: float, period_s: float, end: float) -> tuple[numpy.ndarray, numpy.ndarray]:
+        """Each value from its row to its period's end (the next edge of the epoch grid, clipped to `end`), a gap where periods don't touch."""
+        ends = numpy.minimum((numpy.floor((t0 + x) / period_s + 1e-9) + 1) * period_s - t0, end)
+        xs, ys = [], []
+        for k, (a, b, v) in enumerate(zip(x, ends, y, strict=True)):
+            xs += [a, b]
+            ys += [v, v]
+            if k + 1 < len(x) and x[k + 1] > b + 1e-9:
+                xs.append(numpy.nan)
+                ys.append(numpy.nan)
+        return numpy.array(xs, dtype=float), numpy.array(ys, dtype=float)
+
+
 class StepPlots(Plots):
     """The graphs of one step (`step-<N>/graphs/`), from its per-request.csv, per-time-window.csv and step-metadata.json."""
 
     def draw(self, step_dir: Path, test_type: str, host: Host, deployment: Deployment) -> None:
         requests = self.read(step_dir / "per-request.csv")
-        windows = self.read(step_dir / "per-time-window.csv")
+        meta = json.loads((step_dir / "step-metadata.json").read_text()) if (step_dir / "step-metadata.json").exists() else {}
+        windows = Timeline(self.read(step_dir / "per-time-window.csv"), host, meta.get("ended"))
         graphs, name = step_dir / "graphs", f"{test_type}, {step_dir.name}"
         self.save(graphs / "01-stage-times.png", lambda: self._stage_times(requests, name), BOX_NOTE)
         self.save(
@@ -39,7 +79,7 @@ class StepPlots(Plots):
         if test_type == TestType.STEADY:
             self.save(
                 graphs / "04-every-request.png",
-                lambda: self._every_request(step_dir, requests, windows, name),
+                lambda: self._every_request(meta, requests, windows, name),
                 "Bands and line: percentiles of the requests sent in each window. Timed-out requests are drawn on the timeout line.",
             )
         self.save(
@@ -84,26 +124,22 @@ class StepPlots(Plots):
         ax.set_xlabel("seconds")
         return fig
 
-    def _time_axis(self, windows: list[dict[str, str]]) -> numpy.ndarray:
-        """Window starts in seconds from the step start (the first window's start)."""
-        starts = [KeyedCsv.parse_ts(w["window_start"]) for w in windows]
-        return numpy.array([(t - starts[0]).total_seconds() for t in starts]) if starts else numpy.array([])
-
-    def _count_panels(self, axes, windows, x, host: Host, deployment: Deployment) -> None:
+    def _count_panels(self, axes, tl: Timeline, host: Host, deployment: Deployment) -> None:
         """One worker panel per tier: each count type of each scaling fetcher as its own line."""
         scaling = [(ct, f) for f in host.fetchers.in_step_lists(ScalingInfoFetcher) for ct in sorted(f.count_types)]
         periods = sorted({f.period_s for _, f in scaling if f.period_s})
         for ax, tier in zip(axes, list(deployment.resources) or [""], strict=True):
-            drawn = [self.values(windows, f"{tier}.{ct}.{f.name}") for ct, f in scaling]
-            for i, ((ct, f), values) in enumerate(zip(scaling, drawn, strict=True)):
+            lines = [tl.series(f"{tier}.{ct}.{f.name}", f.name) for ct, f in scaling]
+            drawn = [y for _, y in lines]
+            for i, ((ct, f), (xs, values)) in enumerate(zip(scaling, lines, strict=True)):
                 color = SERIES[i % len(SERIES)]
-                if f.period_s:  # no per-window dots: they would read as one reading per window, not one per period
-                    ax.step(x, values, where="post", color=color, label=f"{ct} ({f.name}, one value per {f.period_s:g} s)")
+                if f.period_s:  # flat across each period, no dots: one value per period, not per reading
+                    ax.plot(xs, values, color=color, label=f"{ct} ({f.name}, one value per {f.period_s:g} s)")
                 else:
-                    ax.step(x, values, where="post", color=color, label=f"{ct} ({f.name})", **DOT)
+                    ax.plot(xs, values, color=color, label=f"{ct} ({f.name})", **DOT)
             if self.has_data(*drawn):
                 for period_s in periods:
-                    self._period_edges(ax, windows, x, period_s)
+                    self._period_edges(ax, tl, period_s)
             ax.set_title(f"tier: {tier}" if tier else "no tiers", color=INK2)
             ax.set_ylabel("workers")
             self.no_data(ax, self.has_data(*drawn))
@@ -112,24 +148,21 @@ class StepPlots(Plots):
                 ax.legend(loc="upper right", ncol=2)
 
     @staticmethod
-    def _period_edges(ax, windows, x, period_s: float) -> None:
+    def _period_edges(ax, tl: Timeline, period_s: float) -> None:
         """A dotted line at each period edge (the epoch grid the fetchers bin on), so a period's value reads as one number for all of it."""
-        if not len(x):
+        if tl.t0 is None:
             return
-        first = -KeyedCsv.parse_ts(windows[0]["window_start"]).timestamp() % period_s
-        width = x[1] - x[0] if len(x) > 1 else 1.0
-        # at the start of the window holding the edge: that window already takes the later period, so the line meets the step
-        for edge in numpy.arange(first, x[-1] + width, period_s):
-            ax.axvline(numpy.floor(edge / width) * width, color=MUTED, lw=0.8, ls=":", zorder=1)
+        for edge in numpy.arange(-tl.t0.timestamp() % period_s, tl.end, period_s):
+            ax.axvline(edge, color=MUTED, lw=0.8, ls=":", zorder=1)
 
-    def _queue_panels(self, axes, windows, x, host: Host, deployment: Deployment) -> None:
+    def _queue_panels(self, axes, tl: Timeline, host: Host, deployment: Deployment) -> None:
         """One panel per queue: waiting and in flight of each queue depth fetcher."""
         transports = [f.name for f in host.fetchers.in_step_lists(QueueDepthFetcher)]
         for ax, queue in zip(axes, deployment.queues, strict=True):
             drawn = []
             for i, (fetcher, kind) in enumerate((f, k) for f in transports for k in ("waiting", "in_flight")):
-                values = self.values(windows, f"{queue}.{kind}.{fetcher}")
-                ax.plot(x, values, color=SERIES[i % len(SERIES)], label=f"{kind} ({fetcher})", **DOT)
+                xs, values = tl.series(f"{queue}.{kind}.{fetcher}", fetcher)
+                ax.plot(xs, values, color=SERIES[i % len(SERIES)], label=f"{kind} ({fetcher})", **DOT)
                 drawn.append(values)
             ax.set_ylabel(f"{queue} queue\n(messages)")
             self.no_data(ax, self.has_data(*drawn))
@@ -141,8 +174,8 @@ class StepPlots(Plots):
         queues, tiers = list(deployment.queues), list(deployment.resources) or [""]
         fig, axes = plt.subplots(2 + len(queues) + len(tiers), 1, figsize=(9, 2 * (2 + len(queues) + len(tiers))), sharex=True, squeeze=False)
         axes = axes[:, 0]
-        x = self._time_axis(windows)
-        tx, rx = self.values(windows, "tx_per_s"), self.values(windows, "rx_per_s")
+        x = windows.wx
+        tx, rx = self.values(windows.windows, "tx_per_s"), self.values(windows.windows, "rx_per_s")
         axes[0].plot(x, tx, color=SERIES[0], label="Tx (sent/s)", **DOT)
         axes[0].plot(x, rx, color=SERIES[1], label="Rx (received/s)", **DOT)
         axes[0].set_ylabel("requests / s")
@@ -150,16 +183,16 @@ class StepPlots(Plots):
         if self.has_data(tx, rx):
             self.zero_based(axes[0], [tx, rx])
             axes[0].legend(loc="upper right", ncol=2)
-        latency = {p: self.values(windows, f"latency_{p}") for p in PCTS}
+        latency = {p: self.values(windows.windows, f"latency_{p}") for p in PCTS}
         self.bands(axes[1], x, latency)
         self.seconds_axis(axes[1], headroom=4)  # about half a decade on top, so the legend stays off the bands
         axes[1].set_ylabel("latency per window")
         self.no_data(axes[1], self.has_data(*latency.values()))
         if self.has_data(*latency.values()):
             axes[1].legend(loc="upper right", ncol=4)
-        self._queue_panels(axes[2 : 2 + len(queues)], windows, x, host, deployment)
-        self._count_panels(axes[2 + len(queues) :], windows, x, host, deployment)
-        self.shade_parts(axes, x, [w["step_part"] for w in windows])
+        self._queue_panels(axes[2 : 2 + len(queues)], windows, host, deployment)
+        self._count_panels(axes[2 + len(queues) :], windows, host, deployment)
+        self.shade_parts(axes, x, [w["step_part"] for w in windows.windows])
         axes[-1].set_xlabel("time (s from step start)")
         fig.suptitle(f"One step from start to end ({name})", x=0.01, ha="left", fontweight="bold")
         return fig
@@ -169,8 +202,7 @@ class StepPlots(Plots):
         n = 1 + len(queues) + len(tiers)
         fig, axes = plt.subplots(n, 1, figsize=(9, 2.2 * n), sharex=True, squeeze=False)
         axes = axes[:, 0]
-        x = self._time_axis(windows)
-        start = KeyedCsv.parse_ts(windows[0]["window_start"]) if windows else None
+        start = windows.t0
         done = sorted((KeyedCsv.parse_ts(r["complete"]) - start).total_seconds() for r in requests if start and r["status"] == "ok" and r["complete"])
         axes[0].step([0.0, *done], range(len(done) + 1), where="post", color=SERIES[0])
         axes[0].axhline(len(requests), color=MUTED, lw=1, ls=":")
@@ -178,19 +210,17 @@ class StepPlots(Plots):
         axes[0].set_title(f"N = {len(requests)} sent; {len(done)} answered, {timeouts} timed out", color=INK2, pad=14)  # room for the step-part names
         axes[0].set_ylabel("responses\nreceived so far")
         self.no_data(axes[0], bool(requests))
-        self._queue_panels(axes[1 : 1 + len(queues)], windows, x, host, deployment)  # queues are read in burst too, so drawn too
-        self._count_panels(axes[1 + len(queues) :], windows, x, host, deployment)
-        self.shade_parts(axes, x, [w["step_part"] for w in windows])
+        self._queue_panels(axes[1 : 1 + len(queues)], windows, host, deployment)  # queues are read in burst too, so drawn too
+        self._count_panels(axes[1 + len(queues) :], windows, host, deployment)
+        self.shade_parts(axes, windows.wx, [w["step_part"] for w in windows.windows])
         axes[-1].set_xlabel("time (s from step start)")
         fig.suptitle(f"One burst step ({name})", x=0.01, ha="left", fontweight="bold")
         return fig
 
-    def _every_request(self, step_dir: Path, requests, windows, name: str) -> Figure:
-        meta = json.loads((step_dir / "step-metadata.json").read_text()) if (step_dir / "step-metadata.json").exists() else {}
+    def _every_request(self, meta: dict, requests, windows: Timeline, name: str) -> Figure:
         timeout = meta.get("client_timeout_s")
         fig, ax = plt.subplots(figsize=(9, 4.8))
-        x = self._time_axis(windows)
-        start = KeyedCsv.parse_ts(windows[0]["window_start"]) if windows else None
+        x, start = windows.wx, windows.t0
         ok = [r for r in requests if start and r["sent"] and r["latency_s"]]
         timed_out = [r for r in requests if start and r["sent"] and r["status"] == "timeout"]
         sent = lambda rows: [(KeyedCsv.parse_ts(r["sent"]) - start).total_seconds() for r in rows]
@@ -200,7 +230,7 @@ class StepPlots(Plots):
             if timed_out:  # drawn only when used: it would stretch the axis far above every answered request
                 ax.axhline(timeout, color=MUTED, lw=1, ls=":")
         width = x[1] - x[0] if len(x) > 1 else 0.0
-        self.bands(ax, x + width / 2, self.by_send_window(windows, requests))
+        self.bands(ax, x + width / 2, self.by_send_window(windows.windows, requests))
         self.seconds_axis(ax)
         ax.set_xlabel("send time (s from step start)")
         ax.set_ylabel("end-to-end latency")
@@ -212,7 +242,7 @@ class StepPlots(Plots):
     @staticmethod
     def by_send_window(windows: list[dict[str, str]], requests: list[dict[str, str]]) -> dict[str, numpy.ndarray]:
         """Latency percentiles of the ok requests *sent* in each window (per-time-window.csv groups them by completion)."""
-        starts = [KeyedCsv.parse_ts(w["window_start"]) for w in windows]
+        starts = [KeyedCsv.parse_ts(w["ts"]) for w in windows]
         sent: list[list[float]] = [[] for _ in starts]
         for r in requests:
             if r["status"] == "ok" and r["sent"] and (k := bisect_right(starts, KeyedCsv.parse_ts(r["sent"])) - 1) >= 0:
@@ -220,10 +250,9 @@ class StepPlots(Plots):
         pcts = [percentiles(v) for v in sent]
         return {p: numpy.array([numpy.nan if q[p] is None else q[p] for q in pcts], dtype=float) for p in PCTS}
 
-    def _resource_usage(self, windows, host: Host, deployment: Deployment, name: str) -> Figure:
-        x = self._time_axis(windows)
-        fig, axes = self.resource_grid(list(deployment.resources), host, x, lambda column: self.values(windows, column))
-        self.shade_parts(list(axes.flat), x, [w["step_part"] for w in windows])
+    def _resource_usage(self, windows: Timeline, host: Host, deployment: Deployment, name: str) -> Figure:
+        fig, axes = self.resource_grid(list(deployment.resources), host, windows.series)
+        self.shade_parts(list(axes.flat), windows.wx, [w["step_part"] for w in windows.windows])
         for ax in axes[-1]:
             ax.set_xlabel("time (s from step start)")
         fig.suptitle(f"Resource usage over one step ({name})", x=0.01, ha="left", fontweight="bold")

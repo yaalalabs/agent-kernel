@@ -23,11 +23,10 @@ class ResourceUsage:
 
 class ResourceUsageFetcher(BaseFetcher[ResourceUsage]):
     result_type = ResourceUsage
+    family_file = "resource-usage"
     metrics: frozenset[tuple[str, str]] = frozenset()  # (metric, stat) pairs; lays out empty columns when nothing was stored
 
     def store(self, result: ResourceUsage, results: Path) -> None:
-        KeyedCsv(
-            results / "resource-usage.csv",
-            ["ts", "tier", "worker", "metric", "stat", "value", "fetcher"],
-            ["ts", "tier", "worker", "metric", "stat", "fetcher"],
-        ).upsert({**asdict(sample), "fetcher": self.name} for sample in result.samples)
+        KeyedCsv(self.csv_path(results), ["ts", "tier", "worker", "metric", "stat", "value", "fetcher"]).append(
+            {**asdict(sample), "fetcher": self.name} for sample in result.samples
+        )

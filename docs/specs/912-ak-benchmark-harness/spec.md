@@ -30,7 +30,7 @@ benchmark/
 │   ├── fetchers/               # the only code that calls a cloud / platform SDK (none in this issue)
 │   │   └── core/               # the contracts and their result types
 │   │       ├── base.py         # BaseFetcher
-│   │       ├── scaling.py      # ScalingInfoFetcher, ScalingInfo, CountSample, WorkerSpan
+│   │       ├── scaling.py      # ScalingInfoFetcher, ScalingInfo, CountSample
 │   │       ├── resources.py    # ResourceUsageFetcher, ResourceUsage, ResourceSample
 │   │       ├── trace.py        # TraceFetcher, TraceInfo
 │   │       ├── queue_depth.py  # QueueDepthFetcher, QueueInfo, QueueDepth
@@ -59,7 +59,7 @@ benchmark/
 │   └── results/
 │       ├── common/
 │       │   ├── layout.py       # ResultsLayout: every path under results/
-│       │   ├── keyed_csv.py    # KeyedCsv: thread-safe upsert-by-key CSV file
+│       │   ├── keyed_csv.py    # KeyedCsv: thread-safe appended / replaced CSV file
 │       │   └── percentiles.py  # PERCENTILES + percentiles() helper
 │       ├── csv/
 │       │   ├── per_request.py  # ClientRequests (client-requests.csv), PerRequestWriter
@@ -174,7 +174,7 @@ class RunStopped(BenchError): ...                # a step, after-all-steps or pl
 `BenchConfig` is loaded the way `AKConfig` is, without AK's internal loader: a pydantic-settings `BaseSettings` whose
 `settings_customise_sources` adds pydantic-settings' `YamlConfigSettingsSource` (UTF-8) after the environment, reading `ak-bench.yaml` in the working directory (path
 override `AK_BENCH_CONFIG_PATH_OVERRIDE`, which `--config` sets) and `AK_BENCH_`-prefixed environment variables, nested
-keys joined with `__` (e.g. `AK_BENCH_STEP_RUN__TIME_WINDOW_S`); environment variables win over the file. Read with the
+keys joined with `__` (e.g. `AK_BENCH_STEP_RUN__THROUGHPUT_LATENCY_WINDOW_S`); environment variables win over the file. Read with the
 `BenchConfig.get()` singleton (`_reset()` clears it). Every sub-model has `extra="forbid"`, so an unknown key fails
 with Pydantic's error, which names the key path (e.g. `step_run.befor_window_s: Extra inputs are not permitted`);
 unknown top-level keys of the file are named by `get()` before validation (`unknown key(s): ...`). `get()` wraps
@@ -188,7 +188,7 @@ class StepRunConfig(BaseModel):
     after_step_wait_s: float = 60
     after_all_steps_wait_s: float = 0        # >= 0; after-all-steps waits this long after the last step ended (run and by hand)
     client_timeout_s: float = 300
-    time_window_s: float                     # required: "no default" in #786; >= 1e-6 (timedelta rounds smaller to 0)
+    throughput_latency_window_s: float       # required: "no default" in #786; >= 1e-6 (timedelta rounds smaller to 0); the old time_window_s is refused naming it
     cooldown_poll_interval_s: float = 10     # new key (design.md)
     cooldown_lookback_s: float = 180         # new key (design.md)
 
@@ -238,7 +238,7 @@ class BenchConfig(BaseSettings):
     def _reset(cls): ...
 ```
 
-- **Required keys:** `step_run.time_window_s` and `fetchers.default.poll_interval_s`. A file without them fails at load
+- **Required keys:** `step_run.throughput_latency_window_s` and `fetchers.default.poll_interval_s`. A file without them fails at load
   with the key path in the message.
 - **`fetchers.<name>` check:** `FetchersConfig.check_names(known)`, where `known` is the union of `f.name` over every
   list of every **registered** host (`HostRegistry.names()`), so one `ak-bench.yaml` can hold keys for every host and a
@@ -323,9 +323,8 @@ class Deployment:                   # read from deployment.json, saved in state.
 @dataclass
 class CountSample:   ts: datetime; tier: str; count_type: str; value: int
 @dataclass
-class WorkerSpan:    tier: str; worker: str; started: datetime; stopped: datetime | None; extra: dict = field(default_factory=dict)
 @dataclass
-class ScalingInfo:   samples: list[CountSample] = ...; spans: list[WorkerSpan] = ...
+class ScalingInfo:   samples: list[CountSample] = ...
 
 @dataclass
 class ResourceSample: ts: datetime; tier: str; worker: str | None; metric: str; stat: str; value: float
@@ -395,17 +394,18 @@ class BaseFetcher(ABC, Generic[T]):
 - `has_data_after(result, t_load_down)` keeps a late source (CloudWatch publishes a minute about 2 min late) from
   passing the cool-down on data from before the load ended. A live reading always has it.
 - `period_s`: a fetcher whose samples each sum up a period stamped at its end sets it, and `per-time-window.csv`
-  fills each sample across the period before its `ts` (`WindowGrid.fill_periods`).
+  puts each sample on the row at its period start (`WindowGrid.place`); without it a sample is a point reading on
+  the row at its own `ts`.
 
-**Family bases** (each sets `result_type` and writes `store()` once through `KeyedCsv`):
+**Family bases** (each sets `result_type` and `family_file`, and writes `store()` once through `KeyedCsv`; each fetcher appends to its own `<family_file>.<name>.csv`, `BaseFetcher.csv_path`):
 
-| Family | `store()` file, columns | Key (row replaced on a match) | `is_settled(now, start)` | `has_value()` |
-|---|---|---|---|---|
-| `ScalingInfoFetcher` | `scaling-samples.csv` `ts, tier, count_type, value, fetcher`; `worker-spans.csv` `tier, worker, started, stopped, extra, fetcher` | `ts, tier, count_type, fetcher`; `tier, worker, fetcher` | `start` not None, and for every tier with a `running` sample in `start`: the latest `running` value in `now` equals the latest in `start` (a tier missing from `now` → False) | any `running` sample |
-| `ResourceUsageFetcher` | `resource-usage.csv` `ts, tier, worker, metric, stat, value, fetcher` | `ts, tier, worker, metric, stat, fetcher` | – | – |
-| `TraceFetcher` | `stage-timestamps.csv` `request_id, stage, ts` | `request_id, stage` | – | – |
-| `QueueDepthFetcher` | `queue-depth.csv` `ts, queue, waiting, in_flight, fetcher` | `ts, queue, fetcher` | every queue's latest sample (by `ts`) in `now` has `waiting == 0 and in_flight == 0`, and every queue in `start` has a sample in `now` (a missing queue → False) | any sample |
-| `CostFetcher` | `cost.csv` `period_start, period_end, service, usd, metric, fetcher` | `period_start, period_end, service, metric, fetcher` | – | – |
+| Family | `store()` file, columns | `is_settled(now, start)` | `has_value()` |
+|---|---|---|---|
+| `ScalingInfoFetcher` | `scaling-samples.<fetcher>.csv` `ts, tier, count_type, value, fetcher` | `start` not None, and for every tier with a `running` sample in `start`: the latest `running` value in `now` equals the latest in `start` (a tier missing from `now` → False) | any `running` sample |
+| `ResourceUsageFetcher` | `resource-usage.<fetcher>.csv` `ts, tier, worker, metric, stat, value, fetcher` | – | – |
+| `TraceFetcher` | `stage-timestamps.<fetcher>.csv` `request_id, stage, ts` | – | – |
+| `QueueDepthFetcher` | `queue-depth.<fetcher>.csv` `ts, queue, waiting, in_flight, fetcher` | every queue's latest sample (by `ts`) in `now` has `waiting == 0 and in_flight == 0`, and every queue in `start` has a sample in `now` (a missing queue → False) | any sample |
+| `CostFetcher` | `cost.<fetcher>.csv` `period_start, period_end, service, usd, metric, fetcher` | – | – |
 
 - `ScalingInfoFetcher` also declares `count_types: frozenset[str]`.
 - `ResourceUsageFetcher` also declares `metrics: frozenset[tuple[str, str]]`, the `(metric, stat)` pairs it gives
@@ -423,19 +423,26 @@ class KeyedCsv:
     _locks: ClassVar[dict[Path, threading.Lock]] = {}
     _locks_guard: ClassVar[threading.Lock] = threading.Lock()
 
-    def __init__(self, path: Path, columns: list[str], key: list[str]): ...
-    def upsert(self, rows: Iterable[dict[str, Any]]) -> None: ...   # read, replace/add by key, write temp, os.replace
+    def __init__(self, path: Path, columns: list[str]): ...
+    def append(self, rows: Iterable[dict[str, Any]]) -> None: ...   # one write at the end, no read; a new file gets its header via temp + os.replace
+    def replace(self, rows: Iterable[dict[str, Any]]) -> None: ...  # exactly these rows, via temp + os.replace (the built CSVs)
     def read(self) -> list[dict[str, str]]: ...
+    @staticmethod
+    def family_rows(folder: Path, family_file: str) -> list[dict[str, str]]: ...  # every fetcher's file, then an old shared file's other fetchers
 ```
 
 - **Concurrency contract:** one `threading.Lock` per resolved path, shared by every `KeyedCsv` in the process, held for
-  the whole read-modify-write. `during_step` tasks run in parallel worker threads (`asyncio.to_thread`) and two
-  fetchers of the same family write the same file, so this is the guarantee `design.md` asks for ("safe when two
-  fetchers write the same file at once"). Cross-process safety is not needed: the deployment lock allows one command
+  the whole write. `during_step` tasks run in parallel worker threads (`asyncio.to_thread`); since each fetcher has
+  its own file, the lock only matters for one fetcher object stored from two threads. Cross-process safety is not needed: the deployment lock allows one command
   process per deployment.
-- Writes go to `<file>.tmp` then `os.replace`, so a run stopped mid-write leaves the previous complete file.
-- Row order: rows keep their first-insert order; new rows are appended.
-- **Per-operation cost:** each upsert rewrites the file. A `during_step` poll adds a handful of rows to a file that
+- Writes go to `<file>.tmp` then `os.replace`, so a run stopped mid-write leaves the previous complete file. Exception
+  (2026-12-07): `append` adds rows at the end in one write, so a poll at `poll_interval_s: 0` doesn't rewrite a
+  growing file; a crash mid-append can leave a cut last line.
+- **Re-reads:** `BaseFetcher.fetch_and_store(..., replace=True)` (the `after_step`, `after_all_steps` and
+  `after_teardown` calls) runs `clear()` once `fetch()` succeeded: it deletes the fetcher's `csv_path`, then `store()`
+  appends the new read. No in-memory key record: `after-all-steps` and `post-run` are separate processes.
+- Row order: the order they were stored in.
+- **Per-operation cost:** an append is one write, a re-read one file delete. A `during_step` poll adds a handful of rows to a file that
   grows to (step seconds ÷ poll interval) × tiers rows, i.e. thousands, not millions; accepted.
 
 **`FetcherSchedule` and `Host`:**
@@ -465,9 +472,13 @@ class Host:
 2. a `ScalingInfoFetcher` in `cooldown_checks` doesn't have `"running"` in `count_types`;
 3. a fetcher in any list has no non-empty `name` (added: the name is the CSV column and config key, so a nameless
    fetcher is refused at load rather than failing mid-step);
-4. two distinct fetcher objects share a `name` (the message names both classes): rows are keyed by name, so one would
-   overwrite the other. The same object in several lists is one fetcher (`all()` yields it once);
-5. a whole-run fetcher (`per_step = False`) is in `during_step`, `cooldown_checks` or `after_step`, which only get one
+4. two distinct fetcher objects share a `name` (the message names both classes): the name is its CSV's file name, so one
+   would overwrite the other. The same object in several lists is one fetcher (`all()` yields it once); it may be in
+   `cooldown_checks` plus one storing list;
+5. one fetcher object is in two storing lists (`during_step`, `after_step`, `after_all_steps`, `after_teardown`;
+   added 2026-12-07): it has one CSV, so the later list's re-read would delete what the earlier one stored
+   (`"host '<h>': fetcher '<name>' is in two storing lists (<list>, <list>); use two fetchers"`);
+6. a whole-run fetcher (`per_step = False`) is in `during_step`, `cooldown_checks` or `after_step`, which only get one
    step's range (`"host '<h>': <list> fetcher '<name>' is not per step (per_step = False)"`).
 
 ### Run log (`run/run_log.py`)
@@ -491,7 +502,7 @@ class ResultsLayout:
     def __init__(self, root: Path, run_id: str): ...
     def run_dir(self) -> Path: ...                                   # <root>/<run-id>/
     def run_log(self) -> Path: ...                                   # <run-id>/run.log
-    def deployment_dir(self, platform, host, mode, message_type) -> Path: ...  # state.json, run-metadata.json, cost.csv
+    def deployment_dir(self, platform, host, mode, message_type) -> Path: ...  # state.json, run-metadata.json, cost.<fetcher>.csv
     def test_type_dir(self, ..., test_type) -> Path: ...             # the test type's step folders
     def step_dir(self, ..., test_type, step: int, load_steps: list[int]) -> Path: ...
 ```
@@ -670,7 +681,7 @@ class Run:      def execute(self, hosts, modes, message_types, steps, build_ak_l
 - with only `per-request.csv` (made before `plot` built the CSVs): `StepPlots` draws from the CSVs it has;
 - otherwise (the step stopped before writing its files): a run-log line, nothing drawn.
 
-Then the cost graph when `cost.csv` exists.
+Then the cost graph when `cost.<fetcher>.csv` exists.
 
 **`AfterAllSteps.execute(deployment_id)`:** under the deployment lock, refuses (`StepRefused "<id> was torn down at <ts>"`) a
 deployment whose `teardown_at` is set. Otherwise:
@@ -705,7 +716,7 @@ re-raised (exit code 1). A second `finish` after a failure runs `destroy.sh` aga
 today `CostFetcher` → `CostReport` (`graphs/cost-by-service.png`); a fetcher whose family has no graph gets a run-log
 line and nothing is drawn. Refuses a deployment with no `teardown_at` (`finish` first), checked for every deployment
 before any runs (a set `teardown_at` is never cleared, so no lock is needed for it); each deployment then runs under
-its lock. Re-running is safe: rows replace by key.
+its lock. Re-running is safe: each fetcher's file is replaced once its new read succeeded.
 
 **`Run.execute`**:
 
@@ -1096,7 +1107,7 @@ no row or column of an earlier build.
 
 #### Per-request CSV (`results/csv/per_request.py`)
 
-`PerRequestWriter(driver_cls).write(step_dir)` reads `client-requests.csv` and `stage-timestamps.csv` and writes
+`PerRequestWriter(driver_cls).write(step_dir)` reads `client-requests.csv` and `stage-timestamps.<fetcher>.csv` and writes
 `per-request.csv`:
 
 - `request_id, session_id, user_id, scheduled_send, sent, first_chunk, complete, latency_s, status`;
@@ -1113,29 +1124,32 @@ client points come from `client-requests.csv`, saved to the microsecond (the tra
 #### Per-time-window CSV (`results/csv/per_window.py`)
 
 `PerWindowWriter(host, deployment).write(step_dir)` reads `client-requests.csv`, the raw fetcher files, and from
-`step-metadata.json` the step times (`started`, `t_load_up`, `t_load_down`, `ended`), `time_window_s` and the poll
-intervals: the step's own settings, not the current `ak-bench.yaml`'s, which can change between steps.
+`step-metadata.json` the step times (`started`, `t_load_up`, `t_load_down`, `ended`) and `throughput_latency_window_s`
+(`time_window_s` in steps recorded before the rename): the step's own settings, not the current `ak-bench.yaml`'s, which can change between steps.
 
-`WindowGrid(started, ended, time_window_s)`: a `TimeGrid` (`ak_bench/time_grid.py`) from `started`; window `k` covers
-`[started + k·w, started + (k+1)·w)`, the last window ends at or after `ended`. Columns:
+`WindowGrid(started, ended, throughput_latency_window_s)`: a `TimeGrid` (`ak_bench/time_grid.py`) from `started`; window
+`k` covers `[started + k·w, started + (k+1)·w)`, the last window ends at or after `ended`. Rows: one per window start
+and one per fetcher reading time (`WindowGrid.place`), sorted and keyed by `ts`; a reading on a window start shares its
+row. Columns:
 
-- `window_start, step_part` (`before` / `load` / `cooldown`: the window that contains `t_load_up` is `load`; any other
+- `ts`; `window_start` (window rows only);
+- `step_part` (a reading row: the part its `ts` falls in; a window row: `before` / `load` / `cooldown`: the window that contains `t_load_up` is `load`; any other
   window gets the part covering most of it within `[started, ended)`, split at `t_load_up` and `t_load_down`. Those
   fall a few ms off the grid, so labelling by window start would give `before` one window too many and a short burst
   no `load` window; by majority alone, a load starting late in its window would label that window, and a burst's sends
   in it, `before`);
-- `tx_per_s, rx_per_s` (sent / `ok`-completed in the window ÷ `w`), `errors, timeouts` (by `settled` time);
-- `latency_p0 … latency_p100` over `ok` requests completed in the window;
-- per queue × fetcher: `<queue>.waiting.<fetcher>`, `<queue>.in_flight.<fetcher>` (from `queue-depth.csv`);
-- per tier × count type × fetcher: `<tier>.<count_type>.<fetcher>` (from `scaling-samples.csv`; `ScalingCollector`);
+- window rows only: `tx_per_s, rx_per_s` (sent / `ok`-completed in the window ÷ `w`), `errors, timeouts` (by `settled` time);
+- window rows only: `latency_p0 … latency_p100` over `ok` requests completed in the window;
+- per queue × fetcher: `<queue>.waiting.<fetcher>`, `<queue>.in_flight.<fetcher>` (from `queue-depth.<fetcher>.csv`);
+- per tier × count type × fetcher: `<tier>.<count_type>.<fetcher>` (from `scaling-samples.<fetcher>.csv`; `ScalingCollector`);
 - per tier × metric × stat × fetcher: for `stat == value` series, `<tier>.<metric>.p0..p100.<fetcher>` over the
-  workers' carried values in the window; for `min` / `avg` / `max` series, `<tier>.<metric>.<stat>.<fetcher>`
+  workers' values on that row (one moment or period); for `min` / `avg` / `max` series, `<tier>.<metric>.<stat>.<fetcher>`
   (`ResourceCollector`).
 
-**Fill rule** (`design.md`): per series, the last sample with `ts <= window end`, used only if
-`window end - ts <= carry`. `carry` = 1.5 × the fetcher's poll interval in `step-metadata.json` when it is in `during_step`; otherwise the
-series' own sample period, taken as the smallest positive gap between its consecutive samples (one sample → it
-fills only the window it falls in). Older → empty cell.
+**Placement rule** (`design.md`, 2026-12-07): a point reading (`period_s` None) on the row at its `ts`, kept when
+`started <= ts <= ended`; a span value on the row at `max(ts - period_s, started)`, kept when its period overlaps the
+step. Nothing carried forward. A failed poll stores nothing, so it has no row and the graph joins the readings on
+either side of it (the failure is in the run log).
 
 **Empty columns:** columns are laid out from the host and deployment, not from what was stored, so a fetcher that
 failed every time still has its (empty) columns: queues from `deployment.queues`; scaling from
@@ -1167,7 +1181,7 @@ and graphs comparing the steps" section (decided 2026-11-25).
 ```python
 class Plots:          def __init__(self, run_log: RunLog): ...               # base: style, temp-file write, per-graph ERROR
 class StepPlots:      def draw(self, step_dir: Path, test_type: str, host: Host, deployment: Deployment) -> None: ...
-class CostReport:     def draw(self, deployment_dir: Path) -> None: ...      # graphs/cost-by-service.png, only when cost.csv exists
+class CostReport:     def draw(self, deployment_dir: Path) -> None: ...      # graphs/cost-by-service.png, only when cost.<fetcher>.csv exists
 class FetcherGraphs:  GRAPHS = {CostFetcher: CostReport}                     # post-run: only the given fetchers' graphs
                       def draw(self, fetchers: list[BaseFetcher], deployment_dir: Path) -> None: ...
 ```
@@ -1275,7 +1289,7 @@ For the reviewer: none changes a `design.md` requirement, but each fills a gap i
 | invalid host fetcher lists (incl. a duplicate name) | `FetcherSchedule.validate` | `HostRefused` naming host and fetcher, before deploy and before a step |
 | `finish` or `after-all-steps` on a torn-down deployment | `Finish`, `AfterAllSteps` | `StepRefused "<id> was torn down at <ts>"`; `teardown_at` kept |
 | step, after-all-steps or plot fails inside `run` | `Run` | run-log `ERROR`, `RunStopped` naming `ak-bench finish --deployment <id>`; no teardown, exit 1 |
-| `step_run.time_window_s` <= 0 | `StepRunConfig` | `BenchConfigError` at load |
+| `step_run.throughput_latency_window_s` <= 0, or the old `step_run.time_window_s` present | `StepRunConfig` | `BenchConfigError` at load (the old key's message names the new one) |
 | unknown `fetchers.<name>` | `FetchersConfig.check_names` | `BenchConfigError` naming key and known names, before deploy |
 | `mock_agent` half set / negative / min > max | `MockAgentConfig.delays` | `BenchConfigError` naming the key, before deploy |
 | missing deployment folder or script | `DeploymentFolder.check` | `BenchConfigError` naming the path, before deploy |
@@ -1322,17 +1336,17 @@ All tests run without a cloud account or network beyond `127.0.0.1`. Async tests
   `endpoint=$MOCK_WS_URL` and fixed `resources` / `queues` / `logs` / `settings`, and records its env to a file;
   `destroy.sh` records that it ran. `MOCK_DEPLOY_EXIT` / `MOCK_DESTROY_EXIT` make either fail.
 - `fast_config`: a `BenchConfig` with all waits scaled to tenths of a second (`before_window_s=0.2`,
-  `after_step_wait_s=0.1`, `cooldown_poll_interval_s=0.05`, `time_window_s=0.1`, `client_timeout_s=1`, steady
+  `after_step_wait_s=0.1`, `cooldown_poll_interval_s=0.05`, `throughput_latency_window_s=0.1`, `client_timeout_s=1`, steady
   `load_time_s=0.5`, intervals 0.1–0.2).
 
 **New test files and what they assert (the `design.md` acceptance criteria):**
 
 | File | Asserts |
 |---|---|
-| `test_config.py` | defaults equal the #786 example; env vars override the file; other `AK_BENCH_` variables ignored; `get()` singleton; `--config` sets the path; unknown top-level key named; missing `step_run.time_window_s` / `fetchers.default` named; unknown key named; `host_settings.x.anything` accepted; `max_cooldown_for` override; `poll_interval_for` order (`fetchers.<name>`, then the fetcher's own, then `default`); `time_window_s` <= 0 refused; `check_names` refuses `aws.ecs-api` listing known names; `mock_agent` table (both / neither / one / negative / min > max) |
+| `test_config.py` | defaults equal the #786 example; env vars override the file; other `AK_BENCH_` variables ignored; `get()` singleton; `--config` sets the path; unknown top-level key named; missing `step_run.throughput_latency_window_s` / `fetchers.default` named; unknown key named; `host_settings.x.anything` accepted; `max_cooldown_for` override; `poll_interval_for` order (`fetchers.<name>`, then the fetcher's own, then `default`); `time_window_s` <= 0 refused; `check_names` refuses `aws.ecs-api` listing known names; `mock_agent` table (both / neither / one / negative / min > max) |
 | `test_registries.py` | unknown host / driver error lists built-ins; `HostRegistry.get` does not run `validate` |
 | `fetchers/core/test_fetcher_schedule.py` | `validate` refuses: cooldown fetcher without `is_settled`, scaling without `running`, nameless fetcher, two fetchers with one name (message names host + fetcher), a whole-run fetcher in each step list; `per_step` is `True` by default and `False` for cost; `in_step_lists` includes per-step `after_all_steps` fetchers, not whole-run or `after_teardown` ones; `fetch_and_store` wrong type → `FetcherTypeError` naming fetcher, expected, returned |
-| `fetchers/core/test_family_store.py` | each family writes its file and columns; a second store with the same key replaces the row (all five families, incl. spans latest-wins); two threads storing 500 rows each into one file lose none |
+| `fetchers/core/test_family_store.py` | each fetcher appends to its own `<family>.<fetcher>.csv` without reading it; a re-read deletes only its own file, and only after a successful read; `family_rows` reads every fetcher's file over an old shared file; two threads storing 500 rows each lose none |
 | `fetchers/core/test_is_settled.py` | scaling: equal / higher / missing tier / `start=None`; transport: zero / waiting / in-flight / multiple queues, latest sample wins, a queue of `start` missing from `now` → not settled |
 | `run/test_step_end_check.py` | order (requests → checks in list order, later not fetched while earlier fails); settle window (holds only after `settle_window_s` of consecutive ok polls); a raising read and an empty read reset the run and log; empty `cooldown_checks` ends once requests settle; max cool-down with host override → `max_reached` |
 | `load/test_schedule.py` | burst: one offset per client; steady: gaps within [min, max], next = previous scheduled + gap, none > `load_time_s`, min = max gives a fixed interval, per-client draws differ |
@@ -1340,10 +1354,10 @@ All tests run without a cloud account or network beyond `127.0.0.1`. Async tests
 | `load/test_ws_complete_driver.py` (MockWsServer sends AK's id-less FAILED and `error` replies) | frame shape; token in query; `CHAT_QUEUED` ignored; `SYSTEM_RESPONSE` FAILED and `error`-key replies → `error`; one in flight + id-less FAILED or `error` reply → `error` with its text; two in flight + id-less error reply → neither settled, `WARNING` logged, both left to time out; duplicate reply dropped |
 | `run/test_step_runner.py` | connect happens before `before` starts; `during_step` windows are contiguous (last poll, now) and a final poll after stop; a failed poll's interval is read again by the next poll; a hanging tracker is cancelled after the stop timeout (patched to 0.2 s); `after_step` gets (step start, step end) after the wait; a step with an empty `after_step` doesn't wait; a raising fetcher → empty columns + run-log entry, step completes; the missing-responses `WARNING` text and count |
 | `run/test_state_and_lock.py` | stale lock (dead pid, this host) taken over with log; live lock refused; other-host lock refused; `--force-unlock` prints holder, honours `--yes` / declined prompt, logs; lock released on success, exception and `KeyboardInterrupt` |
-| `run/test_commands.py` (mock folder + MockWsServer) | full deploy → step (steady and burst) → after-all-steps → plot → finish → post-run produces every CSV, every graph, `run-metadata.json`, `step-metadata.json`, `cost.csv` and the cost graph; script env contains the contract variables (mock delays only with `mock_agent`); `state.json` round-trips `Deployment` unchanged and loses `auth_secret` after finish; refusals: existing step folder without `--replace` (and `--replace` replaces folder + row), step not in saved load steps, every command refused while another holds the deployment lock, `run --steps 7` before any deploy, unknown `fetchers.<name>` and missing folder before any script (a `fetchers.<name>` of another registered host is accepted); existing host × mode × message type in a run id refused; `run` calls steps → after-all-steps → plot → finish; after-all-steps reads each step over its own (started, ended) into its folder and a whole-run fetcher once over (deploy start, now) into the deployment folder, skips a step without `client-requests.csv`, records `after_all_steps_at`, a re-run replaces its rows, refused after teardown; its wait counts from the last step's end, waits only what is left (from `run` and by hand) and is skipped without fetchers; `plot` after it has the per-step fetchers' columns in `per-time-window.csv` and `per-request.csv`; `plot` and `finish` warn about steps not read yet (only with per-step `after_all_steps` fetchers) and `finish` still tears down; `finish` reads no fetcher and draws nothing; `post-run` draws only `cost-by-service.png` and logs a fetcher with no graph; `step` writes `client-requests.csv` (every column, one row per request) and `step-metadata.json` but not the step CSVs; `plot` builds both CSVs with the step's own time window, draws an old folder with only `per-request.csv`, skips a folder with neither with a run-log line, and logs a step whose CSVs fail while still building and drawing the others |
+| `run/test_commands.py` (mock folder + MockWsServer) | full deploy → step (steady and burst) → after-all-steps → plot → finish → post-run produces every CSV, every graph, `run-metadata.json`, `step-metadata.json`, `cost.<fetcher>.csv` and the cost graph; script env contains the contract variables (mock delays only with `mock_agent`); `state.json` round-trips `Deployment` unchanged and loses `auth_secret` after finish; refusals: existing step folder without `--replace` (and `--replace` replaces folder + row), step not in saved load steps, every command refused while another holds the deployment lock, `run --steps 7` before any deploy, unknown `fetchers.<name>` and missing folder before any script (a `fetchers.<name>` of another registered host is accepted); existing host × mode × message type in a run id refused; `run` calls steps → after-all-steps → plot → finish; after-all-steps reads each step over its own (started, ended) into its folder and a whole-run fetcher once over (deploy start, now) into the deployment folder, skips a step without `client-requests.csv`, records `after_all_steps_at`, a re-run replaces its rows, refused after teardown; its wait counts from the last step's end, waits only what is left (from `run` and by hand) and is skipped without fetchers; `plot` after it has the per-step fetchers' columns in `per-time-window.csv` and `per-request.csv`; `plot` and `finish` warn about steps not read yet (only with per-step `after_all_steps` fetchers) and `finish` still tears down; `finish` reads no fetcher and draws nothing; `post-run` draws only `cost-by-service.png` and logs a fetcher with no graph; `step` writes `client-requests.csv` (every column, one row per request) and `step-metadata.json` but not the step CSVs; `plot` builds both CSVs with the step's own time window, draws an old folder with only `per-request.csv`, skips a folder with neither with a run-log line, and logs a step whose CSVs fail while still building and drawing the others |
 | `run/test_teardown_guarantee.py` | `run` with a step, after-all-steps or plot that raises → no `destroy.sh`, `teardown_at` unset, `RunStopped` names the `finish` command; `deploy.sh` failure → `destroy.sh` ran, exit 1; `destroy.sh` failure → run-log `ERROR`, exit 1, `finish` can run again; Ctrl-C in `deploy`, `step` and `run` → no `destroy.sh`, lock released, `teardown_at` unset, one run-log `WARNING` with the deployment id, exit 130, and `run` calls no `finish`; Ctrl-C during the after-all-steps wait tears nothing down and logs the `WARNING`; the `after-all-steps` CLI exits 0, then 1 after teardown; `finish` tears down a deployment whose `deploy.sh` was interrupted; a second `finish` is refused and keeps `teardown_at`; `finish` tears down after the host's fetchers stopped validating |
-| `results/test_results.py` (recorded CSV fixtures) | percentiles match `numpy.percentile(..., method="linear")` and are empty for no data; per-request durations incl. `REQUEST_HANDLER_START_s`, `CLIENT_RECEIVED_s`, empty `AGENT_FIRST_CHUNK_s`; per-window Tx / Rx / errors / timeouts / latency; carry-forward limit (poll interval, and sample gap for after-step series); declared-but-empty columns for a fetcher that stored nothing; step folder padding; both CSVs built from the fixtures' `client-requests.csv` and `step-metadata.json` hold the same rows as the step built before `plot` built them (`tests/fixtures/step-csvs/`); a rebuild gives the same files and drops a stale row or column; the time window comes from `step-metadata.json` |
-| `results/test_plots.py` | every phase-1 graph file is produced from recorded data, including one with all-empty resource data (panels drawn, not skipped); cost graph only when `cost.csv` exists |
+| `results/test_results.py` (recorded CSV fixtures) | percentiles match `numpy.percentile(..., method="linear")` and are empty for no data; per-request durations incl. `REQUEST_HANDLER_START_s`, `CLIENT_RECEIVED_s`, empty `AGENT_FIRST_CHUNK_s`; per-window Tx / Rx / errors / timeouts / latency (window rows only); each reading on the row of its own time, sub-second readings kept apart, a span value on its period start clipped to the step, workers combined per row, nothing carried; declared-but-empty columns for a fetcher that stored nothing; step folder padding; `per-request.csv` built from the fixtures' `client-requests.csv` and `step-metadata.json` holds the same rows as the step built before `plot` built them (`tests/fixtures/step-csvs/`); a rebuild gives the same files and drops a stale row or column; the throughput and latency window comes from `step-metadata.json` (`time_window_s` in an older step) |
+| `results/test_plots.py` | every phase-1 graph file is produced from recorded data, including one with all-empty resource data (panels drawn, not skipped); cost graph only when `cost.<fetcher>.csv` exists |
 | `load/test_token_cross_check.py` | a `TokenSigner` token is accepted by `BenchIdentityProvider` (imports the app module by path; the app's dependencies are a subset of the harness's) |
 | `app/tests/test_mock_agent.py` | `run()` sleeps within [min, max] (patched `asyncio.sleep` records the delay; `random.uniform` bounds over many draws), echo content, nothing added to the session, variables read once at creation; `agent.py` registers `MockAgent` with both variables, the real agent with neither, and raises with one |
 | `app/tests/test_identity.py` | signed token → `Principal(subject="bench-7", kind="user", provider="bench", namespace="bench")`; changed user, changed signature, no `.`, empty user / signature, unsigned token → `AuthenticationError`; missing / empty secret → `RuntimeError` at build; same token for the same user every time (`TokenSigner`) |

@@ -63,7 +63,7 @@ async def test_deploy_step_after_all_steps_plot_finish_post_run(bench, monkeypat
         step_dir = out / test_type / step
         assert all((step_dir / f).exists() for f in STEP_FILES + PLOT_FILES)
         assert sorted(p.name for p in (step_dir / "graphs").iterdir()) == graphs
-    assert (out / "run-metadata.json").exists() and (out / "cost.csv").exists()
+    assert (out / "run-metadata.json").exists() and (out / "cost.cost.csv").exists()
     assert (out / "graphs" / "cost-by-service.png").exists()
     assert " ERROR " not in bench.run_log()
 
@@ -138,7 +138,7 @@ async def test_step_writes_client_requests_and_metadata_but_not_the_step_csvs(be
         await asyncio.to_thread(bench(Step).execute, DEPLOYMENT_ID, "burst", 2, False)
 
     step_dir = bench.deployment_dir() / "burst" / "step-2"
-    rows = KeyedCsv(step_dir / ClientRequests.FILE, [], []).read()
+    rows = KeyedCsv(step_dir / ClientRequests.FILE, []).read()
     assert list(rows[0]) == ClientRequests.COLUMNS
     assert len(rows) == len(server.received) == len({r["request_id"] for r in rows}) > 0
     assert all(r["status"] == "ok" and r["latency_s"] and r["sent"] and r["complete"] and r["settled"] and not r["error"] for r in rows)
@@ -158,12 +158,12 @@ def step_folder(bench, step: int, *files: str) -> Path:
 def test_plot_builds_the_step_csvs_then_draws(bench):
     deploy(bench)
     step_dir = step_folder(bench, 1)
-    bench.config.step_run.time_window_s = 1  # the step's own time window (10 s) is used
+    bench.config.step_run.throughput_latency_window_s = 1  # the step's own time window (10 s) is used
 
     bench(Plot).execute(DEPLOYMENT_ID, None)
 
-    assert len(KeyedCsv(step_dir / "per-time-window.csv", [], []).read()) == 6
-    assert len(KeyedCsv(step_dir / "per-request.csv", [], []).read()) == 4
+    assert len([r for r in KeyedCsv(step_dir / "per-time-window.csv", []).read() if r["window_start"]]) == 6
+    assert len(KeyedCsv(step_dir / "per-request.csv", []).read()) == 4
     assert sorted(p.name for p in (step_dir / "graphs").iterdir()) == STEADY_GRAPHS
     assert " ERROR " not in bench.run_log()
 
@@ -349,10 +349,10 @@ def test_after_all_steps_reads_each_step_over_its_range_and_whole_run_fetchers_o
     assert resource.calls == [
         (Command._time(state["steps"][k]["started"]), Command._time(state["steps"][k]["ended"])) for k in ("steady/1", "burst/1")
     ]
-    assert (steady / "resource-usage.csv").exists() and not (burst / "resource-usage.csv").exists()  # empty results store no rows
+    assert (steady / "resource-usage.resource.csv").exists() and not (burst / "resource-usage.resource.csv").exists()  # empty results store no rows
     assert not any(stopped.iterdir()) and "skipped step steady/2: the step stopped before writing its files" in bench.run_log()
     assert [start for start, _ in whole_run.calls] == [Command._time(state["deploy_started"])]
-    assert (bench.deployment_dir() / "cost.csv").exists() and not (bench.deployment_dir() / "resource-usage.csv").exists()
+    assert (bench.deployment_dir() / "cost.run-cost.csv").exists() and not (bench.deployment_dir() / "resource-usage.resource.csv").exists()
     assert state["after_all_steps_at"] == KeyedCsv.cell(whole_run.calls[0][1])
 
 
@@ -362,14 +362,14 @@ def test_after_all_steps_rerun_replaces(bench):
     step_dir = add_step(bench, "steady/1", T0)
     bench(AfterAllSteps).execute(DEPLOYMENT_ID)
     bench(AfterAllSteps).execute(DEPLOYMENT_ID)
-    rows = (step_dir / "resource-usage.csv").read_text().splitlines()
+    rows = (step_dir / "resource-usage.resource.csv").read_text().splitlines()
     assert len(rows) == 2 and rows[1].split(",")[5] == "20"  # header and the re-read row
 
 
 def test_plot_after_after_all_steps_has_the_per_step_fetchers_data(bench, monkeypatch):
     deploy(bench)
     step_dir = step_folder(bench, 1)
-    raw = {name: (step_dir / name).read_text() for name in ("resource-usage.csv", "stage-timestamps.csv")}
+    raw = {name: (step_dir / name).read_text() for name in ("resource-usage.csv", "stage-timestamps.csv")}  # the fixtures' shared files
     for name in raw:
         (step_dir / name).unlink()
     metadata = json.loads((step_dir / "step-metadata.json").read_text())
@@ -377,20 +377,20 @@ def test_plot_after_after_all_steps_has_the_per_step_fetchers_data(bench, monkey
         d["steps"]["steady/1"] = {k: metadata[k] for k in ("started", "ended")}
     # The mock fetchers store the recorded files, as a real fetcher reading the step's range would
     monkeypatch.setattr(
-        MockResourceFetcher, "store", lambda self, result, results: (results / "resource-usage.csv").write_text(raw["resource-usage.csv"])
+        MockResourceFetcher, "store", lambda self, result, results: (results / "resource-usage.resource.csv").write_text(raw["resource-usage.csv"])
     )
     monkeypatch.setattr(
-        MockTraceFetcher, "store", lambda self, result, results: (results / "stage-timestamps.csv").write_text(raw["stage-timestamps.csv"])
+        MockTraceFetcher, "store", lambda self, result, results: (results / "stage-timestamps.trace.csv").write_text(raw["stage-timestamps.csv"])
     )
 
     bench(Plot).execute(DEPLOYMENT_ID, None)
-    assert not any(r.get("runner.mem_pct.max.resource") for r in KeyedCsv(step_dir / "per-time-window.csv", [], []).read())
-    assert not any(r.get("AGENT_START_ts") for r in KeyedCsv(step_dir / "per-request.csv", [], []).read())
+    assert not any(r.get("runner.mem_pct.max.resource") for r in KeyedCsv(step_dir / "per-time-window.csv", []).read())
+    assert not any(r.get("AGENT_START_ts") for r in KeyedCsv(step_dir / "per-request.csv", []).read())
 
     bench(AfterAllSteps).execute(DEPLOYMENT_ID)
     bench(Plot).execute(DEPLOYMENT_ID, None)
-    assert any(r.get("runner.mem_pct.max.resource") for r in KeyedCsv(step_dir / "per-time-window.csv", [], []).read())
-    assert any(r.get("AGENT_START_ts") for r in KeyedCsv(step_dir / "per-request.csv", [], []).read())
+    assert any(r.get("runner.mem_pct.max.resource") for r in KeyedCsv(step_dir / "per-time-window.csv", []).read())
+    assert any(r.get("AGENT_START_ts") for r in KeyedCsv(step_dir / "per-request.csv", []).read())
 
 
 def test_plot_and_finish_warn_about_steps_after_all_steps_has_not_read(bench):

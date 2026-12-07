@@ -17,7 +17,7 @@
     "resource2": 5.0
   },
   "client_timeout_s": 300.0,
-  "time_window_s": 10.0,
+  "throughput_latency_window_s": 10.0,
   "percentile_method": "linear",
   "seed": 42,
   "started": "2026-11-24T10:00:00.000Z",

@@ -22,7 +22,7 @@ from ak_bench.run.run_log import RunLog
 
 PCTS = [f"p{p}" for p in PERCENTILES]
 LINE_STYLES = ["-", "--", ":", "-."]
-DOT = {"marker": ".", "ms": 4}  # a value between two empty windows is a point, not a line
+DOT = {"marker": ".", "ms": 4}  # each reading visible as a point on its line
 INK2, MUTED, AXIS, BAND, SHADE = "#52514e", "#898781", "#c3c2b7", "#cde2fb", "#f0efec"
 GRID_MINOR = "#e4e3dc"
 DPI = 110
@@ -122,7 +122,7 @@ class Plots:
 
     @staticmethod
     def read(path: Path) -> list[dict[str, str]]:
-        return KeyedCsv(path, [], []).read()
+        return KeyedCsv(path, []).read()
 
     @staticmethod
     def values(rows: Sequence[dict[str, str]], column: str) -> numpy.ndarray:
@@ -201,8 +201,13 @@ class Plots:
             axes[0].annotate(part, ((start + end) / 2, 1.02), xycoords=("data", "axes fraction"), ha="center", color=MUTED, fontsize=8)
             i += n
 
-    def resource_grid(self, tiers: list[str], host: Host, x: Sequence[float], column: Callable[[str], numpy.ndarray]) -> tuple[Figure, numpy.ndarray]:
-        """One row of panels per tier, one column per metric; `value` stats as percentile bands, min / avg / max as lines."""
+    def resource_grid(
+        self, tiers: list[str], host: Host, line: Callable[[str, str], tuple[numpy.ndarray, numpy.ndarray]]
+    ) -> tuple[Figure, numpy.ndarray]:
+        """One row of panels per tier, one column per metric; `value` stats as percentile bands, min / avg / max as lines.
+
+        `line(column, fetcher)` gives the column's (x, y) to draw.
+        """
         metrics: dict[str, list[tuple[str, str]]] = {}
         for f in host.fetchers.in_step_lists(ResourceUsageFetcher):
             for metric, stat in sorted(f.metrics):
@@ -219,14 +224,15 @@ class Plots:
                 for i, (stat, fetcher) in enumerate(series):
                     color = SERIES[i % len(SERIES)]
                     if stat == "value":
-                        p = {pct: column(f"{tier}.{metric}.{pct}.{fetcher}") for pct in PCTS}
-                        self.bands(ax, x, p, color, fetcher)
+                        drawn_p = {pct: line(f"{tier}.{metric}.{pct}.{fetcher}", fetcher) for pct in PCTS}
+                        p = {pct: y for pct, (_, y) in drawn_p.items()}  # the percentiles of one row are filled together, so share x
+                        self.bands(ax, drawn_p["p0"][0], p, color, fetcher)
                         drawn += p.values()
                     else:
-                        values = column(f"{tier}.{metric}.{stat}.{fetcher}")
+                        xs, values = line(f"{tier}.{metric}.{stat}.{fetcher}", fetcher)
                         # dashed for the second fetcher, so it stays visible when both read the same values
                         ls = LINE_STYLES[fetchers.index(fetcher) % len(LINE_STYLES)]
-                        ax.plot(x, values, color=color, ls=ls, label=f"{stat} ({fetcher})", **DOT)
+                        ax.plot(xs, values, color=color, ls=ls, label=f"{stat} ({fetcher})", **DOT)
                         drawn.append(values)
                 ax.set_ylabel(metric)
                 self.no_data(ax, self.has_data(*drawn))

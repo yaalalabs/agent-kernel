@@ -29,8 +29,8 @@ No file under `ak-py/` changes in any iteration.
 
 ## Iteration 2: Fetcher contracts and host types, CSV store, run log, host registry
 
-- **Goal:** a mock host made of one mock fetcher per family loads, validates, and each family stores its rows by key,
-  thread-safely.
+- **Goal:** a mock host made of one mock fetcher per family loads, validates, and each family stores its rows (one CSV per
+  fetcher since 2026-12-07), thread-safely.
 - **Files:** `ak_bench/fetchers/core/{base,scaling,resources,trace,queue_depth,cost,fetcher_schedule}.py`,
   `hosts/host.py`, `hosts/registry.py`, `results/common/keyed_csv.py`, `run/run_log.py`, `run/fetcher_invoker.py`,
   `tests/mocks/fetchers.py`, `tests/mocks/host.py`, `tests/fetchers/core/test_fetcher_schedule.py`,
@@ -200,7 +200,7 @@ Independent of Iterations 1–2; can be built in parallel.
   2. Add `ClientRequests` next to `PerRequestWriter` (Client requests); `Step` writes it after saving the step times,
      then `step-metadata.json`, and no longer builds the CSVs.
   3. `PerRequestWriter.write(step_dir)` reads `client-requests.csv`; `PerWindowWriter(host, deployment).write(step_dir)`
-     reads it and the step times, `time_window_s` and poll intervals from `step-metadata.json`. Both replace their file.
+     reads it and the step times and `time_window_s` (`throughput_latency_window_s` since 2026-12-07) from `step-metadata.json`. Both replace their file.
   4. `Plot.draw`: build then draw a step with both files; draw an old folder with only `per-request.csv`; skip any
      other with a run-log line; a step whose CSVs fail is logged and the others go on.
   5. Record the CSVs the old code built from the fixtures in `tests/fixtures/step-csvs/` and check the new build
