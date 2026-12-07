@@ -550,8 +550,9 @@ registry:
 code. An agent that declares no client is given the exchanger's default one. With neither, `token_for`
 raises `CredentialError` and nothing is sent. An agent that declares only one of the two, or an empty
 one, is refused as well, and is not given the default client: that would be another identity than the
-one you meant it to act as. A token is cached for the client it was issued to, so an agent given another
-client is not served a token its old one obtained.
+one you meant it to act as. A token is cached for the client it was issued to, the token endpoint and the
+token types asked for, so an agent given another client is not served a token its old one obtained, and
+deployments that share a credential store but exchange at different endpoints never serve each other's tokens.
 
 What to know:
 
@@ -626,7 +627,9 @@ and `client_secret_key` its descriptor declares, if any. `actor` is the same age
 the tool as a `CredentialError` that names only the exception's type. Set `cacheable = False` on the class
 when what it returns must not be kept, such as a token that is the caller's own. Cached tokens are kept
 apart by `issued_to(agent)`, which answers the agent's `client_id`: override it when your exchanger asks
-as another client than that one. An exchanger must never log a token.
+as another client than that one. They are also kept apart by `issued_by()`, empty by default: override it
+to name the issuer your exchanger asks and the type of token it asks for, so deployments that share a
+credential store but exchange somewhere else never serve each other's tokens. An exchanger must never log a token.
 `agentkernel.identity.credential.testing.TokenExchangerContract` is a reusable pytest suite for an
 implementation.
 

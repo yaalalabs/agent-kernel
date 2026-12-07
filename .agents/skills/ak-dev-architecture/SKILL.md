@@ -1468,7 +1468,8 @@ deleted).
   `exchange(inbound, audience, scopes, actor, agent)`: `agent` is the `AgentIdentitySpec` of the run's
   agent (its subject always set, and the client it exchanges as when its descriptor declares one), so
   an exchange can be made as the agent. `issued_to(agent)` says which client a token is issued to
-  (the agent's `client_id` by default), and the broker keys its cache by it.
+  (the agent's `client_id` by default), and `issued_by()` where and how (empty by default; for
+  `rfc8693` the endpoint and the token types); the broker keys its cache by both.
   `PassthroughTokenExchanger` (warns
   at construction, `cacheable = False`) forwards the inbound token, expiring at `min(exp, now + inbound_ttl)`.
   `RFC8693TokenExchanger` (`rfc8693.py`, spec 10.7, the `auth` extra for `httpx`) is OAuth 2.0 Token
@@ -1499,7 +1500,7 @@ deleted).
   exchanger, an inbound entry that is gone (read before the cache, so a released or expired run is
   served nothing), a failed exchange (type only, never the token) or an unreachable store; when the
   exchanger is `cacheable` it caches issued tokens under `cred:issued:<sha256 of [subject, provider,
-  namespace, agent_id, the exchanger's `issued_to`, audience, sorted scopes, sha256 of the inbound credential]>` until 30 s before
+  namespace, agent_id, the exchanger's `issued_to` and `issued_by`, audience, sorted scopes, sha256 of the inbound credential]>` until 30 s before
   expiry. It hands every exchange the agent's identity, a copy whose `subject` falls back to the agent
   id (`for_run` and `CredentialManager.broker` take `identity`). `ToolContext.credentials`
   is `CredentialBroker.for_run(principal, descriptor.id, descriptor.identity)` and never raises.

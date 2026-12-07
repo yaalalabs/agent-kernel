@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import json
 import logging
 import math
 import re
@@ -172,6 +173,10 @@ class RFC8693TokenExchanger(TokenExchanger):
         if presented == "bearer" or (presented == "n_a" and wanted != self.ACCESS_TOKEN_TYPE):
             return token_type
         raise CredentialError(f"the token exchange for audience '{audience}' failed: an answer whose token is not a bearer token")
+
+    def issued_by(self) -> str:
+        # The endpoint, the type of token it is shown and the type asked for: each changes what is issued.
+        return json.dumps([self._endpoint, self._subject_token_type, self._requested_token_type or self.ACCESS_TOKEN_TYPE])
 
     def issued_to(self, agent: AgentIdentitySpec) -> str:
         # The client `_asking_as` exchanges as: the agent's own when it declares one, else the entry's default.

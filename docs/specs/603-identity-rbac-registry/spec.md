@@ -2878,6 +2878,10 @@ is noted where it changed.
   pick (the entry's default for an agent that declares none, empty for half a client). The broker's
   cache key includes it, so a token issued to one client is never served to a run that exchanges as
   another: after an agent is given another client, or between deployments that share a store.
+- `TokenExchanger.issued_by() -> str` (Copilot, on `3ec2f64b`): where and how a token is issued,
+  empty by default; for `rfc8693` the token endpoint, the subject token type and the type asked for.
+  The cache key includes it too, so deployments that share a store and name the same client but
+  exchange at another endpoint, or for another type, never serve each other's tokens.
 - A queue worker builds the capability before it takes a message (added in review, refinement 33):
   `AgentRunner._build_credentials()` calls `CredentialManager.get()` from `AgentRunner.run()` and from
   the GCP runner (`CloudRunAgentRunner.run()`), which now also calls `_validate_credential_store`

@@ -423,6 +423,15 @@ class TestTheClientAnExchangeIsMadeAs:
         with pytest.raises(CredentialError, match=r"^agent 'billing' declares a client_secret_key and no client_id: "):
             await _exchanger().exchange(ALICE_TOKEN, AUDIENCE, [], None, odd)
 
+    def test_a_token_is_issued_by_the_endpoint_and_the_types_the_entry_names(self):
+        # What the broker keeps a cached token apart by, beside the client: another endpoint, or another type of
+        # token asked for or given, is another token.
+        same = _exchanger().issued_by()
+        assert _exchanger().issued_by() == same
+        assert _exchanger(token_endpoint="https://idp-b.internal/token").issued_by() != same
+        assert _exchanger(requested_token_type=ID_TOKEN).issued_by() != same
+        assert _exchanger(subject_token_type=ID_TOKEN).issued_by() != same
+
     def test_a_token_is_issued_to_the_client_the_exchange_is_made_as(self):
         # What the broker keeps tokens apart by: the agent's own client, else the entry's default, else nobody.
         assert _exchanger().issued_to(BILLING) == BILLING_CLIENT

@@ -76,6 +76,17 @@ class TokenExchanger(ABC):
         """
         return agent.client_id or ""
 
+    def issued_by(self) -> str:
+        """
+        Says where and how a token exchanged here is issued, beyond the client it is issued to: the issuer this
+        exchanger asks and what it asks for. The broker keeps the tokens it caches apart by the answer too, so
+        two deployments that share a credential store and name the same client, but exchange at different
+        endpoints or for another type of token, never serve each other's tokens.
+
+        :return: A description of the issuing settings; empty by default, for an exchanger with none.
+        """
+        return ""
+
     @staticmethod
     def _expiry(token: str) -> float | None:
         """

@@ -961,13 +961,28 @@ class TestCredentialBroker:
 
         assert len(exchanger.calls) == 2
 
+    @pytest.mark.asyncio
+    async def test_a_cached_token_is_kept_for_where_and_how_it_was_issued(self, manager, exchanger, principal):
+        # Two deployments that share a credential store and name the same client can still exchange at different
+        # token endpoints, or ask for another type: a token one issued is never served to the other.
+        exchanger.issued_by = lambda: "https://idp-a.test/token access_token"
+        await manager.broker(principal, "billing").token_for(AUDIENCE)
+        await manager.broker(principal, "billing").token_for(AUDIENCE)
+        exchanger.issued_by = lambda: "https://idp-b.test/token access_token"
+        await manager.broker(principal, "billing").token_for(AUDIENCE)
+
+        assert len(exchanger.calls) == 2
+
+    def test_an_exchanger_names_no_issuer_unless_it_says_otherwise(self, exchanger):
+        assert exchanger.issued_by() == ""
+
     def test_an_exchanger_issues_to_the_agents_client_unless_it_says_otherwise(self, exchanger):
         assert exchanger.issued_to(AgentIdentitySpec(subject="billing", client_id="billing-agent")) == "billing-agent"
         assert exchanger.issued_to(AgentIdentitySpec(subject="billing")) == ""
 
     @pytest.mark.asyncio
     async def test_the_cache_key_names_no_one(self, manager, principal):
-        key = manager.broker(principal, "billing")._cache_key(AUDIENCE, ["a"], b"inbound-token", "billing-agent")
+        key = manager.broker(principal, "billing")._cache_key(AUDIENCE, ["a"], b"inbound-token", "billing-agent", "https://idp.test/token")
 
         assert key.startswith("cred:issued:") and "alice" not in key and AUDIENCE not in key and "inbound-token" not in key
 
