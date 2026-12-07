@@ -4081,6 +4081,31 @@ exchange, across the same surfaces.
       test that takes a client-credentials token for `api://<client id>/.default` and asserts the
       subject and `tid` (skipped when its variables are unset); the two GCP `openai-auth` examples gain
       the bring-your-own provider for `X-Forwarded-Authorization`.
+      - As built (iteration 36, 2026-12-04), the six that run locally:
+        - `oidc-keycloak`: Keycloak 26.2 in development mode, the realm `ak` imported from
+          `keycloak/realm.json` (the clients `ak-api`, with an audience mapper, and `other-app`,
+          without one; `alice` in `ops`, `bob` in `finance`). The fixture uses a realm that already
+          answers on `localhost:8080`, else starts the compose stack, and skips without a docker
+          daemon. Refused tokens: one changed after signing, one of the `master` realm (the bootstrap
+          admin through `admin-cli`), one taken through `other-app`.
+        - `custom-provider`: `ApiKeyProvider` keeps the default bearer scheme, where the plan had it
+          return `("apiKey", {"in": "header"})`: a key travels as the bearer token, the one header
+          every surface reads, and the card builder renders any scheme but `openIdConnect` as HTTP
+          bearer anyway (`core/builder.py`). The provider block lists the key ids still accepted,
+          each with its facts, so a key is revoked by removing its id. Its test file also runs
+          `IdentityProviderContract` over the provider.
+        - `principal-in-tools`: two agents over the same tools, `assistant` (open) and `support-desk`
+          (behind the hook), so the anonymous run and the hook's two refusals are separate cases.
+        - `protocols`: MCP answers 401 with no token and A2A runs anonymous, both asserted; a refused
+          token is a 401 on the A2A card as well.
+        - `cli/openai-identity`: the token in `AK_CLI_TOKEN`, an anonymous session with none, and
+          `--token` with a refused one.
+        - `sandbox/identity-provider`: its copy of the demo provider also exposes the caller's groups
+          (`SANDBOX_GROUPS`).
+        - Run in the building session with a scripted stand-in for the model (no OpenAI key there)
+          and, for Keycloak, a stand-in issuer serving the example's own realm file (no docker
+          daemon there): the realm import itself and a real model's answers are first exercised by
+          CI or a local run with both.
     - Authorizers. `api/authorization/static`, `api/authorization/casbin`, `api/authorization/openfga`
       and `api/authorization/authzen` serve the same two agents (`triage` with tools `lookup_ticket`
       and `refund`, `refund` tiered `admin`; `billing`, private) to the same two static-provider users

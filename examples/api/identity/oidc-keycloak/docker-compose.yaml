@@ -1,0 +1,14 @@
+# A Keycloak for development: in-memory database, HTTP only, the realm in keycloak/realm.json
+# imported at start-up. Not a production setup.
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.2
+    command: ["start-dev", "--import-realm"]
+    environment:
+      # The admin of the master realm (http://localhost:8080/admin). Development values.
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./keycloak/realm.json:/opt/keycloak/data/import/realm.json:ro

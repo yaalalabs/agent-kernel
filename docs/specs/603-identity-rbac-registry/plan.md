@@ -2115,6 +2115,54 @@ and one PR (`feature/603-examples`), after Phase H merges. No framework change.
   `examples/cli/openai-identity`, `examples/sandbox/identity-provider`.
 - **Steps:** steps 1 to 6 of the reference below.
 - **Verify:** `uv run pytest -s` in each directory (the Keycloak one with docker running).
+- **As built (2026-12-04):** six examples, each with its app, `config.yaml`, a suite, a `README.md`,
+  `pyproject.toml`, `build.sh` and a `uv.lock` (resolved from PyPI, as its siblings' are); no package
+  code changed. Written on `feature/603-tests-docs-skills` while Phase H was in review, kept aside
+  while PR #1042's review rounds ran, and moved to `feature/603-examples` (branched from that PR's head,
+  2026-12-07) as they were.
+  - `api/identity/principal-in-tools` (11 tests), `api/identity/custom-provider` (13, seven of them
+    `IdentityProviderContract` over the example's provider), `api/identity/protocols` (6),
+    `api/identity/oidc-keycloak` (7), `cli/openai-identity` (4), `sandbox/identity-provider` (4), and
+    the two pointers of step 6 (`examples/sandbox/README.md`, the `sandbox/identity` README).
+  - Departures from the reference, each recorded in the spec's "Phase I examples" point:
+    - `custom-provider` keeps the default bearer security scheme. The reference had it return
+      `("apiKey", {"in": "header"})`, but the key travels as the bearer token, and a card renders
+      every scheme but `openIdConnect` as HTTP bearer whatever a provider answers. The identity
+      page's own bring-your-own snippet still shows the `apiKey` override: iteration 40 decides.
+    - `principal-in-tools` has two agents, one open and one behind the hook.
+    - The Keycloak fixture uses a realm already answering on `localhost:8080` before it starts the
+      compose stack; "another realm" is the `master` realm's bootstrap admin, and "another audience"
+      a second client with no audience mapper. The supported-providers table of its README points
+      Cognito, Entra ID and Firebase at the docs until iteration 39 gives each an example.
+    - The sandbox example's provider also exposes the caller's groups.
+  - **How it was verified, and what was not.** The building session had no OpenAI key and no docker
+    daemon.
+    - Each suite was run in the `ak-py` environment with a scripted stand-in for the model
+      (a local `sitecustomize` shim, not committed: it calls the tool a prompt names, or `run_code`
+      with the code a prompt quotes, and repeats the tool's answer), so the app, the surfaces, the provider, the hooks, the tools and the sandbox are the
+      real ones and only the model is not. All pass: 11, 13, 6, 4 and 4.
+    - The Keycloak suite skips cleanly with no issuer and no docker (7 skipped), and passes (7)
+      against a local stand-in issuer (not committed), which serves the discovery document, the keys and the
+      password grant from the example's own `realm.json` as Keycloak 26.2 does by its source
+      (`RealmManager`, `RepresentationToModel`, `OIDCLoginProtocolFactory`, `AudienceProtocolMapper`
+      at tag `26.2.0`). So `config.yaml`, the realm file and the tests agree with that reading.
+    - Fourteen breakages of a copy of an example (a local script, not committed: the hook detached, a
+      forged signature accepted, the agent taken off MCP, the profile switched to agent mode, the
+      nested groups claim not read, and so on) each fail its suite.
+    - `config.auth0.yaml` and `config.okta.yaml` load through `AKConfig` and build the provider with
+      their placeholders. isort, black and the examples' ruff rules are clean; the new files name
+      neither `user_id` nor the removed `agentkernel.auth` classes.
+    - **Not run:** the Keycloak container itself (the realm import, the bootstrap admin's token),
+      and any suite against a real model. Both need a run with docker up and `OPENAI_API_KEY` set,
+      locally or in CI; the suites join CI in iteration 40.
+    - Run again on 2026-12-07 on `feature/603-examples`, after PR #1042's review rounds changed the
+      package under the examples (`Session.from_stored`, the owner record, the exchanger's cache key):
+      the five local suites pass as before (11, 13, 6, 4 and 4), and the Keycloak suite skips cleanly.
+      The review rounds did not touch the `oidc` provider, so its earlier pass against the stand-in
+      issuer still stands.
+    - Then against the real model (OpenAI, a key set for the run), still in the `ak-py` environment
+      since the examples' locks resolve the released `agentkernel`, which lacks this branch: the five
+      pass (11, 13, 6, 4 and 4). The Keycloak container is still not run (no docker daemon).
 
 ### Iteration 37: Authorization examples
 
