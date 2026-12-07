@@ -161,6 +161,7 @@ export const INTEGRATION_ROWS: IntegrationRow[] = [
       { name: "E2B", role: "Sandbox", href: SANDBOX, logo: "/img/integrations/e2b.png", title: "E2B: managed micro-VMs" },
       { name: "Daytona", role: "Sandbox", href: SANDBOX, logo: "/img/integrations/daytona.png", title: "Daytona: managed container sandboxes" },
       { name: "Amazon EC2", role: "Sandbox", href: SANDBOX, icon: <FaAws />, title: "Amazon EC2: attach to an existing instance over SSM Run Command" },
+      { name: "boxd", role: "Sandbox", href: SANDBOX, logo: "/img/integrations/boxd.png", mono: true, title: "boxd: isolated micro-VMs" },
       { name: "Local subprocess", role: "Sandbox", href: SANDBOX, icon: <TbTerminal2 />, title: "Local subprocess: runs on the host, for development and tests" },
     ],
   },

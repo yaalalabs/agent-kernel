@@ -1676,7 +1676,7 @@ inert when disabled. To add a provider, use the `ak-dev-new-sandbox-provider` sk
   built-in short names are `if/elif` real-import branches listed in `_BUILTIN_PROVIDER_NAMES`; a
   dotted-path `type` resolves via `resolve_dotted` (bring-your-own). Providers: `local_subprocess`
   (no isolation), `docker` (container), `kubernetes` (pod per sandbox; RBAC impersonation for
-  user identity), `e2b` (micro-VM), `daytona` (cloud container), `ec2_ssm` (attach-only). Broker
+  user identity), `e2b` (micro-VM), `daytona` (cloud container), `ec2_ssm` (attach-only), `boxd` (micro-VM machine per sandbox). Broker
   flavors: `thread` (default, dedicated loop thread), `embedded` (inline/synchronous), and
   `queue` (#503, transport-backed, below); `BrokerWorkerCore` is the shared engine.
 - **The `queue` broker flavor** (#503: `broker/queue.py`, `broker/queue_worker.py`,
@@ -1986,7 +1986,7 @@ ak-py/src/agentkernel/
 │   ├── packages.py          # PackageSpecRule ABC, python/node rules, PackageSpecRuleFactory, PackageInstaller
 │   ├── hooks.py             # SandboxPreHook (task-completion ingestion)
 │   ├── testing.py           # FakeSandboxProvider + SandboxProviderContract (BYO test suite)
-│   ├── providers/           # local_subprocess, docker, kubernetes, e2b, daytona, ec2_ssm;
+│   ├── providers/           # local_subprocess, docker, kubernetes, e2b, daytona, ec2_ssm, boxd;
 │   │                        #   process.py: ProcessKiller (env-marker kill for docker/kubernetes)
 │   └── broker/              # embedded, thread, queue flavors + BrokerWorkerCore + QueueBrokerWorker
 ├── schedule/                # Scheduling capability (deferred + recurring chat execution)

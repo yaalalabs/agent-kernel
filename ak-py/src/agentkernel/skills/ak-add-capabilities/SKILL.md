@@ -1515,7 +1515,7 @@ agent's own instructions need not mention the sandbox.
 **Ask:** Which provider — `local_subprocess` (no isolation; dev/test only), `docker`
 (container isolation; needs the `sandbox-docker` extra and a Docker daemon), or another
 shipped provider (`kubernetes` pods, `e2b` micro-VMs, `daytona` cloud containers, `ec2_ssm`
-attach-only; see the [Sandbox guide](https://kernel.yaala.ai/docs/advanced/sandbox))? Should
+attach-only, `boxd` micro-VMs; see the [Sandbox guide](https://kernel.yaala.ai/docs/advanced/sandbox))? Should
 it apply to all agents or only some (the `agents` list)? For executions longer than the
 process can wait, the `queue` broker flavor runs them on a separate worker
 (`sandbox.broker.flavor: queue`; same guide).

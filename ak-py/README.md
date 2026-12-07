@@ -11,7 +11,7 @@ Open Agent Kernel (OAK) is a lightweight **AI agent runtime** and adapter layer 
 - **Multi-Framework Support**: OpenAI Agents SDK, CrewAI, LangGraph, Google ADK, Smolagents, Pydantic AI, Microsoft Agent Framework, and the Claude Agent SDK
 - **Session Management**: Built-in session abstraction with pluggable storage backends
 - **Knowledge Bases**: Unified, capability-declaring `KnowledgeBase` interface with ChromaDB, Neo4j, Starburst/Trino and Open Knowledge Format bundle (local directory or S3) backends via `KnowledgeBuilder`
-- **Sandbox**: Execute agent-generated code and shell commands in an isolated, permission-bounded environment with pluggable providers (`local_subprocess`, `docker`, `kubernetes`, `e2b`, `daytona`, `ec2_ssm`), workload profiles, policy enforcement, per-user identity, and a queue-decoupled broker for long-running executions
+- **Sandbox**: Execute agent-generated code and shell commands in an isolated, permission-bounded environment with pluggable providers (`local_subprocess`, `docker`, `kubernetes`, `e2b`, `daytona`, `ec2_ssm`, `boxd`), workload profiles, policy enforcement, per-user identity, and a queue-decoupled broker for long-running executions
 - **Identity and Access**: One configured identity provider (any OIDC issuer such as Auth0, Keycloak or Okta, Amazon Cognito, Microsoft Entra ID, Firebase, a static credential map, or your own by dotted path) authenticates every surface; tools, hooks, threads and scheduled tasks see the same `Principal`, and a role mapper derives roles from groups and claims. An optional `authorization` block grants principals a level on agents, so a caller runs and is listed only the agents it is granted or may see, with the grants written in the block or held by a policy engine (Casbin, OpenFGA, or any decision point that speaks AuthZEN). A tool calls another service as the caller with a token exchanged for it (OAuth 2.0 Token Exchange)
 - **Secret Resolution**: `SecretManager` resolves API keys and passwords environment-first, falling back to a pluggable provider (`env`, `aws_ssm` for AWS SSM Parameter Store, `kubernetes` for Kubernetes Secrets mounted into the pod, or your own) with a TTL'd process cache
 - **Scheduled Tasks**: Deferred and recurring chat execution (`schedule.at`/`schedule.cron`) with a management REST API, five agent-facing tools, and pluggable provider (`local`, `eventbridge`) and store (`in_memory`, `redis`, `valkey`, `dynamodb`) backends
@@ -66,6 +66,7 @@ uv add "agentkernel[kubernetes]"       # kubernetes provider (pod per sandbox)
 uv add "agentkernel[e2b]"              # e2b cloud provider
 uv add "agentkernel[daytona]"          # daytona cloud provider
 uv add "agentkernel[aws]"              # ec2_ssm provider (boto3)
+uv add "agentkernel[boxd]"             # boxd cloud provider (micro-VMs)
 ```
 
 For the `aws_ssm` secret provider (AWS SSM Parameter Store):
@@ -1759,7 +1760,7 @@ Key fields:
   (container isolation; `sandbox-docker` extra), `kubernetes` (pod per sandbox; `kubernetes`
   extra), `e2b` (managed micro-VMs; `e2b` extra),
   `daytona` (cloud containers; `daytona` extra), `ec2_ssm` (attach to an existing EC2
-  instance via SSM; `aws` extra), or a dotted path to your own `SandboxProvider`.
+  instance via SSM; `aws` extra), `boxd` (isolated micro-VMs; `boxd` extra), or a dotted path to your own `SandboxProvider`.
 - **`scope`** — `per_call` (fresh per execution), `per_session` (persists across turns),
   `per_runtime` (one shared sandbox per profile).
 - **`environment`** — `managed` (default; the provider creates and disposes sandboxes) or

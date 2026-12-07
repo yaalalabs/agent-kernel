@@ -127,7 +127,7 @@ Every agent request passes through six stages, and each one is switched on with 
 | Authorization | Grants in configuration (`static`), Casbin, OpenFGA, any policy decision point that speaks AuthZEN (Cerbos, for one), or your own authorizer |
 | Token exchange for downstream calls | OAuth 2.0 Token Exchange (RFC 8693) at your authorization server, or your own exchanger |
 | Secret providers | Environment, AWS SSM Parameter Store, mounted Kubernetes Secrets, or your own provider |
-| Sandbox providers | `local_subprocess`, `docker`, `kubernetes`, `e2b`, `daytona`, `ec2_ssm`, or your own via a dotted path |
+| Sandbox providers | `local_subprocess`, `docker`, `kubernetes`, `e2b`, `daytona`, `ec2_ssm`, `boxd`, or your own via a dotted path |
 | Scheduling | `local` in-process timers or AWS EventBridge Scheduler, with task records in memory, Redis, Valkey or DynamoDB |
 | Test evaluators | DeepEval (default), Opik, JEV, or your own evaluator |
 

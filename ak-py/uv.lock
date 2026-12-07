@@ -122,6 +122,9 @@ azure = [
     { name = "azure-identity" },
     { name = "azure-servicebus" },
 ]
+boxd = [
+    { name = "boxd" },
+]
 casbin = [
     { name = "casbin" },
 ]
@@ -311,6 +314,7 @@ requires-dist = [
     { name = "botbuilder-schema", marker = "extra == 'teams'", specifier = ">=4.17.0,<5.0.0" },
     { name = "boto3", marker = "extra == 'aws'", specifier = ">=1.41.4,<2.0.0" },
     { name = "botocore", marker = "extra == 'cloudwatch'", specifier = ">=1.41.4,<2.0.0" },
+    { name = "boxd", marker = "extra == 'boxd'", specifier = ">=0.3.7,<0.4.0" },
     { name = "casbin", marker = "extra == 'casbin'", specifier = ">=1.43.0,<2.0.0" },
     { name = "chromadb", marker = "extra == 'chromadb'", specifier = ">=0.4.0,<2.0.0" },
     { name = "claude-agent-sdk", marker = "extra == 'claude'", specifier = ">=0.2.165,<0.3" },
@@ -403,7 +407,7 @@ requires-dist = [
     { name = "valkey", marker = "extra == 'valkey'", specifier = ">=6.0.0,<7.0.0" },
     { name = "walledai", marker = "extra == 'walledai'", specifier = ">=4.9.3,<5.0.0" },
 ]
-provides-extras = ["auth", "casbin", "openfga", "langfuse", "openllmetry", "logfire", "cloudwatch", "crewai", "langgraph", "smolagents", "pydanticai", "maf", "claude", "cli", "livekit", "aws", "azure", "redis", "valkey", "kafka", "nats", "pubsub", "thread", "agui", "cron", "neo4j", "chromadb", "trino", "openai", "adk", "walledai", "api", "slack", "whatsapp", "messenger", "instagram", "telegram", "teams", "gmail", "gcp", "test", "a2a", "mcp", "multimodal", "sandbox-docker", "e2b", "daytona", "kubernetes", "opik", "jev"]
+provides-extras = ["auth", "casbin", "openfga", "langfuse", "openllmetry", "logfire", "cloudwatch", "crewai", "langgraph", "smolagents", "pydanticai", "maf", "claude", "cli", "livekit", "aws", "azure", "redis", "valkey", "kafka", "nats", "pubsub", "thread", "agui", "cron", "neo4j", "chromadb", "trino", "openai", "adk", "walledai", "api", "slack", "whatsapp", "messenger", "instagram", "telegram", "teams", "gmail", "gcp", "test", "a2a", "mcp", "multimodal", "sandbox-docker", "e2b", "daytona", "kubernetes", "boxd", "opik", "jev"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -991,6 +995,23 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/8c/7a/717e3dec2e4721f76621ddb397b4035ec1aff0c174b80f5c439512a352e9/botocore_stubs-1.43.126.tar.gz", hash = "sha256:15b14ba9066f6eec50a5861407fede151b4395e986036c8d564f4b908835f820", size = 42882, upload-time = "2026-11-06T22:57:14.723Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/66/23/10b0f6ce12d3d85cfaf24d2e420f76e8e744970289e447d43846e51db32d/botocore_stubs-1.43.126-py3-none-any.whl", hash = "sha256:07f1b96c89d787b95ebf0cc5f22fc2b7f61c179e704c289b377505d8d61d5d49", size = 67248, upload-time = "2026-11-06T22:57:12.732Z" },
+]
+
+[[package]]
+name = "boxd"
+version = "0.3.8"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "grpcio" },
+    { name = "httpx" },
+    { name = "protobuf" },
+    { name = "pydantic", version = "2.12.5", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-11-agentkernel-crewai'" },
+    { name = "pydantic", version = "2.14.4", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-11-agentkernel-mcp' or extra == 'extra-11-agentkernel-test' or extra != 'extra-11-agentkernel-crewai'" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/57/1d/d8d7c5428be05e7ea8ebe6ec5462d4c6c7c0fbf7d5608fa7281f8c32a625/boxd-0.3.8.tar.gz", hash = "sha256:3e5f170870df3d1f4a6efff973cd80713d9fac11c6ad1a080ff9e617fbe6eda7", size = 377527, upload-time = "2026-12-03T08:58:55.606Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8f/0a/14a524971e2150509536529f8b811dee159d7e3271fcd827cce80aa30b74/boxd-0.3.8-py3-none-any.whl", hash = "sha256:97f7baa09e2f4f3f962c69faa94c3d2a5def365f4dd97fca9dcdad553c0ff365", size = 238120, upload-time = "2026-12-03T08:58:54.514Z" },
 ]
 
 [[package]]

@@ -1,4 +1,5 @@
 import importlib.metadata
+import re
 from threading import RLock
 from typing import Any, ClassVar, Literal, Optional
 
@@ -1185,6 +1186,43 @@ class _SandboxDaytonaConfig(_SandboxProviderPackageConfig, _SandboxProviderRunti
         return self
 
 
+class _SandboxBoxdConfig(_SandboxProviderPackageConfig, _SandboxProviderRuntimeConfig):
+    api_key_env: str = Field(
+        default="BOXD_API_KEY",
+        pattern=r"^[A-Z][A-Z0-9_]*$",  # the SecretManager key contract, checked when the profile loads
+        description="Secret key (an environment-variable-style name) holding the boxd API key, resolved through SecretManager: "
+        "the environment first, then the configured secret provider",
+    )
+    # Ubuntu's system Python refuses a plain `pip install` (PEP 668), so the default installs into the user site.
+    package_installers: dict[str, list[str]] = Field(
+        default_factory=lambda: {"python": ["pip", "install", "--user", "--break-system-packages"]},
+        description="Ecosystem -> installer argv prefix the machine provides; the keys are the provider's declared ecosystems. "
+        "Declaring it replaces the default map rather than merging with it",
+    )
+    org: str | None = Field(default=None, description="boxd organization the machines are created in; None uses the API key's organization")
+    region: str | None = Field(default=None, description="boxd region for the machines (e.g. 'fra', 'nyc'); None uses the SDK default")
+    snapshot: str | None = Field(
+        default=None, description="Named boxd snapshot to create each machine from (a prepared machine); None starts from the default image"
+    )
+    name_prefix: str = Field(
+        default="ak-sandbox-",
+        pattern=r"^[a-z0-9][a-z0-9-]{0,39}$",
+        description="Prefix of each machine name; a random suffix makes the name unique",
+    )
+    labels: dict[str, str] = Field(default_factory=dict, description="Labels set on every machine, for finding them in boxd")
+    env: dict[str, str] = Field(default_factory=dict, description="Environment variables set for every execution in the machine")
+    create_timeout: float = Field(default=120.0, gt=0, description="Seconds to wait for a new or started machine to run before failing provisioning")
+
+    @field_validator("env")
+    @classmethod
+    def _env_names_are_shell_names(cls, value: dict[str, str]) -> dict[str, str]:
+        """boxd sets env per exec as shell variables, so each name must be a shell variable name."""
+        bad = sorted(name for name in value if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name))
+        if bad:
+            raise ValueError(f"boxd env names {bad} are not shell variable names (letters, digits and _, not starting with a digit)")
+        return value
+
+
 class _SandboxBedrockAgentCoreConfig(BaseModel):
     region: str | None = Field(default=None, description="AWS region for the Bedrock AgentCore code interpreter; None uses the boto3 default")
     network_mode: str = Field(default="sandbox", description="AgentCore session network mode (e.g. 'sandbox', 'public')")
@@ -1286,6 +1324,7 @@ class _SandboxProfileConfig(BaseModel):
     docker: _SandboxDockerConfig | None = Field(default=None, description="Configuration for the 'docker' provider")
     e2b: _SandboxE2BConfig | None = Field(default=None, description="Configuration for the 'e2b' provider")
     daytona: _SandboxDaytonaConfig | None = Field(default=None, description="Configuration for the 'daytona' provider")
+    boxd: _SandboxBoxdConfig | None = Field(default=None, description="Configuration for the 'boxd' provider")
     bedrock_agentcore: _SandboxBedrockAgentCoreConfig | None = Field(default=None, description="Configuration for the 'bedrock_agentcore' provider")
     kubernetes: _SandboxKubernetesConfig | None = Field(default=None, description="Configuration for the 'kubernetes' provider")
     ec2_ssm: _SandboxEC2SSMConfig | None = Field(default=None, description="Configuration for the 'ec2_ssm' provider")
@@ -1361,6 +1400,7 @@ class _SandboxConfig(BaseModel):
     docker: _SandboxDockerConfig | None = Field(default=None, description="Single-backend sugar: 'docker' provider configuration")
     e2b: _SandboxE2BConfig | None = Field(default=None, description="Single-backend sugar: 'e2b' provider configuration")
     daytona: _SandboxDaytonaConfig | None = Field(default=None, description="Single-backend sugar: 'daytona' provider configuration")
+    boxd: _SandboxBoxdConfig | None = Field(default=None, description="Single-backend sugar: 'boxd' provider configuration")
     bedrock_agentcore: _SandboxBedrockAgentCoreConfig | None = Field(
         default=None, description="Single-backend sugar: 'bedrock_agentcore' provider configuration"
     )
@@ -1381,6 +1421,7 @@ class _SandboxConfig(BaseModel):
                 "docker": self.docker,
                 "e2b": self.e2b,
                 "daytona": self.daytona,
+                "boxd": self.boxd,
                 "bedrock_agentcore": self.bedrock_agentcore,
                 "kubernetes": self.kubernetes,
                 "ec2_ssm": self.ec2_ssm,
