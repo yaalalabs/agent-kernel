@@ -1,35 +1,58 @@
 from __future__ import annotations
 
-import asyncio
 import logging
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-from guardrails import GuardrailsOpenAI, GuardrailTripwireTriggered
+from guardrails import GuardrailTripwireTriggered, instantiate_guardrails, load_pipeline_bundles, run_guardrails
+from guardrails.registry import default_spec_registry
+from openai import OpenAI
 
 from ..core.base import Agent, Session
 from ..core.config import AKConfig
 from ..core.model import AgentReply, AgentReplyText, AgentRequest
-from ..core.util.reasoning import DirectReasoningOffCall
 from .guardrail import BaseGuardrailUtil, InputGuardrail, OutputGuardrail
 
 log = logging.getLogger("ak.guardrail.openai")
 
-# Output cap on the model call that carries a guardrail check: only the checks matter, not the reply. Newer OpenAI models
-# (gpt-6-luna) reject a cap of 1 with "Could not finish the message", while 8 and above is accepted.
-_CHECK_MAX_COMPLETION_TOKENS = 16
+_PIPELINE_STAGES = ("pre_flight", "input", "output")
+
+
+@dataclass
+class _CheckContext:
+    """
+    What the library's checks read: the OpenAI client the LLM-based checks call, and the conversation that
+    conversation-aware checks (e.g. prompt injection detection) look at.
+    """
+
+    guardrail_llm: OpenAI
+    conversation_history: list[dict[str, str]]
+
+    def get_conversation_history(self) -> list[dict[str, str]]:
+        return self.conversation_history
 
 
 class BaseOpenAIGuardrail(ABC):
     """
     Base class for OpenAI guardrails with shared initialization logic.
+
+    The configured checks run directly on the text being guarded: the user's prompt for the input guardrail, the
+    agent's reply for the output guardrail. No model reply is generated, as with the Bedrock and Walled AI guardrails.
     """
 
     def __init__(self):
-        self._guardrails_client: GuardrailsOpenAI | None = None
-        # The check call goes through the OpenAI client, not LiteLLM, so reasoning is turned off without needing LiteLLM.
-        self._reasoning_off = DirectReasoningOffCall()
+        self._stages: list[tuple[str, list[Any]]] = []
+        self._guardrail_llm: OpenAI | None = None
         self._initialize_guardrails()
+
+    @abstractmethod
+    def _get_stages(self) -> tuple[str, ...]:
+        """
+        Get the stages of the guardrail config this guardrail runs, in order.
+        """
+        raise NotImplementedError
 
     @abstractmethod
     def _get_config_path(self) -> str | None:
@@ -57,14 +80,38 @@ class BaseOpenAIGuardrail(ABC):
                     log.warning(f"Guardrail config file not found: {config_path}. Guardrails will be disabled.")
                     return
 
-                self._guardrails_client = GuardrailsOpenAI(config=config_file)
+                pipeline = load_pipeline_bundles(config_file)
+                for stage in _PIPELINE_STAGES:
+                    if stage not in self._get_stages() and getattr(pipeline, stage) and getattr(pipeline, stage).guardrails:
+                        log.warning(f"Guardrail config {config_path}: the {stage} stage is not run by the {self._get_guardrail_type()} guardrail")
+                self._stages = [
+                    (stage, instantiate_guardrails(getattr(pipeline, stage), default_spec_registry))
+                    for stage in self._get_stages()
+                    if getattr(pipeline, stage) is not None
+                ]
+                self._guardrail_llm = OpenAI()
                 log.info(f"OpenAI {self._get_guardrail_type()} Guardrails initialized with config: {config_path}")
             else:
                 log.warning("No guardrail config path specified. Guardrails will be disabled.")
         except ImportError as e:
             log.warning(f"openai-guardrails package not installed: {e}. Guardrails will be disabled.")
         except Exception as e:
+            self._stages = []
             log.error(f"Failed to initialize OpenAI guardrails: {e}")
+
+    def _enabled(self) -> bool:
+        return any(guardrails for _, guardrails in self._stages)
+
+    async def _check(self, text: str, conversation: list[dict[str, str]]) -> None:
+        """
+        Runs this guardrail's stages on the text, stage by stage.
+        :param text: The text the checks run on.
+        :param conversation: The conversation so far, for conversation-aware checks.
+        :raises GuardrailTripwireTriggered: When a check trips.
+        """
+        ctx = _CheckContext(guardrail_llm=self._guardrail_llm, conversation_history=conversation)
+        for stage, guardrails in self._stages:
+            await run_guardrails(ctx, text, "text/plain", guardrails, stage_name=stage)
 
 
 class OpenAIInputGuardrail(BaseGuardrailUtil, BaseOpenAIGuardrail, InputGuardrail):
@@ -81,6 +128,10 @@ class OpenAIInputGuardrail(BaseGuardrailUtil, BaseOpenAIGuardrail, InputGuardrai
         """Get the guardrail type name for logging."""
         return "Input"
 
+    def _get_stages(self) -> tuple[str, ...]:
+        """The user's prompt is checked by the pre_flight and input stages."""
+        return ("pre_flight", "input")
+
     async def on_run(self, session: Session, agent: Agent, requests: list[AgentRequest]) -> list[AgentRequest] | AgentReply:
         """
         Validate input requests using OpenAI guardrails.
@@ -93,7 +144,7 @@ class OpenAIInputGuardrail(BaseGuardrailUtil, BaseOpenAIGuardrail, InputGuardrai
                 or AgentReply with the error message if guardrail is triggered
         :rtype: list[AgentRequest] | AgentReply
         """
-        if not self._guardrails_client:
+        if not self._enabled():
             return requests
 
         try:
@@ -104,19 +155,7 @@ class OpenAIInputGuardrail(BaseGuardrailUtil, BaseOpenAIGuardrail, InputGuardrai
 
             # Validate input using guardrails
             try:
-                # Check input against configured guardrails
-                # Run the synchronous guardrails client in executor to avoid blocking event loop
-                input_model = AKConfig.get().guardrail.input.model
-                await asyncio.to_thread(
-                    self._reasoning_off.create,
-                    self._guardrails_client.chat.completions.create,
-                    model=input_model,
-                    messages=[{"role": "user", "content": input_text}],
-                    # We only need the checks, not the reply. Every OpenAI chat model accepts max_completion_tokens
-                    # (reasoning models reject max_tokens), and it caps reasoning tokens too, so a reasoning model
-                    # gets reasoning turned off or it spends the whole cap on thinking and the call fails.
-                    max_completion_tokens=_CHECK_MAX_COMPLETION_TOKENS,
-                )
+                await self._check(input_text, [{"role": "user", "content": input_text}])
                 # If we get here, no guardrail was triggered
                 log.debug("Input passed guardrail validation")
                 return requests
@@ -168,6 +207,12 @@ class OpenAIOutputGuardrail(BaseGuardrailUtil, BaseOpenAIGuardrail, OutputGuardr
         """
         return "Output"
 
+    def _get_stages(self) -> tuple[str, ...]:
+        """
+        The agent's reply is checked by the output stage.
+        """
+        return ("output",)
+
     async def on_run(self, session: Session, requests: list[AgentRequest], agent: Agent, agent_reply: AgentReply) -> AgentReply:
         """
         Validate output responses using OpenAI guardrails.
@@ -180,7 +225,7 @@ class OpenAIOutputGuardrail(BaseGuardrailUtil, BaseOpenAIGuardrail, OutputGuardr
                 or modified reply with an error message if guardrail is triggered
         :rtype: AgentReply
         """
-        if not self._guardrails_client:
+        if not self._enabled():
             return agent_reply
 
         try:
@@ -191,22 +236,8 @@ class OpenAIOutputGuardrail(BaseGuardrailUtil, BaseOpenAIGuardrail, OutputGuardr
 
             # Validate output using guardrails
             try:
-                # Check output against configured guardrails
-                # Run the synchronous guardrails client in executor to avoid blocking event loop
-                output_model = AKConfig.get().guardrail.output.model
-                await asyncio.to_thread(
-                    self._reasoning_off.create,
-                    self._guardrails_client.chat.completions.create,
-                    model=output_model,  # Model for guardrail checks
-                    messages=[
-                        {"role": "user", "content": agent_reply.prompt if hasattr(agent_reply, "prompt") else ""},
-                        {"role": "assistant", "content": output_text},
-                    ],
-                    # We only need the checks, not the reply. Every OpenAI chat model accepts max_completion_tokens
-                    # (reasoning models reject max_tokens), and it caps reasoning tokens too, so a reasoning model
-                    # gets reasoning turned off or it spends the whole cap on thinking and the call fails.
-                    max_completion_tokens=_CHECK_MAX_COMPLETION_TOKENS,
-                )
+                prompt = getattr(agent_reply, "prompt", "") or ""
+                await self._check(output_text, [{"role": "user", "content": prompt}, {"role": "assistant", "content": output_text}])
                 # If we get here, no guardrail was triggered
                 log.debug("Output passed guardrail validation")
                 return agent_reply

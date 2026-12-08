@@ -646,7 +646,10 @@ class _GuardrailParamConfig(BaseModel):
     )
     pii: bool = Field(default=True, description="Enable PII redaction/unmasking (WalledAI only)")
     config_path: str | None = Field(default=None, description="Path to guardrail configuration file (OpenAI only)")
-    model: str | None = Field(default="gpt-6-luna", description="LLM model name to use for guardrail (OpenAI only)")
+    model: str | None = Field(
+        default="gpt-6-luna",
+        description="Not used by the built-in OpenAI guardrail, whose checks take their models from the config_path file; left for custom guardrails",
+    )
     id: str | None = Field(default=None, description="AWS Bedrock guardrail ID (Bedrock only)")
     version: str | None = Field(default="DRAFT", description="AWS Bedrock guardrail version (Bedrock only)")
 
