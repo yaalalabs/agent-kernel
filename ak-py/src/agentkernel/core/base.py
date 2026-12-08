@@ -32,6 +32,7 @@ _agent_log = logging.getLogger("ak.core.agent")
 # for application code (see KeyValueCache).
 PRINCIPAL_CACHE_KEY = "ak.principal"
 TOOL_FILTER_CACHE_KEY = "ak.tool_filter"
+REQUEST_ID_CACHE_KEY = "ak.request_id"
 
 
 class Session:
@@ -267,6 +268,14 @@ class Session:
         """
         return cast(ToolFilter | None, self.get_volatile_cache().get(TOOL_FILTER_CACHE_KEY))
 
+    def get_request_id(self) -> str | None:
+        """
+        Returns the id of the request the current run serves, published by Runtime for the run's duration:
+        the one the request carried, or one Runtime minted for it.
+        :return: The run's request id, or None outside a run and during a realtime call.
+        """
+        return cast(str | None, self.get_volatile_cache().get(REQUEST_ID_CACHE_KEY))
+
     def get_owner(self) -> SessionOwner | None:
         """
         Returns the principal this session was first used by, recorded for ownership checks.
@@ -283,19 +292,21 @@ class Session:
             _log.warning(f"Session '{self._id}': the stored owner is unreadable and is ignored. Error: {exc}")
             return None
 
-    def _publish_run(self, principal: Principal, tool_filter: ToolFilter | None) -> None:
+    def _publish_run(self, principal: Principal, tool_filter: ToolFilter | None, request_id: str | None = None) -> None:
         """
         Publishes the identity of the run that is starting. Called by Runtime, and by the realtime
         connection pool for the tool calls it owns; nothing else writes these keys.
         :param principal: The principal the run acts as.
         :param tool_filter: The gate's tool decision, or None when the run is not gated.
+        :param request_id: The id of the request the run serves, or None when it has none (a realtime call).
         """
         cache = self.get_volatile_cache()
         cache._set_reserved(PRINCIPAL_CACHE_KEY, principal)
-        if tool_filter is None:
-            cache._delete_reserved(TOOL_FILTER_CACHE_KEY)
-        else:
-            cache._set_reserved(TOOL_FILTER_CACHE_KEY, tool_filter)
+        for key, value in ((TOOL_FILTER_CACHE_KEY, tool_filter), (REQUEST_ID_CACHE_KEY, request_id)):
+            if value is None:
+                cache._delete_reserved(key)
+            else:
+                cache._set_reserved(key, value)
 
     def _unpublish_run(self) -> None:
         """
@@ -304,6 +315,7 @@ class Session:
         cache = self.get_volatile_cache()
         cache._delete_reserved(PRINCIPAL_CACHE_KEY)
         cache._delete_reserved(TOOL_FILTER_CACHE_KEY)
+        cache._delete_reserved(REQUEST_ID_CACHE_KEY)
 
     def _record_owner(self, owner: SessionOwner) -> None:
         """
