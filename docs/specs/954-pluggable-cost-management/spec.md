@@ -320,7 +320,7 @@ capabilities = GatewayCapabilities(user_keys=True, user_budgets=True,
 | `fetch_usage` | `GET /spend/logs/v2?user_id=&session_id=&start_date=&end_date=&page=&page_size=<limit>&sort_by=startTime&sort_order=asc`. Dates `YYYY-MM-DD HH:MM:SS` UTC. One page per call: `page` is `int(position)`, 1 when `None`; the next position is `str(page + 1)` while `page < total_pages`, else `None`. Offset paging over batched spend-log writes, so page sums are best effort (design.md) | `spend_management_endpoints.py:2459`, `:2514`, `:2548-2556`, `:2661-2668`, `:3059` |
 | `attribution_headers` | `x-litellm-session-id: <session>`, `x-litellm-spend-logs-metadata: {"ak_agent_id","ak_request_id"}` (JSON) | `litellm_pre_call_utils.py:84`, `:1322-1330` |
 | `attribution_body` | not overridden (`{}`). The `x-litellm-session-id` header alone sets the session under both `missing_session_id` values. The SDK's `metadata=` kwarg never reaches the proxy ([research/gateway-verification.md](research/gateway-verification.md) 1–3) | |
-| `error_from` | `error.response.json()["error"]["message"]` when `error` carries an `httpx.Response` from the gateway, else `error.message`; the status from `error.status_code` | the OpenAI error envelope, `proxy_server.py:1919-1927` |
+| `error_from` | `error.body["message"]`, the envelope's `error` object as the SDK keeps it, with the status from `error.status_code`. No body (a connection error, an answer that is not the envelope) → `None`, so the error keeps its existing handling. Not `.response.json()`: LiteLLM's exceptions carry a synthetic response with no body, and `.message` is prefixed `litellm.<Type>: Litellm_proxyException -` (verified, [research/gateway-verification.md](research/gateway-verification.md) 14) | the OpenAI error envelope, `proxy_server.py:1919-1927` |
 | `validate_duration` | `^\d+(s\|m\|h\|d\|w\|mo)$` | LiteLLM's `duration_parser` |
 
 - **Row mapping:**
@@ -354,7 +354,7 @@ capabilities = GatewayCapabilities(user_keys=True, user_budgets=True,
 | `revoke_user_key` | list, match by alias, `DELETE .../llm.apiKey/{id}` | `ui.rs:112` |
 | `fetch_usage` | `POST /api/logs/search` `{"timeRange":{"from","to"}` (RFC 3339 strings), "filters":{"attributes":{...}}, "includeAttributes": true, "limit": <limit>, "cursor": <position>}`. One page per call; the gateway's `nextCursor` is the next position | `ui.rs:118`; `telemetry/log_store.rs:442-505`, `:617-622` |
 | `attribution_headers` | `x-ak-session-id`, `x-ak-agent-id`, `x-ak-request-id` (each only when set) | operator mapping, design.md |
-| `error_from` | `error.response.json()["error"]["message"]` when the body is the OpenAI envelope, else the body text, else `error.message`; the status from `error.status_code`. A budget refusal is `429 {"error":{"message":"budget exceeded","type":"rate_limit_error","code":"budget_exceeded"}}`, the OpenAI envelope (verified) | |
+| `error_from` | `error.response.json()["error"]["message"]` when the body is the OpenAI envelope, else the body text, else `error.message` (**to recheck in 2.3:** the call goes through the same SDK, so the message is likely in `error.body["message"]` as on LiteLLM, research 14); the status from `error.status_code`. A budget refusal is `429 {"error":{"message":"budget exceeded","type":"rate_limit_error","code":"budget_exceeded"}}`, the OpenAI envelope (verified) | |
 | `validate_duration` | `^\d+(s\|m\|h\|d)$`, sent as `{"rolling": duration}` | per-key budgets |
 | `startup_check` | see below | |
 

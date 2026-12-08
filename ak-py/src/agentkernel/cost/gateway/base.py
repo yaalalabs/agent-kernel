@@ -10,7 +10,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict
 
 from ...core.util.error_util import GatewayAdminError, GatewayError
-from ...core.util.factory import AKConfigError, resolve_dotted
+from ...core.util.factory import AKConfigError, require_extra, resolve_dotted
 from ...identity.http import ServiceHttp
 from ...secret import SecretManager
 from ..errors import UnsupportedCapabilityError
@@ -244,7 +244,14 @@ class LLMGatewayFactory:
         :raises AKConfigError: For a type that does not resolve to an LLMGateway, or a configuration it cannot serve.
         """
         gateway_type = config.gateway.type
-        gateway_class = resolve_dotted(gateway_type, base=LLMGateway)
+        gateway_class: type[LLMGateway]
+        if gateway_type == "litellm":
+            with require_extra("cost", "cost.gateway.type: litellm"):
+                from .litellm import LiteLLMGateway
+
+            gateway_class = LiteLLMGateway
+        else:
+            gateway_class = resolve_dotted(gateway_type, base=LLMGateway)
         gateway = gateway_class(config.gateway, secrets=secrets, transport=transport)
         try:
             cls._check(config, gateway)

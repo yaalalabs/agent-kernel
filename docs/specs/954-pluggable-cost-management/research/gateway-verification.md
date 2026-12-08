@@ -27,6 +27,7 @@ Every exchange was logged request and response in full. The excerpts below are t
 | 11 | `/api/logs/search` returns `agentgateway.session` and `ak.request_id`, with filters | **Confirmed**, and `nextCursor` paging works |
 | 12 | Whether the admin API served with the UI sits behind its login | **Yes**, on the gateway port. The admin port itself has no authentication |
 | 13 | LiteLLM's 403 with `general_settings.disable_custom_api_keys` | **Not run.** The spec row rests on the source only (`key_management_endpoints.py:490-503`) |
+| 14 | What the SDK raises for a gateway refusal, which `error_from` reads | **Corrected**: the message is in `error.body["message"]`, not `error.response.json()` |
 
 ## LiteLLM
 
@@ -161,3 +162,19 @@ http://localhost:4000/ui`).
   credentials.
 - The admin port (15000) answers the same `/api/…` routes with no credentials, with or without the UI block.
 - The operator must keep the admin port off any network that untrusted callers can reach, as design.md already says.
+
+## 14: what the SDK raises for a gateway refusal
+
+Run on 2026-12-08 with the litellm 1.103.11 SDK in `ak-py/.venv`. `litellm.completion(model="litellm_proxy/gpt-4o-mini",
+api_base=<stub>, num_retries=0)` was sent to a local stub. The stub answered 400, 429 and 401, each time with LiteLLM's
+budget body `{"error":{"message":"Budget has been exceeded! …","type":"budget_exceeded","param":null,"code":"400"}}`.
+
+| Status | Raised | `status_code` | `.message` | `.response.json()` | `.body` |
+|---|---|---|---|---|---|
+| 400 | `litellm.BadRequestError` (an `openai.APIStatusError`) | 400 | `litellm.BadRequestError: Litellm_proxyException - Budget has been exceeded! …` | `JSONDecodeError`: a synthetic response with no body | the envelope's `error` object |
+| 429 | `litellm.RateLimitError` | 429 | `litellm.RateLimitError: RateLimitError: Litellm_proxyException - …` | `JSONDecodeError` | the envelope's `error` object |
+| 401 | `litellm.AuthenticationError` | 401 | `litellm.AuthenticationError: AuthenticationError: Litellm_proxyException - …` | `JSONDecodeError` | `None` |
+
+- **Consequence:** `error_from` reads `error.body["message"]` and the status from `error.status_code`. It returns `None`
+  when there is no body: the 401 above, and `litellm.APIConnectionError`, which has `status_code` 500 and no body.
+- The prefix on `.message` changes with the exception type, so it is not parsed.

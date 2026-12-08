@@ -1,0 +1,144 @@
+"""LiteLLM Proxy as the LLM gateway (#954, spec.md "LiteLLMGateway"). Shapes verified against LiteLLM 1.105.7."""
+
+import hashlib
+import json
+import re
+from decimal import Decimal
+from typing import Any, ClassVar
+
+from ...core.util.error_util import GatewayAdminError, GatewayError
+from ..errors import UnsupportedCapabilityError, UsageRetrievalError
+from ..model import Attribution, Budget, ModelUsage, UsageQuery, UsageReport, UserKey
+from .base import GatewayCapabilities, LLMGateway
+
+
+class LiteLLMGateway(LLMGateway):
+    """Per-user budgets live on LiteLLM's user; each user has one key Agent Kernel generates, named by its alias."""
+
+    capabilities = GatewayCapabilities(user_keys=True, user_budgets=True, usage_filters=frozenset({"user", "session"}))
+
+    _DURATION: ClassVar[re.Pattern] = re.compile(r"\d+(s|m|h|d|w|mo)")
+    _DATE_FORMAT: ClassVar[str] = "%Y-%m-%d %H:%M:%S"
+    _CUSTOM_KEYS_OFF: ClassVar[str] = "general_settings.disable_custom_api_keys must be false: Agent Kernel generates each user's key value"
+
+    def route(self, model: str) -> tuple[str, str]:
+        return f"litellm_proxy/{model}", self._config.base_url
+
+    def attribution_headers(self, attribution: Attribution) -> dict[str, str]:
+        headers = {}
+        if attribution.session_id:
+            # The header alone sets the session under both `missing_session_id` values (gateway-verification.md 1-3).
+            headers["x-litellm-session-id"] = attribution.session_id
+        ids = {"ak_agent_id": attribution.agent_id, "ak_request_id": attribution.request_id}
+        metadata = {name: value for name, value in ids.items() if value}
+        if metadata:
+            headers["x-litellm-spend-logs-metadata"] = json.dumps(metadata)
+        return headers
+
+    def error_from(self, error: BaseException) -> GatewayError | None:
+        # LiteLLM's exceptions carry the envelope's `error` object as `body`; their `.response` has no body and their
+        # `.message` is prefixed (gateway-verification.md 14). No body means no gateway answer, such as a connection error.
+        body, status = getattr(error, "body", None), getattr(error, "status_code", None)
+        if isinstance(body, dict) and body.get("message") and isinstance(status, int):
+            return GatewayError(status, str(body["message"]))
+        return None
+
+    def validate_duration(self, duration: str) -> None:
+        if not self._DURATION.fullmatch(duration):
+            raise ValueError("LiteLLM takes a number followed by s, m, h, d, w or mo, such as 30d or 1mo")
+
+    def create_user_key(self, user_id: str, budget: Budget | None, key: str) -> UserKey:
+        alias = self.alias_for(user_id)
+        self._create_user(user_id, budget)
+        try:
+            response = self._request(
+                "create user key",
+                "POST",
+                "/key/generate",
+                json={"user_id": user_id, "key_alias": alias, "key": key},
+                accept=frozenset({400}),
+                redact=(key,),
+            )
+        except GatewayAdminError as e:
+            # LiteLLM refusing a key value it did not generate (key_management_endpoints.py:490-503).
+            if e.status_code != 403 or "custom api key" not in e.detail.lower():
+                raise
+            raise GatewayAdminError(e.operation, e.status_code, f"{e.detail}. {self._CUSTOM_KEYS_OFF}") from None
+        # The key row is an upsert with an empty update, so a re-send never fails on the token; a 400 is the alias
+        # already taken, which is this key when LiteLLM holds it active for this user (gateway-verification.md 6).
+        if response.status_code == 400 and not self._holds(user_id, key):
+            self._raise_for_status("create user key", response, (key,))
+        return UserKey(key=key, alias=alias)
+
+    def _create_user(self, user_id: str, budget: Budget | None) -> None:
+        body: dict[str, Any] = {"user_id": user_id, "auto_create_key": False}
+        if budget is not None:
+            body |= {"max_budget": budget.max_budget, "budget_duration": budget.duration}
+        response = self._request("create user", "POST", "/user/new", json=body, accept=frozenset({409}))
+        if response.status_code == 409 and "already exists" not in self._detail(response):
+            self._raise_for_status("create user", response)
+
+    def _holds(self, user_id: str, key: str) -> bool:
+        """Whether LiteLLM holds ``key`` active for this user. Asked by the key's hash, so the value is in no URL or log."""
+        digest = hashlib.sha256(key.encode()).hexdigest()
+        response = self._request("look up user key", "GET", "/key/info", params={"key": digest}, accept=frozenset({404}))
+        info = (response.json().get("info") or {}) if response.status_code == 200 else {}
+        return info.get("status") == "active" and info.get("user_id") == user_id
+
+    def update_budget(self, user_id: str, budget: Budget, key: str) -> Budget:
+        body = {"user_id": user_id, "max_budget": budget.max_budget, "budget_duration": budget.duration}
+        self._request("update budget", "POST", "/user/update", json=body)
+        return budget
+
+    def current_budget(self, user_id: str, key: str) -> Budget | None:
+        response = self._request("read budget", "GET", "/user/info", params={"user_id": user_id}, accept=frozenset({404}))
+        info = (response.json().get("user_info") or {}) if response.status_code == 200 else {}
+        if info.get("max_budget") is None or not info.get("budget_duration"):
+            return None
+        return Budget(max_budget=info["max_budget"], duration=info["budget_duration"])
+
+    def revoke_user_key(self, user_id: str) -> None:
+        # A key already gone is not an error: this is the operator's recovery.
+        self._request("revoke user key", "POST", "/key/delete", json={"key_aliases": [self.alias_for(user_id)]}, accept=frozenset({404}))
+
+    def fetch_usage(self, query: UsageQuery) -> UsageReport:
+        if query.request_id:
+            raise UnsupportedCapabilityError("LiteLLM cannot filter usage by request id")
+        page = int(query.position or 1)  # a tampered cursor is a ValueError, which the routes answer as 400
+        params: dict[str, Any] = {
+            # shortcut: LiteLLM's end_date is inclusive at second precision, so a call in the window's end second is
+            # counted; exact if LiteLLM ever takes an exclusive bound.
+            "start_date": query.start.strftime(self._DATE_FORMAT),
+            "end_date": query.end.strftime(self._DATE_FORMAT),
+            "page": page,
+            "page_size": query.limit,
+            "sort_by": "startTime",
+            "sort_order": "asc",
+        }
+        if query.user_id:
+            params["user_id"] = query.user_id
+        if query.session_id:
+            params["session_id"] = query.session_id
+        body = self._request("fetch usage", "GET", "/spend/logs/v2", params=params, error=UsageRetrievalError).json()
+        rows = [self._row(row) for row in body.get("data") or []]
+        next_position = str(page + 1) if page < int(body.get("total_pages") or 0) else None
+        return UsageReport.from_rows(query, "USD", rows, next_position)
+
+    @staticmethod
+    def _row(row: dict[str, Any]) -> ModelUsage:
+        """One spend-log row (``proxy/schema.prisma`` LiteLLM_SpendLogs)."""
+        metadata = row.get("metadata") or {}
+        ak = (metadata.get("spend_logs_metadata") if isinstance(metadata, dict) else None) or {}
+        spend = row.get("spend")
+        return ModelUsage(
+            user_id=row.get("user") or None,
+            session_id=row.get("session_id"),
+            agent_id=ak.get("ak_agent_id"),
+            request_id=ak.get("ak_request_id"),
+            model=row.get("model_group") or row.get("model"),
+            input_tokens=row.get("prompt_tokens"),
+            output_tokens=row.get("completion_tokens"),
+            cost=None if spend is None else Decimal(str(spend)),
+            currency="USD",
+            timestamp=row["startTime"],
+        )
