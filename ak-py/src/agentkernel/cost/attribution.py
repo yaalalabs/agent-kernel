@@ -37,9 +37,12 @@ class AttributionResolver:
         """
         session = Session.current()
         if user_id is None:
-            if session is None:
+            # A run always publishes a principal (an anonymous run publishes Principal.anonymous()), so a session
+            # without one is not in a run: fail closed rather than charge the shared anonymous user.
+            principal = session.get_principal() if session is not None else None
+            if principal is None:
                 raise GatewayAttributionError("an LLM call outside a run needs an explicit user_id to be attributed")
-            user_id = cls.user_id_of(session.get_principal())
+            user_id = cls.user_id_of(principal)
         agent = Agent.current()
         return Attribution(
             user_id=user_id,

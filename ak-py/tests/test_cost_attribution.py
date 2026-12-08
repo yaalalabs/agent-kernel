@@ -52,3 +52,20 @@ class TestCurrent:
     def test_outside_a_run_without_a_user_nothing_is_sent(self):
         with pytest.raises(GatewayAttributionError, match="explicit user_id"):
             AttributionResolver.current()
+
+    @pytest.mark.parametrize("published", [None, Principal.anonymous()])
+    def test_a_current_session_counts_only_once_a_run_has_published(self, published):
+        """A session made current outside a run (`async with session`) publishes no principal: that fails closed,
+        while a real anonymous run publishes Principal.anonymous() and is charged as `anonymous`."""
+        session = Session("s1")
+        if published is not None:
+            session._publish_run(published, None)
+        token = Session.current_session.set(session)
+        try:
+            if published is None:
+                with pytest.raises(GatewayAttributionError, match="explicit user_id"):
+                    AttributionResolver.current()
+            else:
+                assert AttributionResolver.current().user_id == "anonymous"
+        finally:
+            Session.current_session.reset(token)
