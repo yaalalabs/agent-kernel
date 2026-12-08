@@ -39,7 +39,7 @@
       ]
     },
     {
-      "id": "deploy-aws-serverless-rest-sync-scalable",
+      "id": "deploy-aws-serverless-rest-scalable",
       "name": "Deploy to AWS Lambda rest scalable queue mode",
       "input": "Deploy to AWS Lambda in rest scalable mode",
       "expected_outputs": [
@@ -69,8 +69,7 @@
       "name": "Deploy to AWS Lambda websocket_streaming mode",
       "input": "Deploy to AWS Lambda with WebSocket token streaming",
       "expected_outputs": [
-        "execution_mode = \"websocket\"",
-        "message_type",
+        "execution_mode = \"websocket_streaming\"",
         "ws_connection_handler",
         "ws_routes",
         "queue_mode = true",
@@ -80,7 +79,8 @@
       "must_not_contain": [
         "create_redis_response_store = true",
         "create_dynamodb_response_store = true",
-        "execution_mode = \"stream\""
+        "execution_mode = \"stream\"",
+        "message_type"
       ]
     },
     {
