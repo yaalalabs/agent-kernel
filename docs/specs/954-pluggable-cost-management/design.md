@@ -35,66 +35,18 @@ gateway cannot do.
   - That message is chosen by status: a 429 becomes "Too many requests", a 401 becomes "Invalid API configuration or
     credentials" (`core/util/error_util.py:48-72`).
   - So a gateway's budget refusal arrives as a generic text reply.
-- LiteLLM Proxy can do everything the requirements ask for, through its admin API. Verified in the `litellm` 1.105.7
-  source in `ak-py/.venv`. The paths in this list are relative to `site-packages/litellm/`.
-  - **Users with budgets:**
-    - `/user/new` creates a user with `max_budget` and `budget_duration`, and returns a key for it unless
-      `auto_create_key` is false (`proxy/_types.py:1939`;
-      `proxy/management_endpoints/internal_user_endpoints.py:220`, `:476`).
-    - A second `/user/new` for the same `user_id` is a 400 "already exists" (`internal_user_endpoints.py:290`,
-      `:309`).
-    - `/user/update` changes the budget (`internal_user_endpoints.py:1667`; `proxy/_types.py:2007`).
-  - **The user's budget covers every key the user owns.** Each call checks the key owner's spend against the user's
-    `max_budget`. It raises `ExceededBudget: User=<id> over budget. Spend=…, Budget=…`, which names the user and never
-    the key (`proxy/auth/auth_checks.py:1141-1180`). It applies to every key the user owns, unless the key belongs to a
-    team.
-  - **Keys with a value the caller chooses:** `/key/generate` takes `user_id`, `key_alias` and `key`
-    (`proxy/_types.py:1299`, `:1341`).
-    - The value must start with `sk-` and be at least 16 characters long
-      (`proxy/management_endpoints/key_management_endpoints.py:1489-1502`).
-    - `general_settings.disable_custom_api_keys: true` refuses it with 403 (`key_management_endpoints.py:490-503`).
-    - It refuses an alias that already exists (`key_management_endpoints.py:7776`, `:7802`). That check reads before
-      it inserts, but the stored token, the key's hash, is the table's primary key (`proxy/schema.prisma:487`), so one
-      value is stored at most once.
-  - **Key status:** `/key/info?key=` reports a key as `active`, `expired`, `revoked` or `deleted`, or answers 404
-    (`key_management_endpoints.py:4346`, `:4456`).
-  - **Delete by alias:** `/key/delete` accepts `key_aliases` (`proxy/_types.py:1514`).
-  - **Session attribution:** the `x-litellm-session-id` header (`proxy/litellm_pre_call_utils.py:84`) fills the
-    `session_id` column of `LiteLLM_SpendLogs`, which is indexed (`proxy/schema.prisma:731`, `:743`). Under the proxy
-    setting `general_settings.missing_session_id: omit`, only `metadata.session_id` counts
-    (`proxy/spend_tracking/spend_tracking_utils.py:889`).
-  - **Usage reads:** `/spend/logs/v2` filters on `user_id` and on `session_id`
-    (`proxy/spend_tracking/spend_management_endpoints.py:2459`).
-    - `user_id` matches the `user` column, which is filled from the calling key's `user_id`
-      (`proxy/spend_tracking/spend_tracking_utils.py:792`).
-    - Every v2 query needs `start_date` and `end_date`, with second resolution in UTC
-      (`spend_management_endpoints.py:2661-2668`).
-  - **No filter on Agent Kernel's request id.** LiteLLM's `request_id` is the primary key, one per LLM call
-    (`proxy/schema.prisma:704`), set from `x-litellm-call-id` (`proxy/common_request_processing.py:2178`). An Agent
-    Kernel request makes many calls.
-- Agentgateway 1.8.x standalone can also create and change per-user keys (`research/agentgateway-runtime-keys.md`). This
-  is read from the docs and not yet run, and it supersedes the 1.7.x reading in `research/gateways.md:25`, `:100`.
-  - Keys and budgets: `PUT /api/config/resources/llm.apiKey` creates or updates (upserts) a key with `metadata.user`
-    and a `budgets` list. `PUT .../llm.apiKey/{id}` replaces a key's whole record. Budgets exist per key only.
-  - Agent Kernel generates the key value, and the gateway stores only its hash.
-  - It needs `config.storage.mode: hybrid`, a `config.database` and an `llm.policies.apiKey` block.
-  - The admin port (15000) has no authentication.
-  - Writes apply asynchronously, so a new key can get 401 on its first call.
-  - Budget windows are rolling and aligned to the Unix epoch.
-  - A budget on a model the gateway has no price for never blocks.
-  - Kubernetes mode: runtime keys are not documented.
-  - Usage has an HTTP API. It is not in the public docs, but it is the API the gateway's own UI and `agctl` use. Read
-    in the v1.8.1 source (`research/agentgateway-runtime-keys.md`):
-    - Endpoints: `POST /api/logs/search` and `POST /api/logs/analytics/summary` on the admin API
-      (`crates/agentgateway/src/ui.rs:118-124`).
-    - `filters.attributes` matches any logged attribute, and every filter that is set must match
-      (`telemetry/log_store.rs:442-467`).
-    - `agentgateway.user` maps to an indexed column. The session (`agentgateway.session`) and an added request id are
-      attribute keys (run at 1.7.0: `research/agentgateway-session-attribute.md`).
-    - Each row carries its model, provider, input, output and total tokens, and `cost`. It has no cached-token count.
-    - Pages hold up to 500 rows, newest first, with a cursor.
-    - The API needs the gateway's request-log store (a `config.database`). Without one it answers "request log storage
-      is not running".
+- LiteLLM Proxy can do everything the requirements ask for through its admin API, except filter usage by Agent
+  Kernel's request id (`research/litellm-admin-api.md`):
+  - users with budgets that cover every key they own, and budget changes
+  - keys with a value the caller chooses, and a key-status lookup
+  - session attribution, and usage filtered by user and session
+- Agentgateway 1.8.x standalone can create and change per-user keys with budgets, and serves usage through its logs
+  API, filtered by any logged attribute (`research/agentgateway-runtime-keys.md`). This is read from the docs and the
+  v1.8.1 source, not yet run, and supersedes the 1.7.x reading in `research/gateways.md:25`, `:100`. Its limits:
+  - it needs `storage.mode: hybrid`, a database and an `llm.policies.apiKey` block
+  - the admin port has no authentication
+  - writes apply asynchronously, so a new key can get 401 on its first call
+  - runtime keys are not documented in Kubernetes mode
 - The framework seams where a client can add per-call headers are mapped in `research/framework-bindings.md`.
 
 ## Decisions from review
@@ -106,12 +58,14 @@ Answers to the design's open questions, over three review rounds. Each is applie
 | 1 | User id form | `{issuer}\|{subject}`, where issuer is `principal.namespace` |
 | 2 | Anonymous callers | One shared user, id `anonymous` |
 | 3 | Usage by request id on LiteLLM | Not supported |
-| 4 | Gateway error text | The gateway's error is preserved: `{"error": "<the gateway's message>"}` |
+| 4 | Gateway error text | The gateway's error on a model call is preserved: `{"error": "<the gateway's message>"}` |
 | 5 | Usage over REST | Added. The endpoint returns only the caller's own usage; the Python API stays unrestricted |
 | 6 | Where the budget lives | On the LiteLLM user, not the key |
 | 7 | Default budget | Optional. Without one, users get unlimited keys |
 | 8 | How Agent Kernel reads Agentgateway usage | Through its logs API (`/api/logs/search`), not its database |
 | 9 | Who generates a user's key value | Agent Kernel, on every gateway. The key store settles a race before any gateway call, so provisioning never orphans or revokes a key |
+| 10 | Gateway admin-API failures | Internal: logged with the gateway's status and text; every surface answers 500 `Internal server error` |
+| 11 | Usage report size | Paged: at most one gateway page per call, with a cursor for the next |
 
 ## Requirements
 
@@ -136,7 +90,7 @@ cost:
     base_url: http://litellm:4000  # model endpoint
     admin_url: ""                  # admin API; empty -> base_url (agentgateway: its admin port, e.g. :15000)
     admin_key: ""                  # empty -> SecretManager.get(admin_key_key); agentgateway has none
-    admin_key_key: LITELLM_MASTER_KEY
+    admin_key_key: LLM_GATEWAY_ADMIN_KEY
   budget:
     default:                       # optional; absent -> users are created with no budget (unlimited)
       max_budget: 10.0             # in the gateway's currency (USD for both built-ins)
@@ -196,9 +150,9 @@ cost:
     Agentgateway rewrites the key's whole record, so it needs the value, which Agent Kernel holds.
   - `revoke_user_key(user_id)`: deletes the user's key by its alias. Used only by the operator's recovery (see User
     keys).
-  - `fetch_usage(query) -> UsageReport`, needs the filters in `query`. Pages through the gateway and normalises the
-    rows to `ModelUsage`. A failure raises `UsageRetrievalError`. A failure never comes back as an empty or partial
-    result.
+  - `fetch_usage(query) -> UsageReport`, needs the filters in `query`. Reads one gateway page of at most
+    `query.limit` rows from the query's position, normalises the rows to `ModelUsage`, and returns the next page's cursor
+    (decision 11). A failure raises `UsageRetrievalError`. A failure never comes back as an empty or partial result.
   - `attribution_headers(attribution) -> dict[str, str]`: the session, agent and request id in the gateway's own header
     vocabulary. The user is the key and travels as the `Authorization` header, never as a header a client can set.
   - `error_from(exc) -> GatewayError | None`: reads the gateway's status and its own error message out of the client
@@ -222,9 +176,10 @@ cost:
   - headers: `x-litellm-session-id`, plus the agent and request id in `x-litellm-spend-logs-metadata`. Both are
     recorded; only the session is filterable.
   - The session must reach the `session_id` column under either value of `general_settings.missing_session_id` (see
-    Motivation). spec.md verifies how, or documents `omit` as unsupported.
+    `research/litellm-admin-api.md`). spec.md verifies how, or documents `omit` as unsupported.
   - Usage windows: `start` defaults to the start of the current UTC month and `end` to now, because every
     `/spend/logs/v2` query needs both.
+  - One `/spend/logs/v2` page per call, with `page_size` set to the limit.
   - spec.md pins the minimum LiteLLM Proxy version the adapter supports. The facts here were read in the 1.105.7 SDK
     wheel, and operators run the proxy separately.
   - `httpx` only, behind the `cost` extra
@@ -237,7 +192,8 @@ cost:
       Documented.
   - `usage_filters`: `user`, `session` and `request` (decision 8), through `POST /api/logs/search` on `admin_url`.
     - The filters are `filters.attributes`: `agentgateway.user`, `agentgateway.session` and `ak.request_id`. The window
-      is `timeRange`, and the adapter follows `nextCursor` through every page.
+      is `timeRange`. One page per call: `limit` is the query's, and the gateway's `nextCursor` is the next page's
+      cursor.
     - Session and request filters find rows only when the operator maps those headers (below). Without the mapping
       they match nothing; they never error.
     - `cached_input_tokens` is always `None`, because the API does not report it.
@@ -278,7 +234,7 @@ cost:
 - `LLMGatewayContract` (`cost/testing.py`) checks each adapter against its declaration:
   - every undeclared operation raises `UnsupportedCapabilityError`
   - a failed fetch raises and never returns zero
-  - pages are joined in order
+  - a page's cursor returns the next page, and the last page's cursor is `None`
   - re-sending `create_user_key` with the same value succeeds and leaves one live key
   - `error_from` returns the gateway's own message for a recorded refusal
 
@@ -352,6 +308,7 @@ cost:
     documented as unsupported.
 - Coverage rule, documented and added to the bundled `ak-build` / `ak-add-capabilities` skills: with `cost` configured,
   every LLM call goes through `GatewayLiteLLM` or a binding. A call that bypasses the gateway is not metered or budgeted.
+  Realtime voice runs are outside it (see Non-goals).
 
 ### Attribution and request id
 
@@ -392,7 +349,7 @@ cost:
     4. `gateway.update_budget` writes the new budget
   - Responses:
     - 200 echoes the stored budget. It never contains the key.
-    - A gateway failure is a 502.
+    - A gateway admin failure is a 500 `Internal server error`, logged (decision 10, Gateway errors).
     - No `cost` block, or a gateway without `user_budgets`, is a 404.
   - Every change is logged with the acting principal, the user id and the old and new budget. The key is never logged.
 - `BudgetChangeAuthorizer` ABC: `authorize(principal, change: BudgetChange) -> Decision`. It reuses the existing
@@ -402,10 +359,10 @@ cost:
     the implementer.
   - With no authorizer configured, every change is a 403.
 
-### Gateway errors (requirement 8, decision 4)
+### Gateway errors (requirement 8, decisions 4 and 10)
 
-- A gateway's error is never pre-empted, retried (except Agentgateway's first-call 401) or rewritten. It reaches the
-  caller with its own message, `{"error": "<the gateway's message>"}`.
+- A gateway's error on a model call is never pre-empted, retried (except Agentgateway's first-call 401) or rewritten.
+  It reaches the caller with its own message, `{"error": "<the gateway's message>"}`.
   - This covers a budget refusal or anything else the gateway answers with an error status.
   - LiteLLM's budget refusal, for example, reads `ExceededBudget: User=<id> over budget. Spend=…, Budget=…`.
 - `GatewayLiteLLM` raises `GatewayError(status_code, message)`, chained from the client exception. `message` is the
@@ -413,10 +370,24 @@ cost:
   `[redacted]` before it leaves the client.
 - One seam carries it through every adapter: `ErrorUtil`. All 14 adapter catch sites already call
   `user_facing_error_message(e)` (see Motivation).
-  - When `cost` is configured, `ErrorUtil` walks the error's `__cause__` / `__context__` chain, cycle-safe, because
-    frameworks wrap LiteLLM's exceptions.
+  - `GatewayError` lives in core (`core/util/error_util.py`), so core's error seam and the chat surfaces recognise it
+    without importing `cost/`.
+  - `ErrorUtil` walks the error's `__cause__` / `__context__` chain, cycle-safe, because frameworks wrap LiteLLM's
+    exceptions.
   - If it finds a `GatewayError`, it re-raises that error instead of formatting a message. So no adapter changes.
-  - Without `cost`, `ErrorUtil` behaves as today.
+  - Only `cost/` raises a `GatewayError`. Without a `cost` block nothing is ever found, so `ErrorUtil` behaves as today
+    with no config read.
+- An admin-API failure is internal, never relayed (decision 10). This covers key provisioning, budget changes and
+  usage reads:
+  - It raises `GatewayAdminError`, which lives in core beside `GatewayError`. It keeps the gateway's status and text
+    for logging, and its message is always `Internal server error`.
+  - The component that gives up on it logs it once at ERROR: the operation, the gateway's status and text, and the
+    user id. Keys are redacted, as for `GatewayError`.
+  - `ErrorUtil` re-raises it as it does a `GatewayError`. Every surface then answers 500 with
+    `{"error": "Internal server error"}`: the chat surfaces through their existing `except Exception` branch, and both
+    cost routes.
+  - Gateway administration details never reach an end user: no admin authentication failure, admin error text or
+    admin URL.
 - Each surface reports the `GatewayError` with the gateway's status and message:
   - The REST presentation wrappers answer `{"error": message}` with the gateway's status. This uses the existing error
     body (`core/chat_service.py:394`) and a new `GatewayError` branch beside the `ValueError` / `PermissionError` ones.
@@ -425,15 +396,28 @@ cost:
   - Messaging integrations keep their platform rule: `deliver_error` with the adapter's generic message for any status
     of 400 or more. The gateway's text is logged. Documented.
 
-### Usage (requirements 4 and 9, decisions 3 and 5)
+### Usage (requirements 4 and 9, decisions 3, 5 and 11)
 
-- Python API: `CostManager.usage(*, user_id=None, session_id=None, request_id=None, start=None, end=None) ->
-  UsageReport`, async, with a sync twin `usage_sync`.
+- Python API: `CostManager.usage(*, user_id=None, session_id=None, request_id=None, start=None, end=None, limit=None,
+  cursor=None) -> UsageReport`, async, with a sync twin `usage_sync`.
   - It needs at least one of the three ids (`ValueError` otherwise). Filters combine with AND.
   - It calls `gateway.fetch_usage` and raises `UnsupportedCapabilityError` for a filter outside
     `capabilities.usage_filters`.
   - It answers for **any** user: it is a server-side API, and the application decides who may call it.
-- REST: `CostRESTRequestHandler` also serves `GET /api/v1/cost/usage?session_id=&request_id=&start=&end=`.
+- Paging (decision 11), the house listing convention (`core/util/pagination.py`):
+  - Each call reads at most one gateway page. `limit` is clamped to 1–200 rows, default 50 (`clamp_limit`).
+  - The report carries `next_cursor`, `None` on the last page. The caller passes it back as `cursor`, with the same
+    filters and `limit`.
+  - The cursor is Agent Kernel's own and opaque. It pins the window (`start`, `end`) the first page resolved and holds
+    the adapter's position in it. With a cursor, `start` and `end` come from it, so every page reads the same window.
+    A cursor that does not decode is a `ValueError` (400).
+  - The filters are sent again with every page, so a cursor can never widen a query.
+  - The totals cover the page's rows. A caller that wants a window's totals sums the pages.
+    - Agentgateway pages by a keyset cursor, so the sum is exact.
+    - LiteLLM pages by offset and writes spend logs in batches, so a row written late inside the window can shift a
+      page. Its sums are best effort. Documented.
+- REST: `CostRESTRequestHandler` also serves
+  `GET /api/v1/cost/usage?session_id=&request_id=&start=&end=&limit=&cursor=`.
   - It reports **only the caller's own usage**. The user filter is always the caller's id (`{issuer}|{subject}`) and
     cannot be widened:
     - a `user_id` parameter naming anyone else is a 403
@@ -442,14 +426,16 @@ cost:
   - `start` and `end` are ISO 8601, read as UTC without a zone. They default to the start of the current UTC month and
     now. `start` after `end` is a 400.
   - Statuses: 400 for a bad parameter or a filter the gateway does not support (a `request_id` on LiteLLM), 401, 403,
-    404 without a `cost` block, 502 when the gateway fails. Never a 200 with zero totals in place of an error.
+    404 without a `cost` block, 500 when the gateway fails (logged, decision 10). Never a 200 with zero totals in place
+    of an error.
 - `ModelUsage` (Pydantic), the normalised row:
   - `user_id`, `session_id`, `agent_id` and `request_id`, each `str | None`
   - `model`
   - `input_tokens`, `output_tokens` and `cached_input_tokens`, each `int | None` and never estimated
   - `cost` (`Decimal | None`), `currency`, `timestamp`
-- `UsageReport`: the query, `currency`, the totals (`cost`, tokens), the `unpriced_requests` count and the `rows`.
-  - Totals are summed from the gateway's own rows.
+- `UsageReport`: the query, `currency`, the totals (`cost`, tokens), the `unpriced_requests` count, the `rows` and
+  `next_cursor`.
+  - Totals are summed from the page's rows, as the gateway reported them.
   - A missing cost stays `None` and is counted as unpriced, never as 0.
   - The REST route and the Python API return the same shape.
 - Nothing is persisted. Agent Kernel holds no usage records.
@@ -466,7 +452,7 @@ cost:
   - `gateway/`
   - `keys/` (manager, store and backends)
   - `client.py`, `errors.py`, `budget.py`, `model.py`, `manager.py`, `handler.py`, `testing.py`
-- Core never imports `cost/` at module scope. `ErrorUtil` reaches it lazily, inside the `cost`-configured check.
+- Core never imports `cost/`. The errors core must recognise live in core.
 
 | ABC | Factory | Built-ins | Contract suite |
 |---|---|---|---|
@@ -494,16 +480,16 @@ graph LR
 | Condition | Behaviour |
 |---|---|
 | Budget exceeded, key blocked, or any other gateway error on a model call | `GatewayError`: the gateway's status and `{"error": "<its message>"}`; a stream ends with one error chunk carrying the message (Gateway errors) |
-| Key creation fails on a user's first call | The call fails with `GatewayError` naming the user id, never the key. The record stays pending and is sent again on the next call |
+| Key creation fails on a user's first call | `GatewayAdminError`: 500 `Internal server error` on every surface; the gateway's status and text are logged with the user id, never the key. The record stays pending and is sent again on the next call |
 | Agentgateway answers 401 to a key created seconds ago | Retried once after a short wait (writes apply asynchronously); a second 401 surfaces |
 | Concurrent first calls for one user | One value wins in the store; only the winner calls the gateway; the others use the stored value (User keys) |
 | Call with no run context and no explicit user | `GatewayAttributionError`; the call is not sent |
 | Key store unreachable | The call fails; no key is created without a store to keep it |
-| Usage read fails | `UsageRetrievalError` (502 on the route); never an empty report |
+| Usage read fails | `UsageRetrievalError`, a `GatewayAdminError` (500 on the route, logged); never an empty report |
 | Unsupported filter or operation | `UnsupportedCapabilityError` (400 on the route); `AKConfigError` at startup when config needs it |
 | Usage route asked for another user | 403 |
 | Budget change refused by the authorizer | 403 with its message; nothing written |
-| Budget change rejected by the gateway | 502 with the gateway's error; budget unchanged |
+| Budget change rejected by the gateway | 500 `Internal server error`; the gateway's error is logged; budget unchanged |
 
 ### Security
 
@@ -544,6 +530,8 @@ graph LR
   - the key is redacted from the message
   - streams end with the message
   - without `cost`, messages are unchanged
+  - an admin failure (provisioning, budget change, usage read) reaches every surface as 500 `Internal server error`,
+    and the gateway's status and text appear only in the log
 - Client and bindings:
   - the key and headers are set per call from context, never shared between concurrent runs
   - Agent Kernel's header keys win over the caller's
@@ -552,14 +540,16 @@ graph LR
   - the startup checks: 409 without `apiKey`, storage not `hybrid`, and the log store not running (usage dropped
     with a warning)
   - the first-call 401 retry happens once, and only for a new key
-  - usage over recorded `/api/logs/search` answers: the user, session and request filters, paging through
-    `nextCursor`, and an unknown-field rejection read as `UsageRetrievalError`
+  - usage over recorded `/api/logs/search` answers: the user, session and request filters, one page per call with
+    `nextCursor` as the next cursor, and an unknown-field rejection read as `UsageRetrievalError`
 - Routes:
-  - budgets: 400, 401, 403 (no authorizer, and a denying one), 404, 502, plus provisioning on first change
+  - budgets: 400, 401, 403 (no authorizer, and a denying one), 404, 500 with no gateway text, plus provisioning on
+    first change
   - usage: the caller's own usage only (403 for another user, and another user's session yields nothing), 400 for
-    `request_id` on LiteLLM, the default window, 401, 404 and 502
+    `request_id` on LiteLLM, the default window, `limit` clamped, `next_cursor` round-trip, 401, 404 and 500 with no
+    gateway text
 - Python usage API: user and session filters, a request filter raising on `litellm` and working on `agentgateway`,
-  failures raising, unpriced rows.
+  failures raising, unpriced rows, one gateway page per call.
 - `Runtime`: `request_id` is threaded and minted; no budget check exists on any path.
 
 ## Non-goals
@@ -575,8 +565,11 @@ graph LR
 - A per-user budget map in config. Overrides go through the budget route.
 - Reading another user's usage over REST (decision 5). That is the Python API's.
 - Building or operating the gateway itself.
+- Window-wide usage totals in one call. Totals cover a page (decision 11).
+- Realtime voice runs (OpenAI realtime, ADK live). They connect to the model directly, so with `cost` configured they
+  are not metered, budgeted or attributed. Documented in the coverage rule; a later change may route them.
 
 ## Open questions
 
-- None. All nine are decided (see Decisions from review). The run against a real 1.8.x Agentgateway, listed under LLM
+- None. All eleven are decided (see Decisions from review). The run against a real 1.8.x Agentgateway, listed under LLM
   gateway, comes before spec.md.

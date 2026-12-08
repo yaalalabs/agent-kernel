@@ -67,7 +67,8 @@ iteration is one commit with its own tests. Every PR keeps `develop` green and c
 
 ### Iteration 1.5: `GatewayError` and the error seam
 
-- **Goal:** a `GatewayError` reaches every surface with its status and message. Nothing raises one yet.
+- **Goal:** a `GatewayError` reaches every surface with its status and message, and a `GatewayAdminError` as 500
+  `Internal server error`. Nothing raises either yet.
 - **Files:**
   - `core/util/error_util.py`, `core/chat_service.py`
   - `api/handler.py`
