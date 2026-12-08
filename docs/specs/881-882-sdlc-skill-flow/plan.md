@@ -10,7 +10,7 @@ shown as drafts first. Section names in Steps are those of `spec.md`.
 ## Progress
 
 - [x] Iteration 1: Shared rules (`ak-dev-sdlc`)
-- [ ] Iteration 2: Issue templates, `ak-dev-create-issue`, and the rewrite of #881 and #882
+- [x] Iteration 2: Issue templates, `ak-dev-create-issue`, and the rewrite of #881 and #882
 - [x] Iteration 3: Spec skill and its templates
 - [x] Iteration 4: `ak-dev-implement-issue`, `ak-dev-raise-pr` and the PR template
 - [x] Iteration 5: Review skill

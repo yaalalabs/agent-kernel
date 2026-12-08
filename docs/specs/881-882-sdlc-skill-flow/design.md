@@ -112,6 +112,8 @@ flowchart LR
 
 ### Shared rules: `ak-dev-sdlc` (new)
 
+Covers: R1, R6, R7, T1, T2, T3.
+
 - **Flow table:** stage, skill, input, output and exit condition for each of the seven stages (issue, design, spec,
   plan, code, pull request, review).
 - **Routing:** given an issue number, names the current stage and the next skill from the artifacts (DD2).
@@ -173,6 +175,8 @@ flowchart LR
 
 ### Issue: `ak-dev-create-issue` (new) and `.github/ISSUE_TEMPLATE/`
 
+Covers: R2.
+
 - Searches open and closed issues first; a match is reused or completed, never duplicated.
 - Captures requirements from the requester's words and a scoped code read; asks one batch of questions at most,
   only for what neither source answers.
@@ -191,6 +195,8 @@ flowchart LR
 - Output: issue number, URL, path (full or short).
 
 ### Spec set: `ak-dev-write-spec` (updated)
+
+Covers: R3, T1.
 
 - The issue is the source. The skill runs the issue gate instead of asking for an issue (`:77`). Requirements cite
   `R` and `T` IDs, and no issue item is dropped silently.
@@ -231,6 +237,8 @@ flowchart LR
 
 ### Implementation: `ak-dev-implement-issue` (new)
 
+Covers: R4.
+
 - Preconditions: issue gate passed; on the full path `design.md`, `spec.md` and `plan.md` exist, and `design.md`
   is `Approved` when review stops are on (otherwise it stops and names the skill to run); the branch is not
   `develop`.
@@ -246,6 +254,8 @@ flowchart LR
 
 ### Pull request: `ak-dev-raise-pr` (new) and `.github/pull_request_template.md`
 
+Covers: R5, R6.
+
 - Preconditions: issue gate passed; clean tree; the branch is not `develop`.
 - Steps in order: develop sync; verify each `D` and record its evidence (test, command, file); consistency pass
   over the issue body, the spec set and the docs; write the PR; push; `gh pr create` against `develop`.
@@ -257,6 +267,8 @@ flowchart LR
 - Re-runnable after review fixes: it syncs again and refreshes the checklist and the PR body.
 
 ### Review: `ak-dev-review-pr` (updated)
+
+Covers: R8, R9, R10, R11, T4.
 
 Each bullet names the gap it closes in `research/review-gaps.md`.
 
@@ -317,6 +329,8 @@ Each bullet names the gap it closes in `research/review-gaps.md`.
   docs inventory lists at `:87` and `:176` become pointers to `ak-dev-sync-docs-from-branch`).
 
 ### Surfaces that describe the flow
+
+Covers: R7.
 
 - `AGENTS.md`: a pointer to the flow, the issue rule, the new skills in the dev-skill row.
 - `CONTRIBUTING.md`: issue first; the PR description carries the done checklist; the no-issue changelog
