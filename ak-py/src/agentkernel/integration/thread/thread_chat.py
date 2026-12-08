@@ -27,6 +27,7 @@ from ...core.event import RunPaused
 from ...core.model import AgentPausedReplyAny, AgentSurface, BaseChatRequest, BaseRunRequest, ChatRunRequest, Principal, StreamChunk
 from ...core.registry import AgentNotFoundError
 from ...core.service import AgentService
+from ...core.util.error_util import GatewayError
 from ...pipeline.envelope import ATTR_THREAD
 from ...pipeline.producer import RequestProducer
 from ...pipeline.request_handler import RequestHandler
@@ -139,6 +140,10 @@ class AgentThreadRequestHandler(AgentRESTRequestHandler):
             result, session_id = await self.chat_service.execute(req, requests=requests)
             self._recorder.post_run(req, result)
             return ResponseBuilder.build_response(ChatService.success_status(req, result), session_id, True, result=result)
+        except GatewayError as ge:
+            # The gateway refused the model call: its status and its own message reach the caller (#954).
+            self._log.warning(f"LLM gateway refused the request: {ge.status_code} {ge}")
+            return ResponseBuilder.build_response(ge.http_status, req.session_id, True, error=ge)
         except ValueError as ve:
             self._log.error(f"ValueError processing request: {ve}")
             return ResponseBuilder.build_response(400, req.session_id, True, error=ve)
