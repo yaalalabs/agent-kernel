@@ -1,0 +1,48 @@
+# Who may call. The static provider maps one credential to one principal, here with the job roles Acme's
+# directory would assert. The credential VALUES are not written here: each key names a secret resolved when the
+# app starts (an environment variable by default), so export ALICE_TOKEN, BOB_TOKEN and CAROL_TOKEN before
+# `python app.py` and send that value as the bearer token.
+identity:
+  provider:
+    type: static
+    static:
+      principals:
+        ALICE_TOKEN:
+          subject: alice
+          roles: [FIN_APPROVER]
+        BOB_TOKEN:
+          subject: bob
+          roles: [SUPPORT]
+        CAROL_TOKEN:
+          subject: carol
+
+# What each caller may do: Acme's policy service decides, in Acme's names. The type is the dotted path of the
+# class that asks it (authorizer.py), which is handed this whole block: `policy_file` and `audit_log` are its
+# own settings, and `mapping` gives Acme's names to what Open Agent Kernel asks about.
+authorization:
+  type: authorizer.AcmeAuthorizer
+  policy_file: policy.json
+  audit_log: acme-audit.jsonl
+  mapping:
+    subject:
+      user: "employees/{subject}"      # the caller
+      role: "roles/{name}"             # each role it holds
+      everyone: null                   # null: Acme has no such subject, and it is never asked about
+      authenticated: null
+      group: null
+      provider: null
+    resource:
+      agent: "agents/{id}"
+      tag: null                        # Acme holds nothing about tags
+    levels:
+      read: agents.view
+      write: agents.operate
+      admin: agents.own
+    # Acme holds a permission for each tool, so it decides tools too: each tool is one question, a permission
+    # on the agent. Without this block, the levels above would decide tools through a `tools` list.
+    tool:
+      resource: "agents/{agent}"
+      action: "{tool}"
+      names:
+        lookup_invoice: invoices.read
+        refund: refunds.create

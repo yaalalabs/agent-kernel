@@ -1,0 +1,31 @@
+a2a:
+  enabled: true
+
+mcp:
+  enabled: true
+  expose_agents: true  # each agent on the mcp surface becomes an MCP tool
+
+# Who may call, on every protocol. The static provider maps one credential to one principal. The
+# credential VALUE is not written here: DEMO_TOKEN names a secret the secret capability resolves
+# when the server starts (an environment variable by default), so export DEMO_TOKEN before
+# `python server.py` and send that value as the bearer token.
+identity:
+  provider:
+    type: static
+    static:
+      principals:
+        DEMO_TOKEN:
+          subject: demo-user
+          groups: [ops]
+
+# Where the agent is served. Leaving a protocol out of `surfaces` takes the agent off it.
+registry:
+  agents:
+    assistant:
+      surfaces: [rest, a2a, mcp]
+
+logging:
+  ak:
+    level: WARNING
+  system:
+    level: WARNING

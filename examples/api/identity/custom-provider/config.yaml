@@ -1,0 +1,21 @@
+# Who may call. `type` is a dotted path, so Open Agent Kernel imports provider.py and builds
+# ApiKeyProvider with this whole block. The keys below `type` are the provider's own settings: OAK
+# does not know them and passes them through.
+identity:
+  provider:
+    type: provider.ApiKeyProvider
+    signing_secret: API_KEY_SIGNING_SECRET  # names a secret, resolved when the app starts; never the secret itself
+    key_issuer: acme-keys                   # becomes each principal's namespace
+    keys:                                   # the key ids still accepted, and the facts kept for each
+      reporting:
+        tier: gold
+      nightly-sync:
+        tier: standard
+  # The provider vouches for facts; roles are derived from them here. `claims` lists the claim
+  # paths whose values are looked up in `mapping` (only groups are looked up by default).
+  role_mapper:
+    type: mapping
+    claims: [tier]
+    mapping:
+      gold: [priority]
+      standard: [batch]

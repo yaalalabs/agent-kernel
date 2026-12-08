@@ -1,0 +1,15 @@
+# The same app on Auth0. Run it with:
+#   AK_CONFIG_PATH_OVERRIDE=config.auth0.yaml python app.py
+# Replace the three placeholders with your tenant's values (see the README).
+identity:
+  provider:
+    type: oidc
+    issuer: https://YOUR_TENANT.us.auth0.com/        # the tenant domain, WITH the trailing slash: Auth0 issues `iss` that way
+    audience: https://ak-api.example.com             # the Identifier of the API you registered in Auth0
+    claims:
+      groups: https://ak-api.example.com/roles       # the namespaced claim your Action adds; Auth0 requires a namespace on custom claims
+  role_mapper:
+    type: mapping
+    mapping:
+      ops: [admin]
+      finance: [reader]
