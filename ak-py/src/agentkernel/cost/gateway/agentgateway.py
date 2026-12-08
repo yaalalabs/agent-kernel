@@ -2,13 +2,19 @@
 
 import re
 from decimal import Decimal
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
+
+import httpx
 
 from ...core.util.error_util import GatewayAdminError, GatewayError
 from ...core.util.factory import AKConfigError
+from ...secret import SecretManager
 from ..errors import UnsupportedCapabilityError, UsageRetrievalError
 from ..model import Attribution, Budget, ModelUsage, UsageQuery, UsageReport, UserKey
 from .base import GatewayCapabilities, LLMGateway
+
+if TYPE_CHECKING:  # pragma: no cover
+    from ...core.config import _CostGatewayConfig
 
 
 class AgentgatewayGateway(LLMGateway):
@@ -35,10 +41,22 @@ class AgentgatewayGateway(LLMGateway):
 
     _checked: bool = False
 
+    def __init__(
+        self,
+        config: "_CostGatewayConfig",
+        *,
+        secrets: SecretManager | None = None,
+        transport: httpx.BaseTransport | None = None,
+    ):
+        if not config.admin_url:
+            # base_url's port serves the admin routes only behind the UI login (gateway-verification.md 12).
+            raise AKConfigError("cost.gateway.admin_url is required for Agentgateway: its admin port, e.g. http://agentgateway:15000")
+        super().__init__(config, secrets=secrets, transport=transport)
+
     # model calls
 
     def route(self, model: str) -> tuple[str, str]:
-        return f"openai/{model}", self._config.base_url.rstrip("/") + "/v1"
+        return f"openai/{model}", self._config.base_url.rstrip("/").removesuffix("/v1") + "/v1"
 
     def attribution_headers(self, attribution: Attribution) -> dict[str, str]:
         # The operator maps these to agentgateway.session, agentgateway.group and ak.request_id; the user comes from
@@ -103,6 +121,8 @@ class AgentgatewayGateway(LLMGateway):
         """Deletes every record for the user's alias but the oldest. Duplicates split the budget counter."""
         self._ensure_checked()
         alias = self.alias_for(user_id)
+        # shortcut: assumes a PUT is visible to the next GET (hybrid storage, verified on 1.8.1); re-verify against a
+        # live gateway if its config writes become asynchronous.
         kept, *duplicates = self._records(alias) or [None]
         for duplicate in duplicates:
             # Another sender may delete the same duplicate: a 404 is success. Same key value, so not a revoke.
@@ -127,7 +147,8 @@ class AgentgatewayGateway(LLMGateway):
         for entry in budgets:
             duration = (entry.get("window") or {}).get("rolling")
             if entry.get("name") == self._BUDGET_NAME and duration:
-                return Budget(max_budget=entry["limit"]["amount"], duration=duration)
+                with self._reading("read budget", 200):
+                    return Budget(max_budget=entry["limit"]["amount"], duration=duration)
         return None
 
     def revoke_user_key(self, user_id: str) -> None:
@@ -137,9 +158,13 @@ class AgentgatewayGateway(LLMGateway):
 
     def _records(self, alias: str) -> list[dict[str, Any]]:
         """The ``llm.apiKey`` records named ``alias``, oldest first."""
-        resources = self._request("list user keys", "GET", self._KEYS).json().get("resources") or []
-        records = [r for r in resources if ((r.get("value") or {}).get("metadata") or {}).get("name") == alias]
-        return sorted(records, key=self._created)
+        # shortcut: lists the whole llm.apiKey collection per call (1.8.1 has no name filter and no paging); switch to
+        # a server-side filter if Agentgateway adds one.
+        response = self._request("list user keys", "GET", self._KEYS)
+        with self._reading("list user keys", response.status_code):
+            resources = response.json().get("resources") or []
+            records = [r for r in resources if ((r.get("value") or {}).get("metadata") or {}).get("name") == alias]
+            return sorted(records, key=self._created)
 
     @staticmethod
     def _created(record: dict[str, Any]) -> tuple[str, str, str]:
@@ -189,15 +214,18 @@ class AgentgatewayGateway(LLMGateway):
         if query.position:
             body["cursor"] = query.position
         try:
-            answer = self._request("fetch usage", "POST", self._LOGS, json=body, error=UsageRetrievalError).json()
+            response = self._request("fetch usage", "POST", self._LOGS, json=body, error=UsageRetrievalError)
         except UsageRetrievalError as e:
             if e.status_code != 422:
                 raise
             # The logs API is undocumented and its request types deny unknown fields: a 422 means it changed.
             detail = f"{e.detail}. The logs API changed: Agent Kernel is tested with Agentgateway {self._TESTED_VERSION}"
             raise UsageRetrievalError(e.operation, 422, detail) from None
-        rows = [self._row(log) for log in answer.get("logs") or []]
-        return UsageReport.from_rows(query, "USD", rows, answer.get("nextCursor") or None)
+        with self._reading("fetch usage", response.status_code, UsageRetrievalError):
+            answer = response.json()
+            rows = [self._row(log) for log in answer.get("logs") or []]
+            next_position = answer.get("nextCursor") or None
+        return UsageReport.from_rows(query, "USD", rows, next_position)
 
     @staticmethod
     def _row(log: dict[str, Any]) -> ModelUsage:

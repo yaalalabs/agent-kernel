@@ -3,7 +3,8 @@
 import hashlib
 import logging
 from abc import ABC, abstractmethod
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 import httpx
@@ -212,16 +213,35 @@ class LLMGateway(ABC):
             return
         raise error(operation, response.status_code, self._redact(self._detail(response), redact))
 
+    @contextmanager
+    def _reading(self, operation: str, status: int, error: type[GatewayAdminError] = GatewayAdminError) -> Iterator[None]:
+        """
+        Parses a 2xx answer. One that does not parse is the gateway's failure, never the caller's ValueError, which
+        the routes answer as 400.
+        :param status: The status of the answer being read.
+        :raises GatewayAdminError: ``error``, when the answer is not the shape the adapter reads.
+        """
+        try:
+            yield
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            detail = f"unreadable answer: {type(e).__name__}: {e}"[: self._DETAIL_LIMIT]
+            raise error(operation, status, self._redact(detail, ())) from None
+
     @staticmethod
     def _detail(response: httpx.Response) -> str:
         """
         The gateway's own message: ``{"error": {"message"}}``, ``{"error": "..."}`` or ``{"detail": ...}``; a body
-        that is not JSON as its text (Agentgateway answers errors in plain text); else the reason phrase.
+        that is not JSON as its text (Agentgateway answers errors in plain text); else the reason phrase. Cut at
+        ``_DETAIL_LIMIT`` characters.
         """
+        return LLMGateway._message(response)[: LLMGateway._DETAIL_LIMIT]
+
+    @staticmethod
+    def _message(response: httpx.Response) -> str:
         try:
             body = response.json()
         except ValueError:
-            return response.text.strip()[: LLMGateway._DETAIL_LIMIT] or response.reason_phrase
+            return response.text.strip() or response.reason_phrase
         if isinstance(body, dict):
             error = body.get("error")
             if isinstance(error, dict) and error.get("message"):
