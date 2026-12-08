@@ -17,6 +17,19 @@ identity:
           subject: bob
           groups: [analytics]
 
+# Whose session it is: with an authorization block, a session belongs to the first authenticated
+# caller that ran in it, and anyone else who sends its session_id gets a 403. Without one, a caller
+# who learns another's session id continues that conversation, and the per_session profile below
+# hands them the sandbox it created for the owner. The one grant gives everyone, the anonymous
+# caller included, the level the sandbox tools need (write), so the block decides nothing else.
+authorization:
+  type: static
+  static:
+    grants:
+      - subjects: ["*"]
+        agents: [coder]
+        level: write
+
 # What sandboxed code runs as: the 'secure' profile uses identity.mode: user, so every execution
 # runs under the caller's identity. No principal_resolver is set: the default one already resolves
 # an authenticated run to that caller (subject and groups), and anything else to the agent, which

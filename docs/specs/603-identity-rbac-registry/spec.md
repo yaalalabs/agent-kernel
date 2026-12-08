@@ -4101,7 +4101,11 @@ exchange, across the same surfaces.
         - `cli/openai-identity`: the token in `AK_CLI_TOKEN`, an anonymous session with none, and
           `--token` with a refused one.
         - `sandbox/identity-provider`: its copy of the demo provider also exposes the caller's groups
-          (`SANDBOX_GROUPS`).
+          (`SANDBOX_GROUPS`). Since the review of #1054 it also has an `authorization` block, one
+          `static` grant of `write` on `coder` to `*`, for the session ownership that comes with it:
+          the `per_session` sandbox is created under its first caller's identity and reattached for
+          whoever continues the session, so another caller sending the session's id is refused with
+          a 403.
         - Run in the building session with a scripted stand-in for the model (no OpenAI key there)
           and, for Keycloak, a stand-in issuer serving the example's own realm file (no docker
           daemon there): the realm import itself and a real model's answers are first exercised by

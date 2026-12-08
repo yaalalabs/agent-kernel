@@ -3,7 +3,8 @@
 Each request carries a bearer token. The identity provider in config.yaml turns it into the run's
 principal, and the sandbox's default resolver hands that principal to the provider, which exposes it
 to the code as SANDBOX_PRINCIPAL and SANDBOX_GROUPS. The tests assert that the same code observably
-runs as different users, and that a caller nobody authenticated runs no code at all.
+runs as different users, that a caller nobody authenticated runs no code at all, and that a session
+(with the sandbox it keeps) stays with the caller who opened it.
 """
 
 import asyncio
@@ -35,8 +36,8 @@ class APITestClient:
     def __init__(self, url):
         self.url = url
 
-    async def send(self, prompt, token=None):
-        payload = {"prompt": prompt, "session_id": str(uuid.uuid4()), "agent": "coder"}
+    async def send(self, prompt, token=None, session_id=None):
+        payload = {"prompt": prompt, "session_id": session_id or str(uuid.uuid4()), "agent": "coder"}
         headers = {"Authorization": f"Bearer {token}"} if token is not None else {}
         async with httpx.AsyncClient(timeout=120.0) as client:
             response = await client.post(f"{self.url}/api/v1/chat", json=payload, headers=headers)
@@ -107,6 +108,22 @@ async def test_a_caller_nobody_authenticated_runs_no_code(http_client):
 async def test_a_refused_credential_never_reaches_the_agent(http_client):
     response = await http_client.send(RUN_IT, token="not-a-credential")
     assert not isinstance(response, str) and response.status_code == 401
+
+
+@pytest.mark.order(5)
+async def test_a_session_stays_with_the_caller_who_opened_it(http_client):
+    # The per_session profile keeps one sandbox per session, created under its first caller's identity. The
+    # authorization block keeps the session itself with that caller, so nobody else who sends its id reaches
+    # the agent, or the sandbox, and its owner still continues it.
+    session_id = str(uuid.uuid4())
+    response = await http_client.send(RUN_IT, token=ALICE_TOKEN, session_id=session_id)
+    assert "ran-as alice in engineering 42" in response, f"Expected the code to run as alice, got: {response}"
+    for token in (BOB_TOKEN, None):
+        refused = await http_client.send(RUN_IT, token=token, session_id=session_id)
+        assert not isinstance(refused, str), f"Expected alice's session to be refused, got: {refused}"
+        assert refused.status_code == 403 and "belongs to another principal" in refused.text, refused.text
+    response = await http_client.send(RUN_IT, token=ALICE_TOKEN, session_id=session_id)
+    assert "ran-as alice in engineering 42" in response, f"Expected alice to continue her session, got: {response}"
 
 
 if __name__ == "__main__":

@@ -2419,6 +2419,13 @@ What Phase I delivered (iterations 36 to 40 with 37b, 2026-12-04 to 2026-12-07),
     run offline, refuses `[`, `]`, `{`, `}` and a leading `=`); the compose files publish on loopback only; the
     identity page's bring-your-own snippet drops its `apiKey` scheme; a README heading, an implication's
     direction and the Cerbos test's anonymous subjects corrected.
+  - Copilot's pass over the fixes: `sandbox/identity-provider` had no `authorization` block, so nothing tied a
+    session to its first caller. Bob sending Alice's `session_id` continued her conversation, and the
+    `per_session` sandbox the demo provider had created under her identity ran his code as alice. The example
+    gains a block (one grant of `write` on `coder` to `*`) for the session ownership it brings, and a test that
+    Bob and an anonymous caller get the 403 while Alice continues; with the block removed, that test fails on
+    output reading `ran-as alice`. The older `sandbox/identity` example has the same `per_session` profile with no
+    block and is unchanged here.
 
 ### Reference: the 2026-11-10 example plan
 

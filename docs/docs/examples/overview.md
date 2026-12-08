@@ -93,7 +93,7 @@ Sandbox capability examples (execute code/commands in an isolated, permission-bo
 - **`daytona/`** - The daytona provider: cloud container sandboxes with enforced network and resource policy and native idle auto-stop (requires a Daytona API key)
 - **`e2b/`** - The e2b provider: Firecracker micro-VM sandboxes with a stateful Jupyter kernel (variables persist across executions) and enforced network policy (requires an E2B API key)
 - **`identity/`** - Sandbox code running under the authenticated end user's identity, end-to-end over REST (custom pre-hook, principal resolver, and bring-your-own provider)
-- **`identity-provider/`** - Sandbox code running as the caller with configuration alone: an `identity` block, `identity.mode: user` and the default principal resolver
+- **`identity-provider/`** - Sandbox code running as the caller with configuration alone: an `identity` block, `identity.mode: user` and the default principal resolver, with an `authorization` block keeping each session and its sandbox with the caller who opened it
 - **`boxd/`** - The boxd provider: isolated micro-VM sandboxes with enforced network and resource policy; idle machines go to standby (requires a boxd API key)
 - **`ec2-ssm/`** - The ec2_ssm provider (mode-3 attach): execute code on an existing EC2 instance over SSM (manual; requires a real instance and AWS credentials)
 - **`broker-kafka/`** - The queue broker flavor over Kafka: a two-process split where the worker runs read-only kubectl pods in a kind cluster via the kubernetes provider, with RBAC as the security boundary (requires Docker, kind, kubectl)
