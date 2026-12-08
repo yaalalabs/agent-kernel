@@ -48,11 +48,17 @@ gateway cannot do.
     `max_budget`. It raises `ExceededBudget: User=<id> over budget. Spend=…, Budget=…`, which names the user and never
     the key (`proxy/auth/auth_checks.py:1141-1180`). It applies to every key the user owns, unless the key belongs to a
     team.
-  - **More keys for an existing user:** `/key/generate` takes `user_id` and `key_alias` (`proxy/_types.py:1294-1299`).
-    It refuses an alias that already exists (`proxy/management_endpoints/key_management_endpoints.py:7776`, `:7802`).
-    That check reads before it inserts, so two concurrent creates can both pass it.
-  - **Delete by alias:** `/key/delete` accepts `key_aliases` (`proxy/_types.py:1514`). A key's value is returned only
-    when it is created, so a key whose value was lost can only be deleted and replaced.
+  - **Keys with a value the caller chooses:** `/key/generate` takes `user_id`, `key_alias` and `key`
+    (`proxy/_types.py:1299`, `:1341`).
+    - The value must start with `sk-` and be at least 16 characters long
+      (`proxy/management_endpoints/key_management_endpoints.py:1489-1502`).
+    - `general_settings.disable_custom_api_keys: true` refuses it with 403 (`key_management_endpoints.py:490-503`).
+    - It refuses an alias that already exists (`key_management_endpoints.py:7776`, `:7802`). That check reads before
+      it inserts, but the stored token, the key's hash, is the table's primary key (`proxy/schema.prisma:487`), so one
+      value is stored at most once.
+  - **Key status:** `/key/info?key=` reports a key as `active`, `expired`, `revoked` or `deleted`, or answers 404
+    (`key_management_endpoints.py:4346`, `:4456`).
+  - **Delete by alias:** `/key/delete` accepts `key_aliases` (`proxy/_types.py:1514`).
   - **Session attribution:** the `x-litellm-session-id` header (`proxy/litellm_pre_call_utils.py:84`) fills the
     `session_id` column of `LiteLLM_SpendLogs`, which is indexed (`proxy/schema.prisma:731`, `:743`). Under the proxy
     setting `general_settings.missing_session_id: omit`, only `metadata.session_id` counts
@@ -93,7 +99,7 @@ gateway cannot do.
 
 ## Decisions from review
 
-Answers to the design's open questions, over two review rounds. Each is applied in the requirements below.
+Answers to the design's open questions, over three review rounds. Each is applied in the requirements below.
 
 | # | Question | Decision |
 |---|---|---|
@@ -105,6 +111,7 @@ Answers to the design's open questions, over two review rounds. Each is applied 
 | 6 | Where the budget lives | On the LiteLLM user, not the key |
 | 7 | Default budget | Optional. Without one, users get unlimited keys |
 | 8 | How Agent Kernel reads Agentgateway usage | Through its logs API (`/api/logs/search`), not its database |
+| 9 | Who generates a user's key value | Agent Kernel, on every gateway. The key store settles a race before any gateway call, so provisioning never orphans or revokes a key |
 
 ## Requirements
 
@@ -165,9 +172,8 @@ cost:
 - An ABC in `agentkernel/cost/gateway/`. It is the only place a gateway is named. `CostManager`, `UserKeyManager`, the
   routes and the usage API talk only to the ABC.
 - `capabilities: GatewayCapabilities` is a class-level declaration (the `SandboxCapabilities` pattern):
-  - `user_keys`: can create a per-user key at run time
-  - `key_origin`: `gateway` (the gateway generates the value and returns it once: LiteLLM) or `client` (Agent Kernel
-    generates it: Agentgateway). This decides the provisioning order (see User keys).
+  - `user_keys`: can create a per-user key at run time, with a value Agent Kernel generates (decision 9). A gateway
+    that only issues key values of its own cannot declare it.
   - `user_budgets`: can set and change a user's budget. LiteLLM holds it on the user; Agentgateway holds it on the
     user's one key.
   - `usage_filters`: the subset of `user`, `session` and `request` it can filter usage on natively. Filters combine
@@ -179,15 +185,17 @@ cost:
   - Agent Kernel never emulates a missing capability: no client-side filtering, no local budget, no local usage
     records.
 - Operations, all on the admin API:
-  - `create_user_key(user_id, budget | None, key=None) -> UserKey`, needs `user_keys`. Creates the user's key, and on a
+  - `create_user_key(user_id, budget | None, key) -> UserKey`, needs `user_keys`. Creates the user's key, and on a
     gateway that holds budgets per user, the user too, with `budget` (none means unlimited).
-    - `key` is the value Agent Kernel generated. It is required when `key_origin` is `client`, and refused otherwise.
+    - `key` is the value Agent Kernel generated.
+    - It is idempotent for the same `key`: sending a value the gateway already holds for this user succeeds and adds
+      no second key.
     - The key's alias is derived from the user id: `ak-` plus a hash of it. User ids hold characters such as `|`, `:`
       and `/` that gateways may not accept in a name.
   - `update_budget(user_id, budget, key)`, needs `user_budgets`. LiteLLM updates the user and ignores `key`;
     Agentgateway rewrites the key's whole record, so it needs the value, which Agent Kernel holds.
-  - `revoke_key(key)` and `revoke_user_key(user_id)`: delete by value, or by the user's alias. Used for provisioning
-    races and recovery (see User keys).
+  - `revoke_user_key(user_id)`: deletes the user's key by its alias. Used only by the operator's recovery (see User
+    keys).
   - `fetch_usage(query) -> UsageReport`, needs the filters in `query`. Pages through the gateway and normalises the
     rows to `ModelUsage`. A failure raises `UsageRetrievalError`. A failure never comes back as an empty or partial
     result.
@@ -198,10 +206,15 @@ cost:
 - `Budget`: `max_budget` (> 0) and `duration`, a string in the gateway's own format. Each adapter validates
   `duration`. An invalid value is a 400 at the route and an `AKConfigError` in config.
 - Built-in `litellm`:
-  - `user_keys`: yes, `key_origin: gateway`
-    - a new user: `/user/new` with `user_id`, `key_alias`, and `max_budget` and `budget_duration` when there is a
-      budget. It returns the first key.
-    - an existing user: `/key/generate` with `user_id` and `key_alias`. The user's budget already covers it.
+  - `user_keys`: yes, in two calls:
+    - `/user/new` with `user_id`, `auto_create_key: false`, and `max_budget` and `budget_duration` when there is a
+      budget. A 400 "already exists" means the user is already there, and is not an error.
+    - `/key/generate` with `user_id`, `key_alias` and `key`. The user's budget covers it.
+    - Re-sending the same value: a failed `/key/generate` is checked with `/key/info?key=`. A key that is `active`
+      and belongs to this user is an earlier send that went through, so the create succeeds. Anything else raises the
+      original error.
+    - The proxy must allow custom key values. `disable_custom_api_keys: true` is reported as a provisioning failure
+      naming the setting, and documented as an operator requirement.
   - `user_budgets`: yes, `/user/update` (decision 6). Spend is counted on the user, so it survives a replaced key, and
     extra keys never raise the user's limit.
   - `usage_filters`: `user`, `session` (`/spend/logs/v2`). `request` is not supported (decision 3), so a request-id
@@ -216,7 +229,7 @@ cost:
     wheel, and operators run the proxy separately.
   - `httpx` only, behind the `cost` extra
 - Built-in `agentgateway` (1.8.x standalone; `research/agentgateway-runtime-keys.md`):
-  - `user_keys`: yes, `key_origin: client`. `PUT /api/config/resources/llm.apiKey`, with `metadata.name` set to the
+  - `user_keys`: yes. `PUT /api/config/resources/llm.apiKey`, with `metadata.name` set to the
     alias, `metadata.user` set to the user id, and `budgets` when there is a budget.
   - `user_budgets`: yes, on the user's one key (`PUT .../llm.apiKey/{id}`, whole record).
     - `duration` is a rolling window (`720h`, `30d`), aligned to the Unix epoch, not to calendar months.
@@ -266,7 +279,7 @@ cost:
   - every undeclared operation raises `UnsupportedCapabilityError`
   - a failed fetch raises and never returns zero
   - pages are joined in order
-  - a second `create_user_key` for the same user ends, through `UserKeyManager`, with exactly one stored, live key
+  - re-sending `create_user_key` with the same value succeeds and leaves one live key
   - `error_from` returns the gateway's own message for a recorded refusal
 
 ### User keys (requirement 1)
@@ -274,33 +287,24 @@ cost:
 - `UserKeyManager` (class, `cost/keys/manager.py`): `key_for(user_id) -> str`, a get-or-create.
   1. Look in a per-process cache.
   2. Look in the `UserKeyStore`.
-  3. Otherwise create a key. The order depends on `key_origin`.
-
-  **`client` origin (Agentgateway).** Agent Kernel generates the value, so the store decides the race before the
-  gateway is called.
-  - Generate a value (`secrets.token_urlsafe(32)`, with a per-gateway prefix), then `put_if_absent` it as **pending**.
-  - A process that loses the race uses the stored value and calls nothing.
-  - The winner calls `create_user_key(user_id, budget.default, key=value)`, then marks the record **active**.
-  - A record found pending is upserted again by the next `key_for` before use. It is left pending when its creator
-    died or the gateway call failed. Re-sending is safe only because the create is an upsert that never adds a second
-    key; the run before spec.md confirms that.
-  - There is never an orphaned key and never a revoke.
-
-  **`gateway` origin (LiteLLM).** Call `gateway.create_user_key(user_id, budget.default)`. The budget lives on the
-  user, so a duplicate key costs nothing extra; it is still revoked, so each user keeps one key. Three outcomes:
-  - **Created:** write the key with `put_if_absent`. If another process stored a key first, use the stored one and
-    revoke the one just created.
-  - **Refused, alias exists:** another process is creating the key. Re-read the store with a short bounded retry (a
-    few attempts within about 2 seconds), because the winner may not have stored its key yet.
-  - **Refused, and the store stays empty after the retry:** the alias is orphaned. A process created the key and died
-    before storing it, and the gateway never returns a key's value again. Call `revoke_user_key(user_id)`, then create
-    a key for the existing user. The user's spend and budget are kept.
+  3. Otherwise create a key. Agent Kernel generates the value, so the store decides the race before the gateway is
+     called (decision 9):
+     - Generate a value (`sk-ak-` plus `secrets.token_urlsafe(32)`; LiteLLM requires the `sk-` prefix), then
+       `put_if_absent` it as **pending**.
+     - A process that loses the race uses the stored value and calls nothing.
+     - The winner calls `create_user_key(user_id, budget.default, key=value)`, then marks the record **active**.
+     - A record found pending is sent again by the next `key_for` before use. It is left pending when its creator died
+       or the gateway call failed. Re-sending is safe because `create_user_key` is idempotent for the same value:
+       Agentgateway's create is an upsert, and LiteLLM checks `/key/info` (see LLM gateway). Iteration 1.1 of plan.md
+       confirms both against real gateways.
+  - A value reaches the gateway only after the store holds it, so no process can lose a key it created. Provisioning
+    never orphans a key and never revokes one.
 - `UserKeyManager.forget(user_id)` deletes the stored key and calls `revoke_user_key(user_id)`, so the next call
   creates a fresh key. This is the operator's recovery for a key the gateway rejects. On LiteLLM the user, their budget
   and their spend are kept.
 - `UserKeyStore` ABC (`cost/keys/store.py`, backends beside it): `get(user_id)`,
   `put_if_absent(user_id, record) -> stored_record`, `mark_active(user_id)`, `delete(user_id)`.
-  - A record is the key value plus an `active` flag. Only a `client`-origin key is ever stored inactive.
+  - A record is the key value plus an `active` flag. It is pending until the gateway has accepted the key.
   - Values are encrypted at rest with the existing `CredentialCipher` (`identity/credential/store.py:26`). A shared
     backend without a cipher is an `AKConfigError`, the `CredentialStore` rule.
   - Keys do not expire. `CredentialStore.put` requires a future expiry (`identity/credential/store.py:148`), so the
@@ -308,8 +312,8 @@ cost:
   - Built-ins over the shared drivers: `in_memory` (dev only, warns at startup), `redis` and `valkey` (`SET NX`,
     `core/util/driver/redis_like.py:139`), `dynamodb` (conditional put). BYO via dotted path. `UserKeyStoreContract`.
 - When a key is created: on a user's first gateway call. Provisioning is not a budget check and runs on no other path.
-  - The first call pays at most two admin calls: LiteLLM's create, plus a revoke on a lost race; Agentgateway's one
-    upsert.
+  - The first call pays LiteLLM's two admin calls (`/user/new`, `/key/generate`) or Agentgateway's one upsert. A
+    process that loses the race pays none.
   - Every later call pays one cache lookup.
 - A key the gateway rejects as unknown or deleted is not re-created silently. The error surfaces (see Gateway errors),
   and re-provisioning is the operator action `UserKeyManager.forget(user_id)`.
@@ -490,9 +494,9 @@ graph LR
 | Condition | Behaviour |
 |---|---|
 | Budget exceeded, key blocked, or any other gateway error on a model call | `GatewayError`: the gateway's status and `{"error": "<its message>"}`; a stream ends with one error chunk carrying the message (Gateway errors) |
-| Key creation fails on a user's first call | The call fails with `GatewayError` naming the user id, never the key. LiteLLM: nothing is stored. Agentgateway: the record stays pending and is upserted again on the next call |
+| Key creation fails on a user's first call | The call fails with `GatewayError` naming the user id, never the key. The record stays pending and is sent again on the next call |
 | Agentgateway answers 401 to a key created seconds ago | Retried once after a short wait (writes apply asynchronously); a second 401 surfaces |
-| Concurrent first calls for one user | One key stored; a duplicate is revoked; a refused create re-reads the store (User keys) |
+| Concurrent first calls for one user | One value wins in the store; only the winner calls the gateway; the others use the stored value (User keys) |
 | Call with no run context and no explicit user | `GatewayAttributionError`; the call is not sent |
 | Key store unreachable | The call fails; no key is created without a store to keep it |
 | Usage read fails | `UsageRetrievalError` (502 on the route); never an empty report |
@@ -526,13 +530,12 @@ graph LR
   - `LLMGatewayContract` for `litellm` and `agentgateway`, over a recorded or mocked admin API
   - `UserKeyStoreContract` for each backend
 - Key manager:
-  - a concurrent first call in two workers stores one key and revokes the other
+  - two workers racing on a first call store one value and make one gateway create
   - the cache is hit after the first call
   - a store failure creates nothing
-  - a refused create with the store filled late resolves to the stored key
-  - an orphaned alias is revoked and replaced, and the LiteLLM user and its budget are kept
-  - `client` origin: two racing first calls make one gateway call, and a pending record is upserted again, never
-    duplicated
+  - a pending record is sent again before use and ends with one live key: LiteLLM's `/key/info` finds the earlier
+    send, and Agentgateway's upsert matches it
+  - nothing is revoked on any provisioning path
 - Attribution:
   - `{issuer}|{subject}`, the provider fallback, and `anonymous`
   - a client cannot set the user
@@ -575,5 +578,5 @@ graph LR
 
 ## Open questions
 
-- None. All eight are decided (see Decisions from review). The run against a real 1.8.x Agentgateway, listed under LLM
+- None. All nine are decided (see Decisions from review). The run against a real 1.8.x Agentgateway, listed under LLM
   gateway, comes before spec.md.
