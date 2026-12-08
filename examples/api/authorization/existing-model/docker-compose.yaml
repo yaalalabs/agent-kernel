@@ -1,0 +1,6 @@
+services:
+  openfga:
+    image: openfga/openfga:v1.23.0
+    command: run
+    ports:  # on loopback only: nothing on the network reaches the service while the demo runs
+      - "127.0.0.1:8089:8080"

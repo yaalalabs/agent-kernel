@@ -2115,6 +2115,55 @@ and one PR (`feature/603-examples`), after Phase H merges. No framework change.
   `examples/cli/openai-identity`, `examples/sandbox/identity-provider`.
 - **Steps:** steps 1 to 6 of the reference below.
 - **Verify:** `uv run pytest -s` in each directory (the Keycloak one with docker running).
+- **As built (2026-12-04):** six examples, each with its app, `config.yaml`, a suite, a `README.md`,
+  `pyproject.toml`, `build.sh` and a `uv.lock` (resolved from PyPI, as its siblings' are); no package
+  code changed. Written on `feature/603-tests-docs-skills` while Phase H was in review, kept aside
+  while PR #1042's review rounds ran, and moved to `feature/603-examples` (branched from that PR's head,
+  2026-12-07) as they were.
+  - `api/identity/principal-in-tools` (11 tests), `api/identity/custom-provider` (13, seven of them
+    `IdentityProviderContract` over the example's provider), `api/identity/protocols` (6),
+    `api/identity/oidc-keycloak` (7), `cli/openai-identity` (4), `sandbox/identity-provider` (4), and
+    the two pointers of step 6 (`examples/sandbox/README.md`, the `sandbox/identity` README).
+  - Departures from the reference, each recorded in the spec's "Phase I examples" point:
+    - `custom-provider` keeps the default bearer security scheme. The reference had it return
+      `("apiKey", {"in": "header"})`, but the key travels as the bearer token, and a card renders
+      every scheme but `openIdConnect` as HTTP bearer whatever a provider answers. The review of
+      #1054 dropped the same `apiKey` override from the identity page's bring-your-own snippet, which
+      now says when a provider overrides `security_scheme()` (an OpenID Connect issuer only).
+    - `principal-in-tools` has two agents, one open and one behind the hook.
+    - The Keycloak fixture uses a realm already answering on `localhost:8080` before it starts the
+      compose stack; "another realm" is the `master` realm's bootstrap admin, and "another audience"
+      a second client with no audience mapper. The supported-providers table of its README points
+      Cognito, Entra ID and Firebase at the docs until iteration 39 gives each an example.
+    - The sandbox example's provider also exposes the caller's groups.
+  - **How it was verified, and what was not.** The building session had no OpenAI key and no docker
+    daemon.
+    - Each suite was run in the `ak-py` environment with a scripted stand-in for the model
+      (a local `sitecustomize` shim, not committed: it calls the tool a prompt names, or `run_code`
+      with the code a prompt quotes, and repeats the tool's answer), so the app, the surfaces, the provider, the hooks, the tools and the sandbox are the
+      real ones and only the model is not. All pass: 11, 13, 6, 4 and 4.
+    - The Keycloak suite skips cleanly with no issuer and no docker (7 skipped), and passes (7)
+      against a local stand-in issuer (not committed), which serves the discovery document, the keys and the
+      password grant from the example's own `realm.json` as Keycloak 26.2 does by its source
+      (`RealmManager`, `RepresentationToModel`, `OIDCLoginProtocolFactory`, `AudienceProtocolMapper`
+      at tag `26.2.0`). So `config.yaml`, the realm file and the tests agree with that reading.
+    - Fourteen breakages of a copy of an example (a local script, not committed: the hook detached, a
+      forged signature accepted, the agent taken off MCP, the profile switched to agent mode, the
+      nested groups claim not read, and so on) each fail its suite.
+    - `config.auth0.yaml` and `config.okta.yaml` load through `AKConfig` and build the provider with
+      their placeholders. isort, black and the examples' ruff rules are clean; the new files name
+      neither `user_id` nor the removed `agentkernel.auth` classes.
+    - **Not run:** the Keycloak container itself (the realm import, the bootstrap admin's token),
+      and any suite against a real model. Both need a run with docker up and `OPENAI_API_KEY` set,
+      locally or in CI; the suites join CI in iteration 40.
+    - Run again on 2026-12-07 on `feature/603-examples`, after PR #1042's review rounds changed the
+      package under the examples (`Session.from_stored`, the owner record, the exchanger's cache key):
+      the five local suites pass as before (11, 13, 6, 4 and 4), and the Keycloak suite skips cleanly.
+      The review rounds did not touch the `oidc` provider, so its earlier pass against the stand-in
+      issuer still stands.
+    - Then against the real model (OpenAI, a key set for the run), still in the `ak-py` environment
+      since the examples' locks resolve the released `agentkernel`, which lacks this branch: the five
+      pass (11, 13, 6, 4 and 4). The Keycloak container is still not run (no docker daemon).
 
 ### Iteration 37: Authorization examples
 
@@ -2124,6 +2173,34 @@ and one PR (`feature/603-examples`), after Phase H merges. No framework change.
   tuples under `OpenFGAAuthorizer.encode` names (iteration 32).
 - **Steps:** the spec's "Authorizers" sub-point.
 - **Verify:** `uv run pytest -s` in each (the container ones with docker running).
+- **As built (2026-12-07, on `feature/603-examples`):** four examples sharing one `app.py` and one test
+  table (6 tests), each with `config.yaml`, `README.md`, `pyproject.toml`, `build.sh` and `uv.lock`; no
+  package code changed. The policy's own files: none for `static`; `model.conf` and `policy.csv` for
+  `casbin`; `docker-compose.yaml` (OpenFGA v1.23.0) and `seed.py` for `openfga`; `docker-compose.yaml`
+  (Cerbos 0.58.0), `policies/agent.yaml` and `policies/agent_test.yaml` for `authzen`. What was settled
+  beyond the spec's text is in its "Authorizers" point.
+  - Verified with no docker daemon, using the scripted stand-in for the model of iteration 36 (a local
+    shim, not committed):
+    - `static` and `casbin` pass (6 and 6), and seven breakages of their policies (a grant removed, the
+      `refund` tier dropped, a level raised, a grant to everyone, a grant moved) each fail the suite;
+    - `openfga`: `seed.py`'s tuples, under the packaged model, give the table's level for every caller and
+      agent when asked through the real `OpenFGAAuthorizer` over the repo's `FakeOpenFGA`; `seed()` runs
+      through the real SDK against a local recording stand-in (store, model with its 8 types, the three
+      tuples in the API's shape); the config builds the authorizer with the ids from the environment;
+    - `authzen`: Cerbos's mapping of an AuthZEN question read from its source (`internal/svc/authzen_svc.go`
+      at `v0.58.0`); the policy and its test file validate against Cerbos's JSON schemas for both (and a
+      broken copy of each does not); the config builds the authorizer;
+    - both container suites skip cleanly without a docker daemon; isort, black and the examples' ruff
+      rules are clean.
+  - **Not run:** the OpenFGA and Cerbos containers (so the CEL conditions and the live batch checks), and
+    any suite against a real model. Running the vendors' CLIs offline (`fga model test`,
+    `cerbos compile`) was refused by the session's permission check.
+  - The `casbin` and `openfga` locks resolve `agentkernel` 0.10.2 from PyPI, which has neither extra, so
+    they hold neither SDK: re-lock both once a release carries the extras.
+  - Later (iteration 37b, 2026-12-07): the `openfga` suite passes (6) against the local stand-in for the
+    OpenFGA HTTP API written for 37b; the four `pyproject.toml` files gain the `[tool.black]` block (line
+    length 120) and the two `mypy` settings every other example has, the code is reformatted to it, and each
+    example gains the `.gitignore` the iteration 36 examples have.
 
 ### Iteration 37b: Examples of an existing policy system
 
@@ -2135,6 +2212,35 @@ and one PR (`feature/603-examples`), after Phase H merges. No framework change.
 - **Steps:** the spec's "An existing policy system" and "A proprietary policy system" sub-points. The
   first runs on OpenFGA until Q28 names another system.
 - **Verify:** `uv run pytest -s` in each (the first with docker running; the second needs no service).
+- **As built (2026-12-07, on `feature/603-examples`):** two examples sharing one `app.py` (agent `billing`,
+  tools `lookup_invoice` and `refund`) and one table, each with `config.yaml`, `README.md`, `pyproject.toml`,
+  `build.sh`, `.gitignore` and `uv.lock`; no package code changed. `existing-model` adds `model.fga`,
+  `model.json`, `seed.py` and `docker-compose.yaml` (OpenFGA v1.23.0 on port 8089), with 6 tests;
+  `custom-engine` adds `acme_policy.py`, `authorizer.py` and `policy.json`, with 8 tests. What was settled
+  beyond the spec's text is in its two sub-points.
+  - Verified with no docker daemon, using the scripted stand-in for the model of iteration 36:
+    - `custom-engine` passes (8). Eight breakages each fail it: `mapping.tool` removed, `refund` renamed to a
+      permission the policy lacks, `SUPPORT` given `refunds.create`, roles never sent, the user in OAK's
+      default name (caught by the audit-log test alone), a service failure turned into an approval or into
+      a quiet refusal (caught by the failing-service test), and the audit line not written. Its app also
+      stops at startup, naming `authorization.policy_file`, when the policy file is missing.
+    - `existing-model` skips cleanly without docker, and passes (6) against a local stand-in for the
+      OpenFGA HTTP API (not committed: stores, models, writes, `batch-check`, `healthz`; it evaluates
+      direct tuples, usersets, `user:*` and unions with computed usersets, and answers a check naming a
+      type, relation or user type the model does not allow with an error, as OpenFGA does), the docker
+      calls taken out of a copy of the test. Seven breakages each fail it there: `mapping.tool` removed,
+      `refund` named as itself, `SUPPORT` given `can_refund`, `FIN_APPROVER` losing it, roles in OAK's
+      default name, `authenticated` left at its default, and the write level in OAK's default name.
+    - Offline, through the real `OpenFGAAuthorizer` over the repo's `FakeOpenFGA` loaded with the example's
+      model: every caller's level, tool decisions and listing match the table, and every user, relation,
+      object and contextual tuple sent is in the model's names. `seed()` runs through the real SDK against a
+      recording stand-in (the store, `model.json` as is, the five tuples), and a parse of `model.fga` gives
+      the same types, direct user types and implications as `model.json`.
+    - isort, black and the examples' ruff rules are clean.
+  - **Not run:** the OpenFGA container (the real server's validation of `model.json` included), and either
+    suite against a real model.
+  - The `existing-model` lock resolves `agentkernel` 0.10.2, which has no `openfga` extra: re-lock it, with
+    iteration 37's `casbin` and `openfga`, once a release carries the extras.
 
 ### Iteration 38: Token exchange and the credential store
 
@@ -2143,6 +2249,32 @@ and one PR (`feature/603-examples`), after Phase H merges. No framework change.
 - **Files:** `examples/api/identity/token-exchange` (Keycloak realm, Redis, the orders API, the app).
 - **Steps:** the spec's "Downstream credentials" sub-point.
 - **Verify:** `uv run pytest -s` there, with docker running.
+- **As built (2026-12-07, on `feature/603-examples`):** one example, `api/identity/token-exchange`: `app.py` (agent
+  `orders`, tool `list_orders`), `orders_api.py` (the downstream API), `config.yaml`, `docker-compose.yaml`
+  (Keycloak 26.2 on port 8180, Redis 7.4), `keycloak/realm.json` (clients `ak-api`, `ak-console`, `ak-agent`,
+  `orders-api`; users `alice` and `bob`), the test (6), `README.md`, `pyproject.toml`, `build.sh`, `.gitignore`
+  and `uv.lock`; no package code changed. What was settled beyond the spec's text is in its "Downstream
+  credentials" point.
+  - Verified with no docker daemon, using the scripted stand-in for the model of iteration 36:
+    - The suite passes (6) against two local stand-ins, not committed: one for Keycloak serving the
+      example's `realm.json` (discovery, keys, the password grant, and standard token exchange with each
+      check `StandardTokenExchangeProvider`, `AbstractTokenExchangeProvider` and `TokenManager` make at tag
+      `26.2.0`: client authentication, the client attribute, the subject token, the requester in its
+      audience, the audience clients, the scope, the audience cut down and checked), and one for Redis
+      (RESP2 and RESP3, expiry, and `MONITOR` lines formatted as Redis formats them). The suite uses services
+      already answering, so the test ran unchanged.
+    - Thirteen breakages each fail it there: the agent's client removed, a `passthrough` exchanger, the
+      `in_memory` store, standard token exchange off for `ak-agent`, `ak-agent` missing from the user's token
+      audience, the `orders-api` audience missing from `ak-agent`'s, `ak-console` tokens naming the agent,
+      the orders API skipping the audience check, the tool hiding the `CredentialError`, and, patched into
+      the package at run time, the store keeping plaintext, the credential never released, the exchanged
+      token not cached, and a credential written without an expiry.
+    - It skips cleanly without docker (6 skipped); isort, black and the examples' ruff rules are clean.
+  - **Not run:** the Keycloak and Redis containers (so Keycloak's own import of the realm and its exchange),
+    and the suite against a real model.
+  - The lock resolves `agentkernel` 0.10.2 from PyPI (tagged 2026-11-20), which has neither the credentials
+    capability (`identity.credentials`, `CredentialError`) nor the `rfc8693` exchanger: re-lock it, with 37's
+    `casbin`, `openfga` and `existing-model`, once a release carries phases F and H.
 
 ### Iteration 39: Identity providers in their cloud deployments
 
@@ -2153,6 +2285,46 @@ and one PR (`feature/603-examples`), after Phase H merges. No framework change.
 - **Steps:** step 8 of the reference (Cognito, Firebase), the spec's Entra description in place of its
   `azure-serverless/openai-entra`, and step 7's GCP half.
 - **Verify:** each suite in its weekly job; skipped where its cloud variables are unset.
+- **As built (2026-12-07, on `feature/603-examples`):** three new examples, and the two GCP `openai-auth`
+  examples changed; no package code changed. What was settled beyond the spec's text is in its "Identity
+  providers" point.
+  - `aws-serverless/openai-cognito`: `lambda.py`, `lambda_auth.py`, `config.yaml`, `lambda_test.py` (5),
+    `deploy/` (`main.tf` adds the user pool, app client, group, test user and its password to the
+    `ak-serverless/aws` module), `README.md`, `pyproject.toml`, `build.sh`, `.gitignore`, `uv.lock`.
+  - `azure-containerized/openai-entra`: `app.py`, `config.yaml`, `app_test.py` (5), `deploy/` (the two app
+    registrations beside the `ak-containerized/azurerm` module, with `provision.sh` as `openai-cosmos` has
+    it), and the same other files.
+  - `gcp-containerized/openai-firebase`: `app.py`, `config.yaml`, `server_test.py` (4), `deploy/` (Identity
+    Platform beside the `ak-containerized/google` module), and the same other files.
+  - Each GCP `openai-auth`: `provider.py` (new), `config.yaml`, `app.py` (a `whoami` route), `deploy/main.tf`
+    (the custom routes' paths, `whoami`), `deploy/deploy.sh` (packages `provider.py`), `server_test.py` (one
+    test more), `README.md`, `pyproject.toml` (the `auth` extra) and `uv.lock`.
+  - Verified offline, nothing deployed, with the scripted stand-in for the model of iteration 36:
+    - Every suite passes against local stand-ins, not committed: one issuer signing all the providers'
+      tokens with one key and answering the sign-in calls the tests make (Cognito's `InitiateAuth`, Entra
+      ID's token endpoint, the Identity Toolkit's `signUp`, `signInWithPassword` and `delete`), and a gateway
+      per target: API Gateway running the Lambda authorizer and the request handler in process, APIM's path
+      rewrite, and GCP API Gateway checking the caller's Google token, then calling the app with a token of
+      its own and the caller's header moved to `X-Forwarded-Authorization`. Cognito 5, Entra 5, Firebase 4
+      (edge and runner in one process, the queue in memory), each `openai-auth` 3 (its two history tests
+      need a real model and an LLM judge).
+    - Nine breakages each fail them: Cognito on `token_use: id` (three tests) or its route dropping the
+      groups; Entra or Firebase without the authorization block, Entra granting `*`, Entra's tool reporting
+      `azp` as the subject, Firebase's tool dropping the email; `openai-auth` on a plain `oidc` block, or its
+      provider reading `Authorization`.
+    - Through the GCP gateway stand-in, the old `overwrite_path` values answer 404 and the new ones 200.
+    - Each new suite skips with no settings and no Terraform state, naming the variables. `terraform
+      validate` passes in all five `deploy/` folders (scratch copies, providers downloaded for it), and
+      `terraform fmt -check`, isort, black and the examples' ruff rules are clean.
+  - **Not run:** any `terraform plan` or `apply`, the three clouds (Identity Platform's sign-up and its
+    `client[0].api_key` included), and the suites against a real model.
+  - For iteration 40: CI hands a test only `AK_TEST_ENDPOINT`, so each new suite reads the rest from
+    `terraform output -json` in `deploy/`, where `deploy.sh` leaves the state. Firebase applies with
+    `TF_VAR_identity_platform_enabled=true` in a project where Identity Platform is already on, which is
+    every run after the first. Entra needs a CI login holding `Application.ReadWrite.OwnedBy` (or `.All`).
+  - The locks resolve `agentkernel` 0.10.2, which has neither the authorization layer (Entra and Firebase
+    configure it) nor `RequestAuthenticator.bearer_token` (`provider.py`): re-lock them with 37's, 37b's and
+    38's once a release carries #603. `deploy.sh local`, which CI runs, packages the branch's wheel.
 
 ### Iteration 40: CI, docs and skills
 
@@ -2165,6 +2337,130 @@ and one PR (`feature/603-examples`), after Phase H merges. No framework change.
   (examples change nothing in the package). Write "Phase I as shipped".
 - **Verify:** `make lint-check-all`'s checks; the docs build; the Phase I end, the last of the change: the
   full `ak-py` suite.
+- **As built (2026-12-07, on `feature/603-examples`):** no example and no package code changed. What was
+  settled beyond the spec's text is in its CI point.
+  - CI: `.github/test-config.yaml` gains the thirteen local suites (78 entries to 91),
+    `.github/integration-test-config.yaml` the three cloud ones in the weekly tier (25 to 28), and
+    `.github/scripts/run_single_test.py` the Identity Platform check (`gcp_identity_platform_env`, asked
+    before each of a GCP deploy's attempts since the review of #1054). `.github/INTEGRATION_TESTS.md` records the check and what the
+    CI login needs.
+  - Docs: the identity page (the providers table's *Example* column; the token exchange, authorization
+    and existing-policy examples where those sections are; the GCP deployment point and the
+    `GCPAuthorizer` migration row; the *Examples* section grouped), the AWS serverless, Azure
+    containerized (an *Authentication (Entra ID)* section) and both GCP deployment guides, and
+    `examples/overview.md`.
+  - Skills: `ak-add-capabilities` (identity, granting access, downstream credentials, the sandbox's user
+    mode) and `ak-cloud-deploy` (the AWS serverless, Azure and GCP points, both example lists); dev skills
+    `ak-dev-new-identity-provider` and `ak-dev-new-authorizer` (an example step and a checklist line
+    each) and `ak-dev-architecture` (where the examples run). No eval names an example, so none changed.
+  - Verified: both matrices generated (the e2e one lists the thirteen; the weekly one each cloud's new
+    suite, Firebase with the usual GCP stagger) and `validate_integration_config.py` passes. The
+    Identity Platform check, run against a faked `gcloud` and admin API (a local script, not committed),
+    sets the variable on a returned configuration only, and leaves it unset on a 404, an unreachable
+    API, a missing `gcloud`, and an example without the variable. isort, black and ruff are clean on
+    `ak-py` and on the eighteen Phase I example folders, `terraform fmt -check` on the three new
+    `deploy/` folders. The docs build passes; its one broken-anchor warning (`/features` to
+    `sandbox#boxd-setup`) was there before.
+  - The Phase I end, the last of the change: the full `ak-py` suite in the venv (the editable checkout)
+    passes, 9422 passed and 144 skipped.
+  - **Not run:** the e2e and weekly workflows themselves.
+
+### Phase I as shipped
+
+What Phase I delivered (iterations 36 to 40 with 37b, 2026-12-04 to 2026-12-07), on
+`feature/603-examples`. No package code changed, so no changelog fragment.
+
+- **Identity examples that run locally (36).** `oidc` against Keycloak (Auth0 and Okta as configurations
+  of the same app), `static`, a bring-your-own provider, MCP and A2A, the CLI and the sandbox's default
+  resolver.
+- **Authorization (37, 37b).** One example per backend over the same policy and test table, then a
+  policy in an enterprise's own names reached through a `mapping`, and an `EngineAuthorizer` subclass
+  for a policy service of its own.
+- **Downstream credentials (38).** Keycloak's standard token exchange, a Redis store, an orders API that
+  accepts only tokens for itself.
+- **The cloud providers in their deployments (39).** Cognito on AWS Lambda, Entra ID on Azure Container
+  Apps, Firebase on Cloud Run in queue mode, and the two GCP `openai-auth` examples recovering the caller
+  behind API Gateway from `X-Forwarded-Authorization`.
+- **CI, docs and skills (40).** As above.
+- **Verified in CI:** the e2e job on `0754737e` (Actions run 48021536015, 2026-12-08) passed all thirteen
+  local suites against `gpt-6-luna`, the five container suites against the real images: `oidc-keycloak` 7,
+  `token-exchange` 6, and `openfga`, `authzen` and `existing-model` 6 each. The building sessions had no
+  docker daemon and ran every suite but iteration 36's five against a scripted model, so this was the
+  container suites' first real run, `authzen`'s Cerbos policy included (checked against Cerbos's schemas
+  only until then), and the first run on a real model for all but those five.
+- **Not verified against the real thing:** `openai-entra` has not reached its tests. Its first weekly run
+  failed the deploy (below) and its rerun waits for the Graph permission, so it has run only against a
+  stand-in for Entra, with `terraform validate` as the only check of its Terraform. `openai-cognito` and
+  `openai-firebase` passed their reruns (below), and the GCP `openai-auth` pair passed the first weekly run,
+  all five tests each, the two history tests on a real model and judge included.
+- **Before `openai-entra`'s weekly job can pass:** the Graph permission `.github/INTEGRATION_TESTS.md`
+  gives. The Cognito and Identity Platform permissions it lists were already in place (the reruns below).
+- **Left open:** re-locking every Phase I example once a release carries #603 (the locks resolve 0.10.2,
+  which has neither the authorization layer, the credentials capability nor
+  `RequestAuthenticator.bearer_token`; CI installs the branch's wheel); the same `overwrite_path` bug in
+  `gcp-serverless/openai` and `gcp-serverless/openai-firestore`, outside #603; Q28, which only decides
+  whether `existing-model` moves off OpenFGA; `sandbox/identity`, outside #603 like the `overwrite_path` bug,
+  whose `per_session` profile lets another caller who sends a session's id continue it and reach the
+  sandbox created for its owner. Its fix differs from `sandbox/identity-provider`'s: it has no `identity`
+  block (its `IdentitySeedPreHook` authenticates), so its runs publish the anonymous principal, no owner is
+  ever recorded, and an `authorization` block alone would change nothing.
+- **After `develop` merged in (2026-12-08):** the 21 Phase I agents run `gpt-6-luna` with reasoning off, as
+  #1020 moved every other example. Re-run offline with the scripted model and the stand-ins, every count as
+  before; CI's e2e run on `0754737e` (above) was the first on luna itself.
+- **The review of #1054 (2026-12-08)**, each fix checked locally (scripts not committed):
+  - `openai-firebase/deploy/deploy.sh` copied a `provider.py` the example does not have, which stopped both
+    deploy modes; it copies `app.py` and `config.yaml`.
+  - The Identity Platform check counts only a 404, or a 403 `SERVICE_DISABLED`, as absent, warns on any other
+    answer, and asks again before each attempt (a faked API: ten kinds of answer, and a deploy loop whose first
+    answer is a 503).
+  - The four backend suites assert `refund`'s refusal through the configured authorizer's `check_tools` (a copy
+    of `static` without the tier, prompted never to call `refund`, now fails); the five container suites print
+    the containers' logs before `down`; `token-exchange` and `oidc-keycloak` assert only what a real model cannot
+    reword (iteration 38's thirteen breakages still each fail).
+  - The GCP `openai-auth` examples gain the `authorization` block granting `authenticated` their three agents. A
+    request reaching Cloud Run with no `Authorization` header (an invoker's IAM token in
+    `X-Serverless-Authorization`) ran as the anonymous principal and chatted; it now gets the unknown agent's 404
+    (checked against iteration 39's stand-ins). Their READMEs say a deploy from PyPI needs a release newer than
+    0.10.2, and that `identity.provider.audience` changes with `authorizer.audiences`.
+  - Smaller: the Cognito test password draws only symbols the AWS CLI's shorthand syntax reads back (its parser,
+    run offline, refuses `[`, `]`, `{`, `}` and a leading `=`); the compose files publish on loopback only; the
+    identity page's bring-your-own snippet drops its `apiKey` scheme; a README heading, an implication's
+    direction and the Cerbos test's anonymous subjects corrected.
+  - Copilot's pass over the fixes: `sandbox/identity-provider` had no `authorization` block, so nothing tied a
+    session to its first caller. Bob sending Alice's `session_id` continued her conversation, and the
+    `per_session` sandbox the demo provider had created under her identity ran his code as alice. The example
+    gains a block (one grant of `write` on `coder` to `*`) for the session ownership it brings, and a test that
+    Bob and an anonymous caller get the 403 while Alice continues; with the block removed, that test fails on
+    output reading `ran-as alice`. The older `sandbox/identity` example has the same exposure, which a block alone
+    would not close (see "Left open").
+  - Copilot's next pass: the OpenAI key variable in `openai-entra` and `openai-firebase` was not marked
+    `sensitive`, so a plan or apply printed it in the container's environment; it is now, as in the two
+    `openai-auth` examples, which had the same gap from before Phase I. `azure-containerized/openai-cosmos` and
+    `gcp-serverless/openai-firestore` have it too, outside #603.
+- **The first weekly run (Actions run 48023803984, on `0754737e`, 2026-12-08)** stopped all three cloud suites
+  in their deploys:
+  - `openai-cognito`: the request handler's IAM role, `<prefix>-<function name>-lambda-role`, came to 67
+    characters, past IAM's 64, and the plan stopped there with nothing created. The function is now
+    `cognito-agents` (60), and no other name in the plan was near its limit.
+  - `openai-firebase`: the GCP module cuts the prefix to 26 characters for its service accounts, and
+    `ak-openai-containerized-dvv-ex-fire` cut to the same 26 as `gcp-containerized/openai-auth`'s prefix,
+    whose deployment held the three accounts during the same run. The prefix is now
+    `ak-openai-firebase-dv-ex`, unique at every length the GCP modules cut to. The Identity Platform check
+    worked as built: absent and created on the first attempt, imported on the next two.
+  - `openai-entra`: the CI principal lacks `Application.ReadWrite.OwnedBy` (a 403 on both app registrations),
+    which only an administrator can grant; `INTEGRATION_TESTS.md` gives the commands. Separately, the Cosmos
+    module's private DNS zone has a fixed name, so only one deployment per resource group can create it, and
+    `openai-cosmos` holds it in the shared resource group: the example keeps its sessions in memory instead,
+    its tests being single requests. Its destroy then failed on API Management, still settling after its
+    32-minute creation (409 `ServiceLocked`), and left the instance, its network security group and rules,
+    two subnets and the virtual network in `openai_cont_daily`.
+  - With the changes, the three suites pass against their stand-ins (local scripts, not committed); only a
+    weekly run checks the deploys.
+- **The reruns on `9ac56e11` (2026-12-08)**, each deploy on its first attempt:
+  - `openai-cognito` (Actions run 48048963971): 44 resources created, 5 tests passed, all 44 destroyed.
+  - `openai-firebase` (run 48048970235): the Identity Platform configuration, which the first run's destroy
+    had left enabled, imported; 54 resources in all, 4 tests passed, all 54 destroyed.
+  - `openai-entra` is not rerun until the Graph permission is granted.
 
 ### Reference: the 2026-11-10 example plan
 

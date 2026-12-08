@@ -1571,6 +1571,13 @@ trailing slash, the API identifier as the audience, the namespaced roles claim a
 The example tests seed the static credentials through the environment (`ALICE_TOKEN`/`BOB_TOKEN`,
 `DEMO_TOKEN`, `DEMO_AUTH_TOKEN`); see `examples/aws-serverless/openai-auth` for the static and
 Auth0 configurations side by side.
+Each provider, authorizer and the downstream credentials have an example of their own:
+`examples/api/identity/*` and `examples/api/authorization/*` run in the e2e tier
+(`.github/test-config.yaml`, the container ones skipping without docker), and the cloud providers'
+(`aws-serverless/openai-cognito`, `azure-containerized/openai-entra`,
+`gcp-containerized/openai-firebase`) in the weekly tier. Behind GCP API Gateway the caller arrives in
+`X-Forwarded-Authorization`, which `examples/gcp-*/openai-auth` verify with a dotted-path
+`OIDCIdentityProvider` subclass.
 
 ## Knowledge Bases (`ak-py/src/agentkernel/knowledgebase/`)
 

@@ -396,17 +396,26 @@ the `static` provider fails at startup when its key resolves to nothing):
   the provider needs it; pass the credential as a sensitive Terraform variable in the block's
   `environment_variables`. An accepted token yields an Allow policy whose context carries the
   principal; the request-handler Lambda puts it on the request, and a custom route reads it with
-  `Lambda.principal(event)`. See section E.
+  `Lambda.principal(event)`. Every Lambda loads `config.yaml` and validates the block, so a provider's
+  settings passed as environment variables (`cognito`'s region, pool and app client) go to the request
+  handler as well as the authorizer (`examples/aws-serverless/openai-cognito`). See section E.
 - **AWS serverless, WebSocket**: the `ws_connection_handler` Lambda (`handler =
   WebsocketConnectionHandler.handler`) validates `$connect`'s `?token=` and stores the principal for
   the frames that follow. See section C.
 - **AWS ECS**: the `rest_service` container; REST routes authenticate bearer tokens, and WebSocket
   mode validates `?token=` on `$connect` (it refuses to start without the block).
-- **GCP Cloud Run**: the examples validate Google identity tokens at the API Gateway, and the app runs
-  as the anonymous principal. The gateway replaces `Authorization` with its own backend token and
-  forwards the caller's as `X-Forwarded-Authorization`, which the built-in providers do not read, so
-  recovering the caller takes a dotted-path provider that verifies that header from `context.headers`.
-  Trust the unsigned `X-Apigateway-Api-Userinfo` only with `allow_unauthenticated_invocation = false`.
+- **Azure Container Apps**: the container app; API Management forwards `Authorization` unchanged. Pass
+  the provider's settings through the module's `environment_variables`
+  (`examples/azure-containerized/openai-entra`: `AK_IDENTITY__PROVIDER__ENTRA__TENANT_ID` and
+  `AK_IDENTITY__PROVIDER__AUDIENCE`, the API's application id).
+- **GCP Cloud Run**: API Gateway validates the caller's Google identity token, then replaces
+  `Authorization` with its own backend token and forwards the caller's as `X-Forwarded-Authorization`,
+  which the built-in providers do not read. Recovering the caller behind the gateway takes a
+  dotted-path provider that verifies that header from `context.headers`: the `openai-auth` examples'
+  `provider.py` subclasses `OIDCIdentityProvider`, with `allow_unauthenticated_invocation = false` so
+  the gateway is Cloud Run's only caller. A service called on its Cloud Run URL directly reads
+  `Authorization` with a built-in block (`examples/gcp-containerized/openai-firebase`). Trust the
+  unsigned `X-Apigateway-Api-Userinfo` only with `allow_unauthenticated_invocation = false`.
 - **Kubernetes**: the io handler and the WebSocket gateway build the provider, and the `secretStore`
   mount reaches only the agent-executing tier, so in the split topology deliver the credential as an
   environment variable from a Secret through `ioHandler.extraEnv` and `wsGateway.extraEnv`, which keep
@@ -417,7 +426,9 @@ WebSocket connections table its `user_id` hash key. Clients send `Authorization:
 on REST, AG-UI, MCP and A2A, `?token=<credential>` on WebSocket handshakes, and `--token` (or
 `AK_CLI_TOKEN`) on the CLI. Full examples: `examples/aws-serverless/openai-auth` (static block plus an
 Auth0 block in its README), `examples/aws-serverless/websocket-openai`,
-`examples/aws-containerized/openai-websocket`, `examples/k8s/openai-queue-mode`.
+`examples/aws-containerized/openai-websocket`, `examples/k8s/openai-queue-mode`, and one per cloud
+provider in its deployment: `examples/aws-serverless/openai-cognito`,
+`examples/azure-containerized/openai-entra`, `examples/gcp-containerized/openai-firebase`.
 
 When tools call other services as the caller, add `identity.credentials` to the same block. The process
 that accepts a request keeps its token, encrypted, until the run ends, and the process that runs the
@@ -938,7 +949,8 @@ authorizer = {
   `firebase` block no variable is needed; clients send the issuer's access token.
 
 Full example: `examples/aws-serverless/openai-auth` (the `static` block, and the Auth0 `oidc` block
-in its README); `examples/aws-serverless/schedule-openai` adds the authorizer in front of the
+in its README); `examples/aws-serverless/openai-cognito` runs the `cognito` provider on a user pool its
+Terraform creates; `examples/aws-serverless/schedule-openai` adds the authorizer in front of the
 schedule management routes.
 
 ### F) Messaging Integrations (Slack, Teams, WhatsApp, Messenger, Instagram, Telegram)

@@ -15,17 +15,23 @@ module "serverless_agents" {
   region               = var.region
   container_port       = 8000
 
-  # Defining custom API endpoints
+  # Custom API endpoints. `overwrite_path` is the path on Cloud Run, where the routes app.py adds with
+  # RESTAPI.add are served under the custom router prefix, `/custom` by default (api.custom_router_prefix).
   gateway_endpoints = [
     {
       path           = "app"
       method         = "GET"
-      overwrite_path = "/app"
+      overwrite_path = "/custom/app"
     },
     {
       path           = "app_info"
       method         = "POST"
-      overwrite_path = "/app_info"
+      overwrite_path = "/custom/app_info"
+    },
+    {
+      path           = "whoami"
+      method         = "GET"
+      overwrite_path = "/custom/whoami"
     }
   ]
 
@@ -54,5 +60,8 @@ module "serverless_agents" {
     # For service-to-service auth (service account tokens), use the Cloud Run service URL instead.
     audiences = ["32555940559.apps.googleusercontent.com"]
   }
+  # The gateway then calls Cloud Run with a token of its own and forwards the caller's header as
+  # X-Forwarded-Authorization. The identity block of config.yaml names the same issuer and audience, and
+  # checks that forwarded token again in the app (provider.py), so the app knows who is calling.
 
 }

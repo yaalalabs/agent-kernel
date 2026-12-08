@@ -315,6 +315,26 @@ delivery and scheduling are not supported yet (scheduling is tracked in #952). S
 [Queue Mode Guide](../advanced/queue-mode-guide#running-queue-mode-on-azure-service-bus) and
 [examples/azure-containerized/openai-queue-mode](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/azure-containerized/openai-queue-mode).
 
+## Authentication (Entra ID)
+
+The Container App authenticates every request through the `identity` block of the `config.yaml` packaged
+with it; API Management passes the `Authorization` header through unchanged. For Microsoft Entra ID, the
+block is `type: entra`, and the module's `environment_variables` fill in the tenant and the API's
+application id:
+
+```hcl
+  environment_variables = {
+    AK_IDENTITY__PROVIDER__ENTRA__TENANT_ID = data.azuread_client_config.current.tenant_id
+    AK_IDENTITY__PROVIDER__AUDIENCE         = azuread_application.api.client_id
+  }
+```
+
+The provider accepts v2.0 tokens only, so the API's app registration sets
+`api { requested_access_token_version = 2 }`, and Entra ID issues tokens for it once it has a service
+principal in the tenant. See
+[examples/azure-containerized/openai-entra](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/azure-containerized/openai-entra) and
+[Identity and Access](../advanced/identity-and-access.md#microsoft-entra-id-entra).
+
 ## Monitoring
 
 Use Azure Monitor Container Insights:
