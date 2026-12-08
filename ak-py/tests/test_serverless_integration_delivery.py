@@ -322,7 +322,7 @@ class TestPermanentFailure:
         assert kwargs["message"]["session_id"] == "s1"
         assert kwargs["user_id"] == "u1"
 
-    def test_async_delta_broadcasts_an_error_chunk(self, handler_sinks):
+    def test_websocket_streaming_broadcasts_an_error_chunk(self, handler_sinks):
         set_mode, _, ws = handler_sinks
         with set_mode(ExecutionMode.WEBSOCKET_STREAMING):
             ResponseHandler.on_permanent_failure(_output_record(endpoint_url="https://ws.example/prod"))

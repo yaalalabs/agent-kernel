@@ -221,7 +221,7 @@ class ResponseHandler(LambdaSQSConsumer):
                 else:
                     cls._log.warning("Cannot broadcast permanent failure error: endpoint_url or user_id missing in message attributes")
             elif execution.is_websocket:
-                # Broadcast error chunk via WebSocket for async + delta
+                # Broadcast error chunk via WebSocket for websocket_streaming
                 endpoint_url = message_attributes.get("endpoint_url")
                 user_id = message_attributes.get("user_id")
 

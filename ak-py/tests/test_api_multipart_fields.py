@@ -174,8 +174,8 @@ class TestStreamingMode:
         assert response.headers["content-type"].startswith("text/event-stream")
 
     @pytest.mark.parametrize("path", [AgentRESTRequestHandler.CHAT_PATH, AgentRESTRequestHandler.CHAT_MULTIPART_PATH])
-    def test_async_delta_returns_json(self, path):
-        """Under async the direct handler keeps returning JSON, whichever message type is set."""
+    def test_websocket_streaming_returns_json(self, path):
+        """Under a websocket mode the direct handler keeps returning JSON, even when it streams."""
         with _mounted(ExecutionMode.WEBSOCKET_STREAMING) as (client, _):
             if path == AgentRESTRequestHandler.CHAT_PATH:
                 response = client.post(path, json={"prompt": "hello", "session_id": "s-1"})

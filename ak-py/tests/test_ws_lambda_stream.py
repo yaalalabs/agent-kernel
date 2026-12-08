@@ -54,7 +54,7 @@ def test_message_type_includes_stream_chunk():
     assert LambdaWSHandler.MessageType.STREAM_CHUNK.value == "STREAM_CHUNK"
 
 
-def test_get_chat_handler_by_mode_returns_stream_direct_for_async_delta_no_queue():
+def test_get_chat_handler_by_mode_returns_stream_direct_for_websocket_streaming_no_queue():
     from agentkernel.core.model import ExecutionMode
 
     handler = _make_system_routes_handler()
@@ -65,7 +65,7 @@ def test_get_chat_handler_by_mode_returns_stream_direct_for_async_delta_no_queue
     assert chat_handler == handler._handle_stream_direct
 
 
-def test_get_chat_handler_by_mode_returns_queue_mode_for_async_delta_with_queue():
+def test_get_chat_handler_by_mode_returns_queue_mode_for_websocket_streaming_with_queue():
     from agentkernel.core.model import ExecutionMode
 
     handler = _make_system_routes_handler()

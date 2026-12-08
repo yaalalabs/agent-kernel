@@ -403,8 +403,8 @@ class TestEdgeRecording:
         assert manager.get_thread("s1") is None
         assert not InMemoryTransport().create_consumer(QueueName.INPUT).fetch(10, 0.1)
 
-    def test_async_delta_mode_is_rejected_before_any_thread_write(self, monkeypatch, dummy_agent):
-        """Same for async + delta: its chunks go over WebSocket, so this route has nothing to serve."""
+    def test_websocket_streaming_is_rejected_before_any_thread_write(self, monkeypatch, dummy_agent):
+        """Same for websocket_streaming: its chunks go over WebSocket, so this route has nothing to serve."""
         manager = _configure(monkeypatch, mode="websocket_streaming")
 
         response = _client().post(CHAT, json=_chat())

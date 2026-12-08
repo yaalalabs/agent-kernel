@@ -1,6 +1,6 @@
 """Gateway-tier WebSocket delivery (#495 §9): the local socket registry, the shared connection
 store, the /ws route, the push endpoint, store-lookup delivery, the gateway entry point, and the
-end-to-end gates: single-process async (complete and delta replies) over in_memory plus cross-"pod" delivery between
+end-to-end gates: single-process websocket and websocket_streaming over in_memory plus cross-"pod" delivery between
 two gateway apps."""
 
 import asyncio
@@ -819,7 +819,7 @@ def _drain(transport, queue, process, expect, timeout=5.0):
 
 
 class TestEndToEndOverInMemory:
-    """The iteration's first verify gate: single-process async (complete and delta) over in_memory."""
+    """The iteration's first verify gate: single-process websocket and websocket_streaming over in_memory."""
 
     def test_async_chat_reply_reaches_the_websocket(self, monkeypatch):
         app, registry, transport, store = _ws_app(monkeypatch, mode=ExecutionMode.WEBSOCKET)

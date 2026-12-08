@@ -29,7 +29,7 @@ module "containerized_agents" {
 
   # Queue mode + WebSocket, websocket_streaming execution mode (one message per chunk)
   queue_mode     = true
-  execution_mode = "websocket_streaming" # each token delta is pushed as its own STREAM_CHUNK message
+  execution_mode = "websocket_streaming" # each token chunk is pushed as its own STREAM_CHUNK message
   ws_chat_route  = "chat"
 
   queue_config = {

@@ -1642,7 +1642,7 @@ class TestResponseHandlerRealtimeRouting:
 class TestBrokerRealtimeUserGate:
     def test_realtime_chunk_without_user_id_is_not_rejected_on_a_broker(self, monkeypatch):
         """Realtime delivers through the integration adapter, not WebSocket, so the broker
-        user_id requirement that guards the async + delta path must not apply to it."""
+        user_id requirement that guards the websocket_streaming path must not apply to it."""
         from unittest.mock import MagicMock
 
         from agentkernel.pipeline.agent_runner import RealtimeAgentRunner

@@ -83,7 +83,7 @@ def test_broadcast_stream_chunk_wraps_with_type_and_broadcasts():
 
 
 @patch("agentkernel.deployment.aws.serverless.akresponsehandler.AKConfig")
-def test_process_message_async_delta_calls_broadcast_stream_chunk(mock_config_cls):
+def test_process_message_websocket_streaming_calls_broadcast_stream_chunk(mock_config_cls):
     from agentkernel.core.model import ExecutionMode
     from agentkernel.deployment.aws.serverless.core.router.ws_lambda import LambdaWSHandler
 

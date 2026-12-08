@@ -83,7 +83,7 @@ class TestTopologyValidation:
         with pytest.raises(AKConfigError, match="identity block"):
             IOHandler._validate_topology("in_memory", _cfg(ExecutionMode.WEBSOCKET))
 
-    def test_async_delta_on_in_memory_without_an_identity_block_rejected(self):
+    def test_websocket_mode_on_in_memory_without_an_identity_block_rejected(self):
         with pytest.raises(AKConfigError, match="identity block"):
             IOHandler._validate_topology("in_memory", _cfg(ExecutionMode.WEBSOCKET_STREAMING))
 

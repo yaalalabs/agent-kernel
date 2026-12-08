@@ -142,7 +142,7 @@ class TestSSEDelivery:
 
 
 class TestWebSocketDeltaDelivery:
-    """async + delta: every chunk is pushed as STREAM_CHUNK, never routed into the chunk store."""
+    """websocket_streaming: every chunk is pushed as STREAM_CHUNK, never routed into the chunk store."""
 
     def test_chunks_broadcast_over_websocket(self, monkeypatch):
         _use_mode(monkeypatch, ExecutionMode.WEBSOCKET_STREAMING)
@@ -290,7 +290,7 @@ class TestIntegrationDispatch:
     )
     def test_the_integration_branch_precedes_the_mode_branch(self, monkeypatch, _adapter, mode):
         # A platform reply goes to the platform whatever the app's execution mode is; without
-        # this ordering an ASYNC app would try to push a Slack reply over a WebSocket.
+        # this ordering a websocket-mode app would try to push a Slack reply over a WebSocket.
         _use_mode(monkeypatch, mode)
         handler, _ = _handler()
         handler.process(self._message({"result": "agent says hi", "session_id": "s1"}))

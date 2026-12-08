@@ -934,7 +934,7 @@ class TestWebSocketModeGuards:
         # Nothing was enqueued: the input queue stays empty.
         assert InMemoryTransport().create_consumer(QueueName.INPUT).fetch(1, 0.05) == []
 
-    def test_async_delta_mode_rejects_rest_chat(self, monkeypatch):
+    def test_websocket_streaming_rejects_rest_chat(self, monkeypatch):
         _configure(monkeypatch, mode="websocket_streaming")
         response = _client().post(CHAT, json={"prompt": "hi", "session_id": "s1"})
         assert response.status_code == 400

@@ -263,7 +263,7 @@ class TestStreamAgentRunner:
         assert "status_code" not in first.attributes
 
     def test_user_id_required_on_broker_transport(self, monkeypatch):
-        """async + delta chunks over a broker are WebSocket-delivered, so the WS-entered marker
+        """websocket_streaming chunks over a broker are WebSocket-delivered, so the WS-entered marker
         (the authenticated USER_ID attribute) must be present."""
         monkeypatch.setattr("agentkernel.core.config.AKConfig.get", classmethod(lambda cls: _cfg("websocket_streaming")))
         monkeypatch.setattr(QueueTransportFactory, "resolve_type", staticmethod(lambda: "kafka"))

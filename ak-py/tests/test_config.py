@@ -586,7 +586,7 @@ class TestExecutionMode:
             ("rest_polling", False, False, False),
             ("websocket", True, False, False),
             ("websocket_streaming", True, True, False),
-            # Realtime streams, but has its own runner and delivery, so it is not a delta mode.
+            # Realtime streams, but has its own runner and delivery, so it is not a streaming mode.
             ("realtime", False, False, False),
         ],
     )

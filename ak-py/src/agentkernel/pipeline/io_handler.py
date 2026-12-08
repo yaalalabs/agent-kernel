@@ -210,7 +210,7 @@ class IOHandler:
         execution = config.execution
         if execution.is_websocket and transport_type == "in_memory" and getattr(config, "identity", None) is None:
             raise AKConfigError(
-                "async (WebSocket) mode co-hosts the gateway here: add an identity block, the connection is keyed by the authenticated subject"
+                "the websocket modes co-host the gateway here: add an identity block, the connection is keyed by the authenticated subject"
             )
         # REALTIME is deliberately absent: its replies go through the integration adapter, not
         # the WebSocket push endpoint, so it needs no push token.

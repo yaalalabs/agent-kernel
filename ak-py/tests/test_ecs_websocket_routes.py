@@ -347,7 +347,7 @@ def test_run_builds_default_handlers(monkeypatch, static_identity):
 
 
 # --------------------------------------------------------------------------------------------------
-# async + delta: direct (non-queue) chat path
+# websocket_streaming: direct (non-queue) chat path
 # --------------------------------------------------------------------------------------------------
 
 
@@ -421,7 +421,7 @@ async def test_process_chat_direct_stream_broadcasts_error_chunk_on_exception():
 
 
 @pytest.mark.asyncio
-async def test_handle_chat_async_delta_routes_to_direct_stream(monkeypatch):
+async def test_handle_chat_websocket_streaming_routes_to_direct_stream(monkeypatch):
     monkeypatch.setattr("agentkernel.core.config.AKConfig.get", classmethod(lambda cls: _fake_config(mode=ExecutionMode.WEBSOCKET_STREAMING)))
     handler = _make_handler()
     ws_mock = MagicMock()
@@ -451,7 +451,7 @@ async def test_handle_chat_async_delta_routes_to_direct_stream(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_handle_chat_queue_mode_unaffected_by_delta_setting(monkeypatch):
+async def test_handle_chat_queue_mode_unaffected_by_a_streaming_mode(monkeypatch):
     """Regression: queue mode must still enqueue, even when execution.mode streams."""
 
     def _fake_config_queue_stream():

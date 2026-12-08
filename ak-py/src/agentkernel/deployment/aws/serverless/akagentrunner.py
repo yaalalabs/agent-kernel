@@ -300,7 +300,7 @@ class ServerlessStreamAgentRunner(LambdaSQSConsumer):
         if not request_id:
             raise ValueError("request_id is required")
         if not endpoint_url:
-            raise ValueError("endpoint_url is required for async + delta")
+            raise ValueError("endpoint_url is required for websocket_streaming")
 
         record_attributes = {
             "message_group_id": attributes["MessageGroupId"],
@@ -356,7 +356,7 @@ class ServerlessStreamAgentRunner(LambdaSQSConsumer):
     @classmethod
     def process_message(cls, record: dict) -> None:
         """
-        Process a single SQS record for async + delta: invoke the chat service and send
+        Process a single SQS record for websocket_streaming: invoke the chat service and send
         each yielded chunk as a separate message to the output queue.
 
         :param record: SQS record (``dict``) containing the chat request payload

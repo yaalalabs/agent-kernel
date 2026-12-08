@@ -953,7 +953,7 @@ class _ExecutionConfig(BaseModel):
     )
     response_store: _ResponseStoreConfig | None = Field(
         default=None,
-        description="Response storage configuration for async execution mode",
+        description="Response storage for the queue-backed REST modes (rest, rest_streaming, rest_polling); the websocket modes push replies and do not use it",
     )
     realtime: _RealtimeConfig = Field(
         default_factory=_RealtimeConfig,
@@ -996,7 +996,7 @@ class _ExecutionConfig(BaseModel):
 
     @property
     def is_sse(self) -> bool:
-        """Delta replies streamed over REST as SSE."""
+        """Replies streamed over REST as SSE (``rest_streaming``)."""
         return self.mode == ExecutionMode.REST_STREAMING
 
 
