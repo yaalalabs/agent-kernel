@@ -97,7 +97,7 @@ module "serverless_agents" {
 
   # Request handler configuration
   request_handler = {
-    function_name         = "openai-cognito-agents"
+    function_name         = "cognito-agents"
     function_description  = "Agent Kernel OpenAI Cognito Sample Lambda"
     handler_path          = "lambda.handler"
     package_path          = "../dist"

@@ -2388,9 +2388,10 @@ What Phase I delivered (iterations 36 to 40 with 37b, 2026-12-04 to 2026-12-07),
   docker daemon and ran every suite but iteration 36's five against a scripted model, so this was the
   container suites' first real run, `authzen`'s Cerbos policy included (checked against Cerbos's schemas
   only until then), and the first run on a real model for all but those five.
-- **Not verified against the real thing:** nothing was deployed. The three cloud suites and the GCP pair
-  ran against stand-ins for the issuers and gateways, with `terraform validate` as the only check of their
-  Terraform.
+- **Not verified against the real thing:** the three cloud suites have not reached their tests. Their first
+  weekly run failed each deploy (below), and before it they ran only against stand-ins for the issuers, with
+  `terraform validate` as the only check of their Terraform. The GCP `openai-auth` pair passed that weekly
+  run, all five tests each, the two history tests on a real model and judge included.
 - **Before the weekly jobs can pass:** the CI login's permissions in `.github/INTEGRATION_TESTS.md`
   (Cognito; the Graph permission for Entra; Identity Platform and its API for Firebase).
 - **Left open:** re-locking every Phase I example once a release carries #603 (the locks resolve 0.10.2,
@@ -2435,6 +2436,25 @@ What Phase I delivered (iterations 36 to 40 with 37b, 2026-12-04 to 2026-12-07),
     `sensitive`, so a plan or apply printed it in the container's environment; it is now, as in the two
     `openai-auth` examples, which had the same gap from before Phase I. `azure-containerized/openai-cosmos` and
     `gcp-serverless/openai-firestore` have it too, outside #603.
+- **The first weekly run (Actions run 48023803984, on `0754737e`, 2026-12-08)** stopped all three cloud suites
+  in their deploys:
+  - `openai-cognito`: the request handler's IAM role, `<prefix>-<function name>-lambda-role`, came to 67
+    characters, past IAM's 64, and the plan stopped there with nothing created. The function is now
+    `cognito-agents` (60), and no other name in the plan was near its limit.
+  - `openai-firebase`: the GCP module cuts the prefix to 26 characters for its service accounts, and
+    `ak-openai-containerized-dvv-ex-fire` cut to the same 26 as `gcp-containerized/openai-auth`'s prefix,
+    whose deployment held the three accounts during the same run. The prefix is now
+    `ak-openai-firebase-dv-ex`, unique at every length the GCP modules cut to. The Identity Platform check
+    worked as built: absent and created on the first attempt, imported on the next two.
+  - `openai-entra`: the CI principal lacks `Application.ReadWrite.OwnedBy` (a 403 on both app registrations),
+    which only an administrator can grant; `INTEGRATION_TESTS.md` gives the commands. Separately, the Cosmos
+    module's private DNS zone has a fixed name, so only one deployment per resource group can create it, and
+    `openai-cosmos` holds it in the shared resource group: the example keeps its sessions in memory instead,
+    its tests being single requests. Its destroy then failed on API Management, still settling after its
+    32-minute creation (409 `ServiceLocked`), and left the instance, its network security group and rules,
+    two subnets and the virtual network in `openai_cont_daily`.
+  - With the changes, the three suites pass against their stand-ins (local scripts, not committed); only a
+    weekly run checks the deploys.
 
 ### Reference: the 2026-11-10 example plan
 

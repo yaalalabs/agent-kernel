@@ -1,10 +1,10 @@
 logging:
   ak:
     level: DEBUG
+# Sessions stay in each replica's memory: this example is about who is calling, and its tests are single
+# requests. See ../openai-cosmos for a Cosmos DB session store.
 session:
-  type: cosmosdb
-  cosmosdb:
-    prefix: "ak:openai-entra:example:"
+  type: in_memory
 
 # Who is calling: anyone holding a Microsoft Entra ID access token issued for this API, the app
 # registration deploy/main.tf creates. The provider validates each token's signature against the

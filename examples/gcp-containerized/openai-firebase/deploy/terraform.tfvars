@@ -1,3 +1,3 @@
 project_id = "agent-kernel-test"
 region     = "us-central1"
-prefix     = "ak-openai-containerized-dvv-ex-fire"
+prefix     = "ak-openai-firebase-dv-ex"

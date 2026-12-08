@@ -71,8 +71,8 @@ access guide).
   service principal, and the app registration `<prefix>-test-client` with a service principal and a
   client secret that lapses after 30 days.
 - The Container Apps environment and the Container App running the app, its container registry, API
-  Management with the chat route and `GET /api/v1/whoami`, and Cosmos DB for sessions, as in the
-  [`openai-cosmos`](../openai-cosmos) example.
+  Management with the chat route and `GET /api/v1/whoami`. Sessions stay in memory, since the example is
+  about who is calling; [`openai-cosmos`](../openai-cosmos) adds a Cosmos DB session store.
 
 ## Prerequisites
 

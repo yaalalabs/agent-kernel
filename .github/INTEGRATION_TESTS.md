@@ -107,6 +107,16 @@ every other example needs:
   region).
 - `azure-containerized/openai-entra`: two app registrations and their service principals, owned by the CI
   principal: the Microsoft Graph application permission `Application.ReadWrite.OwnedBy`, admin-consented.
+  Without it every attempt fails with `Authorization_RequestDenied` on both `azuread_application` resources.
+  A Global Administrator or Privileged Role Administrator grants it to the app registration behind
+  `AZURE_CLIENT_ID` (for a managed identity, assign the same app role through Graph's `appRoleAssignments`):
+
+  ```bash
+  GRAPH=00000003-0000-0000-c000-000000000000
+  ROLE=$(az ad sp show --id "$GRAPH" --query "appRoles[?value=='Application.ReadWrite.OwnedBy'].id" -o tsv)
+  az ad app permission add --id "<AZURE_CLIENT_ID>" --api "$GRAPH" --api-permissions "$ROLE=Role"
+  az ad app permission admin-consent --id "<AZURE_CLIENT_ID>"
+  ```
 - `gcp-containerized/openai-firebase`: the Identity Toolkit API enabled and Identity Platform configured on the
   project (`roles/identityplatform.admin`, and `roles/serviceusage.serviceUsageAdmin` to enable the API).
 
