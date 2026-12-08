@@ -11,7 +11,7 @@ This repo ships two unrelated sets of "skills," named similarly but serving oppo
 
 | Skill set | Location | Audience | Purpose |
 | --- | --- | --- | --- |
-| **Dev skills** | [.agents/skills/ak-dev-*](.agents/skills/) | You, working on this repo | Architecture, testing conventions, code quality, and step-by-step guides for adding a new framework adapter / guardrail / knowledge base / messaging integration / tracing provider / multimodal storage / sandbox provider / queue transport to OAK core |
+| **Dev skills** | [.agents/skills/ak-dev-*](.agents/skills/) | You, working on this repo | Architecture, testing conventions, code quality, the development flow from issue to pull request, and step-by-step guides for adding a new framework adapter / guardrail / knowledge base / messaging integration / tracing provider / multimodal storage / sandbox provider / queue transport to OAK core |
 | **Bundled skills** | [ak-py/src/agentkernel/skills/](ak-py/src/agentkernel/skills/) (`ak-init`, `ak-build`, `ak-add-capabilities`, `ak-add-integration`, `ak-cloud-deploy`, `ak-test`) | End users of the `agentkernel` PyPI package | Shipped *inside* the package so a downstream developer's coding assistant can scaffold and extend agents built *with* OAK |
 
 If a task is about changing OAK's own source, use the dev skills under `.agents/skills/`.
@@ -111,6 +111,19 @@ frameworks, integrations, providers, deployment targets, and capabilities; updat
 `ArchitectureOverview/data.tsx`; on the features page in `docs/src/pages/features.tsx`; and the
 newest capabilities are listed in `docs/docs/whats-new.md` (see `ak-dev-sync-docs-from-branch`,
 *Docs-Site Landing and Features Pages*, for the change-type to entry mapping).
+
+## Development flow
+
+Every change follows one chain, and each link is a dev skill: issue (`ak-dev-create-issue`), design, spec
+and plan (`ak-dev-write-spec`), code (`ak-dev-implement-issue`), pull request (`ak-dev-raise-pr`), review
+(`ak-dev-review-pr`). `ak-dev-sdlc` holds the flow and the rules the stages share; load it to find which
+stage an issue is in and which skill runs next.
+
+- **Every PR needs an issue.** Only PRs opened by automation are exempt. When work has none, create it with
+  `ak-dev-create-issue` before writing a spec or code.
+- **The flow runs from the issue to the PR without stopping**, unless the issue says
+  `Review stops: each step`. A person always reviews the PR, and no skill approves or merges one.
+- **Requirements and done items belong to the requester.** Change or drop one only on their word.
 
 ## Setup, build, lint, test
 
@@ -238,5 +251,6 @@ safe to run to sanity-check a change.
 
 - Never commit without telling the user first and getting confirmation — this repo's owner has
   asked to always be told before a commit runs.
-- Don't push, force-push, or open PRs unless explicitly asked.
+- Don't push, force-push, or open PRs unless explicitly asked. Asking for `ak-dev-raise-pr` is a request to
+  push the branch and open its PR, never to force-push.
 - Never edit files under `docs/versioned_docs/` — those are frozen snapshots of past releases.

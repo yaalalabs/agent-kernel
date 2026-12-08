@@ -2321,5 +2321,5 @@ SPDX-License-Identifier: Apache-2.0
 
 ## Contributing
 
-Contributions are welcome! Please feel free to submit a Pull Request.
+Contributions are welcome. Every change starts from a GitHub issue: [CONTRIBUTING.md](https://github.com/yaalalabs/agent-kernel/tree/develop/CONTRIBUTING.md) covers the workflow from the issue to the pull request.
 

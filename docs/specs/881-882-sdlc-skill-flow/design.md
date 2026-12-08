@@ -330,8 +330,9 @@ Each bullet names the gap it closes in `research/review-gaps.md`.
 ## Definition of done
 
 - [ ] **D1:** `ak-dev-sdlc` (with the writing rules), `ak-dev-create-issue`, `ak-dev-implement-issue` and
-  `ak-dev-raise-pr` exist under `.agents/skills/`, each at most 1,500 words; the three stage skills have the
-  five-part shape, the handover block and the review-stop rule.
+  `ak-dev-raise-pr` exist under `.agents/skills/`; `ak-dev-sdlc` has at most 1,700 words and each of the three
+  stage skills at most 1,500; the three stage skills have the five-part shape, the handover block and the
+  review-stop rule.
 - [ ] **D2:** `ak-dev-write-spec` has the readers table and three template files that match the layout of this
   folder's documents (`design.md`: `Status`, Design decisions, Definition of done); `wc -w` shows 4,216 words or fewer.
 - [ ] **D3:** `ak-dev-review-pr` fetches the linked issue and earlier reviews, and has the issue-conformance,

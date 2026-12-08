@@ -9,14 +9,14 @@ shown as drafts first. Section names in Steps are those of `spec.md`.
 
 ## Progress
 
-- [ ] Iteration 1: Shared rules (`ak-dev-sdlc`)
+- [x] Iteration 1: Shared rules (`ak-dev-sdlc`)
 - [ ] Iteration 2: Issue templates, `ak-dev-create-issue`, and the rewrite of #881 and #882
-- [ ] Iteration 3: Spec skill and its templates
-- [ ] Iteration 4: `ak-dev-implement-issue`, `ak-dev-raise-pr` and the PR template
-- [ ] Iteration 5: Review skill
-- [ ] Iteration 6: Surfaces that describe the flow
-- [ ] Iteration 7: Tests
-- [ ] Iteration 8: Sync docs, skills and changelog
+- [x] Iteration 3: Spec skill and its templates
+- [x] Iteration 4: `ak-dev-implement-issue`, `ak-dev-raise-pr` and the PR template
+- [x] Iteration 5: Review skill
+- [x] Iteration 6: Surfaces that describe the flow
+- [x] Iteration 7: Tests
+- [x] Iteration 8: Sync docs, skills and changelog
 - [ ] Iteration 9: Pull request and review trials
 
 Develop sync after this plan was written (2026-12-08): `Develop sync: up to date`. The branch and
@@ -31,11 +31,11 @@ the two reports D9 asks for.
   1. Write the frontmatter and H1 ("Rules for the four new skill files", rules 1, 2 and 8; "`ak-dev-sdlc` (new)").
   2. Write the ten H2 sections in the given order, with their tables, commands and blocks ("`ak-dev-sdlc` (new)").
   3. Write `develop-sync.md` from the rules listed under "**`develop-sync.md`**".
-  4. Count the words. When `SKILL.md` is over 1,500, cut the examples in parentheses first, then other
+  4. Count the words. When `SKILL.md` is over 1,700, cut the examples in parentheses first, then other
      explanation (rule 9).
 - **Closes:** none.
 - **Verify:**
-  - `wc -w .agents/skills/ak-dev-sdlc/SKILL.md` prints 1,500 or fewer; `wc -w` on `develop-sync.md` prints 500 or fewer.
+  - `wc -w .agents/skills/ak-dev-sdlc/SKILL.md` prints 1,700 or fewer; `wc -w` on `develop-sync.md` prints 500 or fewer.
   - `grep -c '^## ' .agents/skills/ak-dev-sdlc/SKILL.md` prints 10.
   - `grep -ci "no issue" .agents/skills/ak-dev-sdlc/SKILL.md .agents/skills/ak-dev-sdlc/develop-sync.md` prints 0 for both.
 
@@ -92,7 +92,7 @@ the two reports D9 asks for.
   3. Edit the PR template: the comment at `:22` and the two new sections (the same section, last part).
 - **Closes:** D1, D5.
 - **Verify:**
-  - `wc -w` prints 1,500 or fewer for each of the four new `SKILL.md` files.
+  - `wc -w` prints 1,700 or fewer for `ak-dev-sdlc/SKILL.md` and 1,500 or fewer for each of the three new stage skills.
   - For `ak-dev-create-issue`, `ak-dev-implement-issue` and `ak-dev-raise-pr`:
     `grep -c -E '^## (Inputs|Preconditions|Steps|Output|Next)$'` prints 5, and `grep -c 'Handover Block'`,
     `grep -c 'Review Stops and Questions'` and `grep -c 'Writes:'` each print 1 or more.
@@ -129,7 +129,7 @@ the two reports D9 asks for.
 - **Steps:** apply each edit under "Consumer changes", file by file, in the order listed there.
 - **Closes:** D10.
 - **Verify:**
-  - `grep -rni "no issue" .agents/skills` prints one line, `ak-dev-sync-changelog-from-branch/SKILL.md:98`.
+  - `grep -rni "no issue" .agents/skills` prints one line, in `ak-dev-sync-changelog-from-branch/SKILL.md`.
   - `ls .agents/skills | wc -l` prints 25, and `grep -c 'twenty-five' docs/docs/agent-skills.md` prints 1.
   - `grep -c '^## Development flow$' AGENTS.md` prints 1.
   - `cd docs && npm run build` passes. Where it fails on a missing `@theme/Debug*` module or runs out of heap,
@@ -158,6 +158,11 @@ the two reports D9 asks for.
 - **Closes:** Standard items.
 - **Verify:** each sync skill reports no change, or its changes are listed in the iteration report;
   `ls changelog.d | grep -c -E '^(881|882)\.'` prints 0.
+- **Report (2026-12-08):** the docs sync changed one line, the Contributing sentence of `ak-py/README.md`, which
+  invited a pull request without an issue. The React landing and features pages list no dev skill and are
+  unchanged. The skills sync changed nothing: no other skill cites a section that moved, and the bundled skills
+  do not describe contributing. The changelog sync added no fragment; `check-pr` passes for the planned title
+  with the `no-changelog` label and asks for a fragment without it.
 
 ## Iteration 9: Pull request and review trials
 

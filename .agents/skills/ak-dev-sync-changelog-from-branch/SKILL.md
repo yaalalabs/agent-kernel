@@ -35,8 +35,9 @@ version section at release time and deletes them. The canonical rules are in `CO
 
 1. Base branch: the PR target if known, else `origin/develop`. Use `git merge-base HEAD <base>`.
 2. The issue number: the issue the PR fixes (`Fixes #N` in the PR body), the number in the branch
-   name (`feature/664-changelog`), or the spec directory (`docs/specs/664-*/`). If there is no
-   issue, the fragment is an orphan (Step 5).
+   name (`feature/664-changelog`), or the spec directory (`docs/specs/664-*/`). Every PR has an
+   issue (`ak-dev-sdlc`, *Issue Gate*); only a PR opened by automation can lack one, and its fragment is then
+   an orphan (Step 5).
 3. The PR title, or the title it will have. Its Conventional Commits type decides whether the
    Changelog Check requires a fragment (Step 7).
 
@@ -95,7 +96,7 @@ that does not raise the minor version over the last release), and a PR title wit
 - A second entry for the same issue and type: `changelog.d/664.added.1.md`, then `.2`. In a stack of
   PRs for one issue, check the other PRs' fragment names and take the next free counter, so two PRs
   never create the same file.
-- No issue: `changelog.d/+<short-slug>.<type>.md`, rendered without a link.
+- No issue (automation PRs only): `changelog.d/+<short-slug>.<type>.md`, rendered without a link.
 - Only `.md`, only a numeric counter (`664.added.registry.md` makes towncrier fail), only the seven
   types above.
 

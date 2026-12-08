@@ -396,4 +396,4 @@ dependency with.
 - [ ] For an engine that is a service: the fake refuses what the service refuses, and `...Live` classes run the contracts against a real one behind an `AK_TEST_<ENGINE>_URL` variable
 - [ ] Docs: `identity-and-access.md`, `configuration.md`, `ak-py/README.md`, architecture skill, bundled skills and evals, landing inventories
 - [ ] `cd ak-py && uv run pytest tests/test_authorizer_*.py tests/test_access_gate.py tests/test_config.py` and `make lint-check-all` clean
-- [ ] Changelog fragment `changelog.d/<issue>.added.md` (`+<short-slug>.added.md` when the PR has no issue), written for users with `ak-dev-sync-changelog-from-branch`
+- [ ] Changelog fragment `changelog.d/<issue>.added.md`, written for users with `ak-dev-sync-changelog-from-branch`
