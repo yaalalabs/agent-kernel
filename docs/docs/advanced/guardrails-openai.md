@@ -196,9 +196,10 @@ Create JSON configuration files that define your guardrail rules. You can use th
 
 ### Step 2: Configure OAK
 
-The `model` fields inside the guardrail JSON configure each LLM-based check
-independently. The input and output models below configure the outer validation
-call; changing them does not update the check models in the JSON files.
+OAK runs the checks in the guardrail JSON directly on the text being guarded: the
+input guardrail runs the `pre_flight` and `input` stages on the user's prompt, and
+the output guardrail runs the `output` stage on the agent's reply. No model reply
+is generated. Each LLM-based check uses the `model` set in its own JSON entry.
 
 Configure guardrails in your `config.yaml`:
 
@@ -207,12 +208,10 @@ guardrail:
   input:
     enabled: true
     type: openai
-    model: gpt-6-luna
     config_path: /path/to/guardrails_input.json
   output:
     enabled: true
     type: openai
-    model: gpt-6-luna
     config_path: /path/to/guardrails_output.json
 ```
 
@@ -222,13 +221,11 @@ Or via environment variables:
 # Input guardrails
 export AK_GUARDRAIL__INPUT__ENABLED=true
 export AK_GUARDRAIL__INPUT__TYPE=openai
-export AK_GUARDRAIL__INPUT__MODEL=gpt-6-luna
 export AK_GUARDRAIL__INPUT__CONFIG_PATH=/path/to/guardrails_input.json
 
 # Output guardrails
 export AK_GUARDRAIL__OUTPUT__ENABLED=true
 export AK_GUARDRAIL__OUTPUT__TYPE=openai
-export AK_GUARDRAIL__OUTPUT__MODEL=gpt-6-luna
 export AK_GUARDRAIL__OUTPUT__CONFIG_PATH=/path/to/guardrails_output.json
 ```
 

@@ -422,7 +422,6 @@ guardrail:
     type: openai  # Guardrail provider: openai, bedrock, or walledai
     pii: true  # Enable PII redaction/unmasking (WalledAI only)
     # OpenAI-specific fields:
-    model: gpt-6-luna  # LLM model for guardrail validation (OpenAI only)
     config_path: ""  # Path to guardrail configuration JSON file (OpenAI only)
     # Bedrock-specific fields:
     id: ""  # AWS Bedrock guardrail ID (Bedrock only)
@@ -432,7 +431,6 @@ guardrail:
     type: openai  # Guardrail provider: openai, bedrock, or walledai
     pii: true  # Enable PII redaction/unmasking (WalledAI only)
     # OpenAI-specific fields:
-    model: gpt-6-luna  # LLM model for guardrail validation (OpenAI only)
     config_path: ""  # Path to guardrail configuration JSON file (OpenAI only)
     # Bedrock-specific fields:
     id: ""  # AWS Bedrock guardrail ID (Bedrock only)
@@ -1018,7 +1016,6 @@ export AK_GUARDRAIL__INPUT__TYPE=openai  # Options: 'openai', 'bedrock', 'walled
 export AK_GUARDRAIL__INPUT__PII=true  # WalledAI only (default: true)
 
 # OpenAI-specific input guardrail configuration
-export AK_GUARDRAIL__INPUT__MODEL=gpt-6-luna  # LLM model for validation (default: gpt-6-luna)
 export AK_GUARDRAIL__INPUT__CONFIG_PATH=/path/to/guardrails_input.json  # Path to guardrail config file
 
 # Bedrock-specific input guardrail configuration
@@ -1034,7 +1031,6 @@ export AK_GUARDRAIL__OUTPUT__TYPE=openai  # Options: 'openai', 'bedrock', 'walle
 export AK_GUARDRAIL__OUTPUT__PII=true  # WalledAI only (default: true)
 
 # OpenAI-specific output guardrail configuration
-export AK_GUARDRAIL__OUTPUT__MODEL=gpt-6-luna  # LLM model for validation (default: gpt-6-luna)
 export AK_GUARDRAIL__OUTPUT__CONFIG_PATH=/path/to/guardrails_output.json  # Path to guardrail config file
 
 # Bedrock-specific output guardrail configuration
@@ -1089,8 +1085,7 @@ much of it each message carries, so there is nothing else to set.
 - `websocket_streaming` - One `STREAM_CHUNK` message per chunk, ending with `done: true` (queues optional, response_store not used)
 - `realtime` - Persistent realtime sockets, such as the [LiveKit](../integrations/livekit) voice gateway
 
-Unset `mode` runs as `rest`. The streaming modes require a streaming-capable framework (OpenAI
-Agents SDK, LangGraph, Google ADK, Pydantic AI, Microsoft Agent Framework).
+Unset `mode` runs as `rest`. Every built-in framework adapter supports the streaming modes.
 
 #### Migrating from `mode` + `message_type`
 
@@ -1334,13 +1329,11 @@ guardrail:
     enabled: false              # Enable input guardrails
     type: "openai"              # Guardrail provider: 'openai', 'bedrock', or 'walledai'
     pii: true           # Enable PII redaction/unmasking (WalledAI only)
-    model: "gpt-6-luna"        # LLM model for guardrail validation
     config_path: ""             # Path to guardrail configuration JSON file
   output:                       # Output guardrail configuration
     enabled: false              # Enable output guardrails
     type: "openai"              # Guardrail provider: 'openai', 'bedrock', or 'walledai'
     pii: true           # Enable PII redaction/unmasking (WalledAI only)
-    model: "gpt-6-luna"        # LLM model for guardrail validation
     config_path: ""             # Path to guardrail configuration JSON file
 
 # Execution configuration (for AWS serverless and containerized deployments)

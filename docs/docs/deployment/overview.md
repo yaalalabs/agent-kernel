@@ -86,7 +86,7 @@ AWS ECS supports `execution_mode = "websocket_streaming"` for WebSocket streamin
 | Kubernetes (Helm chart) | ✅ | - | ✅ (`websocket`, `websocket_streaming`, ws-gateway tier) | ✅ NATS / Kafka / SQS |
 
 :::info
-SSE streaming is served by the built-in FastAPI `RESTAPI` server, so it is available anywhere that server runs (local, ECS single-container REST, Azure Container Apps, GCP Cloud Run). AWS Lambda delivers streaming over **WebSocket** instead, since API Gateway REST endpoints don't support SSE responses from standard Lambda integrations. CrewAI and Smolagents don't support token streaming; keep a whole-reply mode with those frameworks.
+SSE streaming is served by the built-in FastAPI `RESTAPI` server, so it is available anywhere that server runs (local, ECS single-container REST, Azure Container Apps, GCP Cloud Run). AWS Lambda delivers streaming over **WebSocket** instead, since API Gateway REST endpoints don't support SSE responses from standard Lambda integrations.
 :::
 
 ## Quick Comparison
