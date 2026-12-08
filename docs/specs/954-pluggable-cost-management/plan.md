@@ -16,8 +16,13 @@ iteration is one commit with its own tests. Every PR keeps `develop` green and c
 - **Files:** `research/gateway-verification.md` (new), `spec.md`.
 - **Steps:**
   1. Start LiteLLM Proxy (with Postgres) and Agentgateway v1.8.1 standalone (`storage.mode: hybrid`, SQLite) in Docker.
-  2. On LiteLLM, check that `extra_headers` and `metadata` reach the proxy for the `litellm_proxy/` provider, and that
-     `session_id` lands under both values of `missing_session_id`.
+  2. On LiteLLM:
+     - `extra_headers` and `metadata` reach the proxy for the `litellm_proxy/` provider
+     - `session_id` lands under both values of `missing_session_id`
+     - `/user/new` with `auto_create_key: false`, then `/key/generate` with a custom `key`, makes a key the model
+       endpoint accepts
+     - re-sending the same value, in sequence and concurrently, answers an error that `/key/info?key=` resolves to
+       `active` for that user
   3. On Agentgateway:
      - `budgets` inside the REST `value` is accepted
      - what a collection upsert matches on
@@ -119,7 +124,7 @@ iteration is one commit with its own tests. Every PR keeps `develop` green and c
 
 ### Iteration 3.3: Key manager
 
-- **Goal:** get-or-create for both key origins.
+- **Goal:** get-or-create, with the store settling races before any gateway call.
 - **Files:** `cost/keys/manager.py`.
 - **Steps:** follow spec.md, User keys (`UserKeyManager`).
 - **Verify:** `uv run pytest tests/test_cost_key_manager.py`.

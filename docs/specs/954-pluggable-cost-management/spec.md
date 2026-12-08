@@ -16,9 +16,9 @@ Line numbers below are from `feature/954-pluggable-cost-management-2` at `ab6842
 `ak-py/src/agentkernel/` unless stated. LiteLLM paths are under `ak-py/.venv/lib/python3.13/site-packages/litellm/`
 (SDK 1.105.7). Agentgateway paths are under `crates/agentgateway/src/` at tag `v1.8.1` (`b22a72a0`).
 
-**Not yet verified against a running gateway** (design.md, LLM gateway): four Agentgateway answers and one LiteLLM
-forwarding rule. They are marked **[verify]** where they are used. plan.md's first iteration settles them before any
-adapter code depends on them.
+**Not yet verified against a running gateway** (design.md, LLM gateway): four Agentgateway answers and two LiteLLM
+answers (forwarding, and a re-sent custom key). They are marked **[verify]** where they are used. plan.md's first
+iteration settles them before any adapter code depends on them.
 
 ## Design
 
@@ -27,7 +27,7 @@ adapter code depends on them.
 ```
 agentkernel/cost/
 ├── __init__.py          # lazy exports (PEP 562 _LAZY_EXPORTS + TYPE_CHECKING mirror)
-├── errors.py            # UnsupportedCapabilityError, UsageRetrievalError, GatewayAttributionError, KeyExistsError
+├── errors.py            # UnsupportedCapabilityError, UsageRetrievalError, GatewayAttributionError
 ├── model.py             # Budget, BudgetChange, UserKey, KeyRecord, UsageQuery, ModelUsage, UsageReport, Attribution
 ├── attribution.py       # AttributionResolver
 ├── gateway/
@@ -83,7 +83,7 @@ class UserKey(BaseModel):             # what create_user_key returns
 class KeyRecord(BaseModel):           # what UserKeyStore holds per user (encrypted as a whole)
     key: SecretStr
     alias: str
-    active: bool                      # False only for a client-origin key not yet accepted by the gateway
+    active: bool                      # False until the gateway has accepted the key
     def to_plaintext(self) -> bytes: ...          # json.dumps({"key": key.get_secret_value(), "alias", "active"})
     @classmethod
     def from_plaintext(cls, data: bytes) -> "KeyRecord": ...
@@ -209,8 +209,7 @@ class ErrorUtil:
 
 ```python
 class GatewayCapabilities(BaseModel):          # frozen
-    user_keys: bool = False
-    key_origin: Literal["gateway", "client"] = "gateway"
+    user_keys: bool = False                    # creates a per-user key with a value Agent Kernel generates
     user_budgets: bool = False
     usage_filters: frozenset[Literal["user", "session", "request"]] = frozenset()
     def derive(self, **update) -> "GatewayCapabilities": ...   # the SandboxCapabilities pattern
@@ -234,10 +233,9 @@ class LLMGateway(ABC):
     def startup_check(self) -> None: ...                        # default no-op
     def alias_for(self, user_id: str) -> str: ...               # concrete, shared
     def validate_duration(self, duration: str) -> None: ...      # raises ValueError
-    def create_user_key(self, user_id: str, budget: Budget | None, key: str | None = None) -> UserKey: raise UnsupportedCapabilityError
+    def create_user_key(self, user_id: str, budget: Budget | None, key: str) -> UserKey: raise UnsupportedCapabilityError   # idempotent for the same key
     def update_budget(self, user_id: str, budget: Budget, key: str) -> Budget: raise UnsupportedCapabilityError
     def current_budget(self, user_id: str, key: str) -> Budget | None: return None
-    def revoke_key(self, key: str) -> None: raise UnsupportedCapabilityError
     def revoke_user_key(self, user_id: str) -> None: raise UnsupportedCapabilityError
     def fetch_usage(self, query: UsageQuery) -> UsageReport: raise UnsupportedCapabilityError
     def close(self) -> None: ...
@@ -268,19 +266,19 @@ class LLMGateway(ABC):
 #### `LiteLLMGateway` (`cost/gateway/litellm.py`)
 
 ```python
-capabilities = GatewayCapabilities(user_keys=True, key_origin="gateway", user_budgets=True,
+capabilities = GatewayCapabilities(user_keys=True, user_budgets=True,
                                    usage_filters=frozenset({"user", "session"}))
 ```
 
 | Operation | Call | Source |
 |---|---|---|
 | `route(model)` | `("litellm_proxy/" + model, base_url)` | LiteLLM's proxy provider |
-| `create_user_key` (new user) | `POST /user/new` `{user_id, key_alias, max_budget?, budget_duration?}`. The key is `response["key"]` | `proxy/_types.py:1939`; `internal_user_endpoints.py:220`, `:476` |
-| `create_user_key` (user exists) | a 400 `User with id <id> already exists` → `POST /key/generate` `{user_id, key_alias}` | `internal_user_endpoints.py:290`, `:309`; `proxy/_types.py:1294-1299` |
-| alias taken | a 400 `Key with alias ... already exists` → `KeyExistsError` | `key_management_endpoints.py:7802` |
+| `create_user_key` | `POST /user/new` `{user_id, auto_create_key: false, max_budget?, budget_duration?}`; a 400 `User with id <id> already exists` is accepted. Then `POST /key/generate` `{user_id, key_alias, key}` | `proxy/_types.py:1939`, `:1299`, `:1341`; `internal_user_endpoints.py:220-223`, `:290`, `:309`; `key_management_endpoints.py:1489-1502` |
+| re-sent key | a failed `/key/generate` (alias taken `:7802`, or the token primary key on a concurrent insert **[verify]**) → `GET /key/info?key=<value>`. `info.status == "active"` and `info.user_id == user_id` is success; anything else re-raises the original error | `key_management_endpoints.py:4346`, `:4456`; `proxy/schema.prisma:487` |
+| custom keys disabled | a 403 `Custom API key values are disabled ...` → `GatewayError` whose message names `general_settings.disable_custom_api_keys` | `key_management_endpoints.py:490-503` |
 | `update_budget` | `POST /user/update` `{user_id, max_budget, budget_duration}` | `internal_user_endpoints.py:1667`; `proxy/_types.py:2007` |
 | `current_budget` | `GET /user/info?user_id=` → `user_info.max_budget`, `budget_duration` | `internal_user_endpoints.py:928` |
-| `revoke_key` / `revoke_user_key` | `POST /key/delete` `{keys: [...]}` / `{key_aliases: [alias]}` | `proxy/_types.py:1514` |
+| `revoke_user_key` | `POST /key/delete` `{key_aliases: [alias]}` | `proxy/_types.py:1514` |
 | `fetch_usage` | `GET /spend/logs/v2?user_id=&session_id=&start_date=&end_date=&page=&page_size=1000`. Dates `YYYY-MM-DD HH:MM:SS` UTC; follow `page` to `total_pages` | `spend_management_endpoints.py:2459`, `:2661-2668`, `:3059` |
 | `attribution_headers` | `x-litellm-session-id: <session>`, `x-litellm-spend-logs-metadata: {"ak_agent_id","ak_request_id"}` (JSON) | `litellm_pre_call_utils.py:84`, `:1322-1330` |
 | `attribution_body` | `{"metadata": {"session_id": <session>}}`, so the session also counts under `missing_session_id: omit` **[verify]** | `spend_tracking_utils.py:889` |
@@ -303,7 +301,7 @@ capabilities = GatewayCapabilities(user_keys=True, key_origin="gateway", user_bu
 #### `AgentgatewayGateway` (`cost/gateway/agentgateway.py`)
 
 ```python
-capabilities = GatewayCapabilities(user_keys=True, key_origin="client", user_budgets=True,
+capabilities = GatewayCapabilities(user_keys=True, user_budgets=True,
                                    usage_filters=frozenset({"user", "session", "request"}))
 ```
 
@@ -314,7 +312,6 @@ capabilities = GatewayCapabilities(user_keys=True, key_origin="client", user_bud
 | `update_budget` | find the id by listing `GET /api/config/resources/llm.apiKey` and matching `metadata.name == alias`, then `PUT .../llm.apiKey/{id}` with the whole record (key value, metadata, one budget named `ak-budget`) | `ui.rs:108-116` |
 | `current_budget` | `GET /api/budgets/status?apiKeyName=<alias>` → `limit.amount`, window | `ui.rs:124` |
 | `revoke_user_key` | list, match by alias, `DELETE .../llm.apiKey/{id}` | `ui.rs:112` |
-| `revoke_key` | not needed for client-origin keys: raises `UnsupportedCapabilityError` | |
 | `fetch_usage` | `POST /api/logs/search` `{"timeRange":{"from","to"}, "filters":{"attributes":{...}}, "includeAttributes": true, "limit": 500, "cursor"}`; follow `nextCursor` | `ui.rs:118`; `telemetry/log_store.rs:442-505`, `:617-622` |
 | `attribution_headers` | `x-ak-session-id`, `x-ak-agent-id`, `x-ak-request-id` (each only when set) | operator mapping, design.md |
 | `error_from` | `error.response` JSON body text when JSON, else the body text, else `error.message`; the status from `error.status_code` **[verify: the 429 body]** | |
@@ -381,8 +378,6 @@ class UserKeyStore(ABC):
 
 ```python
 class UserKeyManager:
-    REFUSED_RETRY_ATTEMPTS: ClassVar[int] = 4
-    REFUSED_RETRY_DELAY: ClassVar[float] = 0.5      # ~2 s in all
     def __init__(self, gateway: LLMGateway, store: UserKeyStore, default_budget: Budget | None): ...
     def key_for(self, user_id: str) -> str: ...            # sync; may make admin and store calls
     async def akey_for(self, user_id: str) -> str: ...     # cache hit inline, else asyncio.to_thread(key_for)
@@ -393,16 +388,14 @@ class UserKeyManager:
 - **Cache:** a per-instance `dict[user_id, str]`, plus `dict[user_id, float]` creation times for `created_within`.
   One `threading.Lock` per user id (a `WeakValueDictionary` behind a guard lock) serialises a process's own concurrent
   first calls, from any thread or event loop. It is instance state, not a module global. A cache hit takes no lock.
-- **`client` origin:**
-  1. Generate `"sk-ak-" + secrets.token_urlsafe(32)`.
+- **Provisioning** (design.md decision 9, the same on every gateway):
+  1. Generate `"sk-ak-" + secrets.token_urlsafe(32)` (LiteLLM requires `sk-` and at least 16 characters).
   2. `put_if_absent(KeyRecord(active=False))`.
-  3. If the stored value differs, use it and stop.
+  3. If the stored value differs, use it and stop: another process owns the create.
   4. Else `create_user_key(..., key=value)`, then `mark_active`.
-  - A record read back with `active=False` is upserted again before use.
-- **`gateway` origin:** the three outcomes of design.md (User keys).
-  - **Created, lost race:** `revoke_key(new)`. A failed revoke is logged, not raised.
-  - **`KeyExistsError`:** re-read the store `REFUSED_RETRY_ATTEMPTS` times, `REFUSED_RETRY_DELAY` apart.
-  - **Still empty:** `revoke_user_key`, then `create_user_key` once more. A second `KeyExistsError` raises it.
+  - A record read back with `active=False` is sent again (`create_user_key` with its value), then marked active,
+    before use. `create_user_key` is idempotent for the same value, so this never adds a second key.
+  - Provisioning never revokes. A value reaches the gateway only after the store holds it.
 - **`forget`:** `store.delete`, then `gateway.revoke_user_key`, then drop the cache entry.
 - **Thread safety:** the per-user lock settles races within a process. The store's put-if-absent settles them
   between processes.
@@ -692,7 +685,7 @@ class _CostConfig(BaseModel):
 |---|---|---|
 | Gateway error on a model call | `GatewayLiteLLM` → `GatewayError` → adapter's `user_facing_error_message` re-raises | REST: gateway status + `{"error": msg}`; SSE/stream: one error chunk with `msg`; AG-UI: `RunErrorEvent(msg)`; queue: the status on the record; messaging: generic text |
 | Gateway unreachable on a model call | LiteLLM `APIConnectionError`, no gateway body | unchanged: `ErrorUtil`'s CONNECTION message (no `GatewayError` is made without a gateway answer) |
-| Key creation fails | `UserKeyManager` → `GatewayError` | as above, naming the user id; nothing stored (LiteLLM), record left pending (Agentgateway) |
+| Key creation fails | `UserKeyManager` → `GatewayError` | as above, naming the user id; the record is left pending and sent again on the next call |
 | Key store down | backend raises the driver's error | the call fails (500 path); nothing created |
 | Tampered stored key | `CredentialError` from the cipher | the call fails; logged with the user id |
 | No context, no user | `GatewayAttributionError` | the call fails; thread naming falls back |
@@ -716,10 +709,10 @@ New files:
 |---|---|
 | `tests/test_cost_config.py` | the block is absent by default; YAML and `AK_COST__*` parsing; required gateway fields; the defaults; a `ttl` refused on key-store blocks; unknown keys refused |
 | `tests/test_cost_attribution.py` | `issuer\|subject`; the provider fallback; `anonymous`; explicit wins; the session, agent and request id read from context; fail-closed |
-| `tests/test_cost_gateway_litellm.py` | `LLMGatewayContract` over an `httpx.MockTransport` replaying the 1.105.7 shapes: `/user/new`, the existing-user fallback, the alias `KeyExistsError`, `/user/update`, `/key/delete` both forms, `/spend/logs/v2` paging and date format, the row mapping, a request filter raising before any call, `error_from` on the OpenAI error envelope, `validate_duration` |
+| `tests/test_cost_gateway_litellm.py` | `LLMGatewayContract` over an `httpx.MockTransport` replaying the 1.105.7 shapes: `/user/new` with `auto_create_key: false` and an existing user accepted, `/key/generate` with `key`, a re-sent key resolved through `/key/info` (alias taken, and a concurrent insert), a `revoked` or another user's key re-raising, the `disable_custom_api_keys` 403 naming the setting, `/user/update`, `/key/delete` by alias, `/spend/logs/v2` paging and date format, the row mapping, a request filter raising before any call, `error_from` on the OpenAI error envelope, `validate_duration` |
 | `tests/test_cost_gateway_agentgateway.py` | `LLMGatewayContract` over a mock of the v1.8.1 routes: upsert, update by id, revoke by alias, `/api/logs/search` filters, cursor paging and row mapping, the `startup_check` 409 and log-store narrowing, an unknown-field 400 as `UsageRetrievalError`, the first-call 401 retry happening once |
 | `tests/test_cost_key_store.py` | `UserKeyStoreContract` over in-memory, Redis/Valkey (a fake client at `store._driver._client`) and DynamoDB (a fake driver with conditional put): `get` after `put_if_absent` returning the same key value (never the `SecretStr` mask), the stored bytes not containing the key, put-if-absent wins once, encryption bound to the user, a tampered value raising `CredentialError`, a shared store refusing a missing key; `DynamoDBDriver.put_if_absent` |
-| `tests/test_cost_key_manager.py` | both origins; two workers racing (one key stored, one revoked or one gateway call); a refused create resolved by a late store write; an orphan revoked and replaced; a pending record re-upserted; `forget`; the cache; `created_within` |
+| `tests/test_cost_key_manager.py` | two workers racing (one value stored, one gateway create); a pending record sent again and marked active; a gateway failure leaving the record pending; no revoke on any provisioning path; `forget`; the cache; `created_within` |
 | `tests/test_cost_client.py` | `call_kwargs` per call from context; two concurrent runs never sharing a key; Agent Kernel's headers winning; `include_usage`; `litellm` module globals untouched; `GatewayError` raised with the key redacted |
 | `tests/test_cost_errors.py` | a `GatewayError` wrapped by each framework's own exception type (openai-agents, crewai, langchain shapes) reaching `process_chat_request` as the gateway status and `{"error": msg}`, through a real adapter `run` over a fake model raising; SSE and stream chunks carrying the message; AG-UI's `RunErrorEvent`; thread recording nothing on it; without cost `user_facing_error_message` unchanged (`test_error_util.py` stays green unchanged) |
 | `tests/test_cost_routes.py` | through `RESTAPI.build_app` with `static_identity`: budgets 400/401/403 (no authorizer, a denying one, a raising one)/404/502, provisioning on first change, the key never in a response; usage scoped to the caller, 403 for another user, another user's session yielding nothing, 400 for `request_id` on LiteLLM, the default window, 404 and 502 |
