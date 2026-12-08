@@ -41,3 +41,18 @@ changes the API, not the snapshot the stage is serving. The stage moves to the n
 `aws_api_gateway_deployment` is replaced, which is `create_before_destroy` today
 (`serverless/modules/api-gateway/main.tf:140-142`). This is how AWS documents stages and deployments.
 It is not measured here, so claim A's run also watches for errors during the apply.
+
+## Results
+
+First AWS run, `examples/aws-serverless/openai-auth` (static authorizer, TTL 0), upgraded from the
+published module 0.10.2 to this branch, 2026-12-08:
+
+- **A, at plan: holds.** `aws_api_gateway_rest_api.rest_api will be updated in-place`. The id is checked
+  again after apply.
+- **C, at plan: holds.** All 14 old addresses (resources, methods, integrations, the authorizer, both
+  gateway responses) show "will no longer be managed by Terraform, but will not be destroyed".
+- **New finding: a dependency cycle at the upgrade.** Keeping the deployment's address formed a cycle with
+  the forgotten resources. Fixed by forgetting the old deployment and giving the new one a new address
+  (spec §4).
+- B and D: not yet run.
+

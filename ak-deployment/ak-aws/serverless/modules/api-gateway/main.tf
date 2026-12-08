@@ -235,8 +235,18 @@ resource "aws_lambda_permission" "endpoint" {
   source_arn    = "${aws_api_gateway_rest_api.rest_api.execution_arn}/*/*"
 }
 
-# API Gateway Deployment
-resource "aws_api_gateway_deployment" "deployment" {
+# The deployment the old resource-per-route layout created. Forgotten, not destroyed: it depends on the forgotten
+# resources above, and destroying it in the same apply forms a cycle with them (forget them, update the REST API,
+# create the new deployment, destroy this one). It stays in the REST API, unused once the stage moves to "rest".
+removed {
+  from = aws_api_gateway_deployment.deployment
+  lifecycle {
+    destroy = false
+  }
+}
+
+# API Gateway Deployment ("rest", as in the ECS module: a new address, so the old deployment is forgotten above)
+resource "aws_api_gateway_deployment" "rest" {
   rest_api_id = aws_api_gateway_rest_api.rest_api.id
   triggers    = { redeployment = sha1(local.openapi_spec_json) }
   lifecycle {
@@ -254,7 +264,7 @@ resource "aws_cloudwatch_log_group" "api_gateway" {
 
 # API Gateway Stage
 resource "aws_api_gateway_stage" "stage" {
-  deployment_id = aws_api_gateway_deployment.deployment.id
+  deployment_id = aws_api_gateway_deployment.rest.id
   rest_api_id   = aws_api_gateway_rest_api.rest_api.id
   stage_name    = "agents"
 

@@ -27,7 +27,7 @@ output "agent_invoke_url" {
 
 output "api_gateway_deployment_id" {
   description = "ID of the API Gateway deployment"
-  value       = aws_api_gateway_deployment.deployment.id
+  value       = aws_api_gateway_deployment.rest.id
 }
 
 output "api_gateway_cloudwatch_log_group_arn" {

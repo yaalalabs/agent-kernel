@@ -214,7 +214,7 @@ resource "aws_api_gateway_rest_api" "rest_api" {
   }
 }
 
-resource "aws_api_gateway_deployment" "deployment" {
+resource "aws_api_gateway_deployment" "rest" {   # new address, as ECS (containerized/api_gateway.tf:171)
   rest_api_id = aws_api_gateway_rest_api.rest_api.id
   triggers    = { redeployment = sha1(local.openapi_spec_json) }  # as ECS, containerized/api_gateway.tf:176
   lifecycle { create_before_destroy = true }                        # unchanged
@@ -245,6 +245,15 @@ removed {
   deletes run after the new deployment exists. AWS does not document whether an overwrite import keeps
   ids for unchanged paths or the same authorizer name. If it does, a late `DeleteResource` on the old
   `/api` id removes the newly imported tree.
+- **The old deployment is forgotten too, and the new one gets a new address (`rest`).** Keeping the
+  address `deployment` forms a cycle at the upgrade: the forgotten resources must be forgotten before the
+  REST API they belong to is updated; the update comes before the new deployment; the new deployment
+  (`create_before_destroy`) comes before the old one is destroyed; and the old one, which depends on the
+  forgotten resources, must be destroyed before they are forgotten. Found on the first AWS plan
+  (plan iteration 1) and reproduced with a `terraform_data` model; with or without a Lambda code change in
+  the same apply. A `removed` block for `aws_api_gateway_deployment.deployment` breaks the loop. Cost: one
+  unused deployment snapshot stays in the REST API after the stage moves to `rest`; it goes when the API
+  is deleted.
 - `from` names a whole resource, so one block covers every `count` / `for_each` instance.
 - `removed` needs Terraform ≥ 1.7. The root requires `>= 1.9.5` (`serverless/main.tf:14`).
 - The blocks stay for at least one release, so deployments that upgrade later still forget rather than
