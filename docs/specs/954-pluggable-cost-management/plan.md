@@ -31,7 +31,7 @@ iteration is one commit with its own tests. Every PR keeps `develop` green and c
      - `/api/logs/search` returning `agentgateway.session` and `ak.request_id` with the documented operator mapping
      - whether the copy of the admin API served with the UI sits behind its login
   4. Record what was sent and received, then update spec.md. A finding that contradicts spec.md goes back through design
-     review before iteration 2.3.
+     review before any later iteration: key provisioning (2.2, 2.3, 3.3) depends on it.
 - **Verify:** no **[verify]** marker is left in spec.md, except the binding seams (iterations 4.4 and 4.5).
 
 ### Iteration 1.2: Config

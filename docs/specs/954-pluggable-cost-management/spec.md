@@ -19,7 +19,8 @@ Line numbers below are from `feature/954-pluggable-cost-management-2` at `ab6842
 
 **Not yet verified against a running gateway** (design.md, LLM gateway): four Agentgateway answers and two LiteLLM
 answers (forwarding, and a re-sent custom key). They are marked **[verify]** where they are used. plan.md's first
-iteration settles them before any adapter code depends on them.
+iteration settles them before any adapter or key-manager code depends on them. Until it does, the key provisioning
+below (User keys, and the adapters' `create_user_key` rows) is provisional.
 
 ## Design
 
@@ -454,8 +455,16 @@ class GatewayLiteLLM:
 3. `model_str, api_base = gateway.route(model)`
 4. `extra_headers = {**kwargs.pop("extra_headers", {}), **gateway.attribution_headers(attribution)}`. Agent Kernel's
    keys are written last.
-5. `kwargs` is deep-merged with `gateway.attribution_body(attribution)`.
+5. `kwargs` is deep-merged with `gateway.attribution_body(attribution)`, Agent Kernel's keys written last.
 6. `stream_options.include_usage = True` when `stream=True`.
+7. `model`, `api_key` and `api_base` are set last, over anything the caller passed, and `base_url` is dropped from
+   the caller's kwargs.
+
+**Agent Kernel's values always win.** Bindings forward the framework's own kwargs. openai-agents 0.20.0, for example,
+passes `api_key=self.api_key, base_url=self.base_url` (`agents/extensions/models/litellm_model.py:671-672`). If the
+caller's `api_key` survived, the call would go out under the framework's key: a 401 at best, or spend charged to
+another key's budget. A caller's `base_url` is dropped rather than relied on: LiteLLM prefers `api_base` today
+(`litellm/main.py:546`, `:642`), but that is its choice, not a contract.
 
 - `acompletion` and `completion` call `litellm.acompletion` and `litellm.completion` with those kwargs. **This is the
   only place a gateway call is made**: every binding routes its call through these two methods (below), never through
@@ -552,6 +561,8 @@ class CostManager:
   - the authorizer
   - `gateway.startup_check()`, synchronous
   - one warning when `budget.default` is absent: "users are created without a budget"
+  - one warning when `AKConfig.get().identity` is `None`: "no identity block: every caller is anonymous and shares one
+    gateway key and budget"
 - **`usage`:**
   1. Default window: the start of the current UTC month to now.
   2. With a `cursor`, `UsageCursor.decode(cursor)` (`ValueError` on a bad one). Its `start`, `end` and `position`
@@ -755,10 +766,10 @@ New files:
 | `tests/test_cost_gateway_agentgateway.py` | `LLMGatewayContract` over a mock of the v1.8.1 routes: upsert, update by id, revoke by alias, `/api/logs/search` filters, one page per call with `nextCursor` passed through, row mapping, the `startup_check` 409 and log-store narrowing, an unknown-field 400 as `UsageRetrievalError`, the first-call 401 retry happening once |
 | `tests/test_cost_key_store.py` | `UserKeyStoreContract` over in-memory, Redis/Valkey (a fake client at `store._driver._client`) and DynamoDB (a fake driver with conditional put): `get` after `put_if_absent` returning the same key value (never the `SecretStr` mask), the stored bytes not containing the key, put-if-absent wins once, encryption bound to the user, a tampered value raising `CredentialError`, a shared store refusing a missing key; `DynamoDBDriver.put_if_absent` |
 | `tests/test_cost_key_manager.py` | two workers racing (one value stored, one gateway create); a pending record sent again and marked active; a gateway failure leaving the record pending; no revoke on any provisioning path; `forget`; the cache; `created_within` |
-| `tests/test_cost_client.py` | `call_kwargs` per call from context; two concurrent runs never sharing a key; Agent Kernel's headers winning; `include_usage`; `litellm` module globals untouched; `GatewayError` raised with the key redacted |
+| `tests/test_cost_client.py` | `call_kwargs` per call from context; two concurrent runs never sharing a key; Agent Kernel's headers winning; a caller passing its own `api_key`, `base_url` and `metadata.session_id` still sending the user's key, the gateway's `api_base` and Agent Kernel's session; `include_usage`; `litellm` module globals untouched; `GatewayError` raised with the key redacted |
 | `tests/test_cost_errors.py` | a `GatewayError` wrapped by each framework's own exception type (openai-agents, crewai, langchain shapes) reaching `process_chat_request` as the gateway status and `{"error": msg}`, through a real adapter `run` over a fake model raising; SSE and stream chunks carrying the message; AG-UI's `RunErrorEvent`; thread recording nothing on it; a `GatewayAdminError` reaching REST, SSE, AG-UI and the queue as 500 `Internal server error`, with the detail only in the log; a framework-wrapped `GatewayAdminError` on the stream path whose detail is in neither the chunk nor `repr` of the wrapper; without cost `user_facing_error_message` unchanged (`test_error_util.py` stays green unchanged) |
 | `tests/test_cost_routes.py` | through `RESTAPI.build_app` with `static_identity`: budgets 400/401/403 (no authorizer, a denying one, a raising one)/404/500, provisioning on first change, the key never in a response; usage scoped to the caller, 403 for another user, another user's session yielding nothing, 400 for `request_id` on LiteLLM, the default window, `limit` clamped, a malformed cursor 400, `next_cursor` round-trip with the user filter re-applied and the first page's window kept when `start`/`end` change, 404 and 500; every 500 body exactly `{"error": "Internal server error"}` |
-| `tests/test_cost_manager.py` | `get()` once and `None` without the block; built by `get_router()`, `RESTAPI.build_app()` and `AgentRunner.run()`, so a bad block fails there; the startup warning without a default budget; `usage` validation; `change_budget` order and logging; `key_for` called from inside a running event loop (a sync tool on the loop thread) working |
+| `tests/test_cost_manager.py` | `get()` once and `None` without the block; built by `get_router()`, `RESTAPI.build_app()` and `AgentRunner.run()`, so a bad block fails there; the startup warnings without a default budget and without an `identity` block; `usage` validation; `change_budget` order and logging; `key_for` called from inside a running event loop (a sync tool on the loop thread) working |
 | `tests/test_cost_budget.py` | `BudgetChangeAuthorizerContract` over a sample allow-with-ceiling authorizer and a deny-all one: a `Decision` for every change, a ceiling refusal carrying its reason, the principal and the current budget handed in; the factory resolving a dotted path and refusing a class that is not an authorizer |
 | `tests/test_cost_bindings_<fw>.py` | one per binding, at the locked version (skipped when the framework extra is absent): the key and headers reach the call per call, from context; a recorded gateway 429 raised inside the framework's call reaches `process_chat_request` as the gateway's status and message |
 
