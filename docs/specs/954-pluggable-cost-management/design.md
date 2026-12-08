@@ -251,7 +251,8 @@ cost:
   - Standalone mode only. Kubernetes mode has no documented runtime keys and is a non-goal.
   - `httpx` only, behind the `cost` extra. Agent Kernel needs no database credentials or driver: the gateway reads its
     own store, SQLite or Postgres.
-- Before spec.md, a run against a real 1.8.x standalone gateway confirms:
+- Before the adapters are built (the first iteration of plan.md), a run against a real 1.8.x standalone gateway
+  confirms:
   - the `budgets` field inside the REST `value` (inferred, not shown in the docs)
   - what a collection upsert matches on (by key, by `metadata.name`, or not at all)
   - how long a new key takes to apply
