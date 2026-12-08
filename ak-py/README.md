@@ -1575,7 +1575,7 @@ Configure input and output guardrails to validate agent requests and responses f
   - **Model**
     - **Field**: `guardrail.input.model`
     - **Default**: `gpt-6-luna`
-    - **Description**: LLM model to use for guardrail validation (OpenAI only)
+    - **Description**: Not used by the built-in OpenAI guardrail, whose checks take their models from the config_path file; left for custom guardrails
     - **Environment Variable**: `AK_GUARDRAIL__INPUT__MODEL`
 
   - **ID**
@@ -1613,7 +1613,7 @@ Configure input and output guardrails to validate agent requests and responses f
   - **Model**
     - **Field**: `guardrail.output.model`
     - **Default**: `gpt-6-luna`
-    - **Description**: LLM model to use for guardrail validation (OpenAI only)
+    - **Description**: Not used by the built-in OpenAI guardrail, whose checks take their models from the config_path file; left for custom guardrails
     - **Environment Variable**: `AK_GUARDRAIL__OUTPUT__MODEL`
 
   - **ID**
@@ -1915,11 +1915,9 @@ export AK_TEST__LLM__EMBEDDING_MODEL=text-embedding-3-small
 # Guardrails configuration
 export AK_GUARDRAIL__INPUT__ENABLED=false
 export AK_GUARDRAIL__INPUT__TYPE=openai
-export AK_GUARDRAIL__INPUT__MODEL=gpt-6-luna
 export AK_GUARDRAIL__INPUT__CONFIG_PATH=/path/to/guardrails_input.json
 export AK_GUARDRAIL__OUTPUT__ENABLED=false
 export AK_GUARDRAIL__OUTPUT__TYPE=openai
-export AK_GUARDRAIL__OUTPUT__MODEL=gpt-6-luna
 export AK_GUARDRAIL__OUTPUT__CONFIG_PATH=/path/to/guardrails_output.json
 # Walled AI guardrails
 export WALLED_API_KEY=your-walledai-api-key

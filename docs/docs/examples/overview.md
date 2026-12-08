@@ -33,6 +33,8 @@ Examples demonstrating OAK's API capabilities and integrations:
 - **`claude/`** - Claude Agent SDK subagents and a bound tool served through the REST chat endpoint
 - **`claude-hitl/`** - Claude Agent SDK tool approval: pause a REST request, approve or deny it, and resume the same session
 - **`claude-streaming/`** - Claude Agent SDK token streaming over SSE (`execution.message_type: delta`), including a bound tool's call, arguments and result as stream events
+- **`crewai-streaming/`** - CrewAI token streaming over SSE (`execution.message_type: delta`), with text deltas and message boundaries
+- **`smolagents-streaming/`** - smolagents token streaming over SSE (`execution.message_type: delta`), including the `final_answer` tool call and its result
 - **`identity/`** - Identity: `oidc-keycloak/` (the `oidc` provider against a Keycloak realm, with Auth0 and Okta configurations), `custom-provider/` (a provider of your own for signed API keys), `principal-in-tools/` (the caller in tools and hooks), `protocols/` (bearer tokens over MCP and A2A) and `token-exchange/` (a tool calling a downstream API with a token Keycloak exchanged for it) ([Identity and Access](../advanced/identity-and-access.md))
 - **`authorization/`** - Authorization: one example per backend over the same policy (`static/`, `casbin/`, `openfga/`, `authzen/`), `existing-model/` (an OpenFGA model in an enterprise's own names, reached through a `mapping`) and `custom-engine/` (an `EngineAuthorizer` subclass for a policy service of its own)
 

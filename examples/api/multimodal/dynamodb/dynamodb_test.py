@@ -47,8 +47,9 @@ async def test_image_description(http_client):
     with open(TEST_IMAGE_PATH, "rb") as f:
         b64_data = base64.b64encode(f.read()).decode("utf-8")
 
+    prompt = "What animal is this? Reply with exactly animal name and nothing else."
     response = await http_client.send(
-        prompt="What animal is this? Reply with exactly animal name and nothing else.",
+        prompt=prompt,
         images=[
             {
                 "name": "elephant",
@@ -63,13 +64,15 @@ async def test_image_description(http_client):
         actual=response,
         expected=["Elephant", "elephant", "An elephant", "It's an elephant"],
         threshold=0.8,
+        user_input=prompt,
     )
 
 
 @pytest.mark.order(2)
 async def test_followup_retrieval_from_dynamodb(http_client):
+    prompt = "Please analyze the image again. Does the animal in the image have tusks? Reply with only 'Yes' or 'No'."
     response = await http_client.send(
-        prompt="Please analyze the image again. Does the animal in the image have tusks? Reply with only 'Yes' or 'No'.",
+        prompt=prompt,
     )
     print(f"Agent response: {response}")
 
@@ -77,4 +80,5 @@ async def test_followup_retrieval_from_dynamodb(http_client):
         actual=response,
         expected=["Yes", "yes", "Yes, it does", "Yes, the elephant has tusks"],
         threshold=0.8,
+        user_input=prompt,
     )
