@@ -571,7 +571,7 @@ graph TB
     AR -->|SendMessage| OQ[/Output SQS FIFO Queue/]
     OQ -->|Event Source Mapping| RSH[Response Handler Lambda]
     RSH -->|rest / rest_polling| RS[(DynamoDB / Redis / Valkey<br/>Response Store)]
-    RSH -->|"async (WebSocket)"| WS[WebSocket API Gateway<br/>PostToConnection]
+    RSH -->|"websocket / websocket_streaming"| WS[WebSocket API Gateway<br/>PostToConnection]
     RS -.->|poll| RH
     IQ -. "visibility timeout retries,<br/>DLQ after maxReceiveCount" .- IQ
 

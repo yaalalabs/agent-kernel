@@ -221,7 +221,7 @@ graph TB
         RH["Request Handler<br/>terminates REST / WS,<br/>validates, assigns request_id,<br/>enqueues the envelope"]
         IQ[/"Input Queue<br/>FIFO per session_id,<br/>deduplication,<br/>bounded redelivery"/]
         AR["Agent Runner<br/>ChatService → Runtime.run<br/>(hooks, framework, session),<br/>forwards reply + status_code"]
-        OQ[/"Output Queue<br/>same guarantees;<br/>one message per reply,<br/>or per chunk in a streaming modeype delta"/]
+        OQ[/"Output Queue<br/>same guarantees;<br/>one message per reply,<br/>or per chunk in a streaming mode"/]
         RESP["Response Handler<br/>delivers the reply"]
         RH --> IQ --> AR --> OQ --> RESP
     end
@@ -238,7 +238,7 @@ graph TB
         direction LR
         RS[("Response store<br/>in-memory · Redis · Valkey · DynamoDB<br/>rest / rest_polling")]
         SSE["SSE bridge<br/>rest_streaming (REST surface)"]
-        WS["WebSocket push<br/>async, complete or delta (AWS)"]
+        WS["WebSocket push<br/>websocket / websocket_streaming (AWS)"]
     end
 
     TRANS -.->|backs| IQ

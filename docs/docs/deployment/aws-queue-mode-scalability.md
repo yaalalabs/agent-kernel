@@ -59,11 +59,14 @@ differs per mode:
 | `websocket` / `websocket_streaming` | Sends a WebSocket message | Response pushed back over the same connection |
 
 :::note As implemented
-On AWS, token streaming is delivered over a **WebSocket** connection (`execution_mode =
-"websocket_streaming"`, one `STREAM_CHUNK` push per token), not as chunked HTTP/SSE — API Gateway's
-Lambda and ALB integrations can't stream SSE the way a long-lived process can. Plain SSE-over-HTTP is only
-available outside queue mode, in the single-container "Simple REST" topology. The queue *contract*
-for streaming is unchanged: the Agent Runner still emits one output-queue message per chunk.
+Which streaming mode a deployment can serve depends on the processing method. On **Lambda**, token
+streaming goes over a **WebSocket** connection (`execution_mode = "websocket_streaming"`, one
+`STREAM_CHUNK` push per token), never as chunked HTTP/SSE: API Gateway's Lambda integration can't
+stream an SSE response the way a long-lived process can. On **ECS** the ingress service is a
+long-lived container behind a streaming REST API Gateway, so `execution_mode = "rest_streaming"`
+serves SSE in queue mode too, provided the response store can stream chunks (Redis or Valkey; see
+[AWS Containerized](./aws-containerized)). The queue *contract* is the same either way: the Agent
+Runner still emits one output-queue message per chunk.
 :::
 
 ## SQS + Lambda (Serverless)

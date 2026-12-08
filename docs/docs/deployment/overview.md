@@ -123,7 +123,7 @@ graph LR
     OQ --> RSH[Response Handler]
     RSH --> RS[(Response Store)]
     RS -.->|rest / rest_polling| RH
-    RSH -.->|"async (API Gateway on AWS, ws-gateway on Kubernetes)"| WS[WebSocket push]
+    RSH -.->|"websocket / websocket_streaming (API Gateway on AWS, ws-gateway on Kubernetes)"| WS[WebSocket push]
 
     style RH fill:#FF5E32,stroke:#fff,stroke-width:2px,color:#02284F
     style AR fill:#FF5E32,stroke:#fff,stroke-width:2px,color:#02284F
