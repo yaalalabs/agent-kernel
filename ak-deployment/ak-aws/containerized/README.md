@@ -458,7 +458,7 @@ Direct synchronous execution. The REST service contains both request handling an
 queue_mode = false  # This is the default
 ```
 
-### Queue Mode - REST Sync (`rest`)
+### Queue Mode - `rest`
 
 Requests use queues but the client HTTP connection stays open until the response is ready.
 
@@ -475,7 +475,7 @@ queue_mode     = true
 execution_mode = "rest"
 ```
 
-### Queue Mode - REST Async (`rest_polling`)
+### Queue Mode - `rest_polling`
 
 Requests return immediately with a request ID. Client polls a separate GET endpoint for results.
 

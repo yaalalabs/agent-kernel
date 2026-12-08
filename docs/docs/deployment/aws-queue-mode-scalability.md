@@ -53,15 +53,15 @@ differs per mode:
 
 | Mode | What the client does | How it gets the response |
 |------|----------------------|---------------------------|
-| **REST Sync** | Sends a normal request and waits | Same HTTP response |
-| **REST Async** (user polling) | `POST`s, gets a `request_id` back | Polls a `GET` endpoint later |
-| **Streaming / SSE** | `POST`s once | Response streamed back in chunks |
-| **Async** (WebSocket in/out) | Sends a WebSocket message | Response pushed back over the same connection |
+| `rest` | Sends a normal request and waits | Same HTTP response |
+| `rest_polling` | `POST`s, gets a `request_id` back | Polls a `GET` endpoint later |
+| `rest_streaming` | `POST`s once | Response streamed back in chunks |
+| `websocket` / `websocket_streaming` | Sends a WebSocket message | Response pushed back over the same connection |
 
 :::note As implemented
-On AWS, token streaming is delivered over a **WebSocket** connection (`execution_mode = "websocket"` with
-`websocket_streaming`, one `STREAM_CHUNK` push per token), not as chunked HTTP/SSE — API Gateway's Lambda and ALB
-integrations can't stream SSE the way a long-lived process can. Plain SSE-over-HTTP is only
+On AWS, token streaming is delivered over a **WebSocket** connection (`execution_mode =
+"websocket_streaming"`, one `STREAM_CHUNK` push per token), not as chunked HTTP/SSE — API Gateway's
+Lambda and ALB integrations can't stream SSE the way a long-lived process can. Plain SSE-over-HTTP is only
 available outside queue mode, in the single-container "Simple REST" topology. The queue *contract*
 for streaming is unchanged: the Agent Runner still emits one output-queue message per chunk.
 :::
@@ -70,7 +70,7 @@ for streaming is unchanged: the Agent Runner still emits one output-queue messag
 
 ### Architecture
 
-REST Sync, REST Async, and Streaming all share one shape:
+`rest`, `rest_polling` and the streaming modes all share one shape:
 
 ```mermaid
 graph TB
@@ -108,15 +108,15 @@ graph TB
 
 ### Request Flow
 
-- **REST Sync** — Request Handler enqueues to the Input Queue, then polls the response store until
+- **`rest`** — Request Handler enqueues to the Input Queue, then polls the response store until
   the reply appears, and returns it on the same HTTP connection.
-- **REST Async** — Same enqueue step, but the Request Handler returns immediately (202 +
+- **`rest_polling`** — Same enqueue step, but the Request Handler returns immediately (202 +
   `request_id`); the client polls a separate `GET` route (same Lambda, routed by HTTP method) to
   retrieve the result later.
-- **Streaming** — Same enqueue step; the Agent Runner emits response **chunks** to the Output
+- **`rest_streaming` / `websocket_streaming`** — Same enqueue step; the Agent Runner emits response **chunks** to the Output
   Queue instead of one full reply. *As implemented*, chunk delivery on AWS goes out over WebSocket
   (`STREAM_CHUNK` per chunk), not a chunked HTTP response.
-- **Async (WebSocket)** — The client sends a WebSocket frame instead of an HTTP request; the
+- **`websocket`** — The client sends a WebSocket frame instead of an HTTP request; the
   Request Handler enqueues it exactly like the other modes, and the Response Handler pushes the
   reply back over the open WebSocket connection instead of writing to the response store.
 
@@ -124,7 +124,7 @@ graph TB
 
 | Component | Role | As implemented |
 |-----------|------|-----------------|
-| **Request Handler** | Enqueues to the Input Queue; for REST Sync/Async also reads the response store | Lambda function, `modules/request-handler/` (Terraform) |
+| **Request Handler** | Enqueues to the Input Queue; for `rest` and `rest_polling` also reads the response store | Lambda function, `modules/request-handler/` (Terraform) |
 | **Input SQS Queue** | FIFO; `MessageGroupId = SessionID` preserves per-session order; `MessageDeduplicationId` rejects a duplicate *enqueue* of the same request within SQS's 5-minute dedup window (delivery itself stays at-least-once — that's governed by the visibility timeout); `MessageVisibilityTimeout` + `MessageRetentionPeriod` bound retries | `modules/queues/` |
 | **Agent Runner** | Triggered by an Event Source Mapping, one Lambda invocation per batch; runs the agent and writes to the Output Queue; returns `batchItemFailures` so the ESM only retries the messages that actually failed | `LambdaSQSConsumer`, `modules/agent-runner/` |
 | **Output SQS Queue** | Same FIFO/dedup/visibility properties as the Input Queue | `modules/queues/` |
@@ -216,7 +216,7 @@ graph TB
 Same four modes as SQS + Lambda, with the roles of Request Handler / Response Handler collapsed
 into two threads of one **IO container** (`IOHandler`, via `ThreadRunner`):
 
-- **Thread 1** runs the REST or WebSocket API: enqueues requests and, for REST Sync/Async, reads
+- **Thread 1** runs the REST or WebSocket API: enqueues requests and, for `rest` and `rest_polling`, reads
   the response store or returns a `request_id` immediately.
 - **Thread 2** (`ResponseHandler`) long-polls the Output Queue and writes to the response store,
   or pushes over WebSocket in the websocket modes.

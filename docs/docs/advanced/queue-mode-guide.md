@@ -57,15 +57,15 @@ declared by the application rather than inferred from the queue URLs a deploymen
 
 Delivery modes (`execution.mode`):
 
-| Mode | Message type | What the caller does | How they get the response |
-|------|--------------|---------------------|---------------------------|
-| **REST Sync** (also when unset) | `complete` (default) | POST → wait | Same HTTP response (server awaits the response store) |
-| **REST Sync** (also when unset) | `delta` | POST once | SSE token chunks on the same response (REST surface) |
-| **REST Async** | `complete` only | POST → get a `request_id` | Later GET with the `request_id` |
-| **Async** | `complete` (default) | WebSocket frame | WebSocket `CHAT_RESPONSE` push (the pipeline's `/ws` route, or API Gateway on AWS) |
-| **Async** | `delta` | WebSocket frame | WebSocket `STREAM_CHUNK` frames, ending with `done: true` (the pipeline's `/ws` route, or API Gateway on AWS) |
+| Mode | What the caller does | How they get the response |
+|------|---------------------|---------------------------|
+| `rest` (also when unset) | POST → wait | Same HTTP response (server awaits the response store) |
+| `rest_streaming` | POST once | SSE token chunks on the same response (REST surface) |
+| `rest_polling` | POST → get a `request_id` | Later GET with the `request_id` |
+| `websocket` | WebSocket frame | WebSocket `CHAT_RESPONSE` push (the pipeline's `/ws` route, or API Gateway on AWS) |
+| `websocket_streaming` | WebSocket frame | WebSocket `STREAM_CHUNK` frames, ending with `done: true` (the pipeline's `/ws` route, or API Gateway on AWS) |
 
-`execution.mode: stream` was removed: use REST Sync with `delta` for SSE, or Async with `delta` for
+`execution.mode: stream` was removed: use `rest_streaming` for SSE, or `websocket_streaming` for
 WebSocket chunks.
 
 :::note
@@ -637,7 +637,7 @@ Lambda) stores it on the response record. On the way back out:
 A response that never arrived is the one case the two surfaces differ on: the REST surfaces answer
 504 (sync) / 404 (poll), the Lambda router keeps its `NOT_FOUND` error body under a 200.
 
-### REST Sync Flow
+### `rest` Flow
 
 1. Client sends `POST /api/v1/chat`.
 2. **Request Handler Lambda** puts the message on the Input Queue, then **polls DynamoDB**
@@ -655,9 +655,9 @@ Failure handling:
 - If the Response Handler fails to write DynamoDB, the message stays on the Output Queue
   and is retried.
 
-### REST Async Flow
+### `rest_polling` Flow
 
-Same as REST Sync except:
+Same as `rest` except:
 
 1. The `POST` returns immediately (202) with a `request_id`.
 2. The client polls `GET /api/v1/chat?request_id=...&session_id=...` (query params, no path
@@ -758,7 +758,7 @@ mode**, because the ECS gateway is a REST API that streams rather than an HTTP A
 | `RawQueueConsumer` | shared (Lambda + ECS) | Internal abstract base (`deployment/aws/core/raw_queue_consumer.py`) declaring `poll`, `process_message`, `on_permanent_failure`, `delete_message`; also the base of `LambdaSQSConsumer` (the Lambda-side equivalent, which leaves `poll`/`delete_message` unimplemented since the SQS Event Source Mapping handles those for Lambda) |
 | `ThreadRunner` | both | Runs N callables as peer threads; on a crash it either exits immediately or, if the failing task opts into `graceful=True` (the SQS consumer pools do), sets a shared `shutdown_event` and waits for sibling tasks in that same `run()` call to finish before calling `os._exit(1)` |
 
-### Request Flow: REST Sync
+### Request Flow: `rest`
 
 ```mermaid
 sequenceDiagram
@@ -784,9 +784,9 @@ sequenceDiagram
     T1-->>C: 200 JSON on same connection (504 on timeout)
 ```
 
-### Request Flow: REST Async
+### Request Flow: `rest_polling`
 
-Identical infrastructure to REST Sync. The difference is purely in `RequestHandler`:
+Identical infrastructure to `rest`. The difference is purely in `RequestHandler`:
 
 - `POST /api/v1/chat` returns **202 Accepted** with a `request_id` immediately after
   enqueuing (Thread 1 does not wait on DynamoDB).
@@ -806,7 +806,7 @@ pipeline above with a WebSocket API Gateway instead of the REST API gateway:
    `identity` block is mandatory in this mode) and stores the principal, keyed `user_id` (its
    subject) ↔ `connection_id`, in a DynamoDB connections table.
 2. A `chat` frame (`{"route": "chat", "body": {...}}`) is enqueued to the Input Queue exactly
-   like REST Async: the framework never runs the agent inline in this mode.
+   like `rest_polling`: the framework never runs the agent inline in this mode.
 3. `AgentRunner` processes it under `websocket` exactly as in REST modes, then forwards the
    connection's `endpoint_url` as a custom SQS attribute to the Output Queue. Under `websocket_streaming`,
    `AgentRunner.run()` dispatches to `StreamAgentRunner` instead: it runs the agent via

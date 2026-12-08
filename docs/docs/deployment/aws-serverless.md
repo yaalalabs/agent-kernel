@@ -10,11 +10,11 @@ Deploy agents to AWS Lambda for auto-scaling, serverless execution.
 
 The serverless stack supports four execution modes (`execution.mode` / Terraform `execution_mode`), one name per reply shape, plus a simple no-queue deployment:
 
-| Mode | Message type | Transport | Reply delivery | Lambdas required |
-|------|--------------|-----------|----------------|------------------|
-| Simple (no queue) | `complete` | REST | JSON on the same connection | Request handler only |
-| `rest` | `complete` | REST | JSON on the same connection - request handler polls the response store server-side | Request handler, agent runner, response handler |
-| `rest_polling` | `complete` | REST | `202 ACCEPTED` + `request_id`; client polls `GET` | Request handler, agent runner, response handler |
+| Mode | Transport | Reply delivery | Lambdas required |
+|------|-----------|----------------|------------------|
+| Simple (no queue) | REST | JSON on the same connection | Request handler only |
+| `rest` | REST | JSON on the same connection - request handler polls the response store server-side | Request handler, agent runner, response handler |
+| `rest_polling` | REST | `202 ACCEPTED` + `request_id`; client polls `GET` | Request handler, agent runner, response handler |
 | `websocket` | WebSocket | Single `CHAT_RESPONSE` push when the agent finishes | Request handler, agent runner, response handler, WS connection handler |
 | `websocket_streaming` | WebSocket | One `STREAM_CHUNK` push per token (`ServerlessStreamAgentRunner`) | Request handler, agent runner (stream), response handler, WS connection handler |
 
@@ -941,12 +941,12 @@ Error chunk:
 
 All messages pushed to the client carry a `type` field:
 
-| Type | Message type | Payload fields |
+| Type | Mode | Payload fields |
 |------|--------------|----------------|
-| `CHAT_RESPONSE` | `complete` | `result`, `session_id` - complete agent response sent once |
-| `STREAM_CHUNK` | `delta` | `delta` (token text), `done` (bool), `session_id`; on error: `error`, `done: true`, `session_id` |
-| `CHAT_QUEUED` | `complete` / `delta` | `status`, `message`, `request_id` - queue acknowledgement (queue mode only) |
-| `SYSTEM_RESPONSE` | both | `status`, `message` - unknown route or internal error |
+| `CHAT_RESPONSE` | `websocket` | `result`, `session_id` - complete agent response sent once |
+| `STREAM_CHUNK` | `websocket_streaming` | `delta` (token text), `done` (bool), `session_id`; on error: `error`, `done: true`, `session_id` |
+| `CHAT_QUEUED` | either | `status`, `message`, `request_id` - queue acknowledgement (queue mode only) |
+| `SYSTEM_RESPONSE` | either | `status`, `message` - unknown route or internal error |
 
 **Custom Routes**
 
