@@ -532,9 +532,9 @@ Both `queue_mode` settings are supported:
 
 Reply delivery is part of the mode name:
 
-- `complete` (or `null`): the full response is delivered in one `CHAT_RESPONSE` WebSocket
+- `websocket`: the full response is delivered in one `CHAT_RESPONSE` WebSocket
   message once the agent finishes.
-- `delta`: the agent's stream events are pushed as they're generated, each as its own
+- `websocket_streaming`: the agent's stream events are pushed as they're generated, each as its own
   `STREAM_CHUNK` WebSocket message, ending with a chunk carrying `done: true`. Every chunk
   carries `event`; the `delta` key appears only on a `text_delta`, so a client must test for
   the key rather than assume it. With `queue_mode = false`, the ingress service streams

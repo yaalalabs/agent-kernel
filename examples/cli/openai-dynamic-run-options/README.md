@@ -40,7 +40,7 @@ OpenAIModule([weather_agent]).run_options(
    and the `quick:` turn shows the tighter one.
 5. **Errors.** A factory that raises, returns a non-mapping, or names a reserved key fails that run the way a
    framework error does: a user-facing error reply in a whole-reply mode, a propagated exception
-   with `delta`.
+   in a streaming mode.
    Nothing is cached, so the failure repeats on every run until the factory is fixed.
 
 ## Example session

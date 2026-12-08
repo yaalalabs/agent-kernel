@@ -945,7 +945,7 @@ schedule management routes.
 
 Webhooks run on Lambda in queue mode with `execution_mode = "rest"` or `"rest_polling"` (not the
 WebSocket modes): `LambdaWebhookHost` refuses
-`delta`, since platform adapters deliver whole messages. Wrap the handler in a `LambdaWebhookHost`
+the streaming modes, since platform adapters deliver whole messages. Wrap the handler in a `LambdaWebhookHost`
 in the request-handler Lambda and register its `handle` on the adapter's webhook path:
 
 ```python
@@ -1182,7 +1182,7 @@ dependencies = [
 **Key rules:**
 - Agent definitions (`OpenAIModule([...])`) go in `app_agent_runner.py`. When A2A or agent MCP is enabled in queue mode, import the same agent modules in `app_rest_service.py` too: the IO process builds the A2A catalog and MCP agent tools from its own agent registry.
 - `IOHandler` starts two threads via `ThreadRunner`; if the output-consumer pool crashes, sibling consumer threads finish their in-flight message first (graceful drain via a shared `shutdown_event`), then the container exits (`os._exit(1)`) so ECS can restart it. The REST API thread doesn't participate in the drain — it's just terminated at that point.
-- `AgentRunner` and `ResponseHandler` are the shared pipeline classes (`agentkernel.pipeline`), the same ones every queue transport uses; `AgentRunner.run()` dispatches to `StreamAgentRunner` (`delta`) or `RealtimeAgentRunner` (`realtime`). Extend `ECSSQSConsumer` only for your own custom SQS consumers.
+- `AgentRunner` and `ResponseHandler` are the shared pipeline classes (`agentkernel.pipeline`), the same ones every queue transport uses; `AgentRunner.run()` dispatches to `StreamAgentRunner` (the streaming modes) or `RealtimeAgentRunner` (`realtime`). Extend `ECSSQSConsumer` only for your own custom SQS consumers.
 
 ### C) WebSocket modes
 

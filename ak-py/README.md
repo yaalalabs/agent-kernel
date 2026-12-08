@@ -875,23 +875,14 @@ Configure queue-backed and serverless execution behavior.
   - **Field**: `execution.mode`
   - **Options**: `rest`, `rest_streaming`, `rest_polling`, `websocket`, `websocket_streaming`, `realtime`
   - **Default**: `None` (runs as `rest`)
-  - **Description**: How a request is invoked: `rest` (REST, wait for the reply), `rest_polling`
-    (REST, submit then poll), `websocket` / `websocket_streaming` (WebSocket only), `realtime` (persistent realtime sockets, e.g.
+  - **Description**: How a request is invoked and how its reply is delivered: `rest` (REST, one JSON
+    reply), `rest_streaming` (REST, SSE chunks), `rest_polling` (REST, submit then poll), `websocket` (one
+    WebSocket message per reply), `websocket_streaming` (one WebSocket message per chunk), `realtime` (persistent realtime sockets, e.g.
     the LiveKit voice gateway). `stream` was removed and fails at config load with `AKConfigError`:
     set `mode: rest_streaming` for SSE over REST, or `mode: websocket_streaming` for
-    chunks over WebSocket
-  - **Environment Variable**: `AK_EXECUTION__MODE`
-
-- **Message Type**
-  - **Field**: `execution.mode`
-  - **Options**: `complete`, `delta`
-  - **Default**: `None` (resolves to `delta` for `realtime`, `complete` otherwise)
-  - **Description**: How much of the reply each delivered message carries. `complete` sends the whole
-    reply in one message (JSON under `rest`, one `CHAT_RESPONSE` under `websocket`); the streaming modes send one
-    message per chunk (SSE under `rest`, one `STREAM_CHUNK` per chunk ending with `done: true`
-    under `websocket_streaming`). The pairs no transport can deliver have no name. AWS
-    Lambda (REST router init) and ECS queue mode (`terraform plan`) refuse `rest_streaming`;
-    use `websocket_streaming` there
+    chunks over WebSocket. AWS Lambda refuses `rest_streaming` (at `terraform plan` and at REST router
+    init): use `websocket_streaming` there. On ECS queue mode, `rest_streaming` needs a Redis or
+    Valkey response store
   - **Environment Variable**: `AK_EXECUTION__MODE`
 
 - **Queues**

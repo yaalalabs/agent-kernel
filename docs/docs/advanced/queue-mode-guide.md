@@ -752,7 +752,7 @@ mode**, because the ECS gateway is a REST API that streams rather than an HTTP A
 | `RequestHandler` | IO container / Thread 1 (REST modes) | Shared pipeline handler. FastAPI: `POST /api/v1/chat` enqueues; `GET /api/v1/chat?request_id=...&session_id=...` polls (query params only, no path segment) |
 | `ECSWebSocketRequestHandler` / `ECSWebSocketSystemRequestHandler` | IO container / Thread 1 (WebSocket mode) | Chat + custom routes, and `$connect`/`$disconnect`/`$default` respectively: see [WebSocket Modes in ECS](#websocket-modes-in-ecs) |
 | `ResponseHandler` | IO container / Thread 2 | Shared pipeline class; runs `output.no_of_consumers` (default 2) threads polling Output Queue → response store, or a WebSocket push in the websocket modes |
-| `AgentRunner` | Agent Runner container | Shared pipeline class; runs `input.no_of_consumers` (default 5) threads polling Input Queue, running the agent, sending to Output Queue. Dispatches to `StreamAgentRunner` (`delta`) or `RealtimeAgentRunner` (`realtime`) |
+| `AgentRunner` | Agent Runner container | Shared pipeline class; runs `input.no_of_consumers` (default 5) threads polling Input Queue, running the agent, sending to Output Queue. Dispatches to `StreamAgentRunner` (the streaming modes) or `RealtimeAgentRunner` (`realtime`) |
 | `ECSSQSConsumer` | custom consumers | Extends `RawQueueConsumer`; spins up `num_consumers` poll-loop threads via `ThreadRunner`, with the shared `ConsumerLoop` (`agentkernel.pipeline.consumer`) machinery. No longer used by the built-in ECS containers; kept as a base for your own SQS consumers |
 | `ConsumerLoop` | shared (pipeline) | The generic consumer machinery every transport uses: batch fetch, receive-count check, permanent-failure-then-ack flow, `ThreadRunner` wiring |
 | `RawQueueConsumer` | shared (Lambda + ECS) | Internal abstract base (`deployment/aws/core/raw_queue_consumer.py`) declaring `poll`, `process_message`, `on_permanent_failure`, `delete_message`; also the base of `LambdaSQSConsumer` (the Lambda-side equivalent, which leaves `poll`/`delete_message` unimplemented since the SQS Event Source Mapping handles those for Lambda) |
@@ -815,9 +815,9 @@ pipeline above with a WebSocket API Gateway instead of the REST API gateway:
    reply.
 4. `ResponseHandler` branches on `execution.mode`: `websocket` pushes a `CHAT_RESPONSE` over the
    WebSocket connection via `PostToConnection` (through `AWSWebSocketHandler`, using the DynamoDB
-   connection table `$connect` writes); `delta` pushes each Output Queue message as its
+   connection table `$connect` writes); `websocket_streaming` pushes each Output Queue message as its
    own `STREAM_CHUNK` (using the forwarded `endpoint_url` + `user_id`), terminated by a chunk with
-   `"done": true`. Neither message type falls back to the response store: that path only runs for
+   `"done": true`. Neither mode falls back to the response store: that path only runs for
    `rest`/`rest_polling`.
 5. Custom routes (registered with `AWSWebsocketAPI.register`) bypass the queue entirely: they
    are answered directly by Thread 1, the same as chat frames in direct (non-queue) WebSocket

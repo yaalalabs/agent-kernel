@@ -1004,8 +1004,8 @@ The AWS serverless runtime supports these execution modes:
 - `rest` - Synchronous REST: sends request to SQS queue and immediately waits for the matching response from the response store
 - `rest_polling` - Asynchronous REST: submits request to SQS queue via POST and returns immediately with ACCEPTED status and a request_id, then poll for response via GET using the same request_id
 - `websocket` / `websocket_streaming` - WebSocket delivery. Requires WebSocket API and `websocket_api` configuration. Response store is not used. The name picks the delivery:
-  - `complete` (default) - Full-response WebSocket: buffers the complete agent response and broadcasts it as a single `CHAT_RESPONSE` message via WebSocket once the agent finishes.
-  - `delta` - Event-level WebSocket streaming: sends each stream event as a separate `STREAM_CHUNK` message via WebSocket as soon as it is produced. Uses `ServerlessStreamAgentRunner` when queues are configured, or direct in-Lambda streaming when queues are disabled.
+  - `websocket` - Full-response WebSocket: buffers the complete agent response and broadcasts it as a single `CHAT_RESPONSE` message via WebSocket once the agent finishes.
+  - `websocket_streaming` - Event-level WebSocket streaming: sends each stream event as a separate `STREAM_CHUNK` message via WebSocket as soon as it is produced. Uses `ServerlessStreamAgentRunner` when queues are configured, or direct in-Lambda streaming when queues are disabled.
 
 **Queue Mode Interaction**:
 - When queues are configured (`execution.queues.input.url` is set), the request handler sends messages to the SQS input queue

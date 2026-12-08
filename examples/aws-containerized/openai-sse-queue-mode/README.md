@@ -12,7 +12,7 @@ arrive.
 
 Related examples:
 
-- `openai-dynamodb-scalable` (queue mode, `rest` + `complete`) — the same two-service
+- `openai-dynamodb-scalable` (queue mode, `rest`) — the same two-service
   architecture delivering one JSON reply instead of a stream. Start there if you don't need
   streaming
 - `openai-stream-queue-mode` (queue mode, `websocket_streaming`) — streams the same chunks over a

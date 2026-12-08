@@ -1253,7 +1253,7 @@ listings, at the cost of deciding tool by tool.
 
 | Surface | Credential | Without a credential | Refused credential |
 | --- | --- | --- | --- |
-| REST chat (`/api/v1/chat`, `/api/v1/chat-multipart`; SSE with a streaming `execution.mode`) | `Authorization: Bearer` | Runs anonymous | `401` |
+| REST chat (`/api/v1/chat`, `/api/v1/chat-multipart`; SSE under `rest_streaming`) | `Authorization: Bearer` | Runs anonymous | `401` |
 | Conversation threads (`/api/v1/threads`, the thread chat routes) | `Authorization: Bearer` | `401 Authentication required`: a thread belongs to its principal and listing is scoped to the caller | `401` |
 | Scheduled tasks (`/api/v1/schedules`, a `schedule` block on a chat request) | `Authorization: Bearer` | `401` on the management routes; a chat request with a `schedule` block is `403` (scheduling requires an authenticated principal) | `401` |
 | WebSocket gateway (`/ws`: the Kubernetes gateway tier, a single-process websocket mode) | `?token=<credential>` on the handshake | The socket is accepted, then closed with code `1008` and the reason `Authentication token is required` | Closed with `1008` and `Authentication failed` |

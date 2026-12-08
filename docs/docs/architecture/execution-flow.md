@@ -165,7 +165,7 @@ sequenceDiagram
 
 ## Streaming Flow (a streaming `execution.mode`)
 
-With a streaming `execution.mode` (and `execution.mode` unset or `rest`), the REST API switches `POST /api/v1/chat` (and `/chat-multipart`) to a Server-Sent Events response, driven by `Runtime.stream()`:
+With `execution.mode: rest_streaming`, the REST API switches `POST /api/v1/chat` (and `/chat-multipart`) to a Server-Sent Events response, driven by `Runtime.stream()`:
 
 ```mermaid
 sequenceDiagram
