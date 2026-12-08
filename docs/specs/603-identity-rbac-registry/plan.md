@@ -2388,12 +2388,13 @@ What Phase I delivered (iterations 36 to 40 with 37b, 2026-12-04 to 2026-12-07),
   docker daemon and ran every suite but iteration 36's five against a scripted model, so this was the
   container suites' first real run, `authzen`'s Cerbos policy included (checked against Cerbos's schemas
   only until then), and the first run on a real model for all but those five.
-- **Not verified against the real thing:** the three cloud suites have not reached their tests. Their first
-  weekly run failed each deploy (below), and before it they ran only against stand-ins for the issuers, with
-  `terraform validate` as the only check of their Terraform. The GCP `openai-auth` pair passed that weekly
-  run, all five tests each, the two history tests on a real model and judge included.
-- **Before the weekly jobs can pass:** the CI login's permissions in `.github/INTEGRATION_TESTS.md`
-  (Cognito; the Graph permission for Entra; Identity Platform and its API for Firebase).
+- **Not verified against the real thing:** `openai-entra` has not reached its tests. Its first weekly run
+  failed the deploy (below) and its rerun waits for the Graph permission, so it has run only against a
+  stand-in for Entra, with `terraform validate` as the only check of its Terraform. `openai-cognito` and
+  `openai-firebase` passed their reruns (below), and the GCP `openai-auth` pair passed the first weekly run,
+  all five tests each, the two history tests on a real model and judge included.
+- **Before `openai-entra`'s weekly job can pass:** the Graph permission `.github/INTEGRATION_TESTS.md`
+  gives. The Cognito and Identity Platform permissions it lists were already in place (the reruns below).
 - **Left open:** re-locking every Phase I example once a release carries #603 (the locks resolve 0.10.2,
   which has neither the authorization layer, the credentials capability nor
   `RequestAuthenticator.bearer_token`; CI installs the branch's wheel); the same `overwrite_path` bug in
@@ -2455,6 +2456,11 @@ What Phase I delivered (iterations 36 to 40 with 37b, 2026-12-04 to 2026-12-07),
     two subnets and the virtual network in `openai_cont_daily`.
   - With the changes, the three suites pass against their stand-ins (local scripts, not committed); only a
     weekly run checks the deploys.
+- **The reruns on `9ac56e11` (2026-12-08)**, each deploy on its first attempt:
+  - `openai-cognito` (Actions run 48048963971): 44 resources created, 5 tests passed, all 44 destroyed.
+  - `openai-firebase` (run 48048970235): the Identity Platform configuration, which the first run's destroy
+    had left enabled, imported; 54 resources in all, 4 tests passed, all 54 destroyed.
+  - `openai-entra` is not rerun until the Graph permission is granted.
 
 ### Reference: the 2026-11-10 example plan
 
