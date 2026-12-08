@@ -5,7 +5,9 @@ import time
 from typing import Any
 
 import boto3
+from boto3.dynamodb.conditions import Attr
 from boto3.dynamodb.conditions import Key as DDBKey
+from botocore.exceptions import ClientError
 
 from .base import BaseDriver
 
@@ -144,13 +146,36 @@ class DynamoDBDriver(BaseDriver):
         :param item: The complete item dict, including key attributes.
         """
         try:
-            if self._ttl > 0:
-                item = dict(item)
-                item["expiry_time"] = int(time.time()) + self._ttl
-            self.table.put_item(Item=DynamoDecimalCodec.to_dynamo(item))
+            self.table.put_item(Item=self._prepared(item))
         except Exception as e:
             self._log.error("Failed to put item into table %s: %s", self._table_name, e)
             raise
+
+    def put_if_absent(self, item: dict) -> bool:
+        """
+        Put a single item only if no item with its key exists, prepared as :meth:`put` prepares it.
+
+        :param item: The complete item dict, including key attributes.
+        :return: True if the item was written, False if an item with its key already exists.
+        """
+        try:
+            self.table.put_item(Item=self._prepared(item), ConditionExpression=Attr(self._partition_key).not_exists())
+            return True
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return False
+            self._log.error("Failed to put item into table %s: %s", self._table_name, e)
+            raise
+        except Exception as e:
+            self._log.error("Failed to put item into table %s: %s", self._table_name, e)
+            raise
+
+    def _prepared(self, item: dict) -> dict:
+        """A copy of the item with its expiry attached when TTL is configured, and its floats as Decimals."""
+        if self._ttl > 0:
+            item = dict(item)
+            item["expiry_time"] = int(time.time()) + self._ttl
+        return DynamoDecimalCodec.to_dynamo(item)
 
     def get(self, pk_value: Any, sk_value: Any = None, consistent: bool = False) -> dict | None:
         """

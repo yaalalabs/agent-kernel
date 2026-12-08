@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 import redis
+from boto3.dynamodb.conditions import Attr
 from botocore.exceptions import ClientError
 
 from agentkernel.core.util.driver import base as driver_base
@@ -499,6 +500,30 @@ class TestDynamoDBDriver:
         message = {"pk": "p", "sk": "s"}
         driver.put(message)
         assert "expiry_time" not in message
+
+    def test_put_if_absent_writes_on_condition_that_no_item_has_the_key(self):
+        driver = self._driver(sort_key=None, ttl=60)
+        item = {"pk": "p", "value": b"x"}
+
+        assert driver.put_if_absent(item) is True
+
+        sent = driver._table.put_item.call_args.kwargs
+        assert sent["ConditionExpression"] == Attr("pk").not_exists()
+        assert sent["Item"]["expiry_time"] > 0
+        assert "expiry_time" not in item
+
+    def test_put_if_absent_is_false_when_an_item_has_the_key(self):
+        driver = self._driver(sort_key=None)
+        driver._table.put_item.side_effect = ClientError({"Error": {"Code": "ConditionalCheckFailedException"}}, "PutItem")
+
+        assert driver.put_if_absent({"pk": "p"}) is False
+
+    def test_put_if_absent_raises_any_other_error(self):
+        driver = self._driver(sort_key=None)
+        driver._table.put_item.side_effect = ClientError({"Error": {"Code": "ProvisionedThroughputExceededException"}}, "PutItem")
+
+        with pytest.raises(ClientError):
+            driver.put_if_absent({"pk": "p"})
 
     def test_get_asks_for_a_strongly_consistent_read_only_when_told_to(self):
         driver = self._driver(sort_key=None)
