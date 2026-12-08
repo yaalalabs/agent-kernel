@@ -29,8 +29,8 @@ URL = "http://localhost:8000"
 # the environment, so app.py is started with these exact values below.
 ALICE_TOKEN = "alice-token"
 BOB_TOKEN = "bob-token"
-# What else app.py is started with (the OpenFGA store and model ids seed() returns), for the decisions this
-# process asks of the same authorizer.
+# What else app.py is started with, for the decisions this process asks of the same authorizer: for openfga,
+# the store and model ids seed() returns; nothing for the other backends.
 SETTINGS: dict[str, str] = {}
 
 

@@ -33,4 +33,5 @@ variable "environment_variables" {
 variable "openai_api_key" {
   type        = string
   description = "The OpenAI API key"
+  sensitive   = true
 }

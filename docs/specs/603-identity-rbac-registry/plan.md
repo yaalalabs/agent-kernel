@@ -2382,24 +2382,29 @@ What Phase I delivered (iterations 36 to 40 with 37b, 2026-12-04 to 2026-12-07),
   Apps, Firebase on Cloud Run in queue mode, and the two GCP `openai-auth` examples recovering the caller
   behind API Gateway from `X-Forwarded-Authorization`.
 - **CI, docs and skills (40).** As above.
-- **Not verified against the real thing, each said in its iteration:**
-  - no docker daemon in the building sessions: four of the five container suites ran against local
-    stand-ins (Keycloak, Redis, OpenFGA), and `authzen` against none (its policy checked against
-    Cerbos's schemas only), so their first real runs are the e2e job's;
-  - nothing was deployed: the three cloud suites and the GCP pair ran against stand-ins for the
-    issuers and gateways, with `terraform validate` as the only check of their Terraform;
-  - only the five local suites of iteration 36 ran against a real model; every other suite ran against
-    a scripted stand-in.
+- **Verified in CI:** the e2e job on `0754737e` (Actions run 48021536015, 2026-12-08) passed all thirteen
+  local suites against `gpt-6-luna`, the five container suites against the real images: `oidc-keycloak` 7,
+  `token-exchange` 6, and `openfga`, `authzen` and `existing-model` 6 each. The building sessions had no
+  docker daemon and ran every suite but iteration 36's five against a scripted model, so this was the
+  container suites' first real run, `authzen`'s Cerbos policy included (checked against Cerbos's schemas
+  only until then), and the first run on a real model for all but those five.
+- **Not verified against the real thing:** nothing was deployed. The three cloud suites and the GCP pair
+  ran against stand-ins for the issuers and gateways, with `terraform validate` as the only check of their
+  Terraform.
 - **Before the weekly jobs can pass:** the CI login's permissions in `.github/INTEGRATION_TESTS.md`
   (Cognito; the Graph permission for Entra; Identity Platform and its API for Firebase).
 - **Left open:** re-locking every Phase I example once a release carries #603 (the locks resolve 0.10.2,
   which has neither the authorization layer, the credentials capability nor
   `RequestAuthenticator.bearer_token`; CI installs the branch's wheel); the same `overwrite_path` bug in
   `gcp-serverless/openai` and `gcp-serverless/openai-firestore`, outside #603; Q28, which only decides
-  whether `existing-model` moves off OpenFGA.
+  whether `existing-model` moves off OpenFGA; `sandbox/identity`, outside #603 like the `overwrite_path` bug,
+  whose `per_session` profile lets another caller who sends a session's id continue it and reach the
+  sandbox created for its owner. Its fix differs from `sandbox/identity-provider`'s: it has no `identity`
+  block (its `IdentitySeedPreHook` authenticates), so its runs publish the anonymous principal, no owner is
+  ever recorded, and an `authorization` block alone would change nothing.
 - **After `develop` merged in (2026-12-08):** the 21 Phase I agents run `gpt-6-luna` with reasoning off, as
   #1020 moved every other example. Re-run offline with the scripted model and the stand-ins, every count as
-  before; nothing has run on luna itself.
+  before; CI's e2e run on `0754737e` (above) was the first on luna itself.
 - **The review of #1054 (2026-12-08)**, each fix checked locally (scripts not committed):
   - `openai-firebase/deploy/deploy.sh` copied a `provider.py` the example does not have, which stopped both
     deploy modes; it copies `app.py` and `config.yaml`.
@@ -2424,8 +2429,12 @@ What Phase I delivered (iterations 36 to 40 with 37b, 2026-12-04 to 2026-12-07),
     `per_session` sandbox the demo provider had created under her identity ran his code as alice. The example
     gains a block (one grant of `write` on `coder` to `*`) for the session ownership it brings, and a test that
     Bob and an anonymous caller get the 403 while Alice continues; with the block removed, that test fails on
-    output reading `ran-as alice`. The older `sandbox/identity` example has the same `per_session` profile with no
-    block and is unchanged here.
+    output reading `ran-as alice`. The older `sandbox/identity` example has the same exposure, which a block alone
+    would not close (see "Left open").
+  - Copilot's next pass: the OpenAI key variable in `openai-entra` and `openai-firebase` was not marked
+    `sensitive`, so a plan or apply printed it in the container's environment; it is now, as in the two
+    `openai-auth` examples, which had the same gap from before Phase I. `azure-containerized/openai-cosmos` and
+    `gcp-serverless/openai-firestore` have it too, outside #603.
 
 ### Reference: the 2026-11-10 example plan
 
