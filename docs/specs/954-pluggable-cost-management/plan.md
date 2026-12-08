@@ -1,7 +1,9 @@
 # #954: Pluggable cost management through an LLM gateway — Implementation Plan
 
 Builds [spec.md](spec.md) in five tasks, epic #969 and tasks #970–#974. Each task is one PR, merged in order, and each
-iteration is one commit with its own tests. Every PR keeps `develop` green and changes nothing without a `cost` block.
+iteration is one commit with its own tests. Every PR keeps `develop` green and changes nothing without a `cost` block,
+except iteration 1.4: every run then publishes a request id, and a queued run's body carries it (spec.md behavioural
+changes 4 and 5). Both are internal.
 
 - **Tasks 1–3** only add code: a `cost` block is parsed, but nothing runs.
 - **Task 4** turns the feature on.
@@ -258,5 +260,6 @@ iteration is one commit with its own tests. Every PR keeps `develop` green and c
     tree) and `.agents/skills/ak-dev-testing-conventions/SKILL.md` (the new test files and three contracts)
   - `changelog.d/954.added.md`
 - **Steps:** run `ak-dev-sync-skills-from-branch` and `ak-dev-sync-changelog-from-branch`. The fragment is `added`,
-  because every behaviour change requires a new `cost` block.
+  because every user-visible change requires a new `cost` block. The request id on every run (iteration 1.4) is
+  internal and needs no fragment.
 - **Verify:** both sync skills report nothing left to sync; the Changelog Check passes.

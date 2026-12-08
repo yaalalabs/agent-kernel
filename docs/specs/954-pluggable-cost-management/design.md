@@ -322,8 +322,9 @@ cost:
 ### Attribution and request id
 
 - User id (decision 1): `{issuer}|{subject}` from the run's published principal, and nothing else.
-  - The issuer is `principal.namespace`: the OIDC issuer URL, `static`, a Slack team id. A principal with no
-    namespace uses `principal.provider` in its place, so the id always has both parts.
+  - The issuer is `principal.namespace`: the OIDC issuer URL, `static`, a Slack team id. Only the anonymous principal
+    has no namespace (`core/model.py:451-454`), and it maps to `anonymous` (below), so a signed-in id always has both
+    parts. This keys a user on namespace and subject, as core's ownership checks do.
   - Example: `https://login.example.com/|user-123`.
   - A request body, run options or headers cannot set it, and a `user_id` in a chat body is already a 400 (#603).
   - The same subject under two issuers is two users, with two keys and two budgets.
@@ -497,7 +498,7 @@ graph LR
 | Call with no run context and no explicit user | `GatewayAttributionError`; the call is not sent |
 | Key store unreachable | The call fails; no key is created without a store to keep it |
 | Usage read fails | `UsageRetrievalError`, a `GatewayAdminError` (500 on the route, logged); never an empty report |
-| Unsupported filter or operation | `UnsupportedCapabilityError` (400 on the route); `AKConfigError` at startup when config needs it |
+| Unsupported filter or operation | `UnsupportedCapabilityError`: 400 on `GET /cost/usage`, 404 on `PUT /cost/budgets` (a gateway without `user_budgets`); `AKConfigError` at startup when config needs it |
 | Usage route asked for another user | 403 |
 | Budget change refused by the authorizer | 403 with its message; nothing written |
 | Budget change rejected by the gateway | 500 `Internal server error`; the gateway's error is logged; budget unchanged |
@@ -534,7 +535,7 @@ graph LR
     send, and Agentgateway's upsert matches it
   - nothing is revoked on any provisioning path
 - Attribution:
-  - `{issuer}|{subject}`, the provider fallback, and `anonymous`
+  - `{issuer}|{subject}` and `anonymous`
   - a client cannot set the user
 - Gateway errors:
   - a refusal wrapped by each framework's own exception still reaches the caller with the gateway's status and message

@@ -140,7 +140,7 @@ class AttributionResolver:
     @staticmethod
     def user_id_of(principal: Principal | None) -> str:
         # None or principal.is_anonymous -> "anonymous"
-        # else f"{principal.namespace or principal.provider}|{principal.subject}"
+        # else f"{principal.namespace}|{principal.subject}"   (only the anonymous principal has no namespace)
 
     @classmethod
     def current(cls, *, user_id: str | None = None, session_id: str | None = None) -> Attribution:
@@ -151,7 +151,9 @@ class AttributionResolver:
 ```
 
 - The issuer part is `principal.namespace`. `Principal` has no `issuer` field; `namespace` holds the OIDC issuer
-  (`core/model.py:403-415`). When `namespace` is `None`, `provider` takes its place, so the id is always two parts.
+  (fields at `core/model.py:432-467`). `namespace` is `None` only on the anonymous principal (`:451-454`), which maps to
+  `anonymous` first, so a signed-in id always has two parts. Namespace plus subject is the key core's ownership checks
+  use; `provider` is left out.
 - The id is used verbatim as the gateway's user. `LLMGateway.alias_for(user_id)` derives the key alias:
   `"ak-" + sha256(user_id).hexdigest()[:32]`. User ids contain `|`, `:` and `/`.
 
@@ -761,7 +763,9 @@ New files:
 | File | Asserts |
 |---|---|
 | `tests/test_cost_config.py` | the block is absent by default; YAML and `AK_COST__*` parsing; required gateway fields; the defaults; a `ttl` refused on key-store blocks; unknown keys refused |
-| `tests/test_cost_attribution.py` | `issuer\|subject`; the provider fallback; `anonymous`; explicit wins; the session, agent and request id read from context; fail-closed |
+| `tests/test_cost_models.py` | `Budget` and `UsageQuery` validation (at least one id, `start` before `end`, naive datetimes as UTC, `limit` clamped); `KeyRecord.to_plaintext` / `from_plaintext` round-trip keeping the real key, never the `SecretStr` mask; `UsageReport.from_rows` totals, unpriced rows and `next_cursor`; `UsageCursor` encode/decode and a bad cursor raising `ValueError` |
+| `tests/test_cost_attribution.py` | `issuer\|subject`; `anonymous`; explicit wins; the session, agent and request id read from context; fail-closed |
+| `tests/test_cost_gateway_base.py` | `LLMGatewayContract` over an in-test fake gateway; `LLMGatewayFactory` built-ins, dotted path, `require_extra` and `AKConfigError`; the construction checks (no `user_keys`, `budget.default` without `user_budgets`, a bad `duration`, the plain-HTTP admin warning); `_raise_for_status` turning a non-2xx answer into `GatewayAdminError` with keys redacted from the detail |
 | `tests/test_cost_gateway_litellm.py` | `LLMGatewayContract` over an `httpx.MockTransport` replaying the 1.105.7 shapes: `/user/new` with `auto_create_key: false` and an existing user accepted, `/key/generate` with `key`, a re-sent key resolved through `/key/info` (alias taken, and a concurrent insert), a `revoked` or another user's key re-raising, the `disable_custom_api_keys` 403 as a `GatewayAdminError` whose detail names the setting, `/user/update`, `/key/delete` by alias, `/spend/logs/v2` one page per call with `page_size` = limit and the cursor round-trip, the date format, the row mapping, a request filter raising before any call, `error_from` on the OpenAI error envelope, `validate_duration` |
 | `tests/test_cost_gateway_agentgateway.py` | `LLMGatewayContract` over a mock of the v1.8.1 routes: upsert, update by id, revoke by alias, `/api/logs/search` filters, one page per call with `nextCursor` passed through, row mapping, the `startup_check` 409 and log-store narrowing, an unknown-field 400 as `UsageRetrievalError`, the first-call 401 retry happening once |
 | `tests/test_cost_key_store.py` | `UserKeyStoreContract` over in-memory, Redis/Valkey (a fake client at `store._driver._client`) and DynamoDB (a fake driver with conditional put): `get` after `put_if_absent` returning the same key value (never the `SecretStr` mask), the stored bytes not containing the key, put-if-absent wins once, encryption bound to the user, a tampered value raising `CredentialError`, a shared store refusing a missing key; `DynamoDBDriver.put_if_absent` |
@@ -771,6 +775,7 @@ New files:
 | `tests/test_cost_routes.py` | through `RESTAPI.build_app` with `static_identity`: budgets 400/401/403 (no authorizer, a denying one, a raising one)/404/500, provisioning on first change, the key never in a response; usage scoped to the caller, 403 for another user, another user's session yielding nothing, 400 for `request_id` on LiteLLM, the default window, `limit` clamped, a malformed cursor 400, `next_cursor` round-trip with the user filter re-applied and the first page's window kept when `start`/`end` change, 404 and 500; every 500 body exactly `{"error": "Internal server error"}` |
 | `tests/test_cost_manager.py` | `get()` once and `None` without the block; built by `get_router()`, `RESTAPI.build_app()` and `AgentRunner.run()`, so a bad block fails there; the startup warnings without a default budget and without an `identity` block; `usage` validation; `change_budget` order and logging; `key_for` called from inside a running event loop (a sync tool on the loop thread) working |
 | `tests/test_cost_budget.py` | `BudgetChangeAuthorizerContract` over a sample allow-with-ceiling authorizer and a deny-all one: a `Decision` for every change, a ceiling refusal carrying its reason, the principal and the current budget handed in; the factory resolving a dotted path and refusing a class that is not an authorizer |
+| `tests/test_cost_litellm_live.py`, `tests/test_cost_agentgateway_live.py` | env-gated, skipped otherwise: `LLMGatewayContract` against a real LiteLLM Proxy and a real Agentgateway |
 | `tests/test_cost_bindings_<fw>.py` | one per binding, at the locked version (skipped when the framework extra is absent): the key and headers reach the call per call, from context; a recorded gateway 429 raised inside the framework's call reaches `process_chat_request` as the gateway's status and message |
 
 Existing files that change:
@@ -784,6 +789,7 @@ Existing files that change:
   `GatewayAttributionError` falls back to the prefix name.
 - `tests/test_identity_credentials.py`: `from_secret` beside `from_config`, with the errors naming the given field.
 - `tests/test_packaging_extras.py`: the `cost` extra's contents.
+- `tests/test_secret_consumers.py`: rows for `cost.gateway.admin_key` and `cost.key_store.encryption_key`.
 - Patch targets: tests that patch `litellm.acompletion` in `core.multimodal.hooks` keep working. Without a `cost` block
   the module-level `litellm` call is unchanged.
 
