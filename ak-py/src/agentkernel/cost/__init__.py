@@ -15,6 +15,7 @@ _LAZY_EXPORTS = {
     "GatewayCapabilities": ".gateway.base",
     "LLMGateway": ".gateway.base",
     "LLMGatewayFactory": ".gateway.base",
+    "LiteLLMGateway": ".gateway.litellm",
     "Attribution": ".model",
     "Budget": ".model",
     "BudgetChange": ".model",
@@ -32,6 +33,7 @@ if TYPE_CHECKING:  # pragma: no cover: static resolution only, preserves lazines
     from .attribution import AttributionResolver
     from .errors import GatewayAttributionError, UnsupportedCapabilityError, UsageRetrievalError
     from .gateway.base import GatewayCapabilities, LLMGateway, LLMGatewayFactory
+    from .gateway.litellm import LiteLLMGateway
     from .model import Attribution, Budget, BudgetChange, KeyRecord, ModelUsage, UsageCursor, UsageQuery, UsageReport, UserKey
 
 
