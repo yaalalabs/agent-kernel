@@ -224,6 +224,17 @@ variable "agent_endpoint" {
     condition     = var.execution_mode == "async" || (var.agent_endpoint != null && length(trimspace(var.agent_endpoint)) > 0)
     error_message = "agent_endpoint must not be null, empty, or whitespace-only when execution_mode is not the websocket mode ('async')."
   }
+  validation {
+    condition     = var.execution_mode == "async" || var.agent_endpoint == null || !contains(split("/", trim(trimspace(var.agent_endpoint), "/")), "")
+    error_message = "agent_endpoint must not be empty or contain an empty segment (\"a//b\")."
+  }
+  validation {
+    condition = var.execution_mode == "async" || var.agent_endpoint == null || alltrue([
+      for p in concat(var.enable_a2a_server ? ["a2a"] : [], var.enable_mcp_server ? ["mcp"] : []) :
+      split("/", trim(trimspace(var.agent_endpoint), "/"))[0] != p
+    ])
+    error_message = "agent_endpoint must not start with /a2a or /mcp while that protocol is enabled: a route there would take precedence over /<name>/{proxy+} and take that path away from the protocol host."
+  }
 }
 
 variable "api_base_path" {
@@ -300,6 +311,14 @@ variable "gateway_endpoints" {
   }
 
   validation {
+    condition = alltrue([
+      for ep in var.gateway_endpoints :
+      ep.path == null || !contains(split("/", trim(trimspace(ep.path), "/")), "")
+    ])
+    error_message = "A gateway_endpoints path must not be empty or contain an empty segment (\"a//b\")."
+  }
+
+  validation {
     condition     = var.execution_mode != "async" || length(var.gateway_endpoints) == 0
     error_message = "'gateway_endpoints' cannot be defined in the 'async' (websocket) execution mode."
   }
@@ -322,7 +341,7 @@ variable "enable_a2a_server" {
 
   validation {
     condition     = !var.enable_a2a_server || alltrue([for ep in var.gateway_endpoints : split("/", trim(trimspace(ep.path), "/"))[0] != "a2a"])
-    error_message = "'enable_a2a_server' creates the /a2a routes: remove the gateway_endpoints entries under /a2a, or they would create the same API Gateway resource twice."
+    error_message = "'enable_a2a_server' creates the /a2a routes: remove the gateway_endpoints entries under /a2a, because a route there would take precedence over /a2a/{proxy+} and take that path away from the A2A host."
   }
 }
 
@@ -343,7 +362,7 @@ variable "enable_mcp_server" {
 
   validation {
     condition     = !var.enable_mcp_server || alltrue([for ep in var.gateway_endpoints : split("/", trim(trimspace(ep.path), "/"))[0] != "mcp"])
-    error_message = "'enable_mcp_server' creates the /mcp routes: remove the gateway_endpoints entries under /mcp, or they would create the same API Gateway resource twice."
+    error_message = "'enable_mcp_server' creates the /mcp routes: remove the gateway_endpoints entries under /mcp, because a route there would take precedence over /mcp/{proxy+} and take that path away from the MCP host."
   }
 }
 

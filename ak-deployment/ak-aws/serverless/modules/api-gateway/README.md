@@ -7,10 +7,9 @@ This is an internal submodule used by the root serverless stack in `state.tf`; t
 ## What It Does
 
 - Creates a regional REST API
-- Builds `/api/{api_version}/{endpoint}` resources
-- Supports nested endpoints up to three path segments
-- Optionally adds `{proxy+}` routes (`proxy_routes`) for protocols with deep paths, such as A2A and MCP
-- Optionally configures a Lambda authorizer
+- Builds the REST API from one OpenAPI document (`body`, `put_rest_api_mode = "overwrite"`): every route is `/<api_base_path>/<api_version>/<path>`, with any number of segments
+- Routes with `authorize = false` (A2A and MCP `{proxy+}` routes) carry no authorizer
+- Optionally defines a Lambda authorizer and the 401/403 gateway responses in the same document
 - Creates CloudWatch log groups and stage logging
 
 ## Example Wiring
@@ -48,8 +47,7 @@ module "api_gateway" {
 | `agent_endpoint` | Primary agent endpoint path |
 | `lambda_function_invoke_arn` | Request handler invoke ARN |
 | `lambda_function_name` | Request handler Lambda name |
-| `endpoints` | Additional REST endpoints |
-| `proxy_routes` | Names of `{proxy+}` routes to create, e.g. `["a2a", "mcp"]`. Each creates `/<name>` and `/<name>/{proxy+}`, both answering `GET`, `POST` and `DELETE` (one method each: the Lambda router looks a route up by resource template and verb) and both integrated with the request-handler Lambda (default `[]`: none) |
+| `endpoints` | Routes to serve (`path`, `method`, and `authorize`, default `true`) |
 | `authorizer` | Optional authorizer configuration |
 | `create_authorizer` | Whether to create the authorizer |
 | `enable_api_gateway_logs` | Create the CloudWatch log group and enable stage access logging (default `false`) |
@@ -68,13 +66,12 @@ module "api_gateway" {
 | `api_gateway_deployment_id` | Deployment ID |
 | `api_gateway_cloudwatch_log_group_arn` | CloudWatch log group ARN |
 | `api_gateway_cloudwatch_log_group_name` | CloudWatch log group name |
-| `api_gateway_authorizer_id` | Authorizer ID when enabled |
 
 ## Notes
 
-- Endpoint paths are normalized into a maximum of three nested resource levels.
-- When an authorizer is enabled, the API uses `CUSTOM` authorization for all methods except the `proxy_routes` ones, which carry none: the Lambda behind them authenticates the bearer token itself, as the ECS deployment does.
-- `proxy_routes` resources, methods and integrations are added to the deployment hash only when the list is not empty, so a deployment that sets none plans no change. The route templates (`/a2a`, `/a2a/{proxy+}`, `/mcp`, `/mcp/{proxy+}`) are the keys the application registers with `Lambda.register` (`ProtocolPaths.ROUTES`): the Lambda router looks a route up by the resource template API Gateway matched. A `gateway_endpoints` entry under the same first segment is refused by a validation on the `enable_*_server` flags (the module itself would create the same resource twice).
+- A path may have any number of segments. Two routes with the same method and path fail the plan.
+- Earlier versions created one `aws_api_gateway_resource` per path level. Those addresses are listed in `removed` blocks with `destroy = false`, so an upgrade forgets them instead of deleting them.
+- When an authorizer is enabled, every route uses it except those with `authorize = false` (A2A and MCP): the Lambda behind them authenticates the bearer token itself, as the ECS deployment does. The A2A and MCP route templates (`/a2a`, `/a2a/{proxy+}`, `/mcp`, `/mcp/{proxy+}`) are the keys the application registers with `Lambda.register` (`ProtocolPaths.ROUTES`).
 - Access logging is opt-in via `enable_api_gateway_logs` (default `false`). When `false`, no CloudWatch log group is created and the stage has no `access_log_settings`.
 - Enabling access logging requires the account-level API Gateway CloudWatch role (`aws_api_gateway_account`), which the parent module provisions via `shared-api-gateway-resources` only when `enable_api_gateway_logs` is `true`.
 - `aws_api_gateway_account` is a **singleton per AWS account + region**. If more than one deployment in the same account/region enables logging, they will contend over this resource. Disabling the toggle after it was enabled **destroys** the account role, which can affect other REST APIs in the account that depend on it.
