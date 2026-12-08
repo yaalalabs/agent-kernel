@@ -15,10 +15,10 @@ The serverless stack supports four execution modes (`execution.mode` / Terraform
 | Simple (no queue) | `complete` | REST | JSON on the same connection | Request handler only |
 | `rest` | `complete` | REST | JSON on the same connection - request handler polls the response store server-side | Request handler, agent runner, response handler |
 | `rest_polling` | `complete` | REST | `202 ACCEPTED` + `request_id`; client polls `GET` | Request handler, agent runner, response handler |
-| `async` | `complete` (default) | WebSocket | Single `CHAT_RESPONSE` push when the agent finishes | Request handler, agent runner, response handler, WS connection handler |
-| `async` | `delta` | WebSocket | One `STREAM_CHUNK` push per token (`ServerlessStreamAgentRunner`) | Request handler, agent runner (stream), response handler, WS connection handler |
+| `websocket` | WebSocket | Single `CHAT_RESPONSE` push when the agent finishes | Request handler, agent runner, response handler, WS connection handler |
+| `websocket_streaming` | WebSocket | One `STREAM_CHUNK` push per token (`ServerlessStreamAgentRunner`) | Request handler, agent runner (stream), response handler, WS connection handler |
 
-`execution_mode = "stream"` was removed and fails at `terraform plan`; use `execution_mode = "websocket_streaming"` (in `config.yaml`: `execution.mode: websocket_streaming`). (`async`, a streaming `execution.mode`).
+`execution_mode = "stream"` was removed and fails at `terraform plan`; use `execution_mode = "websocket_streaming"` (in `config.yaml`: `execution.mode: websocket_streaming`).
 
 :::info No SSE on Lambda
 Token streaming on AWS serverless is delivered over **WebSocket**, not SSE; API Gateway REST endpoints can't stream SSE from standard Lambda integrations, so `rest_streaming` is refused when the REST router starts. For SSE streaming use the self-hosted/containerized REST server instead. See [Execution Flow](../architecture/execution-flow) for end-to-end sequence diagrams of each mode.
@@ -296,7 +296,7 @@ These environment variables are automatically configured by the Terraform module
 
 ## API Gateway Authentication
 
-Authentication is configuration, not code. The `identity` block in `config.yaml` names the identity provider: `static` (credentials mapped to principals, the values resolved through the secret capability), `oidc` for Auth0, Keycloak, Okta or any other OpenID Connect issuer, `cognito`, `entra`, `firebase`, or a dotted path to your own `IdentityProvider`. The framework's Lambda entry points authenticate through it: the API Gateway authorizer Lambda for the REST modes, and the WebSocket connection handler Lambda for the `async` WebSocket mode, which keys every connection by the authenticated subject and therefore cannot start without the block. REST modes without an `authorizer` object stay public: every request runs as the anonymous principal. See [Identity and Access](../advanced/identity-and-access.md) for the block's fields and the supported providers.
+Authentication is configuration, not code. The `identity` block in `config.yaml` names the identity provider: `static` (credentials mapped to principals, the values resolved through the secret capability), `oidc` for Auth0, Keycloak, Okta or any other OpenID Connect issuer, `cognito`, `entra`, `firebase`, or a dotted path to your own `IdentityProvider`. The framework's Lambda entry points authenticate through it: the API Gateway authorizer Lambda for the REST modes, and the WebSocket connection handler Lambda for the websocket modes, which keys every connection by the authenticated subject and therefore cannot start without the block. REST modes without an `authorizer` object stay public: every request runs as the anonymous principal. See [Identity and Access](../advanced/identity-and-access.md) for the block's fields and the supported providers.
 
 ### When Authentication is Enabled
 
@@ -872,9 +872,9 @@ If the response is not available yet, or the `session_id` does not match the one
 response was stored under, the poll endpoint returns a `NOT_FOUND` body with the
 same `request_id` so clients can retry.
 
-#### `async` (WebSocket)
+#### `websocket` and `websocket_streaming`
 
-`async` mode uses a WebSocket API for real-time bidirectional communication. The WebSocket API supports multiple routes including the default `chat` route and custom routes.
+The websocket modes use a WebSocket API for real-time bidirectional communication. The WebSocket API supports multiple routes including the default `chat` route and custom routes.
 
 **WebSocket Connection**
 
@@ -1019,7 +1019,7 @@ The AWS serverless runtime supports these execution modes:
 
 When you use queue-backed execution, configure the `execution` block:
 
-- `execution.mode` - selects the runtime mode (rest, rest_polling, or async)
+- `execution.mode` - selects the runtime mode (one of the six names)
 - Lambda serves the streaming reply over WebSocket only: `websocket_streaming` works, while `rest_streaming` (SSE) is refused at `terraform plan`, by the REST router at startup and by `LambdaWebhookHost`
 - `execution.queues.input.url` - input SQS queue for agent requests (required for rest, rest_polling, and optional for async/WebSocket)
 - `execution.queues.output.url` - output SQS queue for agent responses (required for rest, rest_polling, and optional for async/WebSocket)
@@ -1094,7 +1094,7 @@ websocket_api:
   chat_route: "chat"  # Default route for chat messages
 ```
 
-This configuration is required for `async` with **either** message type.
+This configuration is required for both websocket modes.
 
 **Environment Variables**:
 
@@ -1156,7 +1156,7 @@ The DynamoDB connection table is automatically created by the Terraform module a
 
 ### WebSocket Connection Handler Terraform Configuration
 
-When `execution_mode` is `"async"`, set the `ws_connection_handler` block. `package_path` is the only required field:
+In the websocket modes, set the `ws_connection_handler` block. `package_path` is the only required field:
 
 ```hcl
 module "serverless_agents" {
@@ -1507,7 +1507,7 @@ and one reply.
 
 ### Limits
 
-- REST modes only. The WebSocket mode (`async`) creates no REST API; run the integrations
+- REST modes only. The websocket modes create no REST API; run the integrations
   in a second stack in `rest_polling`, or on the pipeline.
 - Gmail (a poller) is not supported on Lambda.
 
@@ -1746,7 +1746,7 @@ CloudWatch metrics automatically available:
 | Example | Mode | Queues | Description |
 |---------|------|--------|-------------|
 | [scalable-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai) | `rest` / `rest_polling` | Yes | REST API with SQS-backed queue processing |
-| [websocket-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/websocket-openai) | `async` | Yes | Full-response WebSocket delivery |
+| [websocket-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/websocket-openai) | `websocket` | Yes | Full-response WebSocket delivery |
 | [streaming-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai) | `websocket_streaming` | Yes | Event streaming over WebSocket with `ServerlessStreamAgentRunner` |
 | [openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai) | `rest` | Yes | REST API with SQS-backed queue processing, with the OpenAI key read from SSM Parameter Store (`ssm_enabled`); also the base deployment the weekly integration test pipeline's other `aws-serverless` examples reuse the VPC/subnets/security groups of |
 | [schedule-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/schedule-openai) | `rest` | Yes | Deferred and recurring chats on EventBridge Scheduler with a DynamoDB schedule store |

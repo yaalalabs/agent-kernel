@@ -290,7 +290,7 @@ Common configuration options:
 | `AK_SESSION__TYPE` | Session storage backend (`in_memory`, `redis`, `valkey`, `dynamodb`, `cosmosdb`, `firestore`) | `in_memory` |
 | `AK_SESSION__REDIS__URL` | Redis connection URL | `redis://localhost:6379` |
 | `AK_SESSION__DYNAMODB__TABLE_NAME` | DynamoDB table name | - |
-| `AK_EXECUTION__MODE` | Execution mode (`rest`, `rest_polling`, `async`, `realtime`) | - (runs as `rest`) |
+| `AK_EXECUTION__MODE` | Execution mode (`rest`, `rest_streaming`, `rest_polling`, `websocket`, `websocket_streaming`, `realtime`) | - (runs as `rest`) |
 
 [Learn more about Configuration →](./configuration)
 

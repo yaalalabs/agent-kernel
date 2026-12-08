@@ -85,7 +85,7 @@ class CloudRun:
 
         :param handlers: Optional REST handlers mounted alongside the pipeline's chat route,
             for example a schedule or thread read handler.
-        :raises AKConfigError: For ``async`` (WebSocket) or ``realtime`` mode on a broker
+        :raises AKConfigError: For the websocket modes or ``realtime`` on a broker
             transport, before anything starts.
         """
         cls.reject_undeliverable_modes()
@@ -102,7 +102,7 @@ class CloudRun:
     def reject_undeliverable_modes(cls) -> None:
         """Refuse the modes whose replies Cloud Run cannot deliver across instances.
 
-        In ``async`` and ``realtime`` modes a reply is pushed to the instance that holds the
+        In the websocket and ``realtime`` modes a reply is pushed to the instance that holds the
         client's socket, by that instance's address. Cloud Run instances are not individually
         addressable, so on a broker transport, where the runner is another instance, the reply
         could never arrive. On ``in_memory`` everything is one process and ``IOHandler`` applies

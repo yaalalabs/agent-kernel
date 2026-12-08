@@ -304,7 +304,7 @@ class DefaultEndpointsHandler:
 
     def _handle_async_submit(self, event: dict[str, Any], context: Any) -> tuple[int, dict[str, Any]]:
         """
-        Submit message to queue (async mode).
+        Submit message to queue (rest_polling mode).
 
         :param event: API Gateway event
         :param context: Lambda context
@@ -325,7 +325,7 @@ class DefaultEndpointsHandler:
 
     def _handle_async_poll(self, event: dict[str, Any], context: Any) -> tuple[int, dict[str, Any]]:
         """
-        Poll database for messages (async mode).
+        Poll database for messages (rest_polling mode).
 
         :param event: API Gateway event
         :param context: Lambda context

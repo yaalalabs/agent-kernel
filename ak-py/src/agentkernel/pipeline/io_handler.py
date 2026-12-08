@@ -27,7 +27,7 @@ class IOHandler:
 
     - ``in_memory``: single-process: all five pipeline components in one process (this is what
       a plain ``RESTAPI.run()`` boots on a laptop), co-hosting the WebSocket gateway handlers
-      in async mode, which needs an ``identity`` block for the handshake, since a separate
+      in the websocket modes, which need an ``identity`` block for the handshake, since a separate
       gateway process cannot share an in-process queue.
     - broker transports: this process serves the plain-REST API and delivers responses;
       ``AgentRunner.run()`` and, in WS modes, ``WebSocketGateway.run()`` are their own
@@ -46,7 +46,7 @@ class IOHandler:
     ) -> None:
         """Boot the pipeline topology this configuration implies and serve until shutdown.
 
-        On the ``in_memory`` transport in async mode the WebSocket gateway (the ``/ws`` route plus
+        On the ``in_memory`` transport in a websocket mode the gateway (the ``/ws`` route plus
         the push endpoint) is co-hosted here, which requires an ``identity`` block: the connection
         is keyed by the subject the configured provider authenticates. Broker topologies
         authenticate at their standalone gateway instead (``WebSocketGateway.run()``).

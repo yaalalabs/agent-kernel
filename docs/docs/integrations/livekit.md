@@ -129,7 +129,7 @@ AgentRunner.run()
 Run the Agent Runner as a single replica: its connection pool is local to the process. Run one IOHandler process that hosts the edge for every room, because replies are routed to the edge registered in that process.
 
 :::note Execution Mode
-LiveKit requires the OAK execution mode to be set to `realtime`. Standard async/sync text modes will not work. Ensure you have `execution.mode: realtime` set in your `config.yaml`.
+LiveKit requires the OAK execution mode to be set to `realtime`. The REST and websocket text modes will not work. Ensure you have `execution.mode: realtime` set in your `config.yaml`.
 :::
 
 ### Realtime pacing and audio batching

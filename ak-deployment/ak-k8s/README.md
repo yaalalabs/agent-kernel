@@ -188,13 +188,13 @@ bounded retry, dedup, permanent-failure replies) are identical over all of them.
 Sizing rule: `replicas * transport.input.noOfConsumers <= partitions`, or extra consumers
 find no free partition.
 
-## WebSocket delivery (`async` mode)
+## WebSocket delivery (`websocket`, `websocket_streaming`)
 
-Enable the gateway tier for `async` mode on a broker transport, with either message type:
+Enable the gateway tier for the websocket modes on a broker transport:
 
 ```yaml
 execution:
-  mode: async
+  mode: websocket_streaming
   
 wsGateway:
   enabled: true

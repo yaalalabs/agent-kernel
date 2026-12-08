@@ -57,7 +57,7 @@
       "name": "Deploy to AWS Lambda async websocket mode",
       "input": "Deploy to AWS Lambda async websocket mode",
       "expected_outputs": [
-        "execution_mode = \"async\"",
+        "execution_mode = \"websocket\"",
         "ws_connection_handler",
         "ws_routes",
         "queue_mode = true",
@@ -69,7 +69,7 @@
       "name": "Deploy to AWS Lambda websocket mode with delta messages",
       "input": "Deploy to AWS Lambda with WebSocket token streaming",
       "expected_outputs": [
-        "execution_mode = \"async\"",
+        "execution_mode = \"websocket\"",
         "message_type",
         "ws_connection_handler",
         "ws_routes",
@@ -177,7 +177,7 @@
       "expected_outputs": [
         "yaalalabs/ak-containerized/aws",
         "from agentkernel.aws import AWSWebsocketAPI",
-        "execution_mode = \"async\"",
+        "execution_mode = \"websocket\"",
         "ws_chat_route",
         "ws_routes",
         "AWSWebsocketAPI.register",

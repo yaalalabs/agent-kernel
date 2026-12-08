@@ -83,7 +83,7 @@ The request enters through one of the execution surfaces:
 - **Thread handler**: the same REST routes served by `AgentThreadRequestHandler` with conversation-thread recording, plus the thread read routes
 - **AWS Lambda**: API Gateway event routed by the `Lambda` handler
 - **SQS queue**: in queue mode, a request message consumed by the agent-runner Lambda or ECS consumer threads
-- **WebSocket**: a message on the configured chat route via AWS API Gateway WebSocket (`async` mode)
+- **WebSocket**: a message on the configured chat route via AWS API Gateway WebSocket (the websocket modes)
 - **MCP/A2A**: protocol-specific request against the mounted `/mcp` or `/a2a` routes, enqueued through the pipeline and executed by the agent runner; the caller waits for one whole reply in the response store, whatever `execution.mode` is
 - **Messaging platforms**: webhook events from Slack, WhatsApp, Messenger, Instagram, Telegram, Teams, or Gmail
 
@@ -354,7 +354,7 @@ sequenceDiagram
 
 ## WebSocket Flow (AWS Serverless)
 
-In `async` mode (either message type), clients hold a WebSocket connection to API Gateway. Connection IDs are recorded in DynamoDB by a connection-handler Lambda, and replies are pushed back through the still-open socket:
+In the websocket modes, clients hold a WebSocket connection to API Gateway. Connection IDs are recorded in DynamoDB by a connection-handler Lambda, and replies are pushed back through the still-open socket:
 
 ```mermaid
 sequenceDiagram

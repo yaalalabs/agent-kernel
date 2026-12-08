@@ -41,7 +41,7 @@ On Kubernetes the chart splits those stages across two Deployments, with a third
 |---|---|
 | `io-handler` | The REST API (Request Handler) and the Response Handler that reads replies back off the output queue |
 | `agent-runner` | The consumers that execute your agents: LLM calls, tools, retries |
-| `ws-gateway` (optional) | WebSocket delivery for the `async` and `stream` execution modes |
+| `ws-gateway` (optional) | WebSocket delivery for the websocket execution modes |
 
 Traffic enters through a Gateway API `HTTPRoute`, REST to the io-handler and WebSocket to the gateway. Valkey holds responses and sessions, NATS JetStream is the default broker, and both ship as condition-gated dependencies of their official charts, so a dev cluster gets them for free and a production cluster can point at the instances it already operates.
 

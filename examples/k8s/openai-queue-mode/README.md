@@ -260,7 +260,7 @@ deploy/deploy.sh \
 The chat request is byte-for-byte the same as under NATS: the transport is infrastructure,
 not API.
 
-## WebSocket streaming (async mode)
+## WebSocket streaming (`websocket_streaming`)
 
 The REST modes above need no gateway tier. For token streaming, the third image
 (`ak-example-ws-gateway`, from `app_ws_gateway.py`) runs the WebSocket gateway: it
@@ -295,7 +295,7 @@ uv run python ws_client.py ws://localhost:18001/ws "Tell me about Napoleon in tw
 ```
 
 The client prints a `CHAT_QUEUED` acknowledgement, then the `STREAM_CHUNK` frames as the
-runner produces them, the last one carrying `done: true` (in `async` mode a single
+runner produces them, the last one carrying `done: true` (in `websocket` mode a single
 `CHAT_RESPONSE` frame arrives instead). Each chunk traveled
 gateway -> NATS -> agent-runner -> NATS -> Response Handler -> the gateway pod holding your
 socket, resolved through the shared connection store, so the reply finds you on whichever

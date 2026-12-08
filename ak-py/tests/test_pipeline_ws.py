@@ -460,7 +460,7 @@ class TestTheConnectionsCredential:
 
 
 class TestCoHostedThroughRESTAPI:
-    """Single-process async mode mounts ``/ws`` and the push endpoint through ``RESTAPI.build_app``,
+    """A single-process websocket mode mounts ``/ws`` and the push endpoint through ``RESTAPI.build_app``,
     whose routers get the identity dependency unless they authenticate their own callers (#603)."""
 
     @pytest.fixture

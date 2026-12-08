@@ -393,7 +393,7 @@ class TestEdgeRecording:
         assert json.loads(_enqueued().body)["session_id"] == "s2"
 
     def test_async_mode_is_rejected_before_any_thread_write(self, monkeypatch, dummy_agent):
-        """The route cannot answer in ASYNC mode, so it must refuse before opening the thread."""
+        """The route cannot answer in a websocket mode, so it must refuse before opening the thread."""
         manager = _configure(monkeypatch, mode="websocket")
 
         response = _client().post(CHAT, json=_chat())

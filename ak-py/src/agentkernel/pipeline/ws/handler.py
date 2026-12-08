@@ -48,7 +48,7 @@ class PipelineWebSocketHandler(RESTRequestHandler):
     """Mounts the ``/ws`` route: authenticated chat entry plus registered custom routes."""
 
     # The handshake authenticates its own ``?token=``, so RESTAPI mounts the route without the
-    # HTTP identity dependency when single-process async mode co-hosts it (#603).
+    # HTTP identity dependency when a single-process websocket mode co-hosts it (#603).
     authenticates_itself = True
 
     WS_PATH = "/ws"

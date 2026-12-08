@@ -84,7 +84,7 @@ variable "gateway_endpoints" {
   }
   validation {
     condition     = !contains(["websocket", "websocket_streaming"], var.execution_mode) || length(var.gateway_endpoints) == 0
-    error_message = "'gateway_endpoints' cannot be defined in the 'async' (websocket) execution mode."
+    error_message = "'gateway_endpoints' cannot be defined in the websocket execution mode."
   }
 }
 
@@ -306,11 +306,11 @@ variable "execution_mode" {
   }
 }
 
-# WebSocket configuration (async execution mode)
+# WebSocket configuration (the websocket execution modes)
 
 variable "ws_chat_route" {
   type        = string
-  description = "WebSocket default chat route name. Only used in 'async' mode."
+  description = "WebSocket default chat route name. Only used in the websocket modes."
   default     = "chat"
   validation {
     condition     = !contains(["websocket", "websocket_streaming"], var.execution_mode) || (var.ws_chat_route != null && length(trimspace(var.ws_chat_route)) > 0)
@@ -326,11 +326,11 @@ variable "ws_routes" {
   type = list(object({
     route = string
   }))
-  description = "List of custom WebSocket routes beyond the default chat route. Only allowed in 'async' mode."
+  description = "List of custom WebSocket routes beyond the default chat route. Only allowed in the websocket modes."
   default     = []
   validation {
     condition     = contains(["websocket", "websocket_streaming"], var.execution_mode) || length(var.ws_routes) == 0
-    error_message = "'ws_routes' can only be defined in the 'async' (websocket) execution mode."
+    error_message = "'ws_routes' can only be defined in the websocket execution mode."
   }
   validation {
     condition     = !contains(["websocket", "websocket_streaming"], var.execution_mode) || alltrue([for r in var.ws_routes : r.route != null && length(trimspace(r.route)) > 0])

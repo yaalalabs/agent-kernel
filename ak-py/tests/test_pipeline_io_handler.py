@@ -531,7 +531,7 @@ class TestExternalWebSocketHandler:
 
     @staticmethod
     def _capture_tasks(monkeypatch):
-        """Async mode on SQS with neither pod-push prerequisite: no push token, no shared connection store."""
+        """A websocket mode on SQS with neither pod-push prerequisite: no push token, no shared connection store."""
         captured = {}
         monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
         monkeypatch.setenv("AK_EXECUTION__MODE", "websocket")

@@ -4,11 +4,11 @@ This package demonstrates Open Agent Kernel's queue-based, scalable containerize
 exposed over a **WebSocket API with `websocket_streaming`** — the agent's reply is delivered
 token-by-token as a sequence of `STREAM_CHUNK` messages instead of one final `CHAT_RESPONSE`.
 
-- `openai-websocket` (direct WebSocket mode, `async`) — see that example for the auth/wire-protocol
+- `openai-websocket` (direct WebSocket mode, `websocket`) — see that example for the auth/wire-protocol
   basics of non-streaming WebSocket mode
 - `openai-stream` (direct WebSocket mode, `websocket_streaming`) — see that example if you don't need
   the Agent Runner to scale independently of ingress; same wire protocol, single ECS service
-- `openai-websocket-scalable` (queue-based WebSocket mode, `async`) — see that example for the
+- `openai-websocket-scalable` (queue-based WebSocket mode, `websocket`) — see that example for the
   two-image / autoscaling pattern this one reuses unchanged
 
 Chat frames are enqueued to SQS and processed by a separately-scalable Agent Runner service, same
@@ -115,7 +115,7 @@ shows an Auth0 block. No code changes: the handshake is the framework's.
 ## Execution mode
 
 `config.yaml` sets `execution.mode: websocket_streaming`. There is no REST
-response store in WebSocket (`async`) mode — replies are always pushed over the connection, never
+response store in the websocket modes — replies are always pushed over the connection, never
 polled.
 
 ## Agent Runner Auto Scaling

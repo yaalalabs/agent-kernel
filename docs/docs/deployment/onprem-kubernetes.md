@@ -156,7 +156,7 @@ retry, dedup, permanent-failure replies) are identical over all of them:
 
 ## WebSocket Mode (async)
 
-Enabling `wsGateway` adds the gateway tier for the `async` execution mode, with either message
+Enabling `wsGateway` adds the gateway tier for the websocket execution modes, with either message
 mode (the chart's `execution.mode` value, injected as `AK_EXECUTION__MODE`:
 `complete` for one reply, `delta` for token chunks): gateway
 pods own the client sockets, enqueue chat frames directly to the transport, and receive each

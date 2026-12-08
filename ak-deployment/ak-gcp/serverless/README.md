@@ -376,7 +376,7 @@ execution:
     type: redis
 ```
 
-`async` (WebSocket) and `realtime` modes are not supported: their replies are pushed to one
+the websocket and `realtime` modes are not supported: their replies are pushed to one
 instance, and Cloud Run instances are not individually addressable. Enable the
 `pubsub.googleapis.com` API first.
 

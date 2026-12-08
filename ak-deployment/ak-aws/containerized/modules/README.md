@@ -157,7 +157,7 @@ skips creating that SG. Independent of each other.
 - `AK_EXECUTION__QUEUES__OUTPUT__URL` (if queue mode enabled)
 - `AK_EXECUTION__RESPONSE_STORE__DYNAMODB__TABLE_NAME` (if queue mode enabled, not in WebSocket mode)
 - `AK_EXECUTION__QUEUES__BATCH_SIZE` (if queue mode enabled, from root `queue_config.batch_size`)
-- `AK_EXECUTION__MODE` (`async`, WebSocket mode only)
+- `AK_EXECUTION__MODE` (the websocket modes only)
 - `AK_EXECUTION__MODE` (in every mode since #1045, so the REST
   service and the agent runner always agree)
 - `AK_WEBSOCKET_API__CHAT_ROUTE`, `AK_WEBSOCKET_API__ENDPOINT_URL`, `AK_WEBSOCKET_API__CONNECTION_TABLE__TABLE_NAME` (WebSocket mode only)
@@ -258,7 +258,7 @@ module uses the provided ID instead and skips creating one.
 - `AK_EXECUTION__QUEUES__BATCH_SIZE` (from root `queue_config.batch_size`)
 - `AK_SESSION__REDIS__URL` (if Redis enabled)
 - `AK_SESSION__DYNAMODB__TABLE_NAME` (if DynamoDB memory table enabled)
-- `AK_EXECUTION__MODE` (`async` or `realtime` only — in `async` it lets the agent runner forward
+- `AK_EXECUTION__MODE` (the websocket modes or `realtime` only — in a websocket mode it lets the agent runner forward
   the `endpoint_url` custom attribute to the Output Queue so the REST/IO service can push the reply;
   in `realtime` it dispatches to the realtime runner)
 - `AK_EXECUTION__MODE` (in every mode since #1045 — a streaming name
@@ -334,7 +334,7 @@ module "containerized_agents" {
 
   # Queue mode for async processing
   queue_mode     = true
-  execution_mode = "rest_polling"  # rest | rest_polling | async | realtime
+  execution_mode = "rest_polling"  # rest | rest_streaming | rest_polling | websocket | websocket_streaming | realtime
 
   queue_config = {
     input_queue_visibility_timeout  = 120
@@ -399,7 +399,7 @@ module "containerized_agents" {
 | **Queue Module**    | ✅                       | ✅                      |
 | **Scaling Config**  | Built-in                 | `scaling_config` object |
 | **Load Balancer**   | API Gateway direct       | ALB + API Gateway       |
-| **WebSocket Mode**  | ✅ (`async`)              | ✅ (`async`)            |
+| **WebSocket Mode**  | ✅ (websocket)              | ✅ (websocket)            |
 
 ## Migration from Old Structure
 

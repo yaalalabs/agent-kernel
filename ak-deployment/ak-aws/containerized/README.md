@@ -146,7 +146,7 @@ module "containerized_agents" {
 
   # Enable queue mode
   queue_mode     = true
-  execution_mode = "rest_polling"  # rest | rest_polling | async | realtime
+  execution_mode = "rest_polling"  # rest | rest_streaming | rest_polling | websocket | websocket_streaming | realtime
 
   # Queue configuration
   queue_config = {
@@ -515,7 +515,7 @@ provide, or `dynamodb`, which holds files up to about 300 KB), with identical se
 API Gateway caps a request body at 10 MB, multipart overhead included, so a file just under the
 default 10 MB `api.max_file_size` is refused at the gateway with a 413.
 
-### WebSocket Mode (`async`)
+### WebSocket Modes (`websocket`, `websocket_streaming`)
 
 Creates a **WebSocket API Gateway** that proxies frames to the ECS ingress service over a
 dedicated VPC Link (V1) and an internal NLB that fronts the same internal ALB; WebSocket
@@ -580,7 +580,7 @@ the app as `x-ws-*` request headers.
 ### Realtime Mode (`realtime`)
 
 Used for external persistent WebRTC/WebSocket integrations like the LiveKit Voice Gateway.
-Unlike `async`, this mode **does not create an AWS API Gateway WebSocket**.
+Unlike the websocket modes, this mode **does not create an AWS API Gateway WebSocket**.
 Instead, the ingress service serves the realtime provider's lifecycle webhook (LiveKit's room
 events) and holds one connection per live room, started and ended by those webhooks.
 

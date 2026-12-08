@@ -681,7 +681,7 @@ dependencies = [
 ]
 ```
 
-### C) WebSocket Async (`async`)
+### C) WebSocket (`websocket`)
 
 Use this for realtime bidirectional interactions.
 
@@ -701,7 +701,7 @@ module "serverless_agents" {
 
   create_redis_cluster = true
   # No response store: WebSocket mode pushes replies over the connection, and Terraform
-  # validation rejects create_*_response_store = true when execution_mode is "async".
+  # validation rejects create_*_response_store = true when execution_mode is a websocket mode.
 
   request_handler = {
     function_name        = "request-handler"
@@ -859,7 +859,7 @@ module "serverless_agents" {
   # WebSocket mode (async) pushes responses over the connection and Terraform
   # validation fails if a response store is enabled for it.
 
-  request_handler       = { ... } # same shape as async mode
+  request_handler       = { ... } # same shape as the websocket modes
   agent_runner          = { ... } # runs ServerlessStreamAgentRunner, streams chunks to output queue
   response_handler      = { ... } # broadcasts each chunk as a STREAM_CHUNK message
   ws_connection_handler = { ... }
@@ -898,7 +898,7 @@ execution:
   mode: rest_streaming
 ```
 
-`POST /api/v1/chat` and `/api/v1/chat-multipart` then return `text/event-stream` responses instead of JSON — no queue or WebSocket infrastructure is required for this mode. Under any other pair, including `async`, the direct REST handler returns JSON. With the queue pipeline (`IOHandler`), SSE works on the `in_memory` transport, and on a broker (SQS, Kafka, NATS, Service Bus) with a `redis` or `valkey` response store, the shared stores that can stream chunks; with `dynamodb` (or any store that cannot stream chunks) on a broker, `IOHandler` fails at startup. Not available on AWS Lambda (refused at REST router init), ECS queue mode (rejected at `terraform plan`) or Azure Functions — use `websocket_streaming` over WebSocket on AWS.
+`POST /api/v1/chat` and `/api/v1/chat-multipart` then return `text/event-stream` responses instead of JSON — no queue or WebSocket infrastructure is required for this mode. Under any other mode, including the websocket modes, the direct REST handler returns JSON. With the queue pipeline (`IOHandler`), SSE works on the `in_memory` transport, and on a broker (SQS, Kafka, NATS, Service Bus) with a `redis` or `valkey` response store, the shared stores that can stream chunks; with `dynamodb` (or any store that cannot stream chunks) on a broker, `IOHandler` fails at startup. Not available on AWS Lambda (refused at REST router init), ECS queue mode (rejected at `terraform plan`) or Azure Functions — use `websocket_streaming` over WebSocket on AWS.
 
 ### E) API Gateway Authorizer (AWS)
 
@@ -1184,7 +1184,7 @@ dependencies = [
 - `IOHandler` starts two threads via `ThreadRunner`; if the output-consumer pool crashes, sibling consumer threads finish their in-flight message first (graceful drain via a shared `shutdown_event`), then the container exits (`os._exit(1)`) so ECS can restart it. The REST API thread doesn't participate in the drain — it's just terminated at that point.
 - `AgentRunner` and `ResponseHandler` are the shared pipeline classes (`agentkernel.pipeline`), the same ones every queue transport uses; `AgentRunner.run()` dispatches to `StreamAgentRunner` (`delta`) or `RealtimeAgentRunner` (`realtime`). Extend `ECSSQSConsumer` only for your own custom SQS consumers.
 
-### C) WebSocket Mode (`async`)
+### C) WebSocket modes
 
 A WebSocket API Gateway proxies frames to the ECS REST service via a VPC Link V1 + internal NLB
 in front of the existing ALB. Supports both **direct** (`queue_mode = false`, one ECS service,
@@ -1277,7 +1277,7 @@ module "containerized_agents" {
   endpoint; the container never reads it from config, and renaming it needs no Python change.
 - The DynamoDB response store is simply never created in WebSocket mode (no `response_store`
   input to set) — replies are always pushed over the connection instead. `gateway_endpoints`
-  specifically has a Terraform validation rule rejecting it in `async` mode.
+  specifically has a Terraform validation rule rejecting it in the websocket modes.
 - Client wire format: `{"route": "chat", "body": {...}}` — the WebSocket API's
   `route_selection_expression` is `$request.body.route`.
 
@@ -1380,7 +1380,7 @@ session:
   type: redis
 ```
 
-Extras: `agentkernel[openai,api,azure,redis]`. Not supported on Azure queue mode: WebSocket (`async`) and
+Extras: `agentkernel[openai,api,azure,redis]`. Not supported on Azure queue mode: WebSocket (`websocket`, `websocket_streaming`) and
 scheduling. `max_receive_count` is pinned by the module (env beats `config.yaml`). Full example:
 `examples/azure-containerized/openai-queue-mode`.
 
@@ -1562,7 +1562,7 @@ module "agents" {
 
 - Extras: `agentkernel[openai,api,redis,pubsub]`.
 - Enable `pubsub.googleapis.com`.
-- `async` (WebSocket) and `realtime` are refused at plan and at startup: Cloud Run instances are not individually addressable.
+- the websocket modes and `realtime` are refused at plan and at startup: Cloud Run instances are not individually addressable.
 - Pub/Sub waits at most 600 seconds for a push answer: an agent run that takes longer is redelivered and runs a second time. The runner's own timeout is 60 minutes.
 - Working example: `examples/gcp-serverless/openai-queue-mode`.
 
@@ -1662,7 +1662,7 @@ flavor values files ship inside the chart, so no repository checkout is needed.
   objects (`autoProvision: false`), OpenEBS hostpath storage.
 - `values-eks.yaml`: AWS Load Balancer Controller gateway classes, EBS gp3, Pod Identity;
   `sqs`, `kafka`, and `nats` all valid.
-- WebSocket mode: `--set execution.mode=async --set wsGateway.enabled=true` (add
+- WebSocket mode: `--set execution.mode=websocket --set wsGateway.enabled=true` (add
   `--set execution.mode=websocket_streaming` for one `STREAM_CHUNK` per chunk) plus a
   `wsGateway.auth.token` (the shared secret for Response Handler pushes, not a user credential);
   the gateway needs a shared session store for its connection table. The chart validates neither

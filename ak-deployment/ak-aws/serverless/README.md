@@ -170,7 +170,7 @@ module "websocket_api" {
   
   # WebSocket configuration
   execution_mode = "websocket"
-    queue_mode     = true
+  queue_mode     = true
   
   # Customize WebSocket routes
   ws_chat_route = "conversation"  # Rename default chat route
@@ -461,7 +461,7 @@ downstream calls](https://kernel.yaala.ai/docs/next/advanced/identity-and-access
 | `is_production` | Enable production features (code signing) | `bool` | `false` | no |
 | `enable_api_gateway` | Enable API Gateway and request handler Lambda (can only be false when queue_mode is true) | `bool` | `true` | no |
 | `queue_mode` | Enable SQS-driven processing with agent runner and response handler Lambdas | `bool` | `false` | no |
-| `execution_mode` | Execution mode: `rest` (default), `rest_polling` (queue mode only), or `async` (WebSocket). `async` creates a WebSocket API and requires `ws_connection_handler.package_path`. Cannot be `rest_polling` when `queue_mode = false`. `stream` was removed and fails at `terraform plan`: use `websocket_streaming`. | `string` | `"rest"` | no |
+| `execution_mode` | Execution mode: `rest` (default), `rest_polling` (queue mode only), or `websocket` / `websocket_streaming`. A websocket mode creates a WebSocket API and requires `ws_connection_handler.package_path`. Cannot be `rest_polling` when `queue_mode = false`. `stream` was removed and fails at `terraform plan`: use `websocket_streaming`. | `string` | `"rest"` | no |
 | `event_source_mapping` | Event source mapping configuration for triggers | `any` | `[]` | no |
 | `environment_variables` | Environment variables for Lambda function | `map(string)` | `{}` | no |
 | `timeout` | Lambda function timeout in seconds (max 900) | `number` | `45` | no |
@@ -474,8 +474,8 @@ downstream calls](https://kernel.yaala.ai/docs/next/advanced/identity-and-access
 | `api_version` | API version for endpoint path (e.g., `v1`, `v2`). Not used in WebSocket modes. | `string` | `"v1"` | no |
 | `agent_endpoint` | API endpoint name (e.g., `chat`, `process`). Not used in WebSocket modes. | `string` | `"chat"` | no |
 | `api_base_path` | Optional base path segment for the API (e.g., `api`). Not used in WebSocket modes. | `string` | `"api"` | no |
-| `ws_chat_route` | WebSocket default chat route name. Only used in `async` mode. | `string` | `"chat"` | no |
-| `ws_routes` | List of custom WebSocket routes beyond the default chat route. Only allowed in `async` mode. | `list(object)` | `[]` | no |
+| `ws_chat_route` | WebSocket default chat route name. Only used in the websocket modes. | `string` | `"chat"` | no |
+| `ws_routes` | List of custom WebSocket routes beyond the default chat route. Only allowed in the websocket modes. | `list(object)` | `[]` | no |
 | `gateway_endpoints` | List of REST API endpoints to expose. Not allowed in WebSocket modes. If empty, a default POST /api/{api_version}/{agent_endpoint} is created. | `list(object)` | `[]` | no |
 | `create_redis_cluster` | Create a Redis cluster for Agent session memory | `bool` | `false` | no |
 | `create_valkey_cluster` | Create a Valkey (ElastiCache) cluster for Agent session memory | `bool` | `false` | no |
@@ -488,9 +488,9 @@ downstream calls](https://kernel.yaala.ai/docs/next/advanced/identity-and-access
 | `create_valkey_response_store` | Create or reuse Valkey for response storage. Must be `false` when `execution_mode = "websocket"` (Terraform validation enforces this). | `bool` | `false` | no |
 | `create_dynamodb_response_store` | Create a DynamoDB table for response storage. Must be `false` when `execution_mode = "websocket"` (Terraform validation enforces this). | `bool` | `false` | no |
 | `create_dynamodb_multimodal_memory_table` | Create a DynamoDB table for multimodal memory. The request handler gets the table in every mode, `queue_mode` included, because messaging integrations download and store attachments at the edge. | `bool` | `false` | no |
-| `authorizer` | Authorizer configuration object (see table below). **Cannot be set** in WebSocket mode (`async`): authentication is handled by the connection handler Lambda. | `object` | `null` | no |
+| `authorizer` | Authorizer configuration object (see table below). **Cannot be set** in the websocket modes: authentication is handled by the connection handler Lambda. | `object` | `null` | no |
 | `request_handler` | Request handler configuration object (see table below) | `object` | `{}` | no |
-| `ws_connection_handler` | WebSocket connection handler configuration object (see table below). `package_path` is required when `execution_mode` is `async`. | `object` | `{}` | no |
+| `ws_connection_handler` | WebSocket connection handler configuration object (see table below). `package_path` is required in the websocket modes. | `object` | `{}` | no |
 | `response_handler` | Response handler configuration object (see table below) | `object` | `{}` | no |
 | `agent_runner` | Agent runner configuration object (see table below) | `object` | `{}` | no |
 | `queue_config` | SQS queues configuration object (see table below) | `object` | `{}` | no |
@@ -544,7 +544,7 @@ downstream calls](https://kernel.yaala.ai/docs/next/advanced/identity-and-access
 | `timeout` | WebSocket connection handler Lambda timeout in seconds | `number` | `30` | no |
 | `memory_size` | WebSocket connection handler Lambda memory size in MB | `number` | `256` | no |
 | `handler_path` | WebSocket connection handler Lambda handler path | `string` | `"ws_connection_handler.handler"` | no |
-| `package_path` | WebSocket connection handler deployment package path (only LocalZip supported) | `string` | n/a | **yes** (when `execution_mode` is `async`) |
+| `package_path` | WebSocket connection handler deployment package path (only LocalZip supported) | `string` | n/a | **yes** (in the websocket modes) |
 | `layers` | List of Lambda layer ARNs to attach | `list(string)` | `[]` | no |
 | `cloudwatch_logs_retention_in_days` | CloudWatch log retention period in days | `number` | `90` | no |
 | `environment_variables` | Environment variables for the WebSocket connection handler | `map(string)` | `{}` | no |
@@ -556,7 +556,7 @@ When using `execution_mode = "websocket"`, you can customize WebSocket routes:
 | Variable | Description | Type | Default | Validation |
 |----------|-------------|------|---------|------------|
 | `ws_chat_route` | Name of the default chat route | `string` | `"chat"` | Must contain only alphanumeric characters, hyphens (`-`), and underscores (`_`). Cannot contain `/` or be empty. |
-| `ws_routes` | List of additional custom routes | `list(object({ route = string }))` | `[]` | Only allowed in `async` mode. Each route must follow the same naming rules as `ws_chat_route`. |
+| `ws_routes` | List of additional custom routes | `list(object({ route = string }))` | `[]` | Only allowed in the websocket modes. Each route must follow the same naming rules as `ws_chat_route`. |
 
 **Example WebSocket Routes Configuration**:
 ```hcl
@@ -752,20 +752,20 @@ are egress-all:
 | `output_queue_name` | Name of the output SQS queue (returns null when `queue_mode = false`) |
 | `output_dlq_arn` | ARN of the output SQS dead-letter queue (returns null when `queue_mode = false`) |
 | `output_dlq_url` | URL of the output SQS dead-letter queue (returns null when `queue_mode = false`) |
-| `websocket_api_endpoint_url` | WebSocket API endpoint URL (returns null when `execution_mode` is not `async`) |
-| `websocket_api_id` | WebSocket API ID (returns null when `execution_mode` is not `async`) |
-| `websocket_api_execution_arn` | WebSocket API execution ARN (returns null when `execution_mode` is not `async`) |
-| `websocket_api_stage_name` | WebSocket API stage name (returns null when `execution_mode` is not `async`) |
-| `websocket_api_stage_arn` | WebSocket API stage ARN (returns null when `execution_mode` is not `async`) |
-| `websocket_connection_table_name` | DynamoDB table name for WebSocket connection mapping (returns null when `execution_mode` is not `async`) |
-| `websocket_connection_table_arn` | DynamoDB table ARN for WebSocket connection mapping (returns null when `execution_mode` is not `async`) |
-| `websocket_cloudwatch_log_group_arn` | ARN of the CloudWatch log group for WebSocket API (returns null when `execution_mode` is not `async`) |
-| `websocket_cloudwatch_log_group_name` | Name of the CloudWatch log group for WebSocket API (returns null when `execution_mode` is not `async`) |
-| `ws_connection_handler_lambda_function_arn` | ARN of the WebSocket connection handler Lambda function (returns null when `execution_mode` is not `async`) |
-| `ws_connection_handler_lambda_function_name` | Name of the WebSocket connection handler Lambda function (returns null when `execution_mode` is not `async`) |
-| `ws_connection_handler_lambda_function_invoke_arn` | Invoke ARN of the WebSocket connection handler Lambda function (returns null when `execution_mode` is not `async`) |
-| `ws_connection_handler_lambda_role_arn` | ARN of the WebSocket connection handler Lambda execution role (returns null when `execution_mode` is not `async`) |
-| `ws_connection_handler_lambda_role_name` | Name of the WebSocket connection handler Lambda execution role (returns null when `execution_mode` is not `async`) |
+| `websocket_api_endpoint_url` | WebSocket API endpoint URL (returns null when `execution_mode` is not a websocket mode) |
+| `websocket_api_id` | WebSocket API ID (returns null when `execution_mode` is not a websocket mode) |
+| `websocket_api_execution_arn` | WebSocket API execution ARN (returns null when `execution_mode` is not a websocket mode) |
+| `websocket_api_stage_name` | WebSocket API stage name (returns null when `execution_mode` is not a websocket mode) |
+| `websocket_api_stage_arn` | WebSocket API stage ARN (returns null when `execution_mode` is not a websocket mode) |
+| `websocket_connection_table_name` | DynamoDB table name for WebSocket connection mapping (returns null when `execution_mode` is not a websocket mode) |
+| `websocket_connection_table_arn` | DynamoDB table ARN for WebSocket connection mapping (returns null when `execution_mode` is not a websocket mode) |
+| `websocket_cloudwatch_log_group_arn` | ARN of the CloudWatch log group for WebSocket API (returns null when `execution_mode` is not a websocket mode) |
+| `websocket_cloudwatch_log_group_name` | Name of the CloudWatch log group for WebSocket API (returns null when `execution_mode` is not a websocket mode) |
+| `ws_connection_handler_lambda_function_arn` | ARN of the WebSocket connection handler Lambda function (returns null when `execution_mode` is not a websocket mode) |
+| `ws_connection_handler_lambda_function_name` | Name of the WebSocket connection handler Lambda function (returns null when `execution_mode` is not a websocket mode) |
+| `ws_connection_handler_lambda_function_invoke_arn` | Invoke ARN of the WebSocket connection handler Lambda function (returns null when `execution_mode` is not a websocket mode) |
+| `ws_connection_handler_lambda_role_arn` | ARN of the WebSocket connection handler Lambda execution role (returns null when `execution_mode` is not a websocket mode) |
+| `ws_connection_handler_lambda_role_name` | Name of the WebSocket connection handler Lambda execution role (returns null when `execution_mode` is not a websocket mode) |
 
 ## ✨ Features
 
@@ -850,11 +850,11 @@ When `execution_mode = "websocket"`, the module creates a WebSocket API Gateway 
 **Important notes**:
 - When `execution_mode = "websocket"`, the `authorizer` must be null: the API Gateway authorizer is not used; authentication is handled by the connection handler Lambda
 - The connection handler authenticates the `$connect` token through the identity provider in the application's `config.yaml` (packaged with it) and keys the connection by the principal's subject
-- `ws_connection_handler.package_path` is required when `execution_mode` is `async`
+- `ws_connection_handler.package_path` is required when `execution_mode` is a websocket mode
 - Only LocalZip package type is supported for the WebSocket connection handler
 - The WebSocket API uses `$request.body.route` for route selection
 - The default chat route name can be customized via `ws_chat_route` variable
-- Additional custom routes can be defined via `ws_routes` variable (allowed only in `async` mode)
+- Additional custom routes can be defined via `ws_routes` variable (allowed only in the websocket modes)
 - Route names must contain only alphanumeric characters, hyphens (`-`), and underscores (`_`)
 - Route names cannot contain `/` and cannot be empty or whitespace-only
 - `create_dynamodb_response_store`, `create_redis_response_store` and `create_valkey_response_store` must be `false` in WebSocket mode (Terraform validation enforces this)

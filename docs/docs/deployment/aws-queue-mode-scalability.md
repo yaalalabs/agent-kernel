@@ -128,7 +128,7 @@ graph TB
 | **Input SQS Queue** | FIFO; `MessageGroupId = SessionID` preserves per-session order; `MessageDeduplicationId` rejects a duplicate *enqueue* of the same request within SQS's 5-minute dedup window (delivery itself stays at-least-once — that's governed by the visibility timeout); `MessageVisibilityTimeout` + `MessageRetentionPeriod` bound retries | `modules/queues/` |
 | **Agent Runner** | Triggered by an Event Source Mapping, one Lambda invocation per batch; runs the agent and writes to the Output Queue; returns `batchItemFailures` so the ESM only retries the messages that actually failed | `LambdaSQSConsumer`, `modules/agent-runner/` |
 | **Output SQS Queue** | Same FIFO/dedup/visibility properties as the Input Queue | `modules/queues/` |
-| **Response Handler** | Reads the Output Queue and either writes to the response store (REST modes) or pushes over WebSocket (`async`, either message type) | Separate Lambda, `modules/response-handler/` |
+| **Response Handler** | Reads the Output Queue and either writes to the response store (REST modes) or pushes over WebSocket (`websocket`, `websocket_streaming`) | Separate Lambda, `modules/response-handler/` |
 | **Response Store** | Holds replies keyed by session/request ID with a TTL, for the Request Handler to read | DynamoDB, Redis, or Valkey — configurable |
 
 Both queues use `MessageDeduplicationId = request_id`: a request the *caller* retries within the
@@ -219,7 +219,7 @@ into two threads of one **IO container** (`IOHandler`, via `ThreadRunner`):
 - **Thread 1** runs the REST or WebSocket API: enqueues requests and, for REST Sync/Async, reads
   the response store or returns a `request_id` immediately.
 - **Thread 2** (`ResponseHandler`) long-polls the Output Queue and writes to the response store,
-  or pushes over WebSocket for Async mode.
+  or pushes over WebSocket in the websocket modes.
 
 The **Agent Runner** is a separate long-running ECS service (`AgentRunner`) that long-polls the
 Input Queue directly — there's no Event Source Mapping on ECS.

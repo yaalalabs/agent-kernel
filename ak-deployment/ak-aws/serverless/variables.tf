@@ -117,18 +117,18 @@ variable "create_dynamodb_memory_table" {
 
 variable "create_redis_response_store" {
   type        = bool
-  description = "Create or reuse Redis for response storage. Must be false in WebSocket mode (async) — responses are pushed over the WebSocket connection and a response store is not used."
+  description = "Create or reuse Redis for response storage. Must be false in the websocket modes — responses are pushed over the WebSocket connection and a response store is not used."
   default     = false
   nullable    = false
   validation {
     condition     = !(var.create_redis_response_store && contains(["websocket", "websocket_streaming"], var.execution_mode))
-    error_message = "create_redis_response_store must be false when execution_mode is 'async'. WebSocket mode pushes responses directly over the connection and do not use a response store."
+    error_message = "create_redis_response_store must be false in the websocket modes. WebSocket delivery pushes responses directly over the connection and do not use a response store."
   }
 }
 
 variable "create_dynamodb_response_store" {
   type        = bool
-  description = "Create a DynamoDB table for response storage. Must be false in WebSocket mode (async) — responses are pushed over the WebSocket connection and a response store is not used."
+  description = "Create a DynamoDB table for response storage. Must be false in the websocket modes — responses are pushed over the WebSocket connection and a response store is not used."
   default     = false
   nullable    = false
   validation {
@@ -137,18 +137,18 @@ variable "create_dynamodb_response_store" {
   }
   validation {
     condition     = !(var.create_dynamodb_response_store && contains(["websocket", "websocket_streaming"], var.execution_mode))
-    error_message = "create_dynamodb_response_store must be false when execution_mode is 'async'. WebSocket mode pushes responses directly over the connection and do not use a response store."
+    error_message = "create_dynamodb_response_store must be false in the websocket modes. WebSocket delivery pushes responses directly over the connection and do not use a response store."
   }
 }
 
 variable "create_valkey_response_store" {
   type        = bool
-  description = "Create or reuse Valkey for response storage. Must be false in WebSocket mode (async) — responses are pushed over the WebSocket connection and a response store is not used."
+  description = "Create or reuse Valkey for response storage. Must be false in the websocket modes — responses are pushed over the WebSocket connection and a response store is not used."
   default     = false
   nullable    = false
   validation {
     condition     = !(var.create_valkey_response_store && contains(["websocket", "websocket_streaming"], var.execution_mode))
-    error_message = "create_valkey_response_store must be false when execution_mode is 'async'. WebSocket mode pushes responses directly over the connection and do not use a response store."
+    error_message = "create_valkey_response_store must be false in the websocket modes. WebSocket delivery pushes responses directly over the connection and do not use a response store."
   }
   validation {
     condition     = !(var.create_valkey_response_store && var.create_redis_response_store)
@@ -202,7 +202,7 @@ variable "api_version" {
   default     = "v1"
   validation {
     condition     = contains(["websocket", "websocket_streaming"], var.execution_mode) || (var.api_version != null && length(trimspace(var.api_version)) > 0)
-    error_message = "api_version must not be null, empty, or whitespace-only when execution_mode is not the websocket mode ('async')."
+    error_message = "api_version must not be null, empty, or whitespace-only when execution_mode is not a websocket mode."
   }
 }
 
@@ -212,7 +212,7 @@ variable "agent_endpoint" {
   default     = "chat"
   validation {
     condition     = contains(["websocket", "websocket_streaming"], var.execution_mode) || (var.agent_endpoint != null && length(trimspace(var.agent_endpoint)) > 0)
-    error_message = "agent_endpoint must not be null, empty, or whitespace-only when execution_mode is not the websocket mode ('async')."
+    error_message = "agent_endpoint must not be null, empty, or whitespace-only when execution_mode is not a websocket mode."
   }
 }
 
@@ -222,7 +222,7 @@ variable "api_base_path" {
   default     = "api"
   validation {
     condition     = contains(["websocket", "websocket_streaming"], var.execution_mode) || (var.api_base_path != null && length(trimspace(var.api_base_path)) > 0)
-    error_message = "api_base_path must not be whitespace-only when provided and execution_mode is not the websocket mode ('async'). Use null or empty string to omit."
+    error_message = "api_base_path must not be whitespace-only when provided and execution_mode is not a websocket mode. Use null or empty string to omit."
   }
 }
 
@@ -251,7 +251,7 @@ variable "ws_routes" {
 
   validation {
     condition     = contains(["websocket", "websocket_streaming"], var.execution_mode) || length(var.ws_routes) == 0
-    error_message = "'ws_routes' can only be defined in the 'async' (websocket) execution mode."
+    error_message = "'ws_routes' can only be defined in the websocket execution modes."
   }
 
   validation {
@@ -291,7 +291,7 @@ variable "gateway_endpoints" {
 
   validation {
     condition     = !contains(["websocket", "websocket_streaming"], var.execution_mode) || length(var.gateway_endpoints) == 0
-    error_message = "'gateway_endpoints' cannot be defined in the 'async' (websocket) execution mode."
+    error_message = "'gateway_endpoints' cannot be defined in the websocket execution modes."
   }
 }
 
@@ -312,7 +312,7 @@ variable "authorizer" {
   default = null
   validation {
     condition     = !(contains(["websocket", "websocket_streaming"], var.execution_mode) && var.authorizer != null)
-    error_message = "'authorizer' cannot be defined in the 'async' (websocket) execution mode."
+    error_message = "'authorizer' cannot be defined in the websocket execution modes."
   }
 }
 
@@ -332,7 +332,7 @@ variable "ws_connection_handler" {
   default = {}
   validation {
     condition     = !contains(["websocket", "websocket_streaming"], var.execution_mode) || try(var.ws_connection_handler.package_path, null) != null
-    error_message = "ws_connection_handler.package_path is required when execution_mode is 'async'."
+    error_message = "ws_connection_handler.package_path is required in the websocket modes."
   }
 }
 

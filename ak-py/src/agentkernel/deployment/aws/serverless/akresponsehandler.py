@@ -131,7 +131,7 @@ class ResponseHandler(LambdaSQSConsumer):
         Process a single SQS record: deliver it to its messaging platform, or per the execution mode.
 
         - Integration traffic (an ``integration`` attribute): deliver to the platform, in every mode
-        - async mode: Broadcast via WebSocket (STREAM_CHUNK for delta replies, CHAT_RESPONSE otherwise)
+        - websocket modes: Broadcast via WebSocket (STREAM_CHUNK when streaming, CHAT_RESPONSE otherwise)
         - Other modes: Store in response store
 
         :param record: SQS record containing the response payload
@@ -177,7 +177,7 @@ class ResponseHandler(LambdaSQSConsumer):
         Handle messages that have reached their maximum retry count based on execution mode.
 
         - Integration traffic: send the platform's generic error message
-        - async mode: Broadcast error via WebSocket (an error chunk for delta replies)
+        - websocket modes: Broadcast error via WebSocket (an error chunk when streaming)
         - Other modes: Store error message in response store
 
         :param record: SQS record that failed processing after all retries

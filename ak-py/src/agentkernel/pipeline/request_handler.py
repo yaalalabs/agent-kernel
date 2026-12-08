@@ -665,7 +665,10 @@ class RequestHandler(RestHandler):
         if self._config.execution.is_websocket:
             raise HTTPException(
                 status_code=400,
-                detail={"error": "ASYNC mode delivers responses over the WebSocket route: connect to /ws instead", "session_id": body.session_id},
+                detail={
+                    "error": "the websocket modes deliver responses over the WebSocket route: connect to /ws instead",
+                    "session_id": body.session_id,
+                },
             )
         if self._config.execution.is_sse and not self._store_can_serve_sse():
             raise HTTPException(

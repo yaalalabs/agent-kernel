@@ -215,7 +215,7 @@ class ECSWebSocketSystemRequestHandler(ECSWebSocketHandlerBase):
 
 
 class ECSWebSocketRequestHandler(ECSWebSocketHandlerBase):
-    """ECS + API Gateway WebSocket application handler (async mode): the built-in chat route plus custom routes.
+    """ECS + API Gateway WebSocket application handler (the websocket modes): the built-in chat route plus custom routes.
 
     Framework-managed (not a subclassing extension point); the principal is resolved from the connection store, not
     re-authenticated per frame. Chat has two paths by config: queue mode enqueues to SQS (never touches ChatService),

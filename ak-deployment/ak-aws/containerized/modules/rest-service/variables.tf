@@ -198,7 +198,7 @@ variable "queue_config" {
   })
 }
 
-# WebSocket mode (async)
+# WebSocket modes
 
 variable "execution_mode" {
   type        = string
@@ -208,7 +208,7 @@ variable "execution_mode" {
 
 variable "websocket_mode" {
   type        = bool
-  description = "Whether the WebSocket execution mode (async) is enabled"
+  description = "Whether a websocket execution mode is enabled"
   default     = false
 }
 

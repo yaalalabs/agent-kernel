@@ -873,10 +873,10 @@ Configure queue-backed and serverless execution behavior.
 
 - **Execution Mode**
   - **Field**: `execution.mode`
-  - **Options**: `rest`, `rest_polling`, `async`, `realtime`
+  - **Options**: `rest`, `rest_streaming`, `rest_polling`, `websocket`, `websocket_streaming`, `realtime`
   - **Default**: `None` (runs as `rest`)
   - **Description**: How a request is invoked: `rest` (REST, wait for the reply), `rest_polling`
-    (REST, submit then poll), `async` (WebSocket only), `realtime` (persistent realtime sockets, e.g.
+    (REST, submit then poll), `websocket` / `websocket_streaming` (WebSocket only), `realtime` (persistent realtime sockets, e.g.
     the LiveKit voice gateway). `stream` was removed and fails at config load with `AKConfigError`:
     set `mode: rest_streaming` for SSE over REST, or `mode: websocket_streaming` for
     chunks over WebSocket
@@ -887,9 +887,9 @@ Configure queue-backed and serverless execution behavior.
   - **Options**: `complete`, `delta`
   - **Default**: `None` (resolves to `delta` for `realtime`, `complete` otherwise)
   - **Description**: How much of the reply each delivered message carries. `complete` sends the whole
-    reply in one message (JSON under `rest`, one `CHAT_RESPONSE` under `async`); `delta` sends one
+    reply in one message (JSON under `rest`, one `CHAT_RESPONSE` under `websocket`); the streaming modes send one
     message per chunk (SSE under `rest`, one `STREAM_CHUNK` per chunk ending with `done: true`
-    under `async`). `rest_polling` + `delta` and `realtime` + `complete` fail at config load. AWS
+    under `websocket_streaming`). The pairs no transport can deliver have no name. AWS
     Lambda (REST router init) and ECS queue mode (`terraform plan`) refuse `rest_streaming`;
     use `websocket_streaming` there
   - **Environment Variable**: `AK_EXECUTION__MODE`

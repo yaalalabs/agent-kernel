@@ -1046,7 +1046,7 @@ export AK_GUARDRAIL__OUTPUT__VERSION=1  # AWS Bedrock guardrail version
 
 ```bash
 # Execution mode
-export AK_EXECUTION__MODE=rest  # Options: 'rest', 'rest_polling', 'async', 'realtime'
+export AK_EXECUTION__MODE=rest  # Options: 'rest', 'rest_streaming', 'rest_polling', 'websocket', 'websocket_streaming', 'realtime'
 
 # Queue configuration
 export AK_EXECUTION__QUEUES__INPUT__URL=https://sqs.us-east-1.amazonaws.com/123456789012/agent-input
@@ -1104,8 +1104,8 @@ not say whether streaming was wanted.
 | `rest_sync` | unset or `complete` | `rest` |
 | `rest_sync` | `delta` | `rest_streaming` |
 | `rest_async` | unset or `complete` | `rest_polling` |
-| `async` | unset or `complete` | `websocket` |
-| `async` | `delta` | `websocket_streaming` |
+| `websocket` | unset or `complete` | `websocket` |
+| `websocket` | `delta` | `websocket_streaming` |
 | `realtime` | unset or `delta` | `realtime` |
 | `stream` (removed earlier) | — | `rest_streaming` or `websocket_streaming` |
 
@@ -1585,7 +1585,7 @@ Example validation errors:
 export AK_SESSION__TYPE=invalid_storage  # Must be 'in_memory', 'redis', 'valkey', 'dynamodb', 'cosmosdb', or 'firestore'
 export AK_A2A__TASK_STORE_TYPE=invalid   # Must be 'in_memory' or 'redis'
 export AK_TRACE__TYPE=invalid_tracer     # Must be 'langfuse', 'openllmetry', 'logfire', 'cloudwatch', or a dotted BaseTrace path
-export AK_EXECUTION__MODE=invalid        # Must be 'rest', 'rest_polling', 'async', or 'realtime' ('stream' was removed)
+export AK_EXECUTION__MODE=invalid        # Must be one of the six execution mode names ('stream' was removed)
 ```
 
 ## Best Practices

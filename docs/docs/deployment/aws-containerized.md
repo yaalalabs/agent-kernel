@@ -471,7 +471,7 @@ internal NLB + VPC Link V1, a DynamoDB connections table (hash `user_id`, the pr
 (`execute-api:ManageConnections` + connections-table CRUD/Query). The DynamoDB response store
 is simply never created in WebSocket mode: replies are always pushed over the connection
 instead of stored. `gateway_endpoints` specifically has a Terraform validation rule rejecting
-it in `async` mode.
+it in the websocket modes.
 
 For the full examples see [examples/aws-containerized/openai-websocket](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-websocket)
 (direct mode, async), [examples/aws-containerized/openai-websocket-scalable](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-websocket-scalable)
