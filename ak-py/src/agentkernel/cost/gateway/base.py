@@ -1,5 +1,6 @@
 """The LLM gateway contract (#954, spec.md "LLM gateway"): what every gateway declares and does, and the factory."""
 
+import decimal
 import hashlib
 import logging
 from abc import ABC, abstractmethod
@@ -56,7 +57,7 @@ class LLMGateway(ABC):
         *,
         secrets: SecretManager | None = None,
         transport: httpx.BaseTransport | None = None,
-    ):
+    ) -> None:
         """
         :param config: The ``cost.gateway`` block. A bring-your-own gateway reads its own settings from ``model_extra``.
         :param secrets: The secret manager the admin key is read through; the process-wide one when omitted.
@@ -223,21 +224,15 @@ class LLMGateway(ABC):
         """
         try:
             yield
-        except (ValueError, KeyError, TypeError, AttributeError) as e:
-            detail = f"unreadable answer: {type(e).__name__}: {e}"[: self._DETAIL_LIMIT]
-            raise error(operation, status, self._redact(detail, ())) from None
+        except (ValueError, KeyError, TypeError, AttributeError, decimal.InvalidOperation) as e:
+            raise error(operation, status, self._redact(f"unreadable answer: {type(e).__name__}: {e}", ())) from None
 
     @staticmethod
     def _detail(response: httpx.Response) -> str:
         """
         The gateway's own message: ``{"error": {"message"}}``, ``{"error": "..."}`` or ``{"detail": ...}``; a body
-        that is not JSON as its text (Agentgateway answers errors in plain text); else the reason phrase. Cut at
-        ``_DETAIL_LIMIT`` characters.
+        that is not JSON as its text (Agentgateway answers errors in plain text); else the reason phrase.
         """
-        return LLMGateway._message(response)[: LLMGateway._DETAIL_LIMIT]
-
-    @staticmethod
-    def _message(response: httpx.Response) -> str:
         try:
             body = response.json()
         except ValueError:
@@ -253,10 +248,11 @@ class LLMGateway(ABC):
         return response.reason_phrase
 
     def _redact(self, text: str, values: Iterable[str]) -> str:
+        """Replaces the admin key and ``values`` in an error detail, then cuts it at ``_DETAIL_LIMIT`` characters."""
         for value in (self._admin_key, *values):
             if value:
                 text = text.replace(value, self._REDACTED)
-        return text
+        return text[: self._DETAIL_LIMIT]
 
 
 class LLMGatewayFactory:

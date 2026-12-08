@@ -325,6 +325,9 @@ class TestFetchUsage:
             httpx.Response(200, text="<html>login</html>"),
             httpx.Response(200, json={"data": [{"user": ALICE, "spend": 0.1}], "total_pages": 1}),
             httpx.Response(200, json=["not", "an", "object"]),
+            httpx.Response(200, json={}),
+            httpx.Response(200, json={"data": []}),
+            httpx.Response(200, json={"data": [{"user": ALICE, "spend": "abc", "startTime": START.isoformat()}], "total_pages": 1}),
         ],
     )
     def test_an_answer_that_does_not_parse_is_a_usage_retrieval_error(self, answer):
@@ -355,6 +358,20 @@ class TestFetchUsage:
             "currency": "USD",
             "timestamp": START,
         }
+
+    def test_rows_outside_the_half_open_window_are_dropped(self, gateway, proxy):
+        # LiteLLM's bounds are inclusive and whole seconds: it hands back a row at `end` and one just before `start`.
+        start = START + timedelta(milliseconds=500)
+        proxy.seed(3)
+        proxy.rows[0]["startTime"] = START.isoformat()  # in start's second, before start
+        proxy.rows[2]["startTime"] = END.isoformat()
+        report = gateway.fetch_usage(UsageQuery(user_id=ALICE, start=start, end=END))
+        assert [row.request_id for row in report.rows] == ["req-1"] and report.input_tokens == 10
+
+    def test_a_start_time_without_an_offset_is_utc(self, gateway, proxy):
+        proxy.seed(1)
+        proxy.rows[0]["startTime"] = "2026-12-01 00:00:00"
+        assert gateway.fetch_usage(UsageQuery(user_id=ALICE, start=START, end=END)).rows[0].timestamp == START
 
     def test_a_failed_call_costing_zero_stays_zero_and_metadata_may_be_bare(self, gateway, proxy):
         proxy.seed(1)

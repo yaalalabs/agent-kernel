@@ -143,11 +143,10 @@ class AgentgatewayGateway(LLMGateway):
         # The record holds what was set (`window.rolling`); /api/budgets/status gives the window in milliseconds.
         self._ensure_checked()
         records = self._records(self.alias_for(user_id))
-        budgets = (records[0]["value"].get("budgets") or []) if records else []
-        for entry in budgets:
-            duration = (entry.get("window") or {}).get("rolling")
-            if entry.get("name") == self._BUDGET_NAME and duration:
-                with self._reading("read budget", 200):
+        with self._reading("read budget", 200):
+            for entry in (records[0]["value"].get("budgets") or []) if records else []:
+                duration = (entry.get("window") or {}).get("rolling")
+                if entry.get("name") == self._BUDGET_NAME and duration:
                     return Budget(max_budget=entry["limit"]["amount"], duration=duration)
         return None
 
@@ -197,7 +196,11 @@ class AgentgatewayGateway(LLMGateway):
     # usage
 
     def fetch_usage(self, query: UsageQuery) -> UsageReport:
-        self._ensure_checked()
+        try:
+            self._ensure_checked()
+        except GatewayAdminError as e:
+            # A usage read fails as a usage read; the check stays pending, so the next call tries it again.
+            raise UsageRetrievalError(e.operation, e.status_code, e.detail) from None
         filters = {}
         for field, (usage_filter, attribute) in self._FILTERS.items():
             value = getattr(query, field)
@@ -223,7 +226,7 @@ class AgentgatewayGateway(LLMGateway):
             raise UsageRetrievalError(e.operation, 422, detail) from None
         with self._reading("fetch usage", response.status_code, UsageRetrievalError):
             answer = response.json()
-            rows = [self._row(log) for log in answer.get("logs") or []]
+            rows = [self._row(log) for log in answer["logs"]]
             next_position = answer.get("nextCursor") or None
         return UsageReport.from_rows(query, "USD", rows, next_position)
 

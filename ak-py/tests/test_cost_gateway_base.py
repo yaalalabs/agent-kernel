@@ -1,6 +1,7 @@
 """The LLM gateway contract (#954, spec.md "LLM gateway"): the base's admin client, the factory's checks, and
 LLMGatewayContract run over an in-test fake gateway."""
 
+import decimal
 import json
 import logging
 from datetime import UTC, datetime, timedelta
@@ -14,7 +15,7 @@ from agentkernel.core.config import _CostConfig, _CostGatewayConfig
 from agentkernel.core.util.error_util import GatewayAdminError, GatewayError
 from agentkernel.core.util.factory import AKConfigError
 from agentkernel.cost import GatewayCapabilities, LLMGateway, LLMGatewayFactory, UnsupportedCapabilityError, UsageRetrievalError
-from agentkernel.cost.model import ModelUsage, UsageQuery, UsageReport, UserKey
+from agentkernel.cost.model import Attribution, Budget, ModelUsage, UsageQuery, UsageReport, UserKey
 from agentkernel.cost.testing import LLMGatewayContract
 from agentkernel.secret import SecretManager, SecretProvider
 
@@ -69,31 +70,31 @@ class _FakeGateway(LLMGateway):
 
     capabilities = GatewayCapabilities(user_keys=True, user_budgets=True, usage_filters=frozenset({"user", "session", "request"}))
 
-    def route(self, model):
+    def route(self, model: str) -> tuple[str, str]:
         return f"fake/{model}", self._config.base_url
 
-    def attribution_headers(self, attribution):
+    def attribution_headers(self, attribution: Attribution) -> dict[str, str]:
         return {"x-fake-user": attribution.user_id}
 
-    def error_from(self, error):
+    def error_from(self, error: BaseException) -> GatewayError | None:
         return GatewayError(error.status_code, error.message) if isinstance(error, _Refused) else None
 
-    def validate_duration(self, duration):
+    def validate_duration(self, duration: str) -> None:
         if not duration.endswith("d") or not duration[:-1].isdigit():
             raise ValueError("a duration is a number of days, such as 30d")
 
-    def create_user_key(self, user_id, budget, key):
+    def create_user_key(self, user_id: str, budget: Budget | None, key: str) -> UserKey:
         alias = self.alias_for(user_id)
         self._request("create user key", "POST", "/keys", json={"user_id": user_id, "alias": alias, "key": key}, redact=(key,))
         return UserKey(key=key, alias=alias)
 
-    def update_budget(self, user_id, budget, key):
+    def update_budget(self, user_id: str, budget: Budget, key: str) -> Budget:
         return budget
 
-    def revoke_user_key(self, user_id):
+    def revoke_user_key(self, user_id: str) -> None:
         self._request("revoke user key", "DELETE", f"/keys/{self.alias_for(user_id)}", accept=frozenset({404}))
 
-    def fetch_usage(self, query):
+    def fetch_usage(self, query: UsageQuery) -> UsageReport:
         offset = int(query.position or 0)
         body = self._request(
             "fetch usage",
@@ -114,13 +115,13 @@ class _BareGateway(LLMGateway):
 
     capabilities = GatewayCapabilities()
 
-    def route(self, model):
+    def route(self, model: str) -> tuple[str, str]:
         return model, self._config.base_url
 
-    def attribution_headers(self, attribution):
+    def attribution_headers(self, attribution: Attribution) -> dict[str, str]:
         return {}
 
-    def error_from(self, error):
+    def error_from(self, error: BaseException) -> GatewayError | None:
         return GatewayError(error.status_code, error.message) if isinstance(error, _Refused) else None
 
 
@@ -277,6 +278,11 @@ class TestRaiseForStatus:
     def test_a_long_json_message_is_cut(self):
         assert len(self._fail(httpx.Response(400, json={"error": {"message": "x" * 2000}})).detail) == 500
 
+    def test_a_key_crossing_the_cut_is_redacted_whole(self):
+        detail = self._fail(httpx.Response(400, text="x" * 480 + ADMIN_KEY + "y" * 100)).detail
+        assert detail == "x" * 480 + "***" + "y" * 17
+        assert ADMIN_KEY[:5] not in detail
+
     def test_an_empty_body_gives_the_reason_phrase(self):
         assert self._fail(httpx.Response(502)).detail == "Bad Gateway"
 
@@ -307,7 +313,7 @@ class TestRaiseForStatus:
             _build(api=respond).fetch_usage(UsageQuery(user_id="u", start=START, end=START + timedelta(days=1)))
         assert raised.value.operation == "fetch usage"
 
-    @pytest.mark.parametrize("raised", [ValueError, KeyError, TypeError, AttributeError])
+    @pytest.mark.parametrize("raised", [ValueError, KeyError, TypeError, AttributeError, decimal.InvalidOperation])
     def test_an_answer_that_does_not_parse_is_the_gateways_failure(self, raised):
         gateway = _build(admin_key=ADMIN_KEY)
         with pytest.raises(UsageRetrievalError) as caught, gateway._reading("fetch usage", 200, UsageRetrievalError):

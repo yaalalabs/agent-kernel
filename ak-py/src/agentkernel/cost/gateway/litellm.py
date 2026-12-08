@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -128,8 +129,7 @@ class LiteLLMGateway(LLMGateway):
         if page < 1:
             raise ValueError("Invalid usage cursor")
         params: dict[str, Any] = {
-            # shortcut: LiteLLM's end_date is inclusive at second precision, so a call in the window's end second is
-            # counted; exact if LiteLLM ever takes an exclusive bound.
+            # LiteLLM's bounds are inclusive at second precision; rows outside [start, end) are dropped below.
             "start_date": query.start.strftime(self._DATE_FORMAT),
             "end_date": query.end.strftime(self._DATE_FORMAT),
             "page": page,
@@ -144,12 +144,12 @@ class LiteLLMGateway(LLMGateway):
         response = self._request("fetch usage", "GET", "/spend/logs/v2", params=params, error=UsageRetrievalError)
         with self._reading("fetch usage", response.status_code, UsageRetrievalError):
             body = response.json()
-            rows = [self._row(row) for row in body.get("data") or []]
-            next_position = str(page + 1) if page < int(body.get("total_pages") or 0) else None
+            rows = [row for row in map(self._row, body["data"]) if query.start <= row.timestamp < query.end]
+            next_position = str(page + 1) if page < int(body["total_pages"]) else None
         return UsageReport.from_rows(query, "USD", rows, next_position)
 
-    @staticmethod
-    def _row(row: dict[str, Any]) -> ModelUsage:
+    @classmethod
+    def _row(cls, row: dict[str, Any]) -> ModelUsage:
         """One spend-log row (``proxy/schema.prisma`` LiteLLM_SpendLogs)."""
         metadata = row.get("metadata") or {}
         ak = (metadata.get("spend_logs_metadata") if isinstance(metadata, dict) else None) or {}
@@ -164,5 +164,11 @@ class LiteLLMGateway(LLMGateway):
             output_tokens=row.get("completion_tokens"),
             cost=None if spend is None else Decimal(str(spend)),
             currency="USD",
-            timestamp=row["startTime"],
+            timestamp=cls._utc(row["startTime"]),
         )
+
+    @staticmethod
+    def _utc(value: str) -> datetime:
+        # LiteLLM stores UTC; a timestamp without an offset is read as UTC.
+        stamp = datetime.fromisoformat(value)
+        return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)

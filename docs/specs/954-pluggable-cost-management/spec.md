@@ -285,9 +285,10 @@ class LLMGateway(ABC):
   - the admin key, when set, as `Authorization: Bearer`
   - A non-2xx answer, or no answer, becomes `GatewayAdminError(operation, status, detail)` through a shared
     `_raise_for_status` on the base. The detail is read from `{"error": {"message": ...}}`, `{"error": "..."}` or
-    `{"detail": ...}`; a body that is not JSON as its text, cut at 500 characters (Agentgateway answers its errors in
-    plain text); else the HTTP reason phrase.
-  - The admin key and any user key are redacted from the detail.
+    `{"detail": ...}`; a body that is not JSON as its text (Agentgateway answers its errors in plain text); else the
+    HTTP reason phrase.
+  - The admin key and any user key are redacted from the detail, which is then cut at 500 characters, so a cut never
+    leaves part of a key.
   - A 2xx answer that does not parse into the shape the adapter reads (not JSON, a missing field) becomes the same
     error, through `_reading`, with `unreadable answer: ...` as its detail. It is never left a `ValueError`, which the
     routes answer as the caller's 400.
@@ -321,7 +322,7 @@ capabilities = GatewayCapabilities(user_keys=True, user_budgets=True,
 | `update_budget` | `POST /user/update` `{user_id, max_budget, budget_duration}` | `internal_user_endpoints.py:1667`; `proxy/_types.py:2007` |
 | `current_budget` | `GET /user/info?user_id=` → `user_info.max_budget`, `budget_duration` | `internal_user_endpoints.py:928` |
 | `revoke_user_key` | `POST /key/delete` `{key_aliases: [alias]}` | `proxy/_types.py:1514` |
-| `fetch_usage` | `GET /spend/logs/v2?user_id=&session_id=&start_date=&end_date=&page=&page_size=<limit>&sort_by=startTime&sort_order=asc`. Dates `YYYY-MM-DD HH:MM:SS` UTC. One page per call: `page` is `int(position)`, 1 when `None`; the next position is `str(page + 1)` while `page < total_pages`, else `None`. Offset paging over batched spend-log writes, so page sums are best effort (design.md) | `spend_management_endpoints.py:2459`, `:2514`, `:2548-2556`, `:2661-2668`, `:3059` |
+| `fetch_usage` | `GET /spend/logs/v2?user_id=&session_id=&start_date=&end_date=&page=&page_size=<limit>&sort_by=startTime&sort_order=asc`. Dates `YYYY-MM-DD HH:MM:SS` UTC. One page per call: `page` is `int(position)`, 1 when `None`; the next position is `str(page + 1)` while `page < total_pages`, else `None`. LiteLLM's bounds are inclusive and whole seconds, so rows outside `[start, end)` are dropped (a `startTime` without an offset is UTC); `data` and `total_pages` are required. Offset paging over batched spend-log writes, so page sums are best effort (design.md) | `spend_management_endpoints.py:2459`, `:2514`, `:2548-2556`, `:2661-2668`, `:3059` |
 | `attribution_headers` | `x-litellm-session-id: <session>`, `x-litellm-spend-logs-metadata: {"ak_agent_id","ak_request_id"}` (JSON) | `litellm_pre_call_utils.py:84`, `:1322-1330` |
 | `attribution_body` | not overridden (`{}`). The `x-litellm-session-id` header alone sets the session under both `missing_session_id` values. The SDK's `metadata=` kwarg never reaches the proxy ([research/gateway-verification.md](research/gateway-verification.md) 1–3) | |
 | `error_from` | `error.body["message"]`, the envelope's `error` object as the SDK keeps it, with the status from `error.status_code`. No body (a connection error, an answer that is not the envelope) → `None`, so the error keeps its existing handling. Not `.response.json()`: LiteLLM's exceptions carry a synthetic response with no body, and `.message` is prefixed `litellm.<Type>: Litellm_proxyException -` (verified, [research/gateway-verification.md](research/gateway-verification.md) 14) | the OpenAI error envelope, `proxy_server.py:1919-1927` |
