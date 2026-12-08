@@ -79,10 +79,13 @@ locals {
   user_endpoints = [for ep in var.gateway_endpoints : { path = ep.path, method = ep.method, authorize = true }]
   # A2A and MCP: /<name> and /<name>/{proxy+}, for the verbs ProtocolPaths.ROUTES registers in the request-handler Lambda.
   # No API Gateway authorizer: the application authenticates the bearer token itself.
+  # One method per verb (not ANY): the router looks a route up by template and verb, and these must equal the verbs in
+  # ProtocolPaths.ROUTES (tests/test_lambda_protocol_host.py checks it).
+  protocol_methods = ["GET", "POST", "DELETE"]
   protocol_endpoints = flatten([
     for name in concat(var.enable_a2a_server ? ["a2a"] : [], var.enable_mcp_server ? ["mcp"] : []) : [
       for path in [name, "${name}/{proxy+}"] : [
-        for method in ["GET", "POST", "DELETE"] : { path = path, method = method, authorize = false }
+        for method in local.protocol_methods : { path = path, method = method, authorize = false }
       ]
     ]
   ])
