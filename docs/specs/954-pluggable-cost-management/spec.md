@@ -418,7 +418,7 @@ class UserKeyStore(ABC):
     - `_overwrite` is `driver.set(key, value)`
     - no TTL
   - `DynamoDBUserKeyStore`: partition key `user_key` (S), attribute `value` (B). `_write_if_absent` is a new
-    `DynamoDBDriver.put_if_absent(item, key_name) -> bool`: `put_item` with `ConditionExpression=attribute_not_exists(<key_name>)`,
+    `DynamoDBDriver.put_if_absent(item) -> bool`: `put_item` with `ConditionExpression=attribute_not_exists(<partition key>)`,
     returning `False` on `ConditionalCheckFailedException`. It goes beside `put` (`core/util/driver/dynamodb.py:137`).
     Reads use `get(..., consistent=True)`.
 - **`UserKeyStoreFactory.create(key_store_config)`:** the `core/util/factory.py` shape, `in_memory` by default, dotted
