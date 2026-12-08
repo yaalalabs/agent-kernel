@@ -122,6 +122,24 @@ class TestSessionPublication:
         session._publish_run(_principal(), None)
         assert session.get_tool_filter() is None
 
+    def test_the_request_id_is_published_and_unpublished_with_the_run(self):
+        """#954: the run's request id is published beside the principal and reserved like it."""
+        session = Session("s1")
+        assert session.get_request_id() is None
+        session._publish_run(_principal(), None, "req-1")
+        assert session.get_request_id() == "req-1"
+        with pytest.raises(ValueError, match="reserved for Agent Kernel"):
+            session.get_volatile_cache().set("ak.request_id", "forged")
+        session._unpublish_run()
+        assert session.get_request_id() is None
+
+    def test_publishing_without_a_request_id_clears_a_stale_one(self):
+        """The realtime pool publishes without an id; an id left by an earlier run must not leak into it."""
+        session = Session("s1")
+        session._publish_run(_principal(), None, "req-1")
+        session._publish_run(_principal(), None)
+        assert session.get_request_id() is None
+
     def test_the_principal_lives_in_the_volatile_cache_only(self):
         session = Session("s1")
         session._publish_run(_principal(), None)

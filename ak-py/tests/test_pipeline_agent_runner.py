@@ -188,6 +188,19 @@ class TestAgentRunner:
         [out] = _fetch_output(transport)
         assert json.loads(out.body)["result"] == content
 
+    @pytest.mark.parametrize("body_id, expected", [(None, "r1"), ("body-id", "body-id")])
+    def test_the_attribute_request_id_is_set_on_a_body_without_one(self, body_id, expected):
+        """#954: the run publishes the id the queue carries, so the body gets it when it has none."""
+        message = _input_msg()
+        if body_id:
+            message.body = json.dumps({**json.loads(message.body), "request_id": body_id})
+        chat_service = MagicMock()
+        chat_service.process_chat_request.return_value = (200, {"result": "ok", "session_id": "s1"})
+
+        AgentRunner(transport=InMemoryTransport(), chat_service=chat_service).process(message)
+
+        assert chat_service.process_chat_request.call_args.kwargs["req"].request_id == expected
+
     def test_missing_request_id_raises(self):
         runner = AgentRunner(transport=InMemoryTransport(), chat_service=MagicMock())
         with pytest.raises(ValueError, match="request_id"):
