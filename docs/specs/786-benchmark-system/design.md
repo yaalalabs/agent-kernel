@@ -503,7 +503,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
     aws.ecs_api:
       poll_interval_s: 5           # no default
     sqs:
-      poll_interval_s: 5           # no default
+      poll_interval_s: 0           # read again as soon as the last read returns: short in-flight peaks are missed otherwise
 
   host_settings:                   # per-host settings
     lambda:

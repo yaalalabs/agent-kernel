@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 from ak_bench.fetchers.aws.common.session import AwsClients
@@ -19,10 +20,13 @@ class SqsQueueDepthFetcher(QueueDepthFetcher):
         if not deployment.queues:
             return QueueInfo()
         sqs = self.clients.get("sqs", deployment.settings["region"])
+        # read every queue at once: a round takes one call's time, not one per queue
+        with ThreadPoolExecutor(len(deployment.queues)) as pool:
+            replies = pool.map(lambda ids: sqs.get_queue_attributes(QueueUrl=ids["url"], AttributeNames=self.ATTRIBUTES), deployment.queues.values())
         samples = []
-        for queue, ids in deployment.queues.items():
+        for queue, reply in zip(deployment.queues, replies, strict=True):
             # attribute values come back as strings
-            counts = {k: int(v) for k, v in sqs.get_queue_attributes(QueueUrl=ids["url"], AttributeNames=self.ATTRIBUTES)["Attributes"].items()}
+            counts = {k: int(v) for k, v in reply["Attributes"].items()}
             # a delayed message (delay queue) is not picked up yet, like a visible one: both count as waiting, so the
             # cool-down never reads a queue as empty while a message is still on hold
             waiting = counts["ApproximateNumberOfMessages"] + counts["ApproximateNumberOfMessagesDelayed"]

@@ -24,7 +24,7 @@ fetchers:                        # settings per fetcher, by its registered name
   default:
     poll_interval_s: 5           # no default; 0 = read again as soon as the last read returns; for a during_step fetcher not listed here that the host gives no interval
   sqs:
-    poll_interval_s: 5           # no default
+    poll_interval_s: 1           # read again as soon as the last read returns: short in-flight peaks are missed otherwise
 
 host_settings:                   # per-host settings; keys other than max_cooldown_s go to deploy.sh
   lambda:
