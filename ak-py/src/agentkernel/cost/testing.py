@@ -66,13 +66,13 @@ class LLMGatewayContract:
         raise NotImplementedError("subclasses of a gateway with user_keys must override `live_keys`")
 
     @staticmethod
-    def _window() -> dict:
+    def _window() -> dict[str, datetime]:
         end = datetime.now(UTC)
         return {"start": end - timedelta(days=1), "end": end}
 
     # 1. every undeclared operation raises
 
-    def test_contract_undeclared_key_operations_raise(self, gateway):
+    def test_contract_undeclared_key_operations_raise(self, gateway: LLMGateway) -> None:
         if gateway.instance_capabilities.user_keys:
             pytest.skip("the gateway declares user_keys")
         with pytest.raises(UnsupportedCapabilityError):
@@ -80,14 +80,14 @@ class LLMGatewayContract:
         with pytest.raises(UnsupportedCapabilityError):
             gateway.revoke_user_key("contract|user")
 
-    def test_contract_undeclared_budgets_raise(self, gateway):
+    def test_contract_undeclared_budgets_raise(self, gateway: LLMGateway) -> None:
         if gateway.instance_capabilities.user_budgets:
             pytest.skip("the gateway declares user_budgets")
         with pytest.raises(UnsupportedCapabilityError):
             gateway.update_budget("contract|user", Budget(max_budget=1, duration="30d"), "sk-ak-contract")
 
     @pytest.mark.parametrize("usage_filter, field", [("user", "user_id"), ("session", "session_id"), ("request", "request_id")])
-    def test_contract_an_undeclared_usage_filter_raises(self, gateway, usage_filter, field):
+    def test_contract_an_undeclared_usage_filter_raises(self, gateway: LLMGateway, usage_filter: str, field: str) -> None:
         if usage_filter in gateway.instance_capabilities.usage_filters:
             pytest.skip(f"the gateway declares the {usage_filter} filter")
         with pytest.raises(UnsupportedCapabilityError):
@@ -95,7 +95,7 @@ class LLMGatewayContract:
 
     # 2. a failed fetch raises UsageRetrievalError and never returns zero
 
-    def test_contract_a_failed_fetch_raises(self, gateway, request):
+    def test_contract_a_failed_fetch_raises(self, gateway: LLMGateway, request: pytest.FixtureRequest) -> None:
         filters = gateway.instance_capabilities.usage_filters
         if not filters:
             pytest.skip("the gateway declares no usage filters")
@@ -106,7 +106,7 @@ class LLMGatewayContract:
 
     # 3. a page's cursor returns the next page, and the last page's cursor is None
 
-    def test_contract_pages_follow_the_cursor_to_the_end(self, gateway, request):
+    def test_contract_pages_follow_the_cursor_to_the_end(self, gateway: LLMGateway, request: pytest.FixtureRequest) -> None:
         if not gateway.instance_capabilities.usage_filters:
             pytest.skip("the gateway declares no usage filters")
         query = request.getfixturevalue("usage_query")
@@ -122,7 +122,7 @@ class LLMGatewayContract:
 
     # 4. re-sending create_user_key with the same value succeeds and leaves one live key
 
-    def test_contract_a_resent_key_succeeds_and_leaves_one_live_key(self, gateway):
+    def test_contract_a_resent_key_succeeds_and_leaves_one_live_key(self, gateway: LLMGateway) -> None:
         if not gateway.instance_capabilities.user_keys:
             pytest.skip("the gateway does not declare user_keys")
         user_id, key = f"contract|{uuid.uuid4().hex}", f"sk-ak-contract-{uuid.uuid4().hex}"
@@ -137,31 +137,31 @@ class LLMGatewayContract:
 
     # 5. error_from returns the gateway's own message for a recorded refusal
 
-    def test_contract_a_refusal_is_relayed(self, gateway, refusal):
+    def test_contract_a_refusal_is_relayed(self, gateway: LLMGateway, refusal: tuple[BaseException, int, str]) -> None:
         error, status, message = refusal
         relayed = gateway.error_from(error)
         assert isinstance(relayed, GatewayError)
         assert (relayed.status_code, relayed.message) == (status, message)
 
-    def test_contract_another_error_is_not_the_gateways(self, gateway):
+    def test_contract_another_error_is_not_the_gateways(self, gateway: LLMGateway) -> None:
         assert gateway.error_from(ValueError("not from the gateway")) is None
 
     # 6. the basics
 
-    def test_contract_route(self, gateway):
+    def test_contract_route(self, gateway: LLMGateway) -> None:
         model, api_base = gateway.route("gpt-4o-mini")
         assert isinstance(model, str) and model and isinstance(api_base, str) and api_base
 
-    def test_contract_attribution_headers_are_strings(self, gateway):
+    def test_contract_attribution_headers_are_strings(self, gateway: LLMGateway) -> None:
         headers = gateway.attribution_headers(Attribution(user_id="iss|u", session_id="s", agent_id="a", request_id="r"))
         assert all(isinstance(name, str) and isinstance(value, str) for name, value in headers.items())
 
-    def test_contract_alias(self, gateway):
+    def test_contract_alias(self, gateway: LLMGateway) -> None:
         alias = gateway.alias_for("https://issuer.example|alice")
         assert re.fullmatch(r"ak-[0-9a-f]{32}", alias)
         assert alias == gateway.alias_for("https://issuer.example|alice") != gateway.alias_for("https://issuer.example|bob")
 
-    def test_contract_a_bad_duration_is_refused(self, gateway):
+    def test_contract_a_bad_duration_is_refused(self, gateway: LLMGateway) -> None:
         if not gateway.instance_capabilities.user_budgets:
             pytest.skip("the gateway does not declare user_budgets")
         with pytest.raises(ValueError):

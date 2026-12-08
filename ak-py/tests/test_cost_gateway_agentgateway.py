@@ -293,6 +293,14 @@ class TestBudgets:
             gateway.current_budget(ALICE, KEY)
         assert raised.value.operation == "read budget" and raised.value.detail.startswith("unreadable answer: KeyError")
 
+    @pytest.mark.parametrize("budgets", [[1], [{"name": "ak-budget", "window": "720h"}]])
+    def test_a_budget_of_another_shape_is_the_gateways_failure(self, gateway, fake, budgets):
+        gateway.create_user_key(ALICE, Budget(max_budget=10, duration="720h"), KEY)
+        fake.records[0]["value"]["budgets"] = budgets
+        with pytest.raises(GatewayAdminError) as raised:
+            gateway.current_budget(ALICE, KEY)
+        assert raised.value.detail.startswith("unreadable answer: AttributeError")
+
 
 class TestKeyList:
     @pytest.mark.parametrize("answer", [httpx.Response(200, text="<html>login</html>"), httpx.Response(200, json=[{"id": "1"}])])
@@ -367,6 +375,8 @@ class TestFetchUsage:
             httpx.Response(200, text="<html>login</html>"),
             httpx.Response(200, json={"logs": [{"attributes": {}, "usage": {}}]}),
             httpx.Response(200, json=["not", "an", "object"]),
+            httpx.Response(200, json={}),
+            httpx.Response(200, json={"logs": [{"completedAt": "2026-12-01T00:00:00Z", "cost": "abc"}]}),
         ],
     )
     def test_an_answer_that_does_not_parse_is_a_usage_retrieval_error(self, gateway, fake, answer):
@@ -419,6 +429,15 @@ class TestStartupCheck:
         fake.unreachable, fake.no_key_policy = False, True
         with pytest.raises(AKConfigError):
             gateway.revoke_user_key(ALICE)
+
+    def test_unreachable_fails_a_usage_read_as_one_and_is_checked_again(self, gateway, fake):
+        fake.unreachable = True
+        gateway.startup_check()
+        with pytest.raises(UsageRetrievalError) as raised:
+            gateway.fetch_usage(UsageQuery(user_id=ALICE, start=START, end=END))
+        assert (raised.value.operation, raised.value.status_code) == ("check key policy", None)
+        fake.unreachable = False
+        assert gateway.fetch_usage(UsageQuery(user_id=ALICE, start=START, end=END)).rows == []
 
     def test_it_runs_once(self, gateway, fake):
         gateway.startup_check()
