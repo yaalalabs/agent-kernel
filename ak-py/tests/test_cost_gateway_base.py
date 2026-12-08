@@ -266,8 +266,16 @@ class TestRaiseForStatus:
         error = self._fail(httpx.Response(400, json=body))
         assert (error.operation, error.status_code, error.detail) == ("create user key", 400, detail)
 
-    def test_a_body_that_is_not_json_gives_the_reason_phrase(self):
-        assert self._fail(httpx.Response(502, text="<html>bad gateway</html>")).detail == "Bad Gateway"
+    def test_a_body_that_is_not_json_gives_its_text(self):
+        assert self._fail(httpx.Response(409, text="DB-backed API keys require llm.policies.apiKey\n")).detail == (
+            "DB-backed API keys require llm.policies.apiKey"
+        )
+
+    def test_a_long_text_body_is_cut(self):
+        assert len(self._fail(httpx.Response(502, text="x" * 2000)).detail) == 500
+
+    def test_an_empty_body_gives_the_reason_phrase(self):
+        assert self._fail(httpx.Response(502)).detail == "Bad Gateway"
 
     def test_keys_are_redacted_from_the_detail_and_never_in_repr(self):
         error = self._fail(httpx.Response(400, json={"error": f"key {USER_KEY} rejected for admin {ADMIN_KEY}"}))

@@ -36,12 +36,7 @@ class LiteLLMGateway(LLMGateway):
         return headers
 
     def error_from(self, error: BaseException) -> GatewayError | None:
-        # LiteLLM's exceptions carry the envelope's `error` object as `body`; their `.response` has no body and their
-        # `.message` is prefixed (gateway-verification.md 14). No body means no gateway answer, such as a connection error.
-        body, status = getattr(error, "body", None), getattr(error, "status_code", None)
-        if isinstance(body, dict) and body.get("message") and isinstance(status, int):
-            return GatewayError(status, str(body["message"]))
-        return None
+        return self._envelope_error(error)
 
     def validate_duration(self, duration: str) -> None:
         if not self._DURATION.fullmatch(duration):

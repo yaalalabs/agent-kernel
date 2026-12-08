@@ -46,6 +46,7 @@ class LLMGateway(ABC):
 
     capabilities: ClassVar[GatewayCapabilities]
     _REDACTED: ClassVar[str] = "***"
+    _DETAIL_LIMIT: ClassVar[int] = 500
     _log = logging.getLogger("ak.cost.gateway")
 
     def __init__(
@@ -116,6 +117,18 @@ class LLMGateway(ABC):
         :param error: What a model call through the gateway raised.
         :return: The gateway's own status and message, or None when the error is not the gateway's answer.
         """
+
+    @staticmethod
+    def _envelope_error(error: BaseException) -> GatewayError | None:
+        """
+        The gateway's answer as the LiteLLM SDK raises it: the envelope's ``error`` object is kept as ``body``. Its
+        ``.response`` has no body and its ``.message`` is prefixed by the SDK (gateway-verification.md 14).
+        :return: The status and the gateway's own message, or None without a body (no gateway answer).
+        """
+        body, status = getattr(error, "body", None), getattr(error, "status_code", None)
+        if isinstance(body, dict) and body.get("message") and isinstance(status, int):
+            return GatewayError(status, str(body["message"]))
+        return None
 
     # admin
 
@@ -201,11 +214,14 @@ class LLMGateway(ABC):
 
     @staticmethod
     def _detail(response: httpx.Response) -> str:
-        """The gateway's own message: ``{"error": {"message"}}``, ``{"error": "..."}`` or ``{"detail": ...}``."""
+        """
+        The gateway's own message: ``{"error": {"message"}}``, ``{"error": "..."}`` or ``{"detail": ...}``; a body
+        that is not JSON as its text (Agentgateway answers errors in plain text); else the reason phrase.
+        """
         try:
             body = response.json()
         except ValueError:
-            body = None
+            return response.text.strip()[: LLMGateway._DETAIL_LIMIT] or response.reason_phrase
         if isinstance(body, dict):
             error = body.get("error")
             if isinstance(error, dict) and error.get("message"):
@@ -250,6 +266,11 @@ class LLMGatewayFactory:
                 from .litellm import LiteLLMGateway
 
             gateway_class = LiteLLMGateway
+        elif gateway_type == "agentgateway":
+            with require_extra("cost", "cost.gateway.type: agentgateway"):
+                from .agentgateway import AgentgatewayGateway
+
+            gateway_class = AgentgatewayGateway
         else:
             gateway_class = resolve_dotted(gateway_type, base=LLMGateway)
         gateway = gateway_class(config.gateway, secrets=secrets, transport=transport)

@@ -285,7 +285,8 @@ class LLMGateway(ABC):
   - the admin key, when set, as `Authorization: Bearer`
   - A non-2xx answer, or no answer, becomes `GatewayAdminError(operation, status, detail)` through a shared
     `_raise_for_status` on the base. The detail is read from `{"error": {"message": ...}}`, `{"error": "..."}` or
-    `{"detail": ...}`, else the HTTP reason phrase.
+    `{"detail": ...}`; a body that is not JSON as its text, cut at 500 characters (Agentgateway answers its errors in
+    plain text); else the HTTP reason phrase.
   - The admin key and any user key are redacted from the detail.
   - An adapter may handle an expected answer itself, such as LiteLLM's 409 "already exists".
   - **Logging:** the component that gives up on the error logs it once at ERROR: `UserKeyManager` for provisioning,
@@ -350,11 +351,11 @@ capabilities = GatewayCapabilities(user_keys=True, user_budgets=True,
 | `create_user_key` | `PUT /api/config/resources/llm.apiKey` `{"resources":[{"value":{"key", "metadata":{"name": alias, "user": user_id}, "budgets":[...]?}}]}` Made idempotent here, because the collection `PUT` matches on nothing: every call creates a new record, even with the same key, the same `metadata.name` or a sent `id`, and duplicate records split the budget counter. 1) `GET` the collection; if a record with `metadata.name == alias` exists, skip the create. 2) Else `PUT` the collection. 3) Always (also when step 1 skipped the create), `converge_user_key`. `budgets` in `value` is accepted and enforced ([research/gateway-verification.md](research/gateway-verification.md) 7–8) | `ui.rs:106-116`; `research/agentgateway-runtime-keys.md` |
 | `converge_user_key` | `GET` the collection and `DELETE .../{id}` every record for the alias except the oldest (`createdAt`, then `id`), so concurrent senders converge on one. A `DELETE` answered 404 is success: two senders may delete the same duplicate. If the kept record's key differs from `key`, raise `GatewayAdminError`. Deleting a duplicate of the same value is not a revoke: the key stays live | `ui.rs:108-116` |
 | `update_budget` | find the id by listing `GET /api/config/resources/llm.apiKey` and matching `metadata.name == alias`, then `PUT .../llm.apiKey/{id}` with the whole record (key value, metadata, one budget named `ak-budget`) | `ui.rs:108-116` |
-| `current_budget` | `GET /api/budgets/status?apiKeyName=<alias>` → `limit.amount`, window | `ui.rs:124` |
+| `current_budget` | the kept record's `ak-budget` from the list: `limit.amount` and `window.rolling`, exactly as set. Not `/api/budgets/status`, which gives the window in milliseconds, amounts as strings, and one entry per duplicate record (verified) | `ui.rs:108-116` |
 | `revoke_user_key` | list, match by alias, `DELETE .../llm.apiKey/{id}` | `ui.rs:112` |
 | `fetch_usage` | `POST /api/logs/search` `{"timeRange":{"from","to"}` (RFC 3339 strings), "filters":{"attributes":{...}}, "includeAttributes": true, "limit": <limit>, "cursor": <position>}`. One page per call; the gateway's `nextCursor` is the next position | `ui.rs:118`; `telemetry/log_store.rs:442-505`, `:617-622` |
 | `attribution_headers` | `x-ak-session-id`, `x-ak-agent-id`, `x-ak-request-id` (each only when set) | operator mapping, design.md |
-| `error_from` | `error.response.json()["error"]["message"]` when the body is the OpenAI envelope, else the body text, else `error.message` (**to recheck in 2.3:** the call goes through the same SDK, so the message is likely in `error.body["message"]` as on LiteLLM, research 14); the status from `error.status_code`. A budget refusal is `429 {"error":{"message":"budget exceeded","type":"rate_limit_error","code":"budget_exceeded"}}`, the OpenAI envelope (verified) | |
+| `error_from` | as LiteLLM: `error.body["message"]`, no body → `None` (the same SDK path, verified for `openai/`, [research/gateway-verification.md](research/gateway-verification.md) 14); the status from `error.status_code`. A budget refusal is `429 {"error":{"message":"budget exceeded","type":"rate_limit_error","code":"budget_exceeded"}}`, the OpenAI envelope (verified) | |
 | `validate_duration` | `^\d+(s\|m\|h\|d)$`, sent as `{"rolling": duration}` | per-key budgets |
 | `startup_check` | see below | |
 
@@ -374,7 +375,8 @@ capabilities = GatewayCapabilities(user_keys=True, user_budgets=True,
 - **`startup_check`:**
   1. `GET /api/config/resources/llm.apiKey`. A 409 whose body names `llm.policies.apiKey` → `AKConfigError`.
   2. `POST /api/logs/search {"limit": 1}`. A body containing `request log storage is not running` (`log_store.rs:85`)
-     narrows `instance_capabilities` to no usage filters, with one warning.
+     narrows `instance_capabilities` to no usage filters, with one warning. Any other answer is logged as a warning
+     and does not stop key provisioning; a usage read then reports it.
   3. An unreachable gateway logs an error and is checked again on the first admin call.
 - **First-call 401:** `GatewayLiteLLM` retries a call once after 2 s when the gateway answers 401 and
   `UserKeyManager.created_within(user_id, seconds=10)` is true. Writes apply asynchronously. Nothing else retries.
