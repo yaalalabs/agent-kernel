@@ -1547,6 +1547,33 @@ re-verify the rest.
   listed patch target resolves and every deleted file is gone; run the full suite and
   `make lint-check-all`.
 - **Verify:** `cd ak-py && uv run pytest` green; `make lint-check-all` clean.
+- **As built (2026-11-27, branch `feature/603-tests-docs-skills`):** the walk was a script over the
+  section (every named file, test class, contract suite and fixture present, the deleted files and
+  removed names gone) and a read of each bullet's claims against the tests, every gap checked
+  against the code before a change. Everything named exists except `test_ecs_io_handler.py` and
+  `test_ecs_agent_runner_schedule.py`, which #962 deleted when ECS moved onto the shared pipeline;
+  their cases live in the shared pipeline suites. Eighteen claims were short and are now tested:
+  `get_description()` answering with the prompt beside an empty catalog description (Pydantic AI,
+  smolagents, Claude) and MAF's case on a real `agent_framework.Agent`; `Module.describe`
+  replacing a native description; the OIDC card's per-skill requirement and the trailing-slash
+  body; `RoleMapperContract` over a dotted mapper; the CLI through the real `static` provider; the
+  owner kept and the principal never stored by the Valkey (redis-like) and DynamoDB session stores;
+  a session another principal owns answered 403 by the chat service; `ToolContext.principal` and
+  `access_level` having no setter; the refused-credential 401 on every schedule route; a `/chat`
+  body `user_id` answered 400 on the JSON and SSE paths; SSE parity in text and headers; a task's
+  `surface` kept by the model and each schedule store; the queue precheck's 403 on the SSE,
+  multipart and base routes; the allow-list decided before the level; every sync form of the gate
+  inside a running loop; and a hidden agent that cannot stream at the AG-UI queue edge. Two stale
+  test leftovers went (a body `user_id` in a delivery fixture, an unused helper parameter). Each new
+  case was checked by breaking what it guards (eight mutations, all caught). The spec's Testing
+  section now records where cases moved and what the build settled differently (its "As built
+  (iteration 26)" notes: MAF hides a denied tool; Claude's gate follows the application's hook,
+  since a deny wins in any order; an unnamed schedule is not prechecked; a bare token at the API
+  Gateway authorizer is a 401). `make lint-check-all`'s checks ran with `uv run --no-sync`, since
+  the target's `uv run --dev` re-syncs the virtual environment. Left open: the session owner record
+  is a plain `owner` key in `Session._data`, which `Session.set` and `Session.delete` change
+  unguarded, unlike the reserved `ak.` keys; and the Azure Functions passages outside the Testing
+  section (section 8.9's handler note, behavioural change 22) are for iteration 27.
 
 ### Iteration 27: Docs site and READMEs
 
@@ -1579,6 +1606,22 @@ re-verify the rest.
   pattern and a dot matches only a dot) returns only the Gmail API's `userId="me"` and the
   sentences that say the three lists and `get_a2a_card` were removed; `docs/versioned_docs/`
   is frozen and is not searched. The docs site builds (`NODE_ENV=production`, 6 GB heap).
+- **As built (2026-11-27):** a re-verification, since every phase's docs landed with that phase. The
+  verify grep returns only Gmail's `userId="me"` and the sentences that say the names were removed;
+  every `user_id` left in the docs is a record's owner field, the connections table's key, ADK's
+  own run option or a session-id example. The identity page lists Auth0 as an `oidc` configuration
+  with its block spelled out, and `configuration.md`, `ak-py/README.md` and the root `README.md` name
+  it with the other providers; the page carries the migration note for threads and tasks recorded
+  before the change. `api/a2a-server.md` and `api/mcp-server.md` build a card and a tool from the
+  descriptor, show `Module.describe` and the per-id configuration, and say when the IO process needs
+  a restart. The Terraform is unchanged (the connections tables keep their `user_id` hash key, the
+  authorizer its `handler_path`). The per-framework tool gate table matches the code (MAF hides a
+  denied tool, which iteration 26 corrected in the spec). One change: the identity page's Azure
+  Functions bullet is gone, since `develop` removed `AzureFunctions.handler` (#984), and spec 8.9
+  and behavioural change 22 say so. The rest of the Azure Functions docs (its deployment page, the
+  overview and intro mentions, the examples list naming the removed examples, scheduling's "a 400
+  on Azure Functions") and the `ak-azure/serverless` Terraform module still standing are #957's
+  remaining iterations, not this issue's. No changelog fragment: nothing a user sees changed.
 
 ### Iteration 28: Skills
 
@@ -1607,10 +1650,527 @@ re-verify the rest.
 - **Verify:** the iteration 27 grep extended to `.agents/skills` and
   `ak-py/src/agentkernel/skills` returns nothing new; the `ak-dev-testing-conventions` table
   names every file the spec's Testing section adds, changes or deletes.
+- **As built (2026-11-27):** `ak-dev-new-authorizer` is new, written from section 7, the code in
+  `identity/authz/` and `AuthorizerContract`: it rules out a dotted-path `Authorizer` first, then
+  covers the contract (a missing level is `None`, which the access gate turns into a 404 or a 403 by
+  visibility; a refusal's reason is what the model reads; the list forms equal the walk;
+  `capabilities.lists_resources` is declared and read by nothing yet; `validate` raises only for a
+  hosted agent), one instance on more than one event loop, the config section, replacing a
+  reserved name with a factory branch, the tests and the docs. `docs/docs/agent-skills.md` lists it
+  (twenty-one developer skills) and `ak-dev-architecture` points to it. Re-verified with no change:
+  `ak-dev-new-framework-integration` (no `get_a2a_card`; `get_tool_names`, `_tool_descriptions`,
+  `ungated_tool_names`, `provider_tool_names` and the tool gate step), the testing skill's stub
+  agent, `ak-dev-new-messaging-integration` (`namespace`, the authorizer bypass), the other
+  `ak-dev-new-*` skills, `ak-dev-write-spec`, `ak-dev-review-pr`, `ak-init`, `ak-build`, `ak-test`
+  and `ak-add-integration`; Auth0 is named with its `oidc` block wherever the bundled skills list
+  providers, and `ak-dev-new-identity-provider` puts the configuration before the subclass. Changed:
+  `ak-dev-architecture` still said a messaging button press reaches the run as `acting_user_id`
+  (it is the run's principal); `ak-dev-new-identity-provider` gave Azure's functions as its sync
+  host; the testing skill's table gained rows for the six files the spec names that it lacked
+  (`test_agui_state`, `test_api_multipart_fields`, `test_ecs_websocket_routes`,
+  `test_livekit_edge_adapter`, `test_model`, `test_thread_manager`). The bundled skills: the
+  phase D evals were owed, so `ak-add-capabilities` gains `cap-authorization-grants` and
+  `cap-credentials-downstream` (with the credentials block and a `token_for` tool in the skill to
+  ground the second), its description names access control and downstream credentials, and
+  `ak-cloud-deploy` says to put the same `authorization` block in every process that accepts
+  requests or runs agents (with `deploy-authorization-every-process` and
+  `deploy-credentials-shared-store`) and drops its Azure Functions identity bullet. The verify grep
+  finds only the sentences that say the names were removed and the evals' `must_not_contain`
+  entries. No changelog fragment: the skill changes complete features whose fragments are pending
+  (`603.added.md`, `603.added.1.md`).
 
-## Phase H: Identity examples (iteration 29)
+### Phase G as shipped
 
-### Iteration 29: Identity examples
+What phase G delivered (2026-11-27), on `feature/603-tests-docs-skills`:
+
+- **Tests (iteration 26).** The spec's Testing section walked claim by claim: eighteen cases added
+  or strengthened, two stale leftovers removed, each new case checked by a mutation; the section's
+  "As built (iteration 26)" notes record where cases moved and what the build settled differently.
+- **Docs (iteration 27).** A re-verification, the phases' docs having landed with them: one change,
+  the identity page's Azure Functions bullet, gone with #984.
+- **Skills (iteration 28).** `ak-dev-new-authorizer`, the evals phase D owed, and four corrections.
+- **Changelog.** None: nothing a user sees changed beyond features whose fragments are pending. A
+  `docs:` or `test:` PR title needs no fragment; a `feat:` or `chore:` one needs the `no-changelog`
+  label with that reason.
+- **Left open, outside this issue:** #957's iterations 3 and 4 (the Azure Functions docs page and
+  mentions, the bundled skills' Azure Functions sections and the `deploy-azure-serverless` eval, the
+  `ak-azure/serverless` Terraform module). Raised with the user, not yet decided: the session owner
+  record is a plain `owner` key that `Session.set` and `Session.delete` change unguarded.
+
+## Phase H: Session owner, engines and token exchange (iterations 29 to 35, with 30b)
+
+Replanned 2026-11-27: `design.md` section 13 and Q21 to Q25, `spec.md` section 10 and refinements 26
+to 28. Built on `feature/603-tests-docs-skills`, after phase G's iterations, at the user's request
+(2026-11-27), so phases G and H share a PR; the examples are Phase I.
+
+### Iteration 29: The session owner record
+
+- **Goal:** the owner is `ak.owner`, unwritable through `Session.set` and `Session.delete`, and an
+  unreadable record refuses every principal.
+- **Files:** `core/base.py`, the five rebuilding stores under `core/session/`, `identity/authz/gate.py`.
+- **Steps:** spec 10.1.
+- **Verify:** `test_session_identity.py`, `test_sessions_valkey.py`, `test_sessions_dynamodb.py`,
+  `test_access_gate.py`, `test_runtime_principal.py`; then the full suite.
+- **As built (2026-11-27, on `feature/603-tests-docs-skills` at the user's request rather than a new
+  branch):** `Session.Keys.OWNER` is `ak.owner`; `Session.set` and `delete` refuse `ak.` keys and the two
+  cache keys; the constructor, `_record_owner` and `clear()` write `_data` directly; `_restore` is the
+  one unchecked writer (the public `Session.from_stored` since the review of PR #1042), used by the five
+  stores' `load` and by the realtime connection's per-turn copy, a sixth rebuild site the spec missed
+  and the realtime suite caught; `authorize_session` refuses an
+  owner record it cannot read. Tests: `TestReservedSessionKeys` and the owner cases in
+  `test_session_identity.py`, the unreadable-owner case in `test_access_gate.py`, and
+  `test_session_restore.py` (new: Redis, Cosmos DB and Firestore `load` over a fake driver). Eleven
+  mutations, one per rule and one per rebuild site, all caught. Documented in the same iteration since
+  `Session.set` is released API: `core-concepts/session.md`, the identity page's *Sessions*,
+  `ak-dev-architecture`, `ak-dev-testing-conventions`, and `changelog.d/603.breaking.4.md` (so
+  iteration 35 no longer writes it). Full suite: 8424 passed, 135 skipped.
+
+### Iteration 30: The shared tool policy
+
+- **Goal:** `TieredAuthorizer`, `AgentTags` and `SubjectMatcher.forms` exist and `StaticAuthorizer` is
+  built on them, its behaviour unchanged.
+- **Files:** `identity/authz/tiered.py`, `identity/authz/tags.py` (new), `identity/authz/static.py`,
+  `core/config.py` (`_TieredAuthorizerConfig`).
+- **Steps:** spec 10.2.
+- **Verify:** `test_authorizer_static.py` passes unchanged; `test_authorizer_tiered.py` (new).
+- **As built (2026-11-30):** `tiered.py` (`PolicyTable`, `ToolPolicyTable` with its section,
+  `TieredAuthorizer` with the tool methods moved verbatim from `StaticAuthorizer`), `tags.py`
+  (`AgentTags`, with `of_current_runtime()` for the engines) and `subjects.py` (`SubjectMatcher` moved,
+  plus `forms`, re-exported from `static.py`); `StaticAuthorizer(TieredAuthorizer)` keeps its
+  constructor, `from_config`, logger and messages; `_TieredAuthorizerConfig` is the base of
+  `_StaticAuthorizerConfig`. `test_authorizer_static.py`, `test_access_gate.py` and `test_api_catalog.py`
+  pass unchanged; `test_authorizer_tiered.py` is new. Eleven mutations, all caught (a first run found
+  the declared-tier case hidden behind an allow-list; the test was fixed). Full suite: 8443 passed, 135
+  skipped. No user-visible change, so no docs or changelog;
+  `ak-dev-architecture`, `ak-dev-new-authorizer` (an engine extends `TieredAuthorizer`) and
+  `ak-dev-testing-conventions` follow.
+
+### Iteration 30b: The mapping and `EngineAuthorizer`
+
+- **Goal:** an engine can be written as one question, asked in the names a `mapping` gives, with
+  tool decisions handed to it when `mapping.tool` is set. No engine ships yet. Added 2026-11-30
+  (design 13.5, Q26 and Q27 settled), before the engines so they are built on it.
+- **Files:** `identity/authz/mapping.py`, `identity/authz/engine.py` (new), `identity/errors.py`
+  (`AuthorizerError`), `identity/authz/testing.py` (`policy_rows`, `EngineToolContract`),
+  `identity/__init__.py`, `core/config.py` (the mapping models, `_EngineAuthorizerConfig`).
+- **Steps:** spec 10.2a, 10.6.
+- **Verify:** `test_authorizer_mapping.py`, `test_authorizer_engine.py` (new: the contract twice over a
+  table-backed engine, `EngineToolContract`, a dotted-path subclass through the factory),
+  `test_config.py`; `test_authorizer_static.py` still unchanged.
+- **As built (2026-12-01):**
+  - `identity/authz/mapping.py` (`Subject`, `AuthorizerMapping`), `identity/authz/engine.py`
+    (`EngineQuestion`, `EngineAuthorizer`), `AuthorizerError`, six config models
+    (`_SubjectMappingConfig`, `_ResourceMappingConfig`, `_LevelMappingConfig`, `_ToolMappingConfig`,
+    `_AuthorizerMappingConfig`, `_EngineAuthorizerConfig`), five lazy exports. No engine section is
+    wired into `_AuthorizationConfig` yet and the factory is unchanged: iteration 31 adds the first.
+  - Found while building, each written back into spec 10.2a (and design 13.5 where it is a rule):
+    - `EngineQuestion` carries the `principal` beside its subjects. Spec 10.5 has `authzen` send
+      groups, roles, namespace and `anonymous` as subject properties, which the subjects alone do
+      not hold, and a proprietary system deciding on claims needs the same.
+    - The constructor refuses `tools` beside `mapping.tool` as well as the config model: a
+      bring-your-own engine reads both from `model_extra`, where no model checks them, and the deny
+      list would then be dropped without a word.
+    - Only an answer that is `True` approves, and a batch answered with the wrong number of answers
+      is an `AuthorizerError`: an engine's response object is truthy whatever it says.
+    - The engine's exception is neither the cause nor the context of the `AuthorizerError` (raised
+      outside the handler), so a traceback cannot print a token held in its text.
+    - `require_typed` wants the type as literal text before the first colon; a brace outside a
+      placeholder and an empty `tool.names` value are refused; a subclass with no `name` is a
+      `TypeError` at construction.
+    - A question two candidates share (a tag both carry) is asked once in a listing.
+    - `AuthorizerMapping.subject(form, principal=None)` is public: `subjects` is built on it and
+      `PolicyRows` (new, `identity/authz/testing.py`) writes the contracts' rows with it.
+  - `EngineToolContract` states its own policy (`GRANTS`, `TOOL_RULES`, `SYSTEM_TIERS` over one
+    agent) and gives `policy_rows(mapping)` and `system_tiers` for the fixture. An engine fixture
+    in iterations 31 to 33 loads `policy_rows(...)` and nothing else; for `openfga`, whose mapping
+    never sends `everyone`, the `*` grants write no row and the fixture adds the public tuples.
+  - Tests: `test_authorizer_mapping.py` (70), `test_authorizer_engine.py` (162: `AuthorizerContract`
+    three times, in OAK's names, with every name remapped and with tags left out; `EngineToolContract`
+    twice), `test_config.py` (+12). 57 of 57 mutations caught
+    (a local mutation script, not committed). `test_authorizer_static.py` and `test_authorizer_tiered.py` unchanged.
+    Full suite: 8687 passed, 135 skipped (8443 before, plus these 244).
+
+### Iteration 31: `casbin`
+
+- **Goal:** `authorization.type: casbin` answers the one question from a model and a policy file.
+- **Files:** `identity/authz/casbin.py`, `identity/authz/casbin_model.conf`, `identity/authz/factory.py`,
+  `identity/__init__.py`, `core/config.py`, `ak-py/pyproject.toml` (the `casbin` extra), `uv.lock`.
+- **Steps:** spec 10.3, 10.8.
+- **Verify:** `test_authorizer_casbin.py` (the contract three times, `EngineToolContract` twice, own
+  cases), `test_config.py`.
+- **As built (2026-12-01):**
+  - `identity/authz/casbin.py` (`CasbinAuthorizer`), the packaged `casbin_model.conf` (in the wheel:
+    `uv_build` ships every file under the package), `_CasbinAuthorizerConfig` and
+    `_AuthorizationConfig.casbin`, the factory branch behind `require_extra`, the lazy export, the
+    `casbin` extra (`casbin>=1.43.0,<2.0.0`). `uv lock` added `casbin 1.43.0` and `simpleeval 1.0.8`
+    and changed no other pin; uv 0.11.26 also rewrote the markers of about twenty existing entries.
+  - Three departures from spec 10.3, written back into it (refinement 29, design 13.1):
+    - No `g2` level order in the packaged model. A level is the highest yes over every mapped level,
+      so the order changed no answer; without it nothing is added to the enforcer at construction
+      and the packaged model is not a special case.
+    - A batch runs in one `asyncio.to_thread` hop, not on the calling loop. Measured: an `enforce`
+      that matches nothing costs 0.1 ms over 50 rules, 0.3 ms over 200, 3 ms over 2000, and a level
+      is one per subject, level and resource (65 ms for seven subjects over 2000 rules).
+    - Startup checks beyond "missing or unparsable": Casbin drops a line of an unknown rule type
+      without a word, and raises for a rule of the wrong length, a request with a domain, a matcher
+      that is no expression or a model with no matcher only on `enforce`. Each is an `AKConfigError`
+      when the authorizer is built (the line by its number, the rule shown, the rest by one question
+      asked of the loaded files).
+  - A property to document in iteration 35: one yes among a caller's subjects is enough, so a deny
+    rule in an operator's own model refuses only the subject it names.
+  - Tests: `test_authorizer_casbin.py` (140: `AuthorizerContract` three times, handed over, through
+    `from_config` and with every name remapped; `EngineToolContract` twice; the packaged model, an
+    operator's model, each refused file, where the enforcer runs), `test_config.py` (+13),
+    `test_authorizer_static.py` (the factory: the reserved names without `casbin`, the missing extra
+    named). 30 of 30 mutations caught (a local mutation script, not committed). The venv has no `casbin` until it is
+    synced, so the file is skipped in a plain run and was run through an overlay:
+    `uv run --no-sync --with "casbin>=1.43.0,<2.0.0" pytest tests/test_authorizer_casbin.py`.
+    Full suite in the venv: 8700 passed, 136 skipped (the casbin file among the skipped).
+  - User docs: only the sentences that had become false were corrected (the reserved names in the
+    identity page, the README's `authorization.type` and the skills table). The `casbin` subsection,
+    the README's fields and the changelog fragment stay iteration 35's.
+  - Open point for iteration 32, before a remote engine ships: a run asks for the level once to be
+    admitted (`core/runtime.py:501`), again inside `filter_tools`, and once more inside `check_tool`
+    for each tool refused by its tier (`identity/authz/gate.py:199-207`). That is free for `static`
+    and a scan for `casbin`; for `openfga` and `authzen` each is a round trip. Decide there whether
+    the gate hands the level it already holds to the tool questions.
+
+### Iteration 32: `openfga`
+
+- **Goal:** `authorization.type: openfga` answers by batch check, a listing of agents included
+  (planned with list-objects for the listing; spec refinement 30 has why not).
+- **Files:** `identity/authz/openfga.py`, `identity/authz/openfga_model.fga`, the factory, the exports,
+  config (`_OpenFGAMappingConfig`), the `openfga` extra.
+- **Steps:** spec 10.4, 10.8; first settle the placeholder user, the identifier encoding and the
+  batch check (planned against a running OpenFGA; settled from its source and its CLI's engine, since
+  no server could be started).
+- **Verify:** `test_authorizer_openfga.py` (the contract three times and `EngineToolContract` twice
+  over a fake synchronous client, own cases; the `...Live` classes against a real server, not run).
+- **As built (2026-12-02):** the departures from spec 10.4 are in the spec (10.4, 10.2a and
+  refinement 30), not restated here.
+  - Files: `identity/authz/openfga.py` (`OpenFGAAuthorizer`), the packaged reference model in two forms
+    (`openfga_model.fga`, and `openfga_model.json` as the API takes it; both in the wheel),
+    `_OpenFGAAuthorizerConfig`, `_OpenFGAMappingConfig` and `_OpenFGASubjectMappingConfig`,
+    `_AuthorizationConfig.openfga`, the factory branch behind `require_extra`, the lazy export, the
+    `openfga` extra (`openfga-sdk>=0.10.6,<0.11.0`). `uv lock` added `openfga-sdk 0.10.6` and
+    nothing else (its dependencies were already locked). Outside the engine, the open point of
+    iteration 31 decided: `Authorizer.check_tools` and `EngineAuthorizer.MAPPING_MODEL`.
+  - No OpenFGA server could be started in the session (the session's permission check refused it,
+    twice), so the three points the steps left to a running server were settled another way:
+    - from OpenFGA 1.23's source (`pkg/tuple/tuple.go`, `internal/validation`, the API's field
+      rules, the server's defaults) and the SDK's (0.10.6);
+    - in OpenFGA's own engine, through `fga model test` (the CLI's built-in instance): the rules for
+      a name, the placeholder user, the typed wildcard as a check's user, and then every check the
+      adapter makes for every contract principal, 378 in all, under the packaged model and under
+      the same model with every type and relation renamed, with the fake's answers as the
+      expectations. All agree;
+    - what is left is the HTTP batch check as a server answers it. The `...Live` classes at the end
+      of `test_authorizer_openfga.py` run the contracts and those probes against a real server:
+      `docker run -d --rm -p 8080:8080 openfga/openfga run`, then
+      `AK_TEST_OPENFGA_URL=http://localhost:8080 uv run --no-sync --with "openfga-sdk>=0.10.6,<0.11.0"
+      pytest tests/test_authorizer_openfga.py -k Live`. **Not run yet.**
+  - Left as it is: `narrow` asks `filter_tools` for each agent of a catalog listing, a level each.
+    Worth batching if a listing over a remote engine is slow.
+  - Tests: `test_authorizer_openfga.py` (212, and 92 `...Live` ones skipped without a server:
+    `AuthorizerContract` three times, `EngineToolContract` twice, who a caller is, the encoding, the
+    batch, each failure, each refused setting, the client, the model in both forms, the factory),
+    `test_config.py` (+19), `test_authorizer_static.py` (+9), `test_authorizer_tiered.py` (+5),
+    `test_authorizer_mapping.py` (+6), `test_authorizer_engine.py` (+19), `test_access_gate.py`
+    (+3), `test_runtime_principal.py` (+1), and 13 more in `test_authorizer_casbin.py` from the
+    contracts' new cases. 102 of 102 mutations caught (a local mutation script, not committed). The
+    venv has neither SDK, so the openfga and casbin files are skipped in a plain run and were run
+    through overlays. Full suite in the venv: 8762 passed, 137 skipped.
+  - User docs: only the sentences that had become false (the reserved names in the identity page,
+    the README's `authorization.type`, the skills table). The `openfga` subsection and `check_tools`
+    under *Bring your own authorizer* were owed to iteration 35.
+
+### Iteration 33: `authzen`
+
+- **Goal:** `authorization.type: authzen` asks an Authorization API 1.0 decision point.
+- **Files:** `identity/authz/authzen.py`, the factory, the exports, config.
+- **Steps:** spec 10.5, 10.8.
+- **Verify:** `test_authorizer_authzen.py` (the contract four times and `EngineToolContract` twice
+  over an `httpx.MockTransport` decision point, the batch and its fallback for a missing endpoint).
+- **As built (2026-12-02):** the departures from spec 10.5, and what was not built and why, are in
+  the spec (10.5 and refinement 31), not restated here.
+  - Files: `identity/authz/authzen.py` (`AuthZENAuthorizer`, and `SubjectProperties`, which renders the
+    properties of a subject), `_AuthZENAuthorizerConfig` and `_AuthZENSubjectPropertiesConfig`,
+    `_AuthorizationConfig.authzen`, the factory branch behind `require_extra("auth", ...)`, the lazy
+    export. No new dependency: `httpx` is in the `auth` extra already, so `uv.lock` is untouched.
+    `cedar` is the one name still reserved.
+  - Checked against the specification's own text (the final Authorization API 1.0 of 11 January 2026,
+    sections 5 to 7, 9 and 10) and against Cerbos's source (`internal/svc/authzen_svc.go` and
+    `internal/server/conf.go` at `f8b73175ed`), since Cerbos is the decision point of the example
+    (Q25). No decision point was started in the session, and the test file has no classes that need
+    one: a decision point cannot be loaded with a policy through the API, so a live run is specific
+    to a product, and iteration 37's example is that run.
+  - Tests: `test_authorizer_authzen.py` (262: `AuthorizerContract` four times, handed over, through
+    `from_config`, in an existing policy's names where the policy works out the caller from the
+    attributes alone, and with no batch endpoint; `EngineToolContract` twice; who a caller is; the
+    batch; the missing endpoint; each failure; each refused setting; the client; the factory),
+    `test_config.py` (+26), `test_authorizer_static.py` (+2). 123 of 123 mutations caught (a local
+    mutation script, not committed); two survived a first run and each got its test (the default
+    subject of a batch about two callers, and the `type` description naming `authzen`). The file runs
+    in the plain venv, which has `httpx`. Full suite in the venv: 9052 passed, 137 skipped (8762
+    before, plus these 290); with the `casbin` and `openfga` overlays the authorizer files are 1475
+    passed, 92 skipped.
+  - User docs: only the sentences that had become false (the reserved names in the identity page, the
+    README's `authorization.type`, the skills table). The `authzen` subsection was owed to
+    iteration 35.
+  - For iteration 37: the Cerbos example sets `subject_properties: {roles: cerbos.roles}` when its
+    policy is written on roles, or matches `P.attr.subjects` in a condition under the role every
+    caller holds (`user`, the subject type); its policy has a resource kind for `agent` and one for
+    `tag`.
+
+### Iteration 34: `rfc8693` and the agent's identity
+
+- **Goal:** an `exchangers[]` entry of `type: rfc8693` exchanges at a token endpoint as the run's agent.
+- **Files:** `identity/credential/rfc8693.py` (new), `identity/credential/exchange.py`,
+  `identity/credential/broker.py`, `identity/credential/manager.py`, `identity/credential/testing.py`,
+  `core/tool.py`, `core/config.py`.
+- **Steps:** spec 10.7, 10.8.
+- **Verify:** `test_identity_rfc8693.py` (a file of its own, where this entry first named
+  `test_identity_credentials.py` for all of it), `test_identity_credentials.py`; the full suite.
+- **As built (2026-12-02):** the departures from spec 10.7 are in the spec (10.7 and refinement 32),
+  not restated here.
+  - Files: `identity/credential/rfc8693.py` (`RFC8693TokenExchanger`), `_RFC8693ExchangerConfig` and
+    `_ExchangerConfig.rfc8693`, the factory branch behind `require_extra("auth", ...)`, the lazy
+    export; and the agent's identity handed to every exchange, through `exchange.py`, `broker.py`,
+    `manager.py`, `testing.py` (a new `agent` fixture) and `core/tool.py`. No new dependency: `httpx`
+    is in the `auth` extra, so `uv.lock` is untouched. `entra_obo` and `id_jag` stay reserved.
+  - Checked against RFC 8693 (sections 2.1 and 2.2) and RFC 6749 (2.3.1, 3.2, 5.2) as published, and
+    against Keycloak's token exchange docs and source (`BasicAuthHelper`,
+    `StandardTokenExchangeProvider` at `e49d6d32e5`), since Keycloak is the authorization server of
+    the example. No authorization server was started in the session; iteration 38's example is the
+    first run against one.
+  - Tests: `test_identity_rfc8693.py` (new, 125: `TokenExchangerContract` twice, as the default client
+    and as the agent's own; the request; the client an exchange is made as; how it authenticates; the
+    answer and its expiry; each refusal; each refused setting; the factory; the exchanger behind the
+    real broker), `test_identity_credentials.py` (+6: the agent's identity from a tool, `for_run` and
+    the manager to the exchanger, `passthrough` ignoring it, the reserved names, the missing extra),
+    `test_config.py` (+26). 118 of 118 mutations caught (a local mutation script, not committed, run
+    in three slices since a command is capped at ten minutes). Full suite in the venv: 9209 passed,
+    137 skipped (9052 before, plus these 157).
+  - User docs: only the sentences that had become false (the identity page's *Exchange* point, the
+    README's exchanger sentence, the configuration page's comment). The rest was owed to iteration 35.
+  - For iteration 38 (the Keycloak example): what the realm must hold is in spec 10.7 (*What
+    Keycloak needs*). Keycloak refuses with a 400, `invalid_request` and a description, which the
+    debug log shows.
+
+### Iteration 35: Phase H docs, skills and changelog
+
+- **Goal:** everything a user or contributor reads names the three engines, the mapping onto an
+  existing policy system, and `rfc8693`.
+- **Files:** `docs/docs/advanced/identity-and-access.md` (a subsection per engine under *Authorization*,
+  a new one on plugging into an existing policy system: `mapping`, engine-decided tools and the
+  `EngineAuthorizer` subclass for a proprietary system; *Startup checks*, *Bring your own
+  authorizer*'s reserved list, `rfc8693` under *Credentials for
+  downstream calls*), `docs/docs/core-concepts/configuration.md`, `ak-py/README.md`, `docs/docs/whats-new.md`,
+  the features page's *Identity and access* points, `INTEGRATION_ROWS` items for Casbin, OpenFGA and AuthZEN
+  (role `Identity`); `ak-dev-architecture` (*Identity and Access*), `ak-dev-testing-conventions` (the new
+  test files), `ak-dev-new-authorizer` (an engine extends `EngineAuthorizer` and implements one question; only
+  `cedar` stays reserved);
+  `ak-add-capabilities` and `ak-cloud-deploy` with their evals.
+- **Steps:** `ak-dev-sync-docs-from-branch`, `ak-dev-sync-skills-from-branch`,
+  `ak-dev-sync-changelog-from-branch`. Fragments: `603.added.2.md` (the three authorizers, their `mapping` and engine-decided tools), `603.added.3.md`
+  (`rfc8693`; folded into `603.added.1.md` in the review of PR #1042); `603.breaking.4.md` landed with iteration 29; correct `603.added.1.md`, which says only
+  `passthrough` ships. Write "Phase H as shipped".
+- **Verify:** the full suite; `make lint-check-all`'s checks (with `uv run --no-sync`); the docs build.
+- **As built (2026-12-03):** no package code changed; everything below is documentation, skills, evals
+  and changelog fragments.
+  - **The identity page.** Under *Authorization*: *Policy engines* (the three types, the one question
+    an engine is asked, and that an engine that cannot answer approves nothing), *Casbin*, *OpenFGA*,
+    *AuthZEN* and *An existing policy system* (the `mapping`, its keys and defaults, engine-decided
+    tools); the engines' checks under *Startup checks*, their reach under *Where the block goes*, and
+    `check_tools` and the `EngineAuthorizer` subclass under *Bring your own authorizer*. Under
+    *Credentials for downstream calls*: *Token exchange (`rfc8693`)* (the settings, the agent's client
+    on its descriptor, what a tool sees on a refusal, what Keycloak asks for) and *Bring your own
+    exchanger* (the `agent` argument). The overview table, the diagram and its walk-through name the
+    engines.
+  - **The other pages.** `core-concepts/configuration.md` (the reference YAML with the three sections,
+    the `mapping` and an `rfc8693` entry, the environment variables, and a YAML comment that still said
+    a tool call was not refused, stale since phase E), `ak-py/README.md`, the root `README.md`,
+    `whats-new.md` and the intro tip, `installation.md` (the two new extras), `agent-skills.md`.
+  - **The site's React pages.** The features page's *Authorization* and *Identity and access*
+    capabilities, `AccessFlowDiagram`, and three integrations with their logos (Casbin's and OpenFGA's
+    own, AuthZEN under the OpenID mark).
+    - A departure from this entry: the engines' role is `Authorization`, not `Identity`, and the Guard
+      stage's set is renamed *Identity and access* and takes both roles. An engine is not an identity
+      provider, and the set's name is the docs page's own.
+  - **Skills.** `ak-add-capabilities` (*Policy engines* under *Granting access*, token exchange under
+    credentials) and `ak-cloud-deploy` (what each process needs to reach an engine and to exchange),
+    with four evals: `cap-authorization-casbin`, `cap-authorization-existing-openfga`,
+    `cap-credentials-token-exchange`, `deploy-authorization-policy-engine`. The dev skills were kept in
+    step by iterations 30 to 34; this one changed only where the docs now name the engines
+    (`ak-dev-new-authorizer`'s documentation step, two rows in `ak-dev-sync-docs-from-branch`).
+  - **Changelog.** `603.added.2.md` (the engines, the mapping, engine-decided tools) and
+    `603.added.3.md` (`rfc8693`); `603.added.1.md` no longer says only `passthrough` ships. (The
+    review of PR #1042 folded `603.added.3.md` into `603.added.1.md`: one entry for an unreleased
+    capability.)
+  - **How the pages were checked** (a local script, not committed): every YAML block of the changed pages that
+    carries an `authorization`, `identity.credentials`, `registry` or `mapping` key loads through the
+    configuration models (27 blocks), and the examples are built by their factories: the Casbin policy
+    asked as the page reads it, the OpenFGA blocks, the AuthZEN request compared with the JSON the page
+    shows, the `rfc8693` form and the client it is made as, and both bring-your-own classes. Tampering
+    with a copy of the page in four places failed the script each time.
+  - **Found while writing, documented as it is:** every process that carries `identity.credentials`
+    builds the exchangers, so the process that only accepts requests needs the `auth` extra and the
+    default client's secret though it never exchanges. Building them only where agents run would keep
+    that secret on the agent runner; not done here.
+  - **Verified:** the docs build on the final tree (exit 0, no broken link or anchor), then the built
+    site in a browser: the three integrations with their logos in both colour modes, the features
+    page's *Authorization* card at 1440 and 390 px, the access flow diagram, every new heading and
+    in-page link of the identity page, no console error. Both eval files parse with unique ids; the
+    fragments validate and `towncrier --draft` renders them. isort, black and ruff are clean, with no
+    Python file changed. Full suite in the venv: 9209 passed, 137 skipped, as after iteration 34.
+    One claim the docs make had no test and was probed: an engine that cannot answer gives a 500 on
+    the chat route and on the catalog, and the agent does not run.
+
+### Phase H as shipped
+
+What phase H delivered (iterations 29 to 35, 2026-11-27 to 2026-12-03), on
+`feature/603-tests-docs-skills` with phase G. Each point is recorded in the spec section it changes.
+
+- **The session owner record (29).** The owner is `ak.owner`, which `Session.set` and `Session.delete`
+  refuse with every other `ak.` key and the two cache keys; an owner record that cannot be read
+  refuses every principal.
+- **The shared policy code (30, 30b).** `TieredAuthorizer`, `AgentTags` and `SubjectMatcher.forms`
+  under `StaticAuthorizer`, whose behaviour is unchanged; then the `mapping` models,
+  `AuthorizerMapping` and `EngineAuthorizer`, on which an engine is one question asked in the names a
+  policy already uses, with tool decisions handed to the engine when `mapping.tool` is set.
+- **Three engines (31 to 33).** `casbin` (a policy file, in the process), `openfga` (a store, one batch
+  check per decision) and `authzen` (any decision point with the OpenID Authorization API 1.0). With
+  them, `Authorizer.check_tools`, so a run asks for its level once. `cedar` stays reserved.
+- **Token exchange (34).** `rfc8693`, made as the client the run's agent declares, with the agent's
+  identity reaching every exchanger. `entra_obo` and `id_jag` stay reserved.
+- **Docs, skills and changelog (35).** As above. Fragments: `603.breaking.4.md`, `603.added.2.md`,
+  and `603.added.1.md` corrected, which also holds `rfc8693` since the review.
+- **Spec refinements 26 to 32** hold what building settled differently, each mirrored in `design.md`
+  section 13. Refinement 33 holds what the review of PR #1042 changed (below).
+- **Not verified against the real thing, each said where it is documented:**
+  - no OpenFGA server, decision point or authorization server was run in the building sessions. The
+    engines and the exchanger are tested over fakes that read a request as the published
+    specifications say, and OpenFGA's answers were cross-checked in its own engine through
+    `fga model test`;
+  - the `...Live` classes of `test_authorizer_openfga.py` (`AK_TEST_OPENFGA_URL`) are not known to have
+    been run;
+  - what Cerbos and Keycloak do with a request was read from their source, not run. The first runs
+    are the Phase I examples (iterations 37 and 38).
+- **Known limits, each in the docs:** the Casbin files are read once, so a policy change is a restart;
+  a Casbin question scans the policy; an OpenFGA model and a decision point are not asked anything at
+  startup, so one that cannot answer shows on the first request; `authzen` reads no metadata, no
+  decision `context` and no search endpoint; `rfc8693` sends no `actor_token` and no `resource`.
+- **Left open:** Q28 (the first enterprise system to plug into, which only decides the Phase I
+  existing-system example); building the exchangers only in the process that runs agents.
+
+### Review of PR #1042 (2026-12-04)
+
+Thirty-seven review threads (3 from Copilot, 12 from CodeRabbit, 22 from a review pass by the PR's
+author), each checked against the code before a change. What changed, and why three comments were
+answered another way than they asked, is spec refinement 33; this entry holds the files and the
+evidence.
+
+- **Files:** `core/base.py` (`Session.from_stored`, the owner record copied on a read), the five
+  rebuilding stores and `realtime/connection.py`, `identity/http.py` (new: `ServiceHttp`),
+  `identity/authz/` (`casbin.py`, `openfga.py`, `authzen.py`, `mapping.py`, `tiered.py`, `engine.py`),
+  `identity/credential/` (`exchange.py`, `broker.py`, `rfc8693.py`), `pipeline/agent_runner.py`,
+  `deployment/gcp/akagentrunner.py`, `core/config.py`.
+- **Tests:** added to `test_session_identity.py`, `test_session_restore.py` (a store of an
+  application's own), `test_access_gate.py`, `test_authorizer_casbin.py`,
+  `test_authorizer_openfga.py` (with `TestThroughTheSDKsOwnClient`, the SDK's real client over HTTP
+  against a stub of the batch check endpoint on this machine), `test_authorizer_authzen.py`,
+  `test_authorizer_mapping.py`, `test_authorizer_tiered.py`, `test_authorizer_engine.py`,
+  `test_identity_rfc8693.py`, `test_identity_credentials.py`, `test_config.py` and
+  `test_gcp_cloudrun.py`. 42 of 42 mutations caught, one per rule the review added (a local mutation
+  script, not committed). Full suite in the venv: 9321 passed, 137 skipped (9251 on the merge of
+  `develop` before the round); with the `casbin` and `openfga` overlays, `test_authorizer_casbin.py`
+  is 156 passed and `test_authorizer_openfga.py` 244 passed, 92 skipped (the `...Live` classes).
+- **Docs:** the identity page (what an upgrade does to a session stored by 0.10.x, the restore path
+  for a session store of your own, the engines' and the exchanger's new startup checks and warnings, one attempt for OpenFGA, the
+  token types an exchange is held to, how the encryption key and the default client's secret reach
+  the processes that only accept requests), `core-concepts/session.md`, the configuration page, the
+  `ak-k8s` and AWS serverless READMEs, both bundled skills, the three dev skills this entry's files
+  touch, `603.breaking.4.md`, and `603.added.3.md` folded into `603.added.1.md`. Every configuration
+  block of the changed pages was loaded and built again (a local script, not committed).
+- **Not done:** a CI job that runs an OpenFGA container (the `...Live` classes still wait for a
+  server); a catalog listing still asks `filter_tools` per agent.
+- **CodeRabbit's second round, on the pushed commit:** five comments and one follow-up, all held
+  (refinement 33's last point). `Session.restore` became `Session.from_stored`; OpenFGA makes no
+  transport retry (`retries = 0`, counted at four connection attempts before); an address with an `@`
+  is never repeated in an error (`ServiceHttp.quoted`, in all three components that take one); a token
+  bound to a proof is refused whatever type was asked for; an `error` sharing 8 characters with a
+  credential is not repeated; the docs say `timeout` bounds a request, not a large decision. Tests
+  written first and seen to fail, in the session, gate, rfc8693, AuthZEN and OpenFGA files.
+
+## Phase I: Examples (iterations 36 to 40, with 37b)
+
+Design 13.3; the spec's "Phase I examples" point under "Documentation, skills and examples". One branch
+and one PR (`feature/603-examples`), after Phase H merges. No framework change.
+
+### Iteration 36: Identity examples that run locally
+
+- **Goal:** `oidc` (Keycloak), `static`, bring-your-own, MCP and A2A, the CLI and the sandbox resolver
+  each have a suite that passes locally.
+- **Files:** `examples/api/identity/{oidc-keycloak,principal-in-tools,custom-provider,protocols}`,
+  `examples/cli/openai-identity`, `examples/sandbox/identity-provider`.
+- **Steps:** steps 1 to 6 of the reference below.
+- **Verify:** `uv run pytest -s` in each directory (the Keycloak one with docker running).
+
+### Iteration 37: Authorization examples
+
+- **Goal:** the same policy and the same assertions over `static`, `casbin`, `openfga` and `authzen`.
+- **Files:** `examples/api/authorization/{static,casbin,openfga,authzen}` (OpenFGA and Cerbos as compose
+  services). The OpenFGA one loads the packaged `openfga_model.json` through the SDK and writes its
+  tuples under `OpenFGAAuthorizer.encode` names (iteration 32).
+- **Steps:** the spec's "Authorizers" sub-point.
+- **Verify:** `uv run pytest -s` in each (the container ones with docker running).
+
+### Iteration 37b: Examples of an existing policy system
+
+- **Goal:** the `mapping`, engine-decided tools and the `EngineAuthorizer` subclass are each shown end
+  to end (design 13.5; added 2026-12-01).
+- **Files:** `examples/api/authorization/existing-model` (OpenFGA as a compose service, `model.fga` in
+  an enterprise's names, `config.yaml` with the `mapping`, the test), `examples/api/authorization/custom-engine`
+  (`acme_policy.py`, `authorizer.py`, `policy.json`, `config.yaml`, the test).
+- **Steps:** the spec's "An existing policy system" and "A proprietary policy system" sub-points. The
+  first runs on OpenFGA until Q28 names another system.
+- **Verify:** `uv run pytest -s` in each (the first with docker running; the second needs no service).
+
+### Iteration 38: Token exchange and the credential store
+
+- **Goal:** a tool calls a downstream API with a token Keycloak exchanged for its audience, the inbound
+  credential kept in Redis.
+- **Files:** `examples/api/identity/token-exchange` (Keycloak realm, Redis, the orders API, the app).
+- **Steps:** the spec's "Downstream credentials" sub-point.
+- **Verify:** `uv run pytest -s` there, with docker running.
+
+### Iteration 39: Identity providers in their cloud deployments
+
+- **Goal:** `cognito`, `entra` and `firebase` run in the deployments they belong to, and the GCP
+  `openai-auth` examples recover the caller.
+- **Files:** `examples/aws-serverless/openai-cognito`, `examples/azure-containerized/openai-entra`,
+  `examples/gcp-containerized/openai-firebase`; changed: the two GCP `openai-auth` examples.
+- **Steps:** step 8 of the reference (Cognito, Firebase), the spec's Entra description in place of its
+  `azure-serverless/openai-entra`, and step 7's GCP half.
+- **Verify:** each suite in its weekly job; skipped where its cloud variables are unset.
+
+### Iteration 40: CI, docs and skills
+
+- **Goal:** CI runs every suite, and the docs and skills link every example.
+- **Files:** `.github/test-config.yaml`, `.github/integration-test-config.yaml`, the identity page's
+  examples list and supported-providers table, its *Authorization* section, `ak-add-capabilities`,
+  `ak-cloud-deploy`.
+- **Steps:** step 9 and 10 of the reference, extended to iterations 37, 37b and 38 (the identity
+  page's existing-policy-system subsection links both 37b examples); no changelog fragment
+  (examples change nothing in the package). Write "Phase I as shipped".
+- **Verify:** `make lint-check-all`'s checks; the docs build; the Phase I end, the last of the change: the
+  full `ak-py` suite.
+
+### Reference: the 2026-11-10 example plan
+
+Kept for the detail Phase I's iterations point to by step number. Superseded where they differ: its
+`azure-serverless` items are gone with that target (#984), Entra moves to `azure-containerized/openai-entra`
+(iteration 39), and its CI and docs steps (9 and 10) are iteration 40's.
 
 - **Goal:** every supported identity provider and every identity feature phases A and B shipped
   has an example of its own: the OIDC family against a real issuer, the three cloud providers in

@@ -43,12 +43,9 @@ class ValkeySessionStore(SessionStore):
                 return session
         key = self._driver.key(session_id)
         if self._driver.exists(key):
-            session = Session(session_id)
-            for field in self._driver.hkeys(key):
-                if field == "__init__":
-                    continue
-                value = self._driver.hget(key, field)
-                session.set(field, self._serde.loads(value))
+            # Rebuilt in one step: `from_stored` takes the keys `set` refuses, and reads the entries as a whole.
+            stored = {field: self._serde.loads(self._driver.hget(key, field)) for field in self._driver.hkeys(key) if field != "__init__"}
+            session = Session.from_stored(session_id, stored)
             if self._cache:
                 self._cache.set(session)
             return session

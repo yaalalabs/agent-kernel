@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 # name -> submodule providing it, resolved lazily by __getattr__.
 _LAZY_EXPORTS = {
     "AuthenticationError": ".errors",
+    "AuthorizerError": ".errors",
     "CredentialError": ".errors",
     "CredentialCipher": ".credential.store",
     "CredentialStore": ".credential.store",
@@ -25,6 +26,7 @@ _LAZY_EXPORTS = {
     "TokenExchanger": ".credential.exchange",
     "IssuedToken": ".credential.exchange",
     "PassthroughTokenExchanger": ".credential.exchange",
+    "RFC8693TokenExchanger": ".credential.rfc8693",
     "TokenExchangerFactory": ".credential.exchange",
     "IdentityProvider": ".provider.base",
     "RequestContext": ".provider.base",
@@ -45,21 +47,34 @@ _LAZY_EXPORTS = {
     "Decision": ".authz.base",
     "AuthorizerFactory": ".authz.factory",
     "StaticAuthorizer": ".authz.static",
+    "CasbinAuthorizer": ".authz.casbin",
+    "OpenFGAAuthorizer": ".authz.openfga",
+    "AuthZENAuthorizer": ".authz.authzen",
+    "EngineAuthorizer": ".authz.engine",
+    "EngineQuestion": ".authz.engine",
+    "AuthorizerMapping": ".authz.mapping",
+    "Subject": ".authz.mapping",
 }
 
 __all__ = sorted(_LAZY_EXPORTS)
 
 # Not executed at runtime (preserves laziness); lets type checkers and IDEs resolve the names.
 if TYPE_CHECKING:
+    from .authz.authzen import AuthZENAuthorizer
     from .authz.base import Authorizer, AuthorizerCapabilities, Decision
+    from .authz.casbin import CasbinAuthorizer
+    from .authz.engine import EngineAuthorizer, EngineQuestion
     from .authz.factory import AuthorizerFactory
+    from .authz.mapping import AuthorizerMapping, Subject
+    from .authz.openfga import OpenFGAAuthorizer
     from .authz.static import StaticAuthorizer
     from .credential.broker import CredentialBroker
     from .credential.exchange import IssuedToken, PassthroughTokenExchanger, TokenExchanger, TokenExchangerFactory
     from .credential.in_memory import InMemoryCredentialStore
     from .credential.manager import CredentialManager
+    from .credential.rfc8693 import RFC8693TokenExchanger
     from .credential.store import CredentialCipher, CredentialStore, CredentialStoreFactory
-    from .errors import AuthenticationError, CredentialError
+    from .errors import AuthenticationError, AuthorizerError, CredentialError
     from .provider.base import IdentityProvider, RequestContext
     from .provider.cognito import CognitoIdentityProvider
     from .provider.entra import EntraIdentityProvider

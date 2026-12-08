@@ -251,13 +251,24 @@ identity:
       dynamodb: {table_name: ak-credentials}  # partition key credential_key (S), TTL on expiry_time
     exchangers:  # one per downstream audience
       - audience: https://api.example.com
-        type: passthrough  # forwards the inbound token unchanged (development only), or a dotted path to a TokenExchanger
+        type: passthrough  # forwards the inbound token unchanged (development only) | rfc8693 | a dotted path to a TokenExchanger
         scopes: []
+      - audience: orders-api
+        type: rfc8693  # OAuth 2.0 Token Exchange at a token endpoint, made as the run's agent (the auth extra)
+        scopes: [orders.read]  # asked for when a tool names none
+        rfc8693:  # required when type is rfc8693, refused under any other type
+          token_endpoint: https://idp.example/realms/corp/protocol/openid-connect/token
+          client_id: oak-agents  # the default client, for an agent that declares none (registry.agents.<id>.identity)
+          client_secret_key: OAK_AGENTS_CLIENT_SECRET  # secret key name of that client's secret; set with client_id, or not at all
+          client_auth: basic  # basic | post
+          subject_token_type: urn:ietf:params:oauth:token-type:access_token  # what the inbound credential is
+          requested_token_type: null  # omitted, the authorization server's default (an access token)
+          timeout: 10  # seconds to wait for one exchange
 
 # Authorization (optional - presence enables it. Without this block nothing is restricted. With it a caller
 # runs only the agents a grant gives it a level on, and sees only the agents it may see. See "Authorization" below)
 authorization:
-  type: static  # static, or a dotted path to an Authorizer subclass (its own settings arrive in model_extra)
+  type: static  # static | casbin | openfga | authzen, or a dotted path to an Authorizer subclass (its own settings arrive in model_extra)
   static:  # required when type is static
     grants:  # who holds which level on which agents; with none, every agent is denied to every principal
       - subjects: [group:ops]  # '*' | authenticated | user:<subject> | group:<name> | role:<name> | provider:<name>
@@ -266,12 +277,53 @@ authorization:
       - subjects: [provider:messaging:slack]  # a name ending in ':' matches by prefix (provider:messaging:)
         agents: ["tag:help"]
         level: read
-    tools:  # per agent: which tools each level is offered. Published for each run and applied to the
-            # listings; a tool call is not refused by it yet (see "Authorization" below)
+    tools:  # per agent: which tools each level is offered. Published for each run, applied to the
+            # listings, and enforced by every framework adapter's tool gate (see "Authorization" below)
       - agent: support-triage
         tiers: {refund_order: admin}  # tool -> the lowest level offered it; unlisted tools are read
         allow: null  # when set, the only tools the agent offers
         deny: [purge_queue]  # never offered; wins over allow
+  casbin:  # required when type is casbin (the casbin extra): the grants are rules in a Casbin policy file
+    policy: policy.csv  # read once at startup; a relative path is read from the working directory
+    model: null  # a Casbin model of your own; omitted, the packaged one (p, <subject>, <resource>, <level>)
+    tools: []  # the tool policy, as under static
+    mapping: {}  # the names the policy uses, where they are not OAK's own; the keys are listed under authzen
+  openfga:  # required when type is openfga (the openfga extra): the grants are tuples in an OpenFGA store
+    api_url: http://openfga:8080
+    store_id: 01HVMMBCMGZNT3SED4Z17ECXCA
+    authorization_model_id: null  # omitted, the store's latest model
+    api_token_key: null  # secret key name of the API token; omitted, no token is sent
+    timeout: 5  # seconds to wait for one request; more than 0.1. A request is not retried
+    membership_relation: member  # the relation between a caller and its groups, roles and provider
+    tools: []
+    mapping: {}  # as under authzen, with two defaults of its own: subject.everyone null, subject.authenticated access:authenticated
+  authzen:  # required when type is authzen (the auth extra): any decision point that speaks the OpenID Authorization API 1.0
+    pdp_url: https://pdp.internal  # the decision point's base address
+    token_key: null  # secret key name of the bearer token; omitted, none is sent
+    timeout: 5  # seconds to wait for one request
+    batch_size: 50  # the most evaluations one request carries
+    subject_properties:  # the property each fact about the caller is sent as; null leaves one out
+      subjects: subjects
+      groups: groups
+      roles: roles
+      provider: provider
+      namespace: namespace
+      anonymous: anonymous
+    tools: []
+    mapping:  # the names an existing policy uses; every key is optional, and the defaults are shown
+      subject:  # null for a form the policy does not have
+        everyone: "*"
+        authenticated: authenticated
+        user: "user:{subject}"  # placeholders: {subject}, {namespace}, {provider}
+        group: "group:{name}"
+        role: "role:{name}"
+        provider: "provider:{name}"
+      resource:
+        agent: "agent:{id}"
+        tag: "tag:{name}"  # null when the policy holds nothing about tags
+      levels: {read: read, write: write, admin: admin}
+      tool: null  # set, the engine decides each tool call and tools must be empty:
+                  # {resource: "tool:{agent}/{tool}", action: call, names: {}}
 
 # Agent registry (optional - without this block agent descriptors live in the memory of the process that
 # loads the agents, and an agent is on every surface unless its code narrows them with Module.describe.
@@ -294,6 +346,9 @@ registry:
       tags: [support]
       visibility: internal  # private | internal | public; who may see the agent once an authorization block exists (see below)
       surfaces: [rest, agui]  # rest | a2a | mcp | agui; [] = none; omitted = what the code declared (every surface by default)
+      identity:  # how the agent identifies itself: the client an rfc8693 token exchange is made as
+        client_id: support-triage-agent
+        client_secret_key: SUPPORT_TRIAGE_CLIENT_SECRET  # secret key name, never the secret itself
 
 # Messaging platform integrations
 slack:
@@ -388,12 +443,18 @@ guardrail:
 # If omitted, default loggers will not be overridden
 logging:
   ak:
-    level: WARNING  # Agent Kernel log level: INFO, DEBUG, ERROR, WARNING, CRITICAL
+    level: WARNING  # Agent Kernel log level: TRACE, DEBUG, INFO, WARNING, ERROR, CRITICAL
   system:
-    level: WARNING  # System/root logger level: INFO, DEBUG, ERROR, WARNING, CRITICAL
+    level: WARNING  # System/root logger level: TRACE, DEBUG, INFO, WARNING, ERROR, CRITICAL
 ```
 > Logging is auto-configured when the configuration is first loaded, i.e., at the first `Config.get()` call, which every application entry point performs during startup. Merely importing the library does not read `config.yaml` or change logging. Once configuration loads, OAK may configure the OAK logger and the system/root logger and may add or change handlers/formatters.
 > Use `logging.ak.level` to control OAK's own logger verbosity, and `logging.system.level` only if you want OAK to affect the process-wide/root logger. If you do **not** want OAK to modify application-wide logging, avoid enabling root/system logger.
+> Every line OAK's formatter writes starts with a UTC timestamp at millisecond precision, e.g. `2026-10-21T08:15:12.345Z`.
+> `TRACE` sits below `DEBUG` and adds one line per request-path stage (`REQUEST_HANDLER_START`, `INPUT_ENQUEUED`, `AGENT_RECEIVED`, `AGENT_START`, `AGENT_FIRST_CHUNK`, `AGENT_DONE`, `OUTPUT_ENQUEUED`, `OUTPUT_RECEIVED`, `RESPONSE_DELIVERED`, and `RESPONSE_POLL_START` / `RESPONSE_FOUND` for synchronous REST), for benchmarking where a request spends its time:
+> `2026-10-21T08:15:12.345Z - ak.pipeline.agent_runner - TRACE - [AGENT_DONE] request_id=<id>`
+> Each stage is written once per request. With `message_type: delta`, `AGENT_FIRST_CHUNK` marks the first chunk, and `OUTPUT_RECEIVED` / `RESPONSE_DELIVERED` are written for the last chunk only.
+> **Note:** the first stage, `REQUEST_HANDLER_START`, is written when OAK's request handler starts. Authentication (the identity dependency or an API Gateway authorizer) and request body parsing run before it and are not traced.
+> `agentkernel.core.TraceLine.parse(line)` reads such a line back (timestamp, stage, request id, and an optional `message="..."` written before `request_id`) and returns `None` for any other line, so it also works on lines with a log-backend prefix such as CloudWatch's.
 
 ### JSON Configuration
 
@@ -685,6 +746,7 @@ export AK_IDENTITY__PROVIDER__FIREBASE__PROJECT_ID=<project-id>  # firebase only
 export AK_IDENTITY__CREDENTIALS__ENCRYPTION_KEY=AK_CREDENTIAL_KEY  # secret key name of the credential store's AES-GCM key
 export AK_IDENTITY__CREDENTIALS__STORE__TYPE=redis  # in_memory (default) | redis | valkey | dynamodb
 export AK_IDENTITY__CREDENTIALS__INBOUND_TTL=300  # seconds a request's credential is kept, at most
+export AK_IDENTITY__CREDENTIALS__EXCHANGERS='[{"audience": "orders-api", "type": "rfc8693", "rfc8693": {"token_endpoint": "https://idp.example/token", "client_id": "oak-agents", "client_secret_key": "OAK_AGENTS_CLIENT_SECRET"}}]'  # JSON list, one exchanger per audience
 ```
 
 - **Credentials.** `identity.credentials` keeps the credential of each authenticated request that can start a
@@ -693,17 +755,29 @@ export AK_IDENTITY__CREDENTIALS__INBOUND_TTL=300  # seconds a request's credenti
   Every store but `in_memory` needs `encryption_key`, the store blocks take no `ttl`, an unknown key in the
   block stops the application, and an `in_memory` store is refused on a broker transport, on AWS Lambda (queued
   routes, WebSocket routes) and on the ECS WebSocket API.
+- **Exchangers.** Each `exchangers` entry issues the tokens for one audience. `passthrough` forwards the
+  caller's token unchanged and is for development. `rfc8693` exchanges it at an authorization server's token
+  endpoint (OAuth 2.0 Token Exchange), as the client the run's agent declares under `registry.agents.<id>.identity`
+  or, for an agent that declares none, the default client of its `rfc8693` block; it needs `agentkernel[auth]`.
+  A dotted path names a `TokenExchanger` of your own
+  ([token exchange](../advanced/identity-and-access.md#token-exchange-rfc8693)).
 
 ### Authorization
 
 An `authorization` block decides which agents each principal may run and see. Without it nothing is restricted.
-See [Authorization](../advanced/identity-and-access.md#authorization) for grants, levels, visibility and what each
-surface answers.
+See [Authorization](../advanced/identity-and-access.md#authorization) for grants, levels, visibility, the policy
+engines and what each surface answers.
 
 ```bash
-export AK_AUTHORIZATION__TYPE=static  # Options: 'static', or a dotted path to an Authorizer subclass (default: 'static')
+export AK_AUTHORIZATION__TYPE=static  # Options: 'static', 'casbin', 'openfga', 'authzen', or a dotted path to an Authorizer subclass (default: 'static')
 export AK_AUTHORIZATION__STATIC__GRANTS='[{"subjects": ["group:ops"], "agents": ["support-triage"], "level": "write"}]'  # JSON list of grants
 export AK_AUTHORIZATION__STATIC__TOOLS='[{"agent": "support-triage", "deny": ["purge_queue"]}]'  # JSON list of per-agent tool policies
+export AK_AUTHORIZATION__CASBIN__POLICY=/etc/agentkernel/policy.csv  # casbin only: the policy file
+export AK_AUTHORIZATION__OPENFGA__API_URL=http://openfga:8080  # openfga only
+export AK_AUTHORIZATION__OPENFGA__STORE_ID=01HVMMBCMGZNT3SED4Z17ECXCA  # openfga only
+export AK_AUTHORIZATION__OPENFGA__API_TOKEN_KEY=OPENFGA_API_TOKEN  # openfga only: secret key name of the API token
+export AK_AUTHORIZATION__AUTHZEN__PDP_URL=https://pdp.internal  # authzen only: the decision point's base address
+export AK_AUTHORIZATION__AUTHZEN__TOKEN_KEY=PDP_TOKEN  # authzen only: secret key name of the bearer token
 ```
 
 - **Grants.** Each grant gives its subjects a level (`read`, `write` or `admin`) on its agents, and a principal
@@ -714,10 +788,21 @@ export AK_AUTHORIZATION__STATIC__TOOLS='[{"agent": "support-triage", "deny": ["p
   not run on any supported framework (the OpenAI Agents SDK, Pydantic AI, Microsoft Agent Framework, the Claude Agent SDK, Google ADK, CrewAI, LangGraph and smolagents) or realtime call, and is answered with the reason,
   except on an OpenAI Agents SDK realtime call, which answers `Tool <name> not found`. On the OpenAI Agents SDK, Pydantic AI, the Claude Agent SDK and Microsoft Agent Framework the tool is also hidden from the model. Tools the provider runs are logged, not gated
   ([where a denied tool is stopped](../advanced/identity-and-access.md#where-a-denied-tool-is-stopped)).
+- **Policy engines.** `static` keeps the grants in the block. `casbin` reads them from a Casbin policy file,
+  `openfga` asks an OpenFGA store, and `authzen` asks any policy decision point that speaks the OpenID
+  Authorization API 1.0 (Cerbos, for one). Each takes the same `tools` list as `static`, and a `mapping` that names
+  the subjects, resources and levels of a policy that already exists, so the engine is asked in that policy's own
+  names; with `mapping.tool` the engine decides each tool call as well. `casbin` and `openfga` have an extra of
+  their own name and `authzen` needs `agentkernel[auth]`. An engine that cannot answer approves nothing: the
+  request fails and the run does not start ([policy engines](../advanced/identity-and-access.md#policy-engines)).
 - **Every process.** Put the same block in the configuration of the process that accepts requests and of the
   process that runs the agents: the first answers early and filters the listings, the second enforces every run.
-- **Startup checks.** An unusable grant or policy, and a tool policy naming a tool its agent does not have, stop the
-  application. A grant that matches no agent or tag is logged as a warning.
+  A policy engine must be within reach of both: the Casbin files in each image, the engine's address and token
+  secret in each environment.
+- **Startup checks.** An unusable grant or policy, a tool policy naming a tool its agent does not have, and an
+  engine setting that cannot be used (a missing Casbin file, a policy line the model does not define, an address
+  that is not `http` or `https`, an unknown `mapping` placeholder) stop the application. A grant that matches no
+  agent or tag is logged as a warning.
 
 ### Agent Registry
 
@@ -1023,10 +1108,10 @@ Unset `message_type` resolves to `delta` for `realtime` and `complete` otherwise
 
 ```bash
 # Agent Kernel logging level
-export AK_LOGGING__AK__LEVEL=INFO  # Options: 'INFO', 'DEBUG', 'ERROR', 'WARNING', 'CRITICAL'
+export AK_LOGGING__AK__LEVEL=INFO  # Options: 'TRACE', 'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'
 
 # System/root logger level
-export AK_LOGGING__SYSTEM__LEVEL=WARNING  # Options: 'INFO', 'DEBUG', 'ERROR', 'WARNING', 'CRITICAL'
+export AK_LOGGING__SYSTEM__LEVEL=WARNING  # Options: 'TRACE', 'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'
 ```
 
 If the `logging` section is omitted from the configuration, default loggers will not be overridden.
@@ -1264,9 +1349,9 @@ execution:
 # If omitted, default loggers will not be overridden
 logging:
   ak:                           # Agent Kernel logger configuration
-    level: "WARNING"            # Log level: 'INFO', 'DEBUG', 'ERROR', 'WARNING', or 'CRITICAL'
+    level: "WARNING"            # Log level: 'TRACE', 'DEBUG', 'INFO', 'WARNING', 'ERROR', or 'CRITICAL'
   system:                       # System/root logger configuration
-    level: "WARNING"            # Log level: 'INFO', 'DEBUG', 'ERROR', 'WARNING', or 'CRITICAL'
+    level: "WARNING"            # Log level: 'TRACE', 'DEBUG', 'INFO', 'WARNING', 'ERROR', or 'CRITICAL'
 ```
 
 ## Configuration Precedence
