@@ -5,4 +5,5 @@ COPY data/ /app/
 
 EXPOSE 8000
 
-CMD ["python", "-c", "from app import runner; runner()"]
+# The edge. The agent runner app overrides this with the module's agent_runner_command.
+CMD ["python", "app.py"]

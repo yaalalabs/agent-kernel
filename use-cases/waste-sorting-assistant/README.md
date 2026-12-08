@@ -21,12 +21,13 @@ The project includes:
 ## Project Layout
 
 - `demo.py` registers the `waste_sorting_advisor` OAK agent.
-- `lambda.py` registers the same agent for AWS Lambda via `agentkernel.aws.Lambda`.
+- `lambda_request_handler.py`, `lambda_agent_runner.py` and `lambda_response_handler.py` are the three AWS Lambda
+  entry points; the agent runner registers the same agent.
 - `agent.py` holds the shared OpenAI Agents SDK definition used by local and deployed execution.
 - `tool.py` contains OAK tools: `lookup_disposal_category`, `remember_region_rule`, and `get_region_memory`.
 - `config.yaml` configures OAK local sessions and test mode.
 - `SPEC.md` documents the agent requirements used to generate the project.
-- `deploy/` contains Terraform, `deploy.sh`, and `Dockerfile` for AWS Lambda deployment.
+- `deploy/` contains Terraform, `deploy.sh`, and one Dockerfile per Lambda for AWS deployment.
 
 ## Setup
 
@@ -51,7 +52,10 @@ Inside the CLI, the default agent is `waste_sorting_advisor`. You can also run:
 
 ## AWS Lambda Deployment
 
-`demo.py` is for local CLI usage. `lambda.py` is the AWS Lambda entry point and registers the same `waste_sorting_advisor` agent with `handler = Lambda.handler`.
+`demo.py` is for local CLI usage. On AWS every request goes through SQS across three Lambdas: the request handler
+(`lambda_request_handler.py`) queues it, the agent runner (`lambda_agent_runner.py`) runs the same
+`waste_sorting_advisor` agent, and the response handler (`lambda_response_handler.py`) stores the reply in a DynamoDB
+table for the request handler to return.
 
 The Terraform deployment uses OAK's AWS serverless module in synchronous REST mode and DynamoDB for session storage. Region-specific rules remembered by the agent are stored in OAK's non-volatile session cache, which becomes durable through DynamoDB in Lambda.
 

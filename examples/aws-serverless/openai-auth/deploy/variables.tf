@@ -36,3 +36,15 @@ variable "demo_auth_token" {
   type        = string
   sensitive   = true
 }
+
+variable "agent_runner_security_group_id" {
+  description = "Agent runner security group ID for Lambda deployment"
+  type        = string
+  default     = null
+}
+
+variable "response_handler_security_group_id" {
+  description = "Response handler security group ID for Lambda deployment"
+  type        = string
+  default     = null
+}

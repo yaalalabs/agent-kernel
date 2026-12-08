@@ -1,5 +1,6 @@
+dist-rest-service
+dist-agent-runner
 .env
 .venv
-dist
 requirements.txt
 __pycache__

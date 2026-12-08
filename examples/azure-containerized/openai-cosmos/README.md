@@ -7,7 +7,11 @@ This package contains a demo of Open Agent Kernel running agents built with Open
 This demo deploys the following Azure resources:
 
 - **Azure Container Apps Environment** - Serverless container hosting platform
-- **Azure Container App** - Python application running the OAK implementation
+- **Two Azure Container Apps** from one image - the edge (`app.py`), which puts each chat request on the Service
+  Bus input queue and answers from the Redis response store, and the agent runner (`app_agent_runner.py`), which
+  runs the agents (`app_agents.py`)
+- **Azure Service Bus** - the input and output queues between the two apps
+- **Azure Cache for Redis** - holds the replies the edge waits for
 - **Azure Container Registry (ACR)** - Private container registry for the application image
 - **Azure API Management (APIM)** - API Gateway endpoint for the Container App service
 - **Azure Cosmos DB** - NoSQL database for agent memory and session storage. We are using the [Azure Cosmos DB Table API](https://learn.microsoft.com/en-us/azure/cosmos-db/table/introduction) to store the session data.
@@ -61,7 +65,8 @@ region = "eastus"
 prefix        = "ak-oai-dev-examples"        # Used in resource names
 
 # Feature flags
-create_redis_cluster = false    # Redis not needed for this example
+queue_mode = true              # an edge and an agent runner over Service Bus
+create_redis_cluster = true     # the response store the edge waits on
 create_cosmosdb_cluster = true  # Required for agent memory
 
 # Environment configuration

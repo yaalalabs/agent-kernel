@@ -363,27 +363,17 @@ jobs:
           if [[ "${{ matrix.type }}" == aws-* ]]; then
             ARGS+=(--vpc-id "${{ needs.get-base-outputs.outputs.vpc_id }}" --private-subnet-ids '${{ needs.get-base-outputs.outputs.private_subnet_ids }}')
           fi
-          # aws-serverless deploys also reuse the base's request handler security group (#716; also
-          # shared by the authorizer/WebSocket connection handler tier).
+          # aws-serverless deploys reuse the base deployment's three Lambda tier security groups (#716): the
+          # request handler's (also shared by the authorizer and WebSocket connection handler), the agent
+          # runner's and the response handler's. Every aws-serverless example runs all three tiers.
           if [[ "${{ matrix.type }}" == "aws-serverless" ]]; then
             ARGS+=(--request-handler-security-group-id "${{ needs.get-base-outputs.outputs.request_handler_security_group_id }}")
-          fi
-          # The base deployment runs in queue_mode, so it also exposes an agent runner and response
-          # handler security group — but only scalable-openai, schedule-openai and
-          # openai-langfuse-trace-evaluation (the queue-mode examples in the weekly matrix) have those tiers
-          # to reuse them on. Every other aws-serverless example is queue_mode = false and only has a
-          # request handler tier.
-          if [[ "${{ matrix.path }}" == "examples/aws-serverless/scalable-openai" || "${{ matrix.path }}" == "examples/aws-serverless/schedule-openai" || "${{ matrix.path }}" == "examples/aws-serverless/openai-langfuse-trace-evaluation" ]]; then
             ARGS+=(--agent-runner-security-group-id "${{ needs.get-base-outputs.outputs.agent_runner_security_group_id }}" --response-handler-security-group-id "${{ needs.get-base-outputs.outputs.response_handler_security_group_id }}")
           fi
-          # aws-containerized deploys reuse the shared ALB and ECS service security groups (#823).
-          # Only openai-dynamodb-scalable, openai-schedule and openai-sse-queue-mode (the queue-mode
-          # examples in the weekly matrix) have an agent runner tier, so only they also get the
-          # shared agent runner SG.
+          # aws-containerized deploys reuse the shared ALB, ECS service and agent runner security groups
+          # (#823). Every aws-containerized example runs a rest service and an agent runner service.
           if [[ "${{ matrix.type }}" == "aws-containerized" ]]; then
             ARGS+=(--alb-security-group-id "${{ needs.get-base-outputs.outputs.containerized_alb_security_group_id }}" --ecs-service-security-group-id "${{ needs.get-base-outputs.outputs.containerized_ecs_service_security_group_id }}")
-          fi
-          if [[ "${{ matrix.path }}" == "examples/aws-containerized/openai-dynamodb-scalable" || "${{ matrix.path }}" == "examples/aws-containerized/openai-schedule" || "${{ matrix.path }}" == "examples/aws-containerized/openai-sse-queue-mode" ]]; then
             ARGS+=(--agent-runner-security-group-id "${{ needs.get-base-outputs.outputs.containerized_agent_runner_security_group_id }}")
           fi
           python .github/scripts/run_single_test.py "${ARGS[@]}"
@@ -440,14 +430,10 @@ jobs:
           fi
           if [[ "${{ matrix.type }}" == "aws-serverless" ]]; then
             ARGS+=(--request-handler-security-group-id "${{ needs.get-base-outputs.outputs.request_handler_security_group_id }}")
-          fi
-          if [[ "${{ matrix.path }}" == "examples/aws-serverless/scalable-openai" || "${{ matrix.path }}" == "examples/aws-serverless/schedule-openai" || "${{ matrix.path }}" == "examples/aws-serverless/openai-langfuse-trace-evaluation" ]]; then
             ARGS+=(--agent-runner-security-group-id "${{ needs.get-base-outputs.outputs.agent_runner_security_group_id }}" --response-handler-security-group-id "${{ needs.get-base-outputs.outputs.response_handler_security_group_id }}")
           fi
           if [[ "${{ matrix.type }}" == "aws-containerized" ]]; then
             ARGS+=(--alb-security-group-id "${{ needs.get-base-outputs.outputs.containerized_alb_security_group_id }}" --ecs-service-security-group-id "${{ needs.get-base-outputs.outputs.containerized_ecs_service_security_group_id }}")
-          fi
-          if [[ "${{ matrix.path }}" == "examples/aws-containerized/openai-dynamodb-scalable" || "${{ matrix.path }}" == "examples/aws-containerized/openai-schedule" || "${{ matrix.path }}" == "examples/aws-containerized/openai-sse-queue-mode" ]]; then
             ARGS+=(--agent-runner-security-group-id "${{ needs.get-base-outputs.outputs.containerized_agent_runner_security_group_id }}")
           fi
           python .github/scripts/run_single_test.py "${ARGS[@]}"
@@ -520,18 +506,23 @@ jobs:
         working-directory: ak-py
         run: ./build.sh
 
-      - name: Build deployment package
+      - name: Build deployment packages
         if: env.PROVISION_E2E_MESSAGING == 'true'
         working-directory: e2e/app
+        # Two ECS services: the rest service (webhooks, the Gmail poller, reply delivery) and the agent runner.
         run: |
-          rm -rf dist
-          mkdir -p dist/data
           uv venv
           uv export --no-hashes --no-dev --no-emit-package agentkernel > requirements.txt
-          uv pip install -r requirements.txt --target=dist/data
-          uv pip install --no-deps --target=dist/data ../../ak-py/dist/agentkernel-*.whl
-          cp app.py config.yaml dist/data
-          cp deploy/Dockerfile dist/
+          for service in rest-service agent-runner; do
+            rm -rf "dist-${service}"
+            mkdir -p "dist-${service}/data"
+            uv pip install -r requirements.txt --target="dist-${service}/data"
+            uv pip install --no-deps --target="dist-${service}/data" ../../ak-py/dist/agentkernel-*.whl
+            cp config.yaml "dist-${service}/data"
+            cp "deploy/Dockerfile.${service}" "dist-${service}/Dockerfile"
+          done
+          cp app.py dist-rest-service/data
+          cp app_agent_runner.py dist-agent-runner/data
 
       - name: Deploy e2e messaging app
         if: env.PROVISION_E2E_MESSAGING == 'true'

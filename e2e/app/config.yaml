@@ -3,6 +3,18 @@ logging:
   ak:
     level: DEBUG
 
+execution:
+  queues:
+    # The transport both ECS services run on. Mandatory: the queue URLs are injected per service by
+    # Terraform, so only this declaration tells each process which transport it is on.
+    type: sqs
+  response_store:
+    # The rest service's chat route waits here. Messaging replies are delivered to the platform instead,
+    # by the response handler in the rest service. Terraform creates the table in queue mode.
+    type: dynamodb
+    dynamodb:
+      table_name: ""   # injected by Terraform via AK_EXECUTION__RESPONSE_STORE__DYNAMODB__TABLE_NAME
+
 slack:
   agent: "general"
 telegram:

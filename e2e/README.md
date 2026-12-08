@@ -27,16 +27,19 @@ Verification depth differs by platform:
 
 ```
 e2e/
-  app/                  Deployable agent app: one OpenAI agent + Slack + Telegram handlers
-    deploy/             Terraform (yaalalabs/ak-containerized/aws) + Dockerfile + deploy.sh + scale.sh
+  app/                  Deployable agent app, two ECS services over SQS:
+                          app.py               the rest service: platform webhooks, the Gmail poller, reply delivery
+                          app_agent_runner.py  the agent runner: one OpenAI agent
+    deploy/             Terraform (yaalalabs/ak-containerized/aws) + Dockerfiles + deploy.sh + scale.sh
   tests/                pytest harness that drives the deployed instance
     scripts/            One-time helpers (Telegram login, webhook registration)
 ```
 
 The deployment is **one-time / long-lived**: deploy once, then run the tests on demand as
-often as needed. Between runs its ECS service idles at **0 tasks**, so Fargate isn't billed
-all week: `app/deploy/scale.sh up` starts one task (and waits until it's stable), and
-`app/deploy/scale.sh down` stops it. The API Gateway, ALB and webhook registrations stay in
+often as needed. Between runs its two ECS services idle at **0 tasks**, so Fargate isn't billed
+all week: `app/deploy/scale.sh up` starts one task of each (and waits until they're stable), and
+`app/deploy/scale.sh down` stops them. The rest service must stay at one task: it hosts the Gmail
+poller, which allows only one replica. The API Gateway, ALB and webhook registrations stay in
 place, so the webhook URLs don't change.
 
 ## One-time setup

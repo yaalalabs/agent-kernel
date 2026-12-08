@@ -426,7 +426,7 @@ WebSocket connections table its `user_id` hash key. Clients send `Authorization:
 on REST, AG-UI, MCP and A2A, `?token=<credential>` on WebSocket handshakes, and `--token` (or
 `AK_CLI_TOKEN`) on the CLI. Full examples: `examples/aws-serverless/openai-auth` (static block plus an
 Auth0 block in its README), `examples/aws-serverless/websocket-openai`,
-`examples/aws-containerized/openai-websocket`, `examples/k8s/openai-queue-mode`, and one per cloud
+`examples/aws-containerized/openai-websocket-scalable`, `examples/k8s/openai-queue-mode`, and one per cloud
 provider in its deployment: `examples/aws-serverless/openai-cognito`,
 `examples/azure-containerized/openai-entra`, `examples/gcp-containerized/openai-firebase`.
 
@@ -1212,8 +1212,7 @@ back over the socket) variants. `execution_mode = "async"` delivers the full rep
 `AgentRunner.run()` dispatches to `StreamAgentRunner`, which fans out one Output Queue
 message per chunk instead of one for the full reply; in direct mode the chat route runs
 `ChatService.process_stream_chat_async()` and broadcasts each chunk inline. See
-`examples/aws-containerized/openai-stream` (direct mode) or
-`examples/aws-containerized/openai-stream-queue-mode` (queue mode) for full streaming examples.
+`examples/aws-containerized/openai-stream-queue-mode` (queue mode) for a full streaming example.
 `execution_mode = "stream"` was removed (fails at `terraform plan`), and `rest_sync` +
 `message_type = "delta"` (SSE) works in ECS queue mode, where the gateway is a REST API with
 `responseTransferMode: STREAM`; it needs a Redis or Valkey `execution.response_store`, because

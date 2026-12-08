@@ -23,7 +23,9 @@ A single-agent solution that advises users on the correct disposal method for a 
 ## Deployment
 
 - Follow the deployment folder structure used by the OAK AWS serverless examples.
-- Keep a single `lambda.py` Lambda entry point for the agent.
+- Run in queue mode: a request handler Lambda (`lambda_request_handler.py`), an agent runner Lambda
+  (`lambda_agent_runner.py`, the only one that loads the agent) and a response handler Lambda
+  (`lambda_response_handler.py`), over SQS.
 - Define deployment packaging commands in `deploy/deploy.sh`.
 - Do not commit generated requirements files; generate dependency exports during packaging.
 - Keep the underlying agent and tool logic shared between local and deployed execution.

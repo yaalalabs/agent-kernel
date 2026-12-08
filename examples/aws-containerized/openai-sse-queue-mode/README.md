@@ -17,7 +17,6 @@ Related examples:
   streaming
 - `openai-stream-queue-mode` (queue mode, `async` + `delta`) — streams the same chunks over a
   WebSocket instead. Prefer it when clients are long-lived and bidirectional
-- `openai-stream` (non-queue, `async` + `delta`) — single ECS service, no Agent Runner to scale
 
 ## Why Redis is mandatory here
 

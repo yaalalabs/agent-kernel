@@ -12,9 +12,13 @@ module "containerd_agent" {
   container_port              = 8000
   container_health_check_path = "/health"
 
-  is_production           = false
-  create_redis_cluster    = false
+  # Edge + agent runner over Service Bus. Cosmos DB holds the sessions; Redis holds the replies the edge
+  # waits for.
+  queue_mode              = true
+  create_redis_cluster    = true
   create_cosmosdb_cluster = true
+
+  is_production = false
   environment_variables = {
     OPENAI_API_KEY = var.openai_api_key
   }

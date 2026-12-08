@@ -8,6 +8,20 @@ session:
   dynamodb:
     table_name: "ak-oai-ddb-dev-examples-session_store"
 
+execution:
+  queues:
+    # The transport every Lambda of this deployment runs on. Mandatory: the queue URLs are injected
+    # per Lambda by Terraform, so only this declaration tells each process which transport it is on.
+    type: sqs
+  response_store:
+    # Where the response handler stores each reply and the request handler waits for it.
+    type: dynamodb
+    dynamodb:
+      table_name: ""   # injected by Terraform via AK_EXECUTION__RESPONSE_STORE__DYNAMODB__TABLE_NAME
+    # Read the store every second for up to 25 seconds, inside API Gateway's 29-second limit.
+    retry_count: 25
+    delay: 1
+
 secret:
   provider:
     type: aws_ssm

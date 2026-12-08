@@ -6,8 +6,12 @@ This package contains a demo of Open Agent Kernel running agents built with Crew
 
 This demo deploys the following AWS resources:
 
-- AWS ECS running the OAK implementation.
-- API Gateway endpoint for the ECS service.
+- Two ECS services:
+  - the rest service (`app_rest_service.py`), which puts each chat request on the SQS input queue and returns the
+    reply from the response store,
+  - the agent runner (`app_agent_runner.py`), which runs the agents for each queued request.
+- The SQS input and output queues, and a DynamoDB table for the replies.
+- API Gateway endpoint for the rest service.
 
 ## Prerequisites
 

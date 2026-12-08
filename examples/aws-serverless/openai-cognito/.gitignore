@@ -1,7 +1,8 @@
 .terraform
 requirements.txt
-dist
-dist.zip
+dist_request_handler
+dist_agent_runner
+dist_response_handler
 dist_auth
 dist_auth.zip
 *.tfstate

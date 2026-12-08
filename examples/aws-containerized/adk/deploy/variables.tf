@@ -35,3 +35,9 @@ variable "ecs_service_security_group_id" {
   type        = string
   default     = null
 }
+
+variable "agent_runner_security_group_id" {
+  description = "Agent Runner security group ID. If not provided, a new one will be created"
+  type        = string
+  default     = null
+}

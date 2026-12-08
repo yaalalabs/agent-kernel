@@ -1,25 +1,18 @@
+"""The rest service of the messaging harness: the platform webhooks, the Gmail poller and reply delivery.
+
+Each message goes on the SQS input queue; the agent runner service (app_agent_runner.py) runs the agent,
+and the response handler in this process delivers the reply to the platform.
+"""
+
 import base64
 import logging
 import os
+import threading
 
 from agentkernel.integration.adapter import PollerRunner, WebhookRESTRequestHandler
-from agentkernel.openai import OpenAIModule
 from agentkernel.pipeline import IOHandler
 from agentkernel.slack import SlackInboundAdapter
 from agentkernel.telegram import TelegramInboundAdapter
-from agents import Agent as OpenAIAgent
-from agents import ModelSettings
-from openai.types.shared import Reasoning
-
-general_agent = OpenAIAgent(
-    name="general",
-    handoff_description="Agent for general questions",
-    instructions="You are an integration test agent. Reply to every message with a short, one-sentence answer.",
-    model="openai/gpt-6-luna",
-    model_settings=ModelSettings(reasoning=Reasoning(effort="none")),
-)
-
-OpenAIModule([general_agent])
 
 _log = logging.getLogger("ak.e2e")
 
@@ -104,7 +97,14 @@ def _handlers():
 
 def main():
     poller = _maybe_gmail()
-    IOHandler.run(handlers=_handlers(), pollers=[poller] if poller else None)
+    if poller is not None:
+        # IOHandler co-hosts pollers on the in_memory transport only; on SQS a poller is a process of its own.
+        # The harness runs one rest service task, which is the one replica a poller allows, so the Gmail
+        # poller runs here, beside the webhooks, where the Gmail token it shares with reply delivery is.
+        threading.Thread(
+            target=poller.start, kwargs={"exit_on_shutdown": False}, name="poller-gmail", daemon=True
+        ).start()
+    IOHandler.run(handlers=_handlers())
 
 
 if __name__ == "__main__":

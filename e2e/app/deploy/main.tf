@@ -85,11 +85,23 @@ module "e2e_agents" {
     }
   ]
 
+  # Queue mode: an SQS input and output queue, a DynamoDB response store, and an agent runner service
+  # beside the rest service. Every message goes through the queue to the agent runner.
+  queue_mode     = true
+  execution_mode = "rest_sync"
+
+  queue_config = {
+    # Longer than an agent run, so a message is not delivered twice while it still runs
+    input_queue_visibility_timeout = 120
+  }
+
+  # The rest service: the platform webhooks, the Gmail poller, and delivery of each reply to its platform,
+  # so it holds every platform credential
   rest_service = {
-    package_path   = "../dist"
+    package_path   = "../dist-rest-service"
+    command        = ["python", "app.py"]
     container_port = 8000
     environment_variables = {
-      OPENAI_API_KEY                     = var.openai_api_key
       SLACK_BOT_TOKEN                    = var.slack_bot_token
       SLACK_SIGNING_SECRET               = var.slack_signing_secret
       AK_TELEGRAM__BOT_TOKEN             = var.telegram_bot_token
@@ -112,6 +124,15 @@ module "e2e_agents" {
       AK_TEAMS__APP_ID                   = var.teams_app_id
       AK_TEAMS__APP_PASSWORD             = var.teams_app_password
       AK_TEAMS__TENANT_ID                = var.teams_tenant_id
+    }
+  }
+
+  # The agent runner service: runs the agent for each queued message
+  agent_runner = {
+    package_path = "../dist-agent-runner"
+    command      = ["python", "app_agent_runner.py"]
+    environment_variables = {
+      OPENAI_API_KEY = var.openai_api_key
     }
   }
 }

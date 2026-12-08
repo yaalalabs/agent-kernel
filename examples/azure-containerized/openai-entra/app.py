@@ -1,32 +1,19 @@
+"""The edge Container App: the REST API behind APIM, plus the Service Bus output-queue consumer.
+
+It authenticates each request with the entra provider, puts each chat request on the input queue, consumes
+replies from the output queue into the Redis response store, and answers the waiting REST call from there.
+The agent runs in the agent runner app (app_agent_runner.py); it is registered here too, so this process
+knows its name.
+"""
+
 from typing import Any
 
 from agentkernel.api import RESTAPI
-from agentkernel.core import ToolContext
-from agentkernel.openai import OpenAIModule, OpenAIToolBuilder
-from agents import Agent, ModelSettings
+from agentkernel.openai import OpenAIModule
+from agentkernel.pipeline import IOHandler
 from fastapi import APIRouter, Request
-from openai.types.shared import Reasoning
 
-
-def whoami() -> str:
-    """Report who this run acts as: the caller whose Entra ID access token the identity provider validated."""
-    principal = ToolContext.get().principal
-    return (
-        f"subject={principal.subject}; provider={principal.provider}; "
-        f"tenant={principal.claims.get('tid', 'none')}; client={principal.claims.get('azp', 'none')}"
-    )
-
-
-assistant = Agent(
-    name="assistant",
-    instructions=(
-        "You report facts about the current caller. For every question call the whoami tool "
-        "and repeat its answer verbatim on a single line. Never guess."
-    ),
-    tools=OpenAIToolBuilder.bind([whoami]),
-    model="openai/gpt-6-luna",
-    model_settings=ModelSettings(reasoning=Reasoning(effort="none")),
-)
+from app_agents import assistant
 
 OpenAIModule([assistant])
 
@@ -48,4 +35,10 @@ def whoami_route(request: Request) -> dict[str, Any]:
 
 RESTAPI.add(router)
 
-runner = RESTAPI.run
+
+def main():
+    IOHandler.run()
+
+
+if __name__ == "__main__":
+    main()

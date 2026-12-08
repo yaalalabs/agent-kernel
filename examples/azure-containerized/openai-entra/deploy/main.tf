@@ -69,14 +69,16 @@ module "containerd_agent" {
   container_port              = 8000
   container_health_check_path = "/health"
 
-  is_production        = false
-  create_redis_cluster = false
-  # No Cosmos DB: every test is a single request, so sessions stay in memory (config.yaml). The Cosmos module's
-  # private DNS zone has a fixed name, so only one deployment per resource group can create it, and the
-  # openai-cosmos example holds it in the resource group the weekly tests share.
+  # Edge + agent runner over Service Bus; Redis holds sessions and the replies the edge waits for.
+  queue_mode           = true
+  create_redis_cluster = true
+  # No Cosmos DB: the Cosmos module's private DNS zone has a fixed name, so only one deployment per resource
+  # group can create it, and the openai-cosmos example holds it in the resource group the weekly tests share.
   create_cosmosdb_cluster = false
 
-  # The whoami route of app.py, beside the chat route the module always creates. Routes added with
+  is_production = false
+
+  # The whoami route of app.py (the edge), beside the chat route the module always creates. Routes added with
   # RESTAPI.add are served under the custom router prefix, /custom by default.
   gateway_endpoints = [
     {

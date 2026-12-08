@@ -102,6 +102,10 @@ weekly integration base deployment (`examples/aws-serverless/openai`), read from
 state, so that base must be deployed first. Set `vpc_id` and `private_subnet_ids` to use a
 different VPC.
 
+It runs as two ECS services over SQS: the rest service (`app_rest_service.py`) puts each request on the
+input queue and returns the reply, and the agent runner (`app_agent_runner.py`, which imports `app.py`)
+runs the agent with its RAG index. Replies wait in a DynamoDB table the deployment creates.
+
 1. Build the deployment package:
     ```bash
     cd deploy && ./deploy.sh

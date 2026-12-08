@@ -28,17 +28,38 @@ module "containered_agents" {
     }
   ]
 
+  # Queue mode: an SQS input and output queue, a DynamoDB response store, and an agent runner service
+  # beside the rest service. Every request goes through the queue to the agent runner.
+  queue_mode     = true
+  execution_mode = "rest_sync"
+
+  queue_config = {
+    # Longer than an agent run, so a request is not delivered twice while it still runs
+    input_queue_visibility_timeout = 120
+  }
+
   # Secret resolution: grants ssm:GetParameter on /ak/<prefix>/* and injects AK_SECRET__PREFIX, so the app
   # resolves OPENAI_API_KEY from /ak/<prefix>/<key lowercased> (config.yaml `secret:` block)
   ssm_enabled = true
 
   rest_service = {
-    package_path   = "../dist"
+    package_path   = "../dist-rest-service"
+    command        = ["python", "app_rest_service.py"]
     container_port = 8000
     # Environment variables passed to container
     environment_variables = {
       # The credential of the static identity provider in config.yaml (identity.provider.static.principals).
-      DEMO_AUTH_TOKEN    = var.demo_auth_token,
+      DEMO_AUTH_TOKEN = var.demo_auth_token
+    }
+  }
+
+  # Agent runner service: takes each request off the input queue and runs the agent
+  agent_runner = {
+    cpu          = 1024
+    memory       = 2048
+    package_path = "../dist-agent-runner"
+    command      = ["python", "app_agent_runner.py"]
+    environment_variables = {
       CREWAI_STORAGE_DIR = "/tmp/crewai",
       EMBEDCHAIN_DB_PATH = "/tmp/crewai/embedchain.db",
       HOME               = "/tmp"

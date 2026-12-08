@@ -6,7 +6,9 @@ This example demonstrates how to use Open Agent Kernel's `DynamoDBStorageDriver`
 
 | File | Purpose |
 |---|---|
-| `lambda.py` | AWS Lambda REST API server — the clean example you can deploy and learn from |
+| `lambda_request_handler.py` | Request handler Lambda: puts each chat request on the SQS input queue |
+| `lambda_agent_runner.py` | Agent runner Lambda: runs the agent, the example to learn from |
+| `lambda_response_handler.py` | Response handler Lambda: stores each reply where the request handler waits for it |
 | `dynamodb_test.py` | Automated pytest — runs nightly in CI |
 | `test_image.webp` | Test image (elephant with red dust) |
 
@@ -17,7 +19,7 @@ This example demonstrates how to use Open Agent Kernel's `DynamoDBStorageDriver`
    ```bash
    aws configure sso
    ```
-3. **DynamoDB Table** — deployment automatically creates the `mm-attachments` table for you when running `./deploy.sh local`. If doing custom usage outside of deployment:
+3. **DynamoDB Tables** — the deployment creates the SQS queues, a table for the replies, and the `mm-attachments` table for you when running `./deploy.sh local`. If doing custom usage outside of deployment:
    ```bash
    aws dynamodb create-table \
        --table-name AgentKernelMultimodalTable \

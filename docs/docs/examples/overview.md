@@ -123,9 +123,7 @@ AWS ECS/Fargate deployment examples:
 - **`crewai/`** - CrewAI agents deployed on AWS container services
 - **`openai-dynamodb-scalable/`** - OpenAI agents on AWS ECS with SQS queue mode for scalable, asynchronous request processing and DynamoDB response storage; the OpenAI key is read from SSM Parameter Store (`ssm_enabled`, `secret.provider.type: aws_ssm`)
 - **`openai-sse-queue-mode/`** - OpenAI agents on AWS ECS in queue mode streaming token-by-token over SSE (`execution.mode: rest_sync` with `execution.message_type: delta`) through the REST API gateway, with a Redis/Valkey response store
-- **`openai-websocket/`** - OpenAI agents on AWS ECS over a WebSocket API in direct (non-queue) mode: one service authenticates `$connect`, runs the agent inline, and pushes the reply back over the same connection
 - **`openai-websocket-scalable/`** - OpenAI agents on AWS ECS over a WebSocket API in queue mode: the REST/IO service enqueues chat frames and pushes responses, while a separately-scalable Agent Runner service processes them from SQS
-- **`openai-stream/`** - OpenAI agents on AWS ECS over a WebSocket API in direct (non-queue) mode with `execution.mode: async` and `execution.message_type: delta`: the reply is delivered token-by-token as `STREAM_CHUNK` messages instead of one final `CHAT_RESPONSE`
 - **`openai-stream-queue-mode/`** - OpenAI agents on AWS ECS over a WebSocket API in queue mode with `execution.mode: async` and `execution.message_type: delta`: the Agent Runner streams token-by-token chunks onto the Output Queue so it can scale independently of ingress
 - **`openai-schedule/`** - Deferred and recurring chats on AWS ECS: EventBridge Scheduler owns the timers and delivers each occurrence into the Input Queue, with a DynamoDB schedule store and the `/api/v1/schedules` management routes on the REST service
 

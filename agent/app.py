@@ -1,7 +1,6 @@
 import warnings
 warnings.filterwarnings("ignore", category=UserWarning, module="pydantic._internal._generate_schema")
 
-from agentkernel.api import RESTAPI
 # from agentkernel.cli import CLI
 from agentkernel.openai import OpenAIModule
 from agents import Agent
@@ -26,7 +25,6 @@ general_agent = Agent(
     tools=[search_agent_kernel_docs],
 )
 
-# Register the agent with Agent Kernel
+# Register the agent with Agent Kernel. The agent runner service (app_agent_runner.py) imports this module;
+# the rest service (app_rest_service.py) does not, so only the runner loads the RAG index.
 OpenAIModule([general_agent])
-
-runner = RESTAPI.run
