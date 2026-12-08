@@ -162,7 +162,7 @@ cost:
 - Built-in `litellm`:
   - `user_keys`: yes, in two calls:
     - `/user/new` with `user_id`, `auto_create_key: false`, and `max_budget` and `budget_duration` when there is a
-      budget. A 400 "already exists" means the user is already there, and is not an error.
+      budget. A 409 "already exists" means the user is already there, and is not an error.
     - `/key/generate` with `user_id`, `key_alias` and `key`. The user's budget covers it.
     - Re-sending the same value: a failed `/key/generate` is checked with `/key/info?key=`. A key that is `active`
       and belongs to this user is an earlier send that went through, so the create succeeds. Anything else raises the
@@ -257,9 +257,11 @@ cost:
      - A process that loses the race uses the stored value and calls nothing.
      - The winner calls `create_user_key(user_id, budget.default, key=value)`, then marks the record **active**.
      - A record found pending is sent again by the next `key_for` before use. It is left pending when its creator died
-       or the gateway call failed. Re-sending is safe because `create_user_key` is idempotent for the same value:
-       Agentgateway's create is an upsert, and LiteLLM checks `/key/info` (see LLM gateway). Iteration 1.1 of plan.md
-       confirms both against real gateways.
+       or the gateway call failed. Re-sending is safe because `create_user_key` is idempotent for the same value. On LiteLLM,
+       the key insert is a no-op upsert and an alias error is resolved with `/key/info`. On Agentgateway, every
+       collection `PUT` creates a new record, so the adapter lists by alias, creates only when there is none, then
+       deletes every record for that alias except the oldest, so concurrent senders all end on the same one.
+       Verified in iteration 1.1 ([research/gateway-verification.md](research/gateway-verification.md)).
   - A value reaches the gateway only after the store holds it, so no process can lose a key it created. Provisioning
     never orphans a key and never revokes one.
 - `UserKeyManager.forget(user_id)` deletes the stored key and calls `revoke_user_key(user_id)`, so the next call
@@ -275,7 +277,7 @@ cost:
   - Built-ins over the shared drivers: `in_memory` (dev only, warns at startup), `redis` and `valkey` (`SET NX`,
     `core/util/driver/redis_like.py:139`), `dynamodb` (conditional put). BYO via dotted path. `UserKeyStoreContract`.
 - When a key is created: on a user's first gateway call. Provisioning is not a budget check and runs on no other path.
-  - The first call pays LiteLLM's two admin calls (`/user/new`, `/key/generate`) or Agentgateway's one upsert. A
+  - The first call pays LiteLLM's two admin calls (`/user/new`, `/key/generate`) or Agentgateway's list, create and re-list. A
     process that loses the race pays none.
   - Every later call pays one cache lookup.
 - A key the gateway rejects as unknown or deleted is not re-created silently. The error surfaces (see Gateway errors),
@@ -532,7 +534,7 @@ graph LR
   - the cache is hit after the first call
   - a store failure creates nothing
   - a pending record is sent again before use and ends with one live key: LiteLLM's `/key/info` finds the earlier
-    send, and Agentgateway's upsert matches it
+    send, and Agentgateway's list-and-converge leaves one record
   - nothing is revoked on any provisioning path
 - Attribution:
   - `{issuer}|{subject}` and `anonymous`
