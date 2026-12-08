@@ -47,12 +47,22 @@ It is not measured here, so claim A's run also watches for errors during the app
 First AWS run, `examples/aws-serverless/openai-auth` (static authorizer, TTL 0), upgraded from the
 published module 0.10.2 to this branch, 2026-12-08:
 
-- **A, at plan: holds.** `aws_api_gateway_rest_api.rest_api will be updated in-place`. The id is checked
-  again after apply.
-- **C, at plan: holds.** All 14 old addresses (resources, methods, integrations, the authorizer, both
-  gateway responses) show "will no longer be managed by Terraform, but will not be destroyed".
+- **A: holds.** The plan showed `aws_api_gateway_rest_api.rest_api will be updated in-place`; after apply
+  the invoke URL is unchanged (`https://<same id>.execute-api.us-east-2.amazonaws.com/agents/api/v1/chat`).
+- **C: holds.** All 14 old addresses (resources, methods, integrations, the authorizer, both gateway
+  responses) showed "will no longer be managed by Terraform, but will not be destroyed".
 - **New finding: a dependency cycle at the upgrade.** Keeping the deployment's address formed a cycle with
-  the forgotten resources. Fixed by forgetting the old deployment and giving the new one a new address
-  (spec §4).
-- B and D: not yet run.
-
+  the forgotten resources, with or without a Lambda code change. Fixed by forgetting the old deployment
+  and giving the new one a new address (spec §4). The rerun planned no cycle and applied.
+- **B, part: holds.** The imported authorizer has `identitySource = context.resourcePath,context.httpMethod`
+  and TTL 0; `test-invoke-authorizer` shows only those two values as the incoming identity. The full
+  check (a header-less Slack delivery reaching the bypass) is not yet run.
+- **D, deep route: holds.** `GET /api/v1/app/a/b/c/d` (five segments) with the token returned 200 and
+  `{"deep": true, "resource": "/api/v1/app/a/b/c/d"}`: the Lambda received the full template.
+  The nested `{proxy+}` case (`a2a-mcp-openai`) is not yet run.
+- **Authorizer behaviour, unchanged:** `/app` with the token 200, with no token 403, with a wrong token
+  401. `POST /chat` reached the agent (200; the test used a placeholder OpenAI key).
+- **Not part of this change, seen on the way:** the example's packages built with the host's Python 3.13
+  fail on the Lambda `python3.12` runtime (`No module named 'pydantic_core._pydantic_core'`); rebuilding
+  with Python 3.12 fixed it. A second plan after apply shows `docker_image.this will be created` (the
+  local Docker image only), not yet compared with the published module.
