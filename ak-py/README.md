@@ -1309,8 +1309,8 @@ on the queue pipeline rather than inside the SSE request; same routes and events
 start unless the configured stores can serve a run from the runner process.
 `AGUIRequestHandler` refuses to construct without an `identity` block and answers an anonymous request
 with a 401, since AG-UI runs agents on a caller's behalf and has no anonymous mode. Only agents whose runner declares
-`supports_streaming = True` are reachable (currently OpenAI Agents SDK, LangGraph, Google ADK, Pydantic AI
-and Microsoft Agent Framework — not CrewAI or Smolagents). See `examples/api/agui`.
+`supports_streaming = True` are reachable (currently every built-in adapter: OpenAI Agents SDK, LangGraph, Google ADK,
+Pydantic AI, Microsoft Agent Framework, Claude Agent SDK, CrewAI and Smolagents). See `examples/api/agui`.
 
 - **Agents reachable**: every streaming-capable agent, unless its descriptor's `surfaces` leaves `agui` out (see
   [Agent Registry Configuration](#agent-registry-configuration)). The `agui.agents` list and `AK_AGUI__AGENTS`
