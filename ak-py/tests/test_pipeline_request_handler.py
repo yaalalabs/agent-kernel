@@ -618,6 +618,21 @@ class TestMultipart:
         assert response.status_code == 200
         assert response.json() == {"result": "ok:hello", "session_id": "s1"}
 
+    def test_a_request_id_form_field_reaches_the_queued_body(self, monkeypatch):
+        """FastAPI drops an undeclared form field silently; the request_id must ride on the body as it does from JSON."""
+        _configure(monkeypatch, mode="rest_async")
+        captured = []
+
+        async def _run_chat(self, body, request):
+            captured.append(body)
+            return {"ok": True}
+
+        monkeypatch.setattr(RequestHandler, "run_chat", _run_chat)
+        response = _client().post(RequestHandler.CHAT_MULTIPART_PATH, data={"prompt": "hello", "session_id": "s1", "request_id": "r-1"})
+
+        assert response.status_code == 200
+        assert captured[0].request_id == "r-1"
+
     def test_a_user_id_form_field_is_refused_before_the_queue(self, monkeypatch, dummy_agent):
         _configure(monkeypatch, mode="rest_async")
 

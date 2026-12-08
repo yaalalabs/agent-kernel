@@ -238,6 +238,7 @@ class AgentRESTRequestHandler(RESTRequestHandler):
         session_id: str | None = Form(None),
         group_id: str | None = Form(None),
         thread_name: str | None = Form(None),
+        request_id: str | None = Form(None),
         files: list[UploadFile] | None = File(None),
         images: list[UploadFile] | None = File(None),
     ):
@@ -254,6 +255,7 @@ class AgentRESTRequestHandler(RESTRequestHandler):
             session_id=session_id,
             group_id=group_id,
             thread_name=thread_name,
+            request_id=request_id,
             files=files,
             images=images,
             principal=getattr(request.state, "principal", None),

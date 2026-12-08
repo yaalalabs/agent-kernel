@@ -741,6 +741,7 @@ class RequestHandler(RestHandler):
         session_id: str | None = Form(None),
         group_id: str | None = Form(None),
         thread_name: str | None = Form(None),
+        request_id: str | None = Form(None),
         files: list[UploadFile] | None = File(None),
         images: list[UploadFile] | None = File(None),
     ):
@@ -767,6 +768,7 @@ class RequestHandler(RestHandler):
             session_id=session_id,
             group_id=group_id,
             thread_name=thread_name,
+            request_id=request_id,
             files=file_data or None,
             images=image_data or None,
         )

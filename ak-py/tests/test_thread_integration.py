@@ -630,6 +630,26 @@ class TestEndToEnd:
         assert "user_id is not a request field" in resp.json()["detail"]
         assert client.get("/api/v1/threads/s-uid-form", headers=AUTH).status_code == 404
 
+    def test_a_request_id_form_field_reaches_the_request(self, thread_enabled, registered_agent, monkeypatch):
+        """FastAPI drops an undeclared form field silently; the multipart thread route must forward request_id."""
+        captured = []
+
+        async def _run_with_recording(self, req):
+            captured.append(req)
+            return {"result": "ok", "session_id": req.session_id}
+
+        monkeypatch.setattr(AgentThreadRequestHandler, "_run_with_recording", _run_with_recording)
+        client = _client(AgentThreadRequestHandler())
+
+        resp = client.post(
+            "/api/v1/chat-multipart",
+            data={"prompt": "hello", "session_id": "s-rid", "agent": registered_agent.name, "request_id": "r-1"},
+            headers=AUTH,
+        )
+
+        assert resp.status_code == 200
+        assert captured[0].request_id == "r-1"
+
     def test_chat_records_and_reads_back_through_the_api(self, thread_enabled, registered_agent):
         client = _client(AgentThreadRequestHandler())
 
