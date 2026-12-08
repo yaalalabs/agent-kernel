@@ -220,8 +220,15 @@ cost:
   - Standalone mode only. Kubernetes mode has no documented runtime keys and is a non-goal.
   - `httpx` only, behind the `cost` extra. Agent Kernel needs no database credentials or driver: the gateway reads its
     own store, SQLite or Postgres.
-- Before the adapters are built (the first iteration of plan.md), a run against a real 1.8.x standalone gateway
+- A run against a real LiteLLM Proxy and a real 1.8.x standalone Agentgateway comes first: plan.md iteration 1.1,
+  before any adapter or key-manager code. Until it passes, the key-provisioning design (User keys) is provisional, and
+  a result that breaks it goes back through design review before key-provisioning code is written. On LiteLLM it
   confirms:
+  - `/key/generate` accepts a custom `key`, and the model endpoint accepts that key
+  - re-sending the same value, in sequence and concurrently, fails in a way `/key/info?key=` resolves to `active` for
+    that user
+
+  On Agentgateway it confirms:
   - the `budgets` field inside the REST `value` (inferred, not shown in the docs)
   - what a collection upsert matches on (by key, by `metadata.name`, or not at all)
   - how long a new key takes to apply
@@ -280,7 +287,9 @@ cost:
   `acompletion` it:
   1. resolves the user id from the current run's published principal (see Attribution)
   2. sets `api_key` to `UserKeyManager.key_for(user_id)` and `api_base` to `gateway.base_url`
-  3. merges `gateway.attribution_headers(...)` over the caller's `extra_headers`, so Agent Kernel's keys win
+  3. merges `gateway.attribution_headers(...)` over the caller's `extra_headers`, so Agent Kernel's keys win. The
+     user's key, the gateway's address and Agent Kernel's attribution metadata also always replace any the caller
+     passed, so a framework's own key can never reach the gateway
   4. turns an error response from the gateway into a `GatewayError`, chained from the original (see Gateway errors)
 - Everything is computed per call from context: `Session.current()`, its principal, `Agent.current()` and the run's
   request id. It never comes from a global: `litellm.api_key` and `litellm.headers` are process-wide and shared by
@@ -323,6 +332,8 @@ cost:
     key alias is hashed (see LLM gateway).
 - Anonymous runs (decision 2): the anonymous principal maps to the fixed user id `anonymous`. It is one shared user,
   key and budget for all anonymous traffic. It cannot collide with a signed-in user, whose id always contains `|`.
+  - With a `cost` block and no `identity` block, every caller is anonymous and shares that one key and budget. Startup
+    logs one warning saying so, and nothing else changes.
 - Session id: the session id. Agent: `agent.name`, optional (absent outside a run).
 - Request id, the only `Runtime` change:
   - `Runtime.run` and `Runtime.stream` gain `request_id: str | None = None`. It is threaded along the principal's path:
@@ -534,7 +545,8 @@ graph LR
     and the gateway's status and text appear only in the log
 - Client and bindings:
   - the key and headers are set per call from context, never shared between concurrent runs
-  - Agent Kernel's header keys win over the caller's
+  - Agent Kernel's header keys, the user's key, the gateway's address and the attribution metadata win over the
+    caller's
   - one context test per binding, at the locked version
 - Agentgateway:
   - the startup checks: 409 without `apiKey`, storage not `hybrid`, and the log store not running (usage dropped
@@ -571,5 +583,5 @@ graph LR
 
 ## Open questions
 
-- None. All eleven are decided (see Decisions from review). The run against a real 1.8.x Agentgateway, listed under LLM
-  gateway, comes before spec.md.
+- None. All eleven are decided (see Decisions from review). The run against real gateways, listed under LLM gateway,
+  comes first in plan.md (iteration 1.1), before the key-provisioning design is final.
