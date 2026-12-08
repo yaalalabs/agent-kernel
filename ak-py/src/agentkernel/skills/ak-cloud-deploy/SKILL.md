@@ -1198,8 +1198,8 @@ message per chunk instead of one for the full reply; in direct mode the chat rou
 `ChatService.process_stream_chat_async()` and broadcasts each chunk inline. See
 `examples/aws-containerized/openai-stream` (direct mode) or
 `examples/aws-containerized/openai-stream-queue-mode` (queue mode) for full streaming examples.
-`execution_mode = "stream"` was removed (fails at `terraform plan`), and `rest_streaming` +
-`rest_streaming` (SSE) works in ECS queue mode, where the gateway is a REST API with
+`execution_mode = "stream"` was removed (fails at `terraform plan`), and `rest_streaming`
+(SSE) works in ECS queue mode, where the gateway is a REST API with
 `responseTransferMode: STREAM`; it needs a Redis or Valkey `execution.response_store`, because
 DynamoDB cannot stream chunks. Terraform injects `AK_EXECUTION__MODE` into both the REST service and
 the agent runner in every mode, so the two containers always agree.
