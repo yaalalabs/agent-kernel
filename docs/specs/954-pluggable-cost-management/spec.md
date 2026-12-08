@@ -288,6 +288,9 @@ class LLMGateway(ABC):
     `{"detail": ...}`; a body that is not JSON as its text, cut at 500 characters (Agentgateway answers its errors in
     plain text); else the HTTP reason phrase.
   - The admin key and any user key are redacted from the detail.
+  - A 2xx answer that does not parse into the shape the adapter reads (not JSON, a missing field) becomes the same
+    error, through `_reading`, with `unreadable answer: ...` as its detail. It is never left a `ValueError`, which the
+    routes answer as the caller's 400.
   - An adapter may handle an expected answer itself, such as LiteLLM's 409 "already exists".
   - **Logging:** the component that gives up on the error logs it once at ERROR: `UserKeyManager` for provisioning,
     `CostManager` for budget changes and usage. It logs the operation, the status, the detail and the user id.
@@ -323,6 +326,7 @@ capabilities = GatewayCapabilities(user_keys=True, user_budgets=True,
 | `attribution_body` | not overridden (`{}`). The `x-litellm-session-id` header alone sets the session under both `missing_session_id` values. The SDK's `metadata=` kwarg never reaches the proxy ([research/gateway-verification.md](research/gateway-verification.md) 1–3) | |
 | `error_from` | `error.body["message"]`, the envelope's `error` object as the SDK keeps it, with the status from `error.status_code`. No body (a connection error, an answer that is not the envelope) → `None`, so the error keeps its existing handling. Not `.response.json()`: LiteLLM's exceptions carry a synthetic response with no body, and `.message` is prefixed `litellm.<Type>: Litellm_proxyException -` (verified, [research/gateway-verification.md](research/gateway-verification.md) 14) | the OpenAI error envelope, `proxy_server.py:1919-1927` |
 | `validate_duration` | `^\d+(s\|m\|h\|d\|w\|mo)$` | LiteLLM's `duration_parser` |
+| `__init__` | an empty admin key (neither `admin_key` nor the secret `admin_key_key` names) → `AKConfigError`: every admin route needs the master key | |
 
 - **Row mapping:**
   - `user` → `user_id`, `session_id` → `session_id`
@@ -357,6 +361,7 @@ capabilities = GatewayCapabilities(user_keys=True, user_budgets=True,
 | `attribution_headers` | `x-ak-session-id`, `x-ak-agent-id`, `x-ak-request-id` (each only when set) | operator mapping, design.md |
 | `error_from` | as LiteLLM: `error.body["message"]`, no body → `None` (the same SDK path, verified for `openai/`, [research/gateway-verification.md](research/gateway-verification.md) 14); the status from `error.status_code`. A budget refusal is `429 {"error":{"message":"budget exceeded","type":"rate_limit_error","code":"budget_exceeded"}}`, the OpenAI envelope (verified) | |
 | `validate_duration` | `^\d+(s\|m\|h\|d)$`, sent as `{"rolling": duration}` | per-key budgets |
+| `__init__` | an empty `admin_url` → `AKConfigError`: `base_url`'s port serves the admin routes only behind the UI login ([research/gateway-verification.md](research/gateway-verification.md) 12) | |
 | `startup_check` | see below | |
 
 - **Budget record:** `{"name": "ak-budget", "limit": {"unit": "USD", "amount": max_budget}, "window": {"rolling":
@@ -669,7 +674,7 @@ class _CostGatewayConfig(BaseModel):
     model_config = ConfigDict(extra="allow")      # a dotted-path gateway reads its own settings
     type: str = Field(description="LLM gateway: litellm, agentgateway, or a dotted path to an LLMGateway subclass")
     base_url: str = Field(description="The gateway's model endpoint")
-    admin_url: str = Field(default="", description="The gateway's admin API; empty uses base_url. Agentgateway: its admin port, e.g. http://agentgateway:15000")
+    admin_url: str = Field(default="", description="The gateway's admin API; empty uses base_url (LiteLLM). Required for Agentgateway: its admin port, e.g. http://agentgateway:15000")
     admin_key: str = Field(default="", description="Admin credential; empty reads the secret named by admin_key_key. Agentgateway takes none")
     admin_key_key: str = Field(default="LLM_GATEWAY_ADMIN_KEY", description="Secret name the admin credential is read from when admin_key is empty")
 
