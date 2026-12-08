@@ -92,7 +92,7 @@ graph TB
     style RS fill:#3F598A,stroke:#fff,stroke-width:2px,color:#fff
 ```
 
-Async (WebSocket) replaces the response-store hop with a direct push back to the connection:
+The websocket modes replace the response-store hop with a direct push back to the connection:
 
 ```mermaid
 graph TB
@@ -231,7 +231,7 @@ Input Queue directly — there's no Event Source Mapping on ECS.
 
 | Component | Role | As implemented |
 |-----------|------|-----------------|
-| **IO Container — Thread 1** | REST/WebSocket API: enqueue + response-store read (or immediate 202 for async) | `RequestHandler` / `ECSWebSocketRequestHandler` |
+| **IO Container — Thread 1** | REST/WebSocket API: enqueue + response-store read (or immediate 202 for `rest_polling`) | `RequestHandler` / `ECSWebSocketRequestHandler` |
 | **IO Container — Thread 2** | Polls the Output Queue, writes to the response store or pushes over WebSocket | `ResponseHandler` (shared pipeline class) |
 | **Input / Output SQS Queues** | Same FIFO/`MessageGroupId`/dedup/visibility-timeout properties as Lambda | `modules/queues/` (same Terraform module as Lambda) |
 | **Agent Runner** | Long-polls the Input Queue, runs the agent, writes to the Output Queue | `AgentRunner` (shared pipeline class) |

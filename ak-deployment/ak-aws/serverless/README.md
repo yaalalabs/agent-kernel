@@ -197,7 +197,7 @@ module "websocket_api" {
   }
   
   # The WebSocket connection DynamoDB table is created automatically.
-  # Note: in WebSocket mode (async), a response store is not used and
+  # Note: in the websocket modes, a response store is not used and
   # `create_dynamodb_response_store` / `create_redis_response_store` must be `false` (Terraform validation enforces this).
 
   environment_variables = {

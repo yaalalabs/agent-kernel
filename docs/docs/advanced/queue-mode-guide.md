@@ -146,7 +146,7 @@ All three REST delivery options work locally: `rest`, `rest_polling` accept-then
 locally too: boot with `IOHandler.run()` instead of `RESTAPI.run()` (the gateway
 handlers are co-hosted in the single process; the mode needs an `identity` block in `config.yaml`,
 since the handshake authenticates through it) and see
-[WebSocket Delivery on the Pipeline](#websocket-delivery-on-the-pipeline-async). See
+[WebSocket Delivery on the Pipeline](#websocket-delivery-on-the-pipeline). See
 [`examples/api/openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/openai)
 for curl walkthroughs of each, and [Local Deployment](../deployment/local) for the local flow
 diagram.
@@ -435,7 +435,7 @@ Pub/Sub provides less than the pipeline's contract, so the transport fills the g
 
 ---
 
-## WebSocket Delivery on the Pipeline (Async)
+## WebSocket Delivery on the Pipeline
 
 On AWS, WebSocket delivery leans on API Gateway plus a DynamoDB connections table. The pipeline
 ports that model to Kubernetes with a dedicated **WebSocket Gateway** tier: gateway pods own the
@@ -541,7 +541,7 @@ answering `400`. On the `in_memory` transport a websocket mode needs `IOHandler.
 `websocket_streaming` on a broker requires the authenticated principal's subject on the queue message
 (the `USER_ID` routing attribute); a message without it is retried, then fails permanently.
 
-SSE (`rest` with `delta`) on a broker takes two things from the response store, not one — the
+SSE (`rest_streaming`) on a broker takes two things from the response store, not one — the
 store must be able to stream chunks, **and** a second process must be able to read what the runner
 wrote:
 
@@ -665,7 +665,7 @@ Same as `rest` except:
 3. `request_id` is the only lookup key. `session_id` is optional and used only for
    logging/error messages: it is not validated against the stored reply.
 
-### WebSocket (Async) Mode
+### WebSocket Modes
 
 1. Client connects via WebSocket (API Gateway WebSocket).
 2. **WS Connection Handler Lambda** stores the connection ID in DynamoDB.
@@ -737,8 +737,8 @@ graph TB
 ```
 
 :::note
-**WebSocket delivery is available on ECS in `websocket` and `websocket_streaming` modes, with
-`delta`**: see [WebSocket (Async) Mode in ECS](#websocket-async-mode-in-ecs) below. `rest` and
+**WebSocket delivery is available on ECS in the `websocket` and `websocket_streaming`
+modes**: see [WebSocket Modes in ECS](#websocket-modes-in-ecs) below. `rest` and
 `rest_polling` always deliver replies through the response store; the websocket modes always push over
 the WebSocket connection instead. **`rest_streaming` (SSE) also works in queue
 mode**, because the ECS gateway is a REST API that streams rather than an HTTP API that buffers; it needs a Redis or Valkey response store, because DynamoDB cannot stream chunks.
@@ -750,7 +750,7 @@ mode**, because the ECS gateway is a REST API that streams rather than an HTTP A
 |-------|-----------|------|
 | `IOHandler` | IO container | Entrypoint (`IOHandler.run()` in REST modes; `AWSWebsocketAPI.run()` hands off to it in the websocket modes): starts Thread 1 (REST/WebSocket API) + Thread 2 (`ResponseHandler`) via `ThreadRunner` |
 | `RequestHandler` | IO container / Thread 1 (REST modes) | Shared pipeline handler. FastAPI: `POST /api/v1/chat` enqueues; `GET /api/v1/chat?request_id=...&session_id=...` polls (query params only, no path segment) |
-| `ECSWebSocketRequestHandler` / `ECSWebSocketSystemRequestHandler` | IO container / Thread 1 (WebSocket mode) | Chat + custom routes, and `$connect`/`$disconnect`/`$default` respectively: see [WebSocket (Async) Mode in ECS](#websocket-async-mode-in-ecs) |
+| `ECSWebSocketRequestHandler` / `ECSWebSocketSystemRequestHandler` | IO container / Thread 1 (WebSocket mode) | Chat + custom routes, and `$connect`/`$disconnect`/`$default` respectively: see [WebSocket Modes in ECS](#websocket-modes-in-ecs) |
 | `ResponseHandler` | IO container / Thread 2 | Shared pipeline class; runs `output.no_of_consumers` (default 2) threads polling Output Queue → response store, or a WebSocket push in the websocket modes |
 | `AgentRunner` | Agent Runner container | Shared pipeline class; runs `input.no_of_consumers` (default 5) threads polling Input Queue, running the agent, sending to Output Queue. Dispatches to `StreamAgentRunner` (`delta`) or `RealtimeAgentRunner` (`realtime`) |
 | `ECSSQSConsumer` | custom consumers | Extends `RawQueueConsumer`; spins up `num_consumers` poll-loop threads via `ThreadRunner`, with the shared `ConsumerLoop` (`agentkernel.pipeline.consumer`) machinery. No longer used by the built-in ECS containers; kept as a base for your own SQS consumers |
@@ -795,7 +795,7 @@ Identical infrastructure to `rest`. The difference is purely in `RequestHandler`
   nothing is there yet (`session_id` is optional and used only for logging, not validated
   against the stored reply).
 
-### WebSocket (Async) Mode in ECS
+### WebSocket Modes in ECS
 
 Set `execution_mode = "websocket"` (with `queue_mode = true`, or `"websocket_streaming"` for
 chunk-by-chunk delivery) to combine the queue
@@ -941,7 +941,7 @@ this automatically. See the [AWS Containerized deployment docs](../deployment/aw
 | `nats` (recommended on-prem) | ✅ | JetStream work-queue streams, partitioned per-session ordering, server-side delivery counts and dedup. Needs the `nats` extra and an `execution.queues.nats` block |
 | `pubsub` | ✅ | Google Cloud Pub/Sub: ordering keys for per-session order, delivery counts and dedup in a key store, dead-letter topics, pull consumer plus a push receiver for Cloud Run. Needs the `pubsub` extra and an `execution.queues.pubsub` block; see [Running Queue Mode on Google Cloud Pub/Sub](#running-queue-mode-on-google-cloud-pubsub) |
 | `servicebus` | ✅ | Azure Service Bus session queues: per-session ordering, server-side delivery counts and dedup, managed identity. Needs the `azure` extra; see [Running Queue Mode on Azure Service Bus](#running-queue-mode-on-azure-service-bus) |
-| WebSocket delivery (`websocket`, `websocket_streaming`) | ✅ | Gateway tier (`WebSocketGateway.run()`, authenticating the handshake through the `identity` block; co-hosted by `IOHandler` on `in_memory`) + session-backed shared connection store; see [WebSocket Delivery on the Pipeline](#websocket-delivery-on-the-pipeline-async) |
+| WebSocket delivery (`websocket`, `websocket_streaming`) | ✅ | Gateway tier (`WebSocketGateway.run()`, authenticating the handshake through the `identity` block; co-hosted by `IOHandler` on `in_memory`) + session-backed shared connection store; see [WebSocket Delivery on the Pipeline](#websocket-delivery-on-the-pipeline) |
 | Kubernetes Helm chart (baremetal + EKS) | ✅ | Two-Deployment topology (io-handler + agent-runner, optional ws-gateway), KEDA queue-depth autoscaling, NACK/Strimzi-provisioned brokers; see [On-Prem / Kubernetes](../deployment/onprem-kubernetes) |
 
 **AWS deployment components:**

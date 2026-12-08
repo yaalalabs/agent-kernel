@@ -189,7 +189,7 @@ service — it is not a separate module. `websocket_mode` is set from the root m
   `websocket_api_execution_arn` (for the `execute-api:ManageConnections` IAM policy), and
   `websocket_endpoint_url` (injected as `AK_WEBSOCKET_API__ENDPOINT_URL` for `PostToConnection`).
 
-See the root [README.md](../README.md#websocket-mode-async) for the
+See the root [README.md](../README.md#websocket-modes-websocket-websocket_streaming) for the
 full request lifecycle, IAM, and Terraform configuration.
 
 ### 3. `agent-runner/`

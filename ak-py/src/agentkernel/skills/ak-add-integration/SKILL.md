@@ -68,7 +68,7 @@ handler = Lambda.handler
   `Lambda.register("/<platform>/webhook", method="GET")(host.challenge)`.
 
 - It needs `queue_mode = true` and `execution_mode = "rest"` or `"rest_polling"`
-  unset or `"complete"` (`LambdaWebhookHost` refuses `delta`), `execution.queues.type: sqs` in
+  (`LambdaWebhookHost` refuses the streaming modes), `execution.queues.type: sqs` in
   `config.yaml`, and a response store (`create_dynamodb_response_store = true`).
 - Declare the webhook route in Terraform: `gateway_endpoints = [{ path = "/slack/events", method = "POST" }]`
   (WhatsApp, Messenger and Instagram also need `GET` on their path for the handshake).

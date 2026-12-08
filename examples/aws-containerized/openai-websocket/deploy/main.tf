@@ -1,4 +1,4 @@
-# OpenAI Agents in ECS over a WebSocket API (async, no queue) — agent runs inline, reply pushed over the connection.
+# OpenAI Agents in ECS over a WebSocket API (websocket, no queue) — agent runs inline, reply pushed over the connection.
 module "containerized_agents" {
   source  = "yaalalabs/ak-containerized/aws"
   version = "0.10.2"

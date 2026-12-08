@@ -25,7 +25,7 @@
       ]
     },
     {
-      "id": "deploy-aws-serverless-rest-async",
+      "id": "deploy-aws-serverless-rest-polling",
       "name": "Deploy to AWS Lambda rest_polling scalable mode",
       "input": "Deploy to AWS Lambda in rest_polling scalable mode with queue processing",
       "expected_outputs": [
@@ -53,9 +53,9 @@
       ]
     },
     {
-      "id": "deploy-aws-serverless-websocket-async",
-      "name": "Deploy to AWS Lambda async websocket mode",
-      "input": "Deploy to AWS Lambda async websocket mode",
+      "id": "deploy-aws-serverless-websocket",
+      "name": "Deploy to AWS Lambda websocket mode",
+      "input": "Deploy to AWS Lambda websocket mode",
       "expected_outputs": [
         "execution_mode = \"websocket\"",
         "ws_connection_handler",
@@ -66,7 +66,7 @@
     },
     {
       "id": "deploy-aws-serverless-websocket-stream",
-      "name": "Deploy to AWS Lambda websocket mode with delta messages",
+      "name": "Deploy to AWS Lambda websocket_streaming mode",
       "input": "Deploy to AWS Lambda with WebSocket token streaming",
       "expected_outputs": [
         "execution_mode = \"websocket\"",

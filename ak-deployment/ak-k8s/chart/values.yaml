@@ -187,7 +187,7 @@ agentRunner:
 
 # The WebSocket gateway tier: owns client sockets, enqueues chat frames directly to the
 # transport, and receives reply pushes from Response Handlers on its /internal/push endpoint.
-# Required for the async execution mode on a broker transport.
+# Required for the websocket execution modes on a broker transport.
 wsGateway:
   enabled: false
   replicaCount: 2

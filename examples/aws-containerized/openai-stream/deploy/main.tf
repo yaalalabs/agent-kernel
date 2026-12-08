@@ -1,4 +1,4 @@
-# OpenAI Agents over WebSocket, async + delta (token streaming), no queue — agent runs inline
+# OpenAI Agents over WebSocket, websocket_streaming (token streaming), no queue — agent runs inline
 module "containerized_agents" {
   source  = "yaalalabs/ak-containerized/aws"
   version = "0.10.2"

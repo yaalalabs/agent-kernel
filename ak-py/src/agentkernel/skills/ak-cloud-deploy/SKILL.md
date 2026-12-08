@@ -856,7 +856,7 @@ module "serverless_agents" {
 
   create_redis_cluster           = true
   # create_redis_response_store, create_valkey_response_store, and create_dynamodb_response_store must stay false/unset:
-  # WebSocket mode (async) pushes responses over the connection and Terraform
+  # The websocket modes push responses over the connection and Terraform
   # validation fails if a response store is enabled for it.
 
   request_handler       = { ... } # same shape as the websocket modes

@@ -108,7 +108,7 @@ config knobs and
 [`examples/api/openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/openai)
 for curl walkthroughs of all three modes.
 
-### Async REST locally
+### Polling locally
 
 Set `execution.mode: rest_polling` (or `AK_EXECUTION__MODE=rest_polling`) for accept-then-poll:
 `POST /api/v1/chat` returns a `request_id` immediately, and

@@ -42,7 +42,7 @@ graph LR
 ```
 
 ### Queue Based Execution: using queues to improve the scalability (recommended for prod)
-#### REST SYNC and REST ASYNC modes
+#### `rest` and `rest_polling` modes
 ```mermaid
 graph LR
     A[User] <--> B[API Gateway]
@@ -67,7 +67,7 @@ graph LR
     style H fill:#FF5E32,stroke:#fff,stroke-width:2px,color:#02284F
 ```
 
-#### ASYNC (WebSocket) mode
+#### `websocket` mode
 ```mermaid
 graph LR
     A[User] <--> B[WebSocket API Gateway]
@@ -92,7 +92,7 @@ graph LR
     style I fill:#FF5E32,stroke:#fff,stroke-width:2px,color:#02284F
 ```
 
-#### ASYNC + delta (WebSocket token streaming) mode: queue-based
+#### `websocket_streaming` (WebSocket token streaming): queue-based
 ```mermaid
 graph LR
     A[User] <--> B[WebSocket API Gateway]
@@ -119,7 +119,7 @@ graph LR
     style I fill:#FF5E32,stroke:#fff,stroke-width:2px,color:#02284F
 ```
 
-#### ASYNC + delta (WebSocket token streaming) mode: direct (no queues)
+#### `websocket_streaming` (WebSocket token streaming): direct (no queues)
 ```mermaid
 graph LR
     A[User] <--> B[WebSocket API Gateway]
@@ -612,7 +612,7 @@ handler = ResponseHandler.handle
 
 See [examples/aws-serverless/scalable-openai/lambda_response_handler.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai/lambda_response_handler.py) for the reference implementation.
 
-#### 4. WebSocket Connection Handler (for the async WebSocket mode)
+#### 4. WebSocket Connection Handler (for the websocket modes)
 
 This Lambda handles WebSocket connection lifecycle events (`$connect` and `$disconnect` routes), authenticates the `$connect` token through the identity provider in its `config.yaml`, and stores the connection and its principal in DynamoDB. There is no validator to write:
 
@@ -688,7 +688,7 @@ create_response_handler_deployment_package() {
 ```
 This creates `dist_response_handler.zip`.
 
-#### WebSocket Connection Handler Package (for the async WebSocket mode)
+#### WebSocket Connection Handler Package (for the websocket modes)
 
 ```bash
 create_ws_connection_handler_deployment_package() {
@@ -1019,10 +1019,10 @@ The AWS serverless runtime supports these execution modes:
 
 When you use queue-backed execution, configure the `execution` block:
 
-- `execution.mode` - selects the runtime mode (one of the six names)
+- `execution.mode` - selects the runtime mode (one of the four names this stack accepts)
 - Lambda serves the streaming reply over WebSocket only: `websocket_streaming` works, while `rest_streaming` (SSE) is refused at `terraform plan`, by the REST router at startup and by `LambdaWebhookHost`
-- `execution.queues.input.url` - input SQS queue for agent requests (required for rest, rest_polling, and optional for async/WebSocket)
-- `execution.queues.output.url` - output SQS queue for agent responses (required for rest, rest_polling, and optional for async/WebSocket)
+- `execution.queues.input.url` - input SQS queue for agent requests (required for rest and rest_polling, optional for the websocket modes)
+- `execution.queues.output.url` - output SQS queue for agent responses (required for rest and rest_polling, optional for the websocket modes)
 - `execution.queues.input.max_receive_count` - input queue receive retry threshold (default: 3)
 - `execution.queues.output.max_receive_count` - output queue receive retry threshold (default: 3)
 - `execution.response_store.retry_count` - number of response-store lookup attempts (default: 5)

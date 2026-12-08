@@ -55,7 +55,7 @@ graph TB
 
 ## Execution Modes
 
-Independently of *where* you deploy, `execution.mode` selects *how* requests are processed and replies delivered — one name per reply mode, covering both the transport and whether the reply arrives whole or as one message per chunk. Chat execution always runs on the [queue pipeline](../architecture/overview#the-queue-execution-pipeline): in-process with the default `in_memory` transport on every server flavor, over durable SQS queues on AWS Lambda/ECS, over Pub/Sub on GCP Cloud Run, over Service Bus on Azure Container Apps (`queue_mode`), or over Kafka/NATS on-prem or Kubernetes via the [Helm chart](./onprem-kubernetes). WebSocket delivery runs on API Gateway on AWS and on the pipeline's own [WebSocket gateway tier](../advanced/queue-mode-guide#websocket-delivery-on-the-pipeline-async) everywhere else.
+Independently of *where* you deploy, `execution.mode` selects *how* requests are processed and replies delivered — one name per reply mode, covering both the transport and whether the reply arrives whole or as one message per chunk. Chat execution always runs on the [queue pipeline](../architecture/overview#the-queue-execution-pipeline): in-process with the default `in_memory` transport on every server flavor, over durable SQS queues on AWS Lambda/ECS, over Pub/Sub on GCP Cloud Run, over Service Bus on Azure Container Apps (`queue_mode`), or over Kafka/NATS on-prem or Kubernetes via the [Helm chart](./onprem-kubernetes). WebSocket delivery runs on API Gateway on AWS and on the pipeline's own [WebSocket gateway tier](../advanced/queue-mode-guide#websocket-delivery-on-the-pipeline) everywhere else.
 
 | Mode | Transport | How the client gets the reply | Queues | Response store | Supported on |
 |------|-----------|-------------------------------|--------|----------------|--------------|
@@ -75,7 +75,7 @@ AWS ECS supports `execution_mode = "websocket_streaming"` for WebSocket streamin
 
 **Protocol support by flavor:**
 
-| Flavor | JSON REST | SSE streaming | WebSocket (async + streaming) | Queue mode |
+| Flavor | JSON REST | SSE streaming | WebSocket (`websocket`, `websocket_streaming`) | Queue mode |
 |--------|-----------|---------------|-------------------------------|------------|
 | Local REST API / self-hosted | ✅ | ✅ | - | ✅ in-process (`in_memory`) |
 | AWS Lambda | ✅ | - (use WebSocket) | ✅ | ✅ SQS |
