@@ -116,15 +116,17 @@ class LambdaWebhookGuard:
         return handler
 
     def _check_mode(self) -> None:
-        """Refuse any mode this host cannot serve.
+        """Refuse any mode this host cannot serve, an unset one included.
 
         One list covers what used to take two checks: platform adapters deliver whole messages, so
-        the streaming modes are simply absent from it rather than caught by a separate test.
+        the streaming modes are simply absent from it rather than caught by a separate test. An
+        unset mode is refused as it always has been: a webhook deployment states the mode it
+        serves rather than inheriting the package default.
         """
         mode = AKConfig.get().execution.mode
-        if mode is not None and mode not in self.WHOLE_REPLY_REST_MODES:
+        if mode not in self.WHOLE_REPLY_REST_MODES:
             raise AKConfigError(
-                f"LambdaWebhookHost serves webhooks in execution.mode rest or rest_polling only; got {mode.value}. "
+                f"LambdaWebhookHost serves webhooks in execution.mode rest or rest_polling only; got {mode.value if mode else 'unset'}. "
                 "Platform adapters deliver whole messages, and Lambda routes the socket modes' events to WSLambdaRouter"
             )
 

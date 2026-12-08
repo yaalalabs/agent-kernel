@@ -188,6 +188,12 @@ mode: the pairs no transport can deliver have no name, so they cannot be configu
 {{- fail "execution.messageType was removed: the execution.mode name now carries it. Use execution.mode rest_streaming for SSE, websocket_streaming for chunks over WebSocket, or rest / websocket / rest_polling for one whole reply" }}
 {{- end }}
 {{- $modes := list "rest" "rest_streaming" "rest_polling" "websocket" "websocket_streaming" "realtime" }}
+{{/* Named before the list check, which would otherwise report the mode as "<nil>". The chart
+     always emits AK_EXECUTION__MODE, so an unset mode would inject an empty value rather than
+     leave the package to run its own default. */}}
+{{- if not $execution.mode }}
+{{- fail (printf "execution.mode is not set. Set one of: %s" (join ", " $modes)) }}
+{{- end }}
 {{- if not (has (toString $execution.mode) $modes) }}
 {{- fail (printf "execution.mode %q is not one of: %s. rest_sync -> rest or rest_streaming; rest_async -> rest_polling; async -> websocket or websocket_streaming; stream was removed" (toString $execution.mode) (join ", " $modes)) }}
 {{- end }}

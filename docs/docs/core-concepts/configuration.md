@@ -1104,8 +1104,8 @@ not say whether streaming was wanted.
 | `rest_sync` | unset or `complete` | `rest` |
 | `rest_sync` | `delta` | `rest_streaming` |
 | `rest_async` | unset or `complete` | `rest_polling` |
-| `websocket` | unset or `complete` | `websocket` |
-| `websocket` | `delta` | `websocket_streaming` |
+| `async` | unset or `complete` | `websocket` |
+| `async` | `delta` | `websocket_streaming` |
 | `realtime` | unset or `delta` | `realtime` |
 | `stream` (removed earlier) | — | `rest_streaming` or `websocket_streaming` |
 
@@ -1115,6 +1115,13 @@ The two pairs that no transport could deliver — `rest_async` + `delta` and `re
 **Upgrade order**: the package, the Terraform modules and the Helm chart all validate these names,
 so move them together. A `main.tf` using a new name against an older published module version is
 rejected at `terraform plan`.
+
+**On AWS ECS, set `execution_mode` in your tfvars.** The ECS modules now inject
+`AK_EXECUTION__MODE` in every mode, where they previously injected it only for the WebSocket and
+realtime ones, so the Terraform value wins over `config.yaml` as it already did on Lambda, Cloud
+Run and the Helm chart. Its default is `rest`: a deployment that set `execution.mode:
+rest_streaming` in `config.yaml` and left `execution_mode` out of its tfvars would otherwise stop
+streaming on upgrade.
 
 **Notes**:
 - Queues and response_store are required for the REST modes

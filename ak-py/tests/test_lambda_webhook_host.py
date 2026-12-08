@@ -299,7 +299,7 @@ class TestGuards:
 
         assert "execution.queues.type" in str(excinfo.value)
 
-    @pytest.mark.parametrize("mode", ["websocket", "websocket_streaming", "realtime"])
+    @pytest.mark.parametrize("mode", ["websocket", "websocket_streaming", "realtime", None])
     def test_a_websocket_or_unset_mode_is_refused(self, monkeypatch, mode):
         if mode is None:
             monkeypatch.delenv("AK_EXECUTION__MODE")

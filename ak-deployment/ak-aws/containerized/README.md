@@ -440,7 +440,7 @@ create_dynamodb_schedule_table = true
 
 | Name | Description | Type | Default | Required |
 |------|-------------|------|---------|:--------:|
-| `execution_mode` | Execution mode: `rest` (client waits on the same HTTP connection), `rest_polling` (client polls a separate GET endpoint; requires `queue_mode = true`), `websocket` (one WebSocket message per reply), `websocket_streaming` (one per chunk), or `realtime` (persistent model sockets behind a stateful edge such as the LiveKit gateway). `stream` was removed and fails at `terraform plan`: use `websocket_streaming`. | `string` | `"rest"` | no |
+| `execution_mode` | Execution mode: `rest` (client waits on the same HTTP connection), `rest_streaming` (SSE on the same connection; needs a Redis or Valkey response store), `rest_polling` (client polls a separate GET endpoint; requires `queue_mode = true`), `websocket` (one WebSocket message per reply), `websocket_streaming` (one per chunk), or `realtime` (persistent model sockets behind a stateful edge such as the LiveKit gateway). `stream` was removed and fails at `terraform plan`: use `websocket_streaming`. | `string` | `"rest"` | no |
 
 ### Non-Queue Mode (Default)
 

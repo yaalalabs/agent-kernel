@@ -198,7 +198,7 @@ variable "queue_config" {
   })
 }
 
-# WebSocket modes
+# Execution mode, and the extra settings the WebSocket modes need
 
 variable "execution_mode" {
   type        = string
