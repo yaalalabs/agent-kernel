@@ -6,7 +6,8 @@ key, changes a user's budget behind an implementer-supplied authorizer, and read
 changes are limited to three things:
 
 - a request id published on the session
-- a `GatewayError` that the shared error seam lets through instead of flattening
+- a `GatewayError` (a model call refused) and a `GatewayAdminError` (an admin call failed) that the shared error seam
+  lets through instead of flattening
 - one error branch per chat surface
 
 Every gateway-specific behaviour lives behind the `LLMGateway` ABC. LiteLLM Proxy and Agentgateway 1.8.x standalone ship
@@ -27,7 +28,7 @@ iteration settles them before any adapter code depends on them.
 ```
 agentkernel/cost/
 ├── __init__.py          # lazy exports (PEP 562 _LAZY_EXPORTS + TYPE_CHECKING mirror)
-├── errors.py            # UnsupportedCapabilityError, UsageRetrievalError, GatewayAttributionError
+├── errors.py            # UnsupportedCapabilityError, UsageRetrievalError (a GatewayAdminError), GatewayAttributionError
 ├── model.py             # Budget, BudgetChange, UserKey, KeyRecord, UsageQuery, ModelUsage, UsageReport, Attribution
 ├── attribution.py       # AttributionResolver
 ├── gateway/
@@ -94,6 +95,16 @@ class UsageQuery(BaseModel):
     request_id: str | None = None
     start: datetime                   # UTC, inclusive
     end: datetime                     # UTC, exclusive
+    limit: int = DEFAULT_PAGE_SIZE    # rows per page; clamp_limit -> 1..MAX_PAGE_SIZE (core/util/pagination.py:13-17, :43)
+    position: str | None = None       # the adapter's own place in the window, from UsageCursor; None for the first page
+
+class UsageCursor(BaseModel):         # Agent Kernel's cursor: the window of the first page and the adapter's position
+    start: datetime
+    end: datetime
+    position: str
+    def encode(self) -> str: ...      # base64url of the JSON
+    @classmethod
+    def decode(cls, cursor: str) -> "UsageCursor": ...   # ValueError on anything that does not decode and validate
     # validator: at least one id; start < end; naive datetimes read as UTC
 
 class ModelUsage(BaseModel):          # design.md "Usage"
@@ -110,12 +121,14 @@ class UsageReport(BaseModel):
     cost: Decimal                     # sum of priced rows
     input_tokens: int; output_tokens: int   # sums of reported counts; None counts add nothing
     unpriced_requests: int            # rows whose cost is None
-    rows: list[ModelUsage]
+    rows: list[ModelUsage]            # one gateway page
+    next_cursor: str | None           # UsageCursor(query.start, query.end, next_position).encode(); None on the last page
     @classmethod
-    def from_rows(cls, query: UsageQuery, currency: str, rows: list[ModelUsage]) -> "UsageReport": ...
+    def from_rows(cls, query: UsageQuery, currency: str, rows: list[ModelUsage], next_position: str | None) -> "UsageReport": ...
 ```
 
-`UsageReport.from_rows` is the one place totals are summed. Every adapter returns rows through it.
+`UsageReport.from_rows` is the one place totals are summed and the one place a cursor is built. Every adapter returns
+rows through it, with its next position or `None`. The totals cover the page (design.md decision 11).
 
 ### Attribution (`cost/attribution.py`)
 
@@ -164,38 +177,55 @@ class AttributionResolver:
 - `pipeline/agent_runner.py`: `_resolve_request_metadata` (`:366-390`) resolves the id from the attribute or the body.
   When the body has none, the runner now also sets it on the body, so the run gets the id the queue carries.
 - The realtime pool keeps calling `_publish_run(principal, filter)` without one. A realtime call has no request id, and
-  realtime calls are outside the gateway path (design.md non-goals unchanged).
+  realtime calls are outside the gateway path (design.md, Non-goals: realtime voice runs).
 
-### `GatewayError` and the error seam (core)
+### `GatewayError`, `GatewayAdminError` and the error seam (core)
 
-`GatewayError` lives in core, because core's error seam and the chat surfaces must recognise it without importing
-`cost/`:
+Both live in core, because core's error seam and the chat surfaces must recognise them without importing `cost/`:
 
 ```python
 # core/util/error_util.py
 class GatewayError(Exception):
-    """An error the LLM gateway answered with: its HTTP status and its own message (design.md decision 4)."""
+    """An error the LLM gateway answered a model call with: its HTTP status and its own message (design.md decision 4)."""
     def __init__(self, status_code: int, message: str): ...
     def __str__(self) -> str: return self.message
 
+class GatewayAdminError(Exception):
+    """An admin-API call that failed (design.md decision 10). The detail is for logs only; users see the message."""
+    MESSAGE: ClassVar[str] = "Internal server error"
+    def __init__(self, operation: str, status_code: int | None, detail: str):
+        super().__init__(self.MESSAGE)           # args hold only MESSAGE: repr, tracebacks and wrappers never carry the detail
+        self.operation, self.status_code, self.detail = operation, status_code, detail   # public; detail has keys redacted
+    def __str__(self) -> str: return self.MESSAGE
+
 class ErrorUtil:
     @staticmethod
-    def gateway_error(error: BaseException) -> GatewayError | None:
+    def gateway_error(error: BaseException) -> GatewayError | GatewayAdminError | None:
         # Walk error, error.__cause__, error.__context__ breadth-first, with a seen-set (cycle-safe), at most 20 links.
 ```
 
+- `GatewayAdminError` is not a `GatewayError`, so nothing ever relays its status or detail. Application code that
+  catches one, `UsageRetrievalError` included, reads `.operation`, `.status_code` and `.detail`.
 - `user_facing_error_message(e)` (`error_util.py:76`) gains one step before formatting: if
-  `ErrorUtil.gateway_error(e)` finds one, it is re-raised (`raise found from e`).
+  `ErrorUtil.gateway_error(e)` finds either, it is re-raised (`raise found from e`).
   - All 14 adapter catch sites call this function (for example `framework/openai/openai.py:280`), so a gateway error
     leaves every adapter's `run` and `resume` without any adapter change.
   - The adapters' `finally` blocks (`context.reset()`) still run.
-  - Only `cost/` raises a `GatewayError`, so without a `cost` block nothing is ever found and behaviour is unchanged
+  - Only `cost/` raises either error, so without a `cost` block nothing is ever found and behaviour is unchanged
     without a config read.
-- `ErrorUtil.error_text(e) -> str` returns the gateway's message when the chain holds a `GatewayError`, else `str(e)`.
-  The streaming error paths use it in place of `str(e)`:
+- A `GatewayAdminError` needs no new status branch on any surface:
+  - On a non-streamed run, the adapter's `user_facing_error_message` re-raises the `GatewayAdminError` itself, so the
+    existing `except Exception` branches answer 500 `{"error": "Internal server error"}` (`chat_service.py:837-839`,
+    `:861-863`).
+  - On the stream paths, AG-UI and the streaming route, `error_text` gives the same text whatever wraps it, and the
+    streaming route answers 500 (`api/handler.py:198-199`).
+- `ErrorUtil.error_text(e) -> str` returns, from anywhere in the chain, a `GatewayError`'s message or
+  `GatewayAdminError.MESSAGE`; else `str(e)`. It never formats the outer exception when either is found, because a
+  framework's wrapper may print its cause. The streaming error paths use it in place of `str(e)`:
   - `execute_stream` and `execute_stream_sync` (`chat_service.py:575`, `:610`)
   - `process_stream_chat_async` and `process_stream_chat_sync` (`:890`, `:926`)
   - AG-UI's `RunErrorEvent(message=str(e))` (`integration/agui/handler.py:381`)
+  - the streaming route's `Streaming failed: {str(e)}` (`api/handler.py:199`)
 - A `GatewayError` branch, `status = e.status_code`, body `{"error": e.message}` through the existing
   `ResponseBuilder.build_response(..., error=e)` (`chat_service.py:394`), goes before `except Exception` in:
   - `process_chat_request` and `process_async_chat_request` (`chat_service.py:826-840`, `:852-864`)
@@ -249,10 +279,14 @@ class LLMGateway(ABC):
   - `base_url=admin_url or base_url`, `timeout=10.0`, `follow_redirects=False`
   - `cookies=ServiceHttp.no_cookies()` (`identity/http.py:18`)
   - the admin key, when set, as `Authorization: Bearer`
-  - A non-2xx answer becomes `GatewayError(status, gateway message)` through a shared `_raise_for_status` on the base.
-    The message is read from `{"error": {"message": ...}}`, `{"error": "..."}` or `{"detail": ...}`, else the HTTP
-    reason phrase.
-  - The admin key is never in a message.
+  - A non-2xx answer, or no answer, becomes `GatewayAdminError(operation, status, detail)` through a shared
+    `_raise_for_status` on the base. The detail is read from `{"error": {"message": ...}}`, `{"error": "..."}` or
+    `{"detail": ...}`, else the HTTP reason phrase.
+  - The admin key and any user key are redacted from the detail.
+  - An adapter may handle an expected answer itself, such as LiteLLM's 400 "already exists".
+  - **Logging:** the component that gives up on the error logs it once at ERROR: `UserKeyManager` for provisioning,
+    `CostManager` for budget changes and usage. It logs the operation, the status, the detail and the user id.
+    `_raise_for_status` does not log, so an answer the adapter handles is never logged as an error.
 - `LLMGatewayFactory.create(config) -> LLMGateway` has the `core/util/factory.py` shape:
   - `litellm` and `agentgateway` behind `require_extra("cost", ...)`
   - else `resolve_dotted(type, base=LLMGateway)` handed the whole `gateway` block (its own settings in `model_extra`)
@@ -275,11 +309,11 @@ capabilities = GatewayCapabilities(user_keys=True, user_budgets=True,
 | `route(model)` | `("litellm_proxy/" + model, base_url)` | LiteLLM's proxy provider |
 | `create_user_key` | `POST /user/new` `{user_id, auto_create_key: false, max_budget?, budget_duration?}`; a 400 `User with id <id> already exists` is accepted. Then `POST /key/generate` `{user_id, key_alias, key}` | `proxy/_types.py:1939`, `:1299`, `:1341`; `internal_user_endpoints.py:220-223`, `:290`, `:309`; `key_management_endpoints.py:1489-1502` |
 | re-sent key | a failed `/key/generate` (alias taken `:7802`, or the token primary key on a concurrent insert **[verify]**) → `GET /key/info?key=<value>`. `info.status == "active"` and `info.user_id == user_id` is success; anything else re-raises the original error | `key_management_endpoints.py:4346`, `:4456`; `proxy/schema.prisma:487` |
-| custom keys disabled | a 403 `Custom API key values are disabled ...` → `GatewayError` whose message names `general_settings.disable_custom_api_keys` | `key_management_endpoints.py:490-503` |
+| custom keys disabled | a 403 `Custom API key values are disabled ...` → `GatewayAdminError` whose logged detail names `general_settings.disable_custom_api_keys` | `key_management_endpoints.py:490-503` |
 | `update_budget` | `POST /user/update` `{user_id, max_budget, budget_duration}` | `internal_user_endpoints.py:1667`; `proxy/_types.py:2007` |
 | `current_budget` | `GET /user/info?user_id=` → `user_info.max_budget`, `budget_duration` | `internal_user_endpoints.py:928` |
 | `revoke_user_key` | `POST /key/delete` `{key_aliases: [alias]}` | `proxy/_types.py:1514` |
-| `fetch_usage` | `GET /spend/logs/v2?user_id=&session_id=&start_date=&end_date=&page=&page_size=1000`. Dates `YYYY-MM-DD HH:MM:SS` UTC; follow `page` to `total_pages` | `spend_management_endpoints.py:2459`, `:2661-2668`, `:3059` |
+| `fetch_usage` | `GET /spend/logs/v2?user_id=&session_id=&start_date=&end_date=&page=&page_size=<limit>&sort_by=startTime&sort_order=asc`. Dates `YYYY-MM-DD HH:MM:SS` UTC. One page per call: `page` is `int(position)`, 1 when `None`; the next position is `str(page + 1)` while `page < total_pages`, else `None`. Offset paging over batched spend-log writes, so page sums are best effort (design.md) | `spend_management_endpoints.py:2459`, `:2514`, `:2548-2556`, `:2661-2668`, `:3059` |
 | `attribution_headers` | `x-litellm-session-id: <session>`, `x-litellm-spend-logs-metadata: {"ak_agent_id","ak_request_id"}` (JSON) | `litellm_pre_call_utils.py:84`, `:1322-1330` |
 | `attribution_body` | `{"metadata": {"session_id": <session>}}`, so the session also counts under `missing_session_id: omit` **[verify]** | `spend_tracking_utils.py:889` |
 | `error_from` | `error.response.json()["error"]["message"]` when `error` carries an `httpx.Response` from the gateway, else `error.message`; the status from `error.status_code` | the OpenAI error envelope, `proxy_server.py:1919-1927` |
@@ -312,7 +346,7 @@ capabilities = GatewayCapabilities(user_keys=True, user_budgets=True,
 | `update_budget` | find the id by listing `GET /api/config/resources/llm.apiKey` and matching `metadata.name == alias`, then `PUT .../llm.apiKey/{id}` with the whole record (key value, metadata, one budget named `ak-budget`) | `ui.rs:108-116` |
 | `current_budget` | `GET /api/budgets/status?apiKeyName=<alias>` → `limit.amount`, window | `ui.rs:124` |
 | `revoke_user_key` | list, match by alias, `DELETE .../llm.apiKey/{id}` | `ui.rs:112` |
-| `fetch_usage` | `POST /api/logs/search` `{"timeRange":{"from","to"}, "filters":{"attributes":{...}}, "includeAttributes": true, "limit": 500, "cursor"}`; follow `nextCursor` | `ui.rs:118`; `telemetry/log_store.rs:442-505`, `:617-622` |
+| `fetch_usage` | `POST /api/logs/search` `{"timeRange":{"from","to"}, "filters":{"attributes":{...}}, "includeAttributes": true, "limit": <limit>, "cursor": <position>}`. One page per call; the gateway's `nextCursor` is the next position | `ui.rs:118`; `telemetry/log_store.rs:442-505`, `:617-622` |
 | `attribution_headers` | `x-ak-session-id`, `x-ak-agent-id`, `x-ak-request-id` (each only when set) | operator mapping, design.md |
 | `error_from` | `error.response` JSON body text when JSON, else the body text, else `error.message`; the status from `error.status_code` **[verify: the 429 body]** | |
 | `validate_duration` | `^\d+(s\|m\|h\|d)$`, sent as `{"rolling": duration}` | per-key budgets |
@@ -497,7 +531,7 @@ class CostManager:
     @classmethod
     def reset(cls) -> None: ...
     gateway: LLMGateway; keys: UserKeyManager; authorizer: BudgetChangeAuthorizer | None
-    def usage_sync(self, *, user_id=None, session_id=None, request_id=None, start=None, end=None) -> UsageReport: ...
+    def usage_sync(self, *, user_id=None, session_id=None, request_id=None, start=None, end=None, limit=None, cursor=None) -> UsageReport: ...
     async def usage(self, **kwargs) -> UsageReport: ...      # asyncio.to_thread(usage_sync, ...)
     def change_budget_sync(self, principal: Principal, user_id: str, budget: Budget) -> Budget: ...
     async def change_budget(self, principal: Principal, user_id: str, budget: Budget) -> Budget: ...  # awaits the authorizer, the rest through to_thread
@@ -520,9 +554,11 @@ class CostManager:
   - one warning when `budget.default` is absent: "users are created without a budget"
 - **`usage`:**
   1. Default window: the start of the current UTC month to now.
-  2. Build a `UsageQuery` (a `ValueError` on a bad one).
-  3. Check its filters against `instance_capabilities.usage_filters` (`UnsupportedCapabilityError`).
-  4. Call `gateway.fetch_usage`.
+  2. With a `cursor`, `UsageCursor.decode(cursor)` (`ValueError` on a bad one). Its `start`, `end` and `position`
+     replace any passed in, so every page reads the window of the first.
+  3. Build a `UsageQuery`, with `limit` through `clamp_limit(limit, DEFAULT_PAGE_SIZE)` (`ValueError` on a bad one).
+  4. Check its filters against `instance_capabilities.usage_filters` (`UnsupportedCapabilityError`).
+  5. Call `gateway.fetch_usage`, which reads one gateway page. A `GatewayAdminError` is logged here and re-raised.
 - **`change_budget`:**
   1. `validate_duration` (`ValueError`).
   2. `current = await gateway.current_budget(...)`, best effort, `None` on failure.
@@ -549,28 +585,29 @@ class CostRESTRequestHandler(AuthorisedRESTRequestHandler):
   - Errors:
     - `ValueError` → 400
     - `PermissionError` → 403 with the reason
-    - `GatewayError` → 502 with the gateway's message
+    - `GatewayAdminError` → 500 `{"error": "Internal server error"}`; the detail is only in the log
     - `UnsupportedCapabilityError` → 404
   - 200 body: `{"user_id", "max_budget", "duration"}`.
 - **`GET /api/v1/cost/usage`:**
-  - Query: `session_id`, `request_id`, `start`, `end`, `user_id`.
+  - Query: `session_id`, `request_id`, `start`, `end`, `user_id`, `limit`, `cursor`.
   - `user_id` defaults to the caller's. A value different from `AttributionResolver.user_id_of(principal)` → 403
     (decision 5). The user filter is always applied.
-  - Errors: `ValueError` and `UnsupportedCapabilityError` → 400; `UsageRetrievalError` and `GatewayError` → 502; no
-    `cost` block → 404.
-  - 200 body: `UsageReport.model_dump(mode="json")`.
+  - Errors: `ValueError` and `UnsupportedCapabilityError` → 400; `GatewayAdminError`, `UsageRetrievalError` included
+    → 500 `{"error": "Internal server error"}`; no `cost` block → 404.
+  - 200 body: `UsageReport.model_dump(mode="json")`, one page with its `next_cursor`.
+  - The caller's user filter is sent again with every page, so a cursor never reaches another user's rows.
 - Both routes call `CostManager.get()` per request, as the schedule handler does.
 
 ## Consumer changes
 
 | File | Change | Unchanged |
 |---|---|---|
-| `core/util/error_util.py` | `GatewayError`; `ErrorUtil.gateway_error`, `error_text`; the re-raise in `user_facing_error_message` | category messages for every other error |
+| `core/util/error_util.py` | `GatewayError`, `GatewayAdminError`; `ErrorUtil.gateway_error`, `error_text`; the re-raise in `user_facing_error_message` | category messages for every other error |
 | `core/base.py` | `REQUEST_ID_CACHE_KEY`, `get_request_id`, `_publish_run(..., request_id=None)` | principal, tool filter and owner keys |
 | `core/runtime.py` | `request_id` on `run` / `stream` / `_admit` / `_publish` | hook order, admission, storing |
 | `core/service.py` | `request_id` on `run_multi` / `stream_multi` | selection |
 | `core/chat_service.py` | `request_id` threaded; `GatewayError` branch in both `process_*`; `ErrorUtil.error_text` in four stream error paths | other status mapping |
-| `api/handler.py` | `GatewayError` branch in the streaming route mapping (`:193-200`) | other branches |
+| `api/handler.py` | `GatewayError` branch in the streaming route mapping (`:193-200`); `ErrorUtil.error_text` in its `Streaming failed` text | other branches |
 | `integration/thread/thread_chat.py` | `GatewayError` branch in `_run_with_recording` | recording rules |
 | `integration/thread/naming.py`, `recorder.py` | `_complete(..., user_id, session_id)`; `pre_run` passes them; `GatewayLiteLLM` when cost is on | the fallback name |
 | `integration/agui/handler.py` | `ErrorUtil.error_text(e)` in `RunErrorEvent` (`:381`) | the event shapes |
@@ -668,6 +705,9 @@ class _CostConfig(BaseModel):
 5. **A queued run's body gets the request id from its attribute** when it had none. Internal.
 6. **`ErrorUtil.error_text` in the stream error paths** returns `str(e)` exactly as before when no `GatewayError` is in
    the chain. No change without cost.
+7. **With a `cost` block, a failed admin call reaches the user as 500 `Internal server error`**, on the chat surfaces
+   and both cost routes. The gateway's status and text are only logged. Intentional (decision 10): admin details are
+   internal.
 
 **Non-changes:**
 
@@ -685,7 +725,7 @@ class _CostConfig(BaseModel):
 |---|---|---|
 | Gateway error on a model call | `GatewayLiteLLM` → `GatewayError` → adapter's `user_facing_error_message` re-raises | REST: gateway status + `{"error": msg}`; SSE/stream: one error chunk with `msg`; AG-UI: `RunErrorEvent(msg)`; queue: the status on the record; messaging: generic text |
 | Gateway unreachable on a model call | LiteLLM `APIConnectionError`, no gateway body | unchanged: `ErrorUtil`'s CONNECTION message (no `GatewayError` is made without a gateway answer) |
-| Key creation fails | `UserKeyManager` → `GatewayError` | as above, naming the user id; the record is left pending and sent again on the next call |
+| Key creation fails | `UserKeyManager` → `GatewayAdminError`, logged with the user id | 500 `Internal server error` on every surface; the record is left pending and sent again on the next call |
 | Key store down | backend raises the driver's error | the call fails (500 path); nothing created |
 | Tampered stored key | `CredentialError` from the cipher | the call fails; logged with the user id |
 | No context, no user | `GatewayAttributionError` | the call fails; thread naming falls back |
@@ -693,10 +733,12 @@ class _CostConfig(BaseModel):
 | Bad config | factory and validators | `AKConfigError` at startup |
 | Agentgateway: no `apiKey` policy | `startup_check` | `AKConfigError` |
 | Agentgateway: log store off | `startup_check` | warning; usage `UnsupportedCapabilityError` |
-| Usage fetch fails / undocumented API changed | adapter | `UsageRetrievalError` (route 502) |
+| Usage fetch fails / undocumented API changed | adapter → `UsageRetrievalError`, logged by `CostManager` | route 500 `Internal server error` |
+| Budget change rejected by the gateway | adapter → `GatewayAdminError`, logged by `CostManager` | route 500 `Internal server error`; budget unchanged |
 | Authorizer raises | `CostManager.change_budget` | 403, logged |
 
-- **Exception scope:** the re-raise catches nothing new. It only finds a `GatewayError` that `cost/` raised.
+- **Exception scope:** the re-raise catches nothing new. It only finds a `GatewayError` or `GatewayAdminError` that
+  `cost/` raised.
 - **Concurrency:** gateways and stores are shared across threads. A gateway's `httpx.Client` is thread-safe and has no
   event loop to belong to. The drivers are already thread-safe (`core/util/driver/`). `UserKeyManager` locks per user
   id.
@@ -709,13 +751,13 @@ New files:
 |---|---|
 | `tests/test_cost_config.py` | the block is absent by default; YAML and `AK_COST__*` parsing; required gateway fields; the defaults; a `ttl` refused on key-store blocks; unknown keys refused |
 | `tests/test_cost_attribution.py` | `issuer\|subject`; the provider fallback; `anonymous`; explicit wins; the session, agent and request id read from context; fail-closed |
-| `tests/test_cost_gateway_litellm.py` | `LLMGatewayContract` over an `httpx.MockTransport` replaying the 1.105.7 shapes: `/user/new` with `auto_create_key: false` and an existing user accepted, `/key/generate` with `key`, a re-sent key resolved through `/key/info` (alias taken, and a concurrent insert), a `revoked` or another user's key re-raising, the `disable_custom_api_keys` 403 naming the setting, `/user/update`, `/key/delete` by alias, `/spend/logs/v2` paging and date format, the row mapping, a request filter raising before any call, `error_from` on the OpenAI error envelope, `validate_duration` |
-| `tests/test_cost_gateway_agentgateway.py` | `LLMGatewayContract` over a mock of the v1.8.1 routes: upsert, update by id, revoke by alias, `/api/logs/search` filters, cursor paging and row mapping, the `startup_check` 409 and log-store narrowing, an unknown-field 400 as `UsageRetrievalError`, the first-call 401 retry happening once |
+| `tests/test_cost_gateway_litellm.py` | `LLMGatewayContract` over an `httpx.MockTransport` replaying the 1.105.7 shapes: `/user/new` with `auto_create_key: false` and an existing user accepted, `/key/generate` with `key`, a re-sent key resolved through `/key/info` (alias taken, and a concurrent insert), a `revoked` or another user's key re-raising, the `disable_custom_api_keys` 403 as a `GatewayAdminError` whose detail names the setting, `/user/update`, `/key/delete` by alias, `/spend/logs/v2` one page per call with `page_size` = limit and the cursor round-trip, the date format, the row mapping, a request filter raising before any call, `error_from` on the OpenAI error envelope, `validate_duration` |
+| `tests/test_cost_gateway_agentgateway.py` | `LLMGatewayContract` over a mock of the v1.8.1 routes: upsert, update by id, revoke by alias, `/api/logs/search` filters, one page per call with `nextCursor` passed through, row mapping, the `startup_check` 409 and log-store narrowing, an unknown-field 400 as `UsageRetrievalError`, the first-call 401 retry happening once |
 | `tests/test_cost_key_store.py` | `UserKeyStoreContract` over in-memory, Redis/Valkey (a fake client at `store._driver._client`) and DynamoDB (a fake driver with conditional put): `get` after `put_if_absent` returning the same key value (never the `SecretStr` mask), the stored bytes not containing the key, put-if-absent wins once, encryption bound to the user, a tampered value raising `CredentialError`, a shared store refusing a missing key; `DynamoDBDriver.put_if_absent` |
 | `tests/test_cost_key_manager.py` | two workers racing (one value stored, one gateway create); a pending record sent again and marked active; a gateway failure leaving the record pending; no revoke on any provisioning path; `forget`; the cache; `created_within` |
 | `tests/test_cost_client.py` | `call_kwargs` per call from context; two concurrent runs never sharing a key; Agent Kernel's headers winning; `include_usage`; `litellm` module globals untouched; `GatewayError` raised with the key redacted |
-| `tests/test_cost_errors.py` | a `GatewayError` wrapped by each framework's own exception type (openai-agents, crewai, langchain shapes) reaching `process_chat_request` as the gateway status and `{"error": msg}`, through a real adapter `run` over a fake model raising; SSE and stream chunks carrying the message; AG-UI's `RunErrorEvent`; thread recording nothing on it; without cost `user_facing_error_message` unchanged (`test_error_util.py` stays green unchanged) |
-| `tests/test_cost_routes.py` | through `RESTAPI.build_app` with `static_identity`: budgets 400/401/403 (no authorizer, a denying one, a raising one)/404/502, provisioning on first change, the key never in a response; usage scoped to the caller, 403 for another user, another user's session yielding nothing, 400 for `request_id` on LiteLLM, the default window, 404 and 502 |
+| `tests/test_cost_errors.py` | a `GatewayError` wrapped by each framework's own exception type (openai-agents, crewai, langchain shapes) reaching `process_chat_request` as the gateway status and `{"error": msg}`, through a real adapter `run` over a fake model raising; SSE and stream chunks carrying the message; AG-UI's `RunErrorEvent`; thread recording nothing on it; a `GatewayAdminError` reaching REST, SSE, AG-UI and the queue as 500 `Internal server error`, with the detail only in the log; a framework-wrapped `GatewayAdminError` on the stream path whose detail is in neither the chunk nor `repr` of the wrapper; without cost `user_facing_error_message` unchanged (`test_error_util.py` stays green unchanged) |
+| `tests/test_cost_routes.py` | through `RESTAPI.build_app` with `static_identity`: budgets 400/401/403 (no authorizer, a denying one, a raising one)/404/500, provisioning on first change, the key never in a response; usage scoped to the caller, 403 for another user, another user's session yielding nothing, 400 for `request_id` on LiteLLM, the default window, `limit` clamped, a malformed cursor 400, `next_cursor` round-trip with the user filter re-applied and the first page's window kept when `start`/`end` change, 404 and 500; every 500 body exactly `{"error": "Internal server error"}` |
 | `tests/test_cost_manager.py` | `get()` once and `None` without the block; built by `get_router()`, `RESTAPI.build_app()` and `AgentRunner.run()`, so a bad block fails there; the startup warning without a default budget; `usage` validation; `change_budget` order and logging; `key_for` called from inside a running event loop (a sync tool on the loop thread) working |
 | `tests/test_cost_budget.py` | `BudgetChangeAuthorizerContract` over a sample allow-with-ceiling authorizer and a deny-all one: a `Decision` for every change, a ceiling refusal carrying its reason, the principal and the current budget handed in; the factory resolving a dotted path and refusing a class that is not an authorizer |
 | `tests/test_cost_bindings_<fw>.py` | one per binding, at the locked version (skipped when the framework extra is absent): the key and headers reach the call per call, from context; a recorded gateway 429 raised inside the framework's call reaches `process_chat_request` as the gateway's status and message |
