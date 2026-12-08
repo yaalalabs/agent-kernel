@@ -260,6 +260,19 @@ class TestOpenAIInputGuardrail:
         blocked = await guardrail.on_run(mock_session, mock_agent, [AgentRequestText(prompt="Summarise https://evil.example.com/x")])
         assert "may violate content safety guidelines" in blocked.response
 
+    @pytest.mark.asyncio
+    async def test_check_that_fails_to_run_blocks_the_prompt(self, monkeypatch, mock_session, mock_agent, sample_requests):
+        """A check that cannot run (e.g. the OpenAI API is down) blocks the prompt rather than letting it through unchecked."""
+        guardrail = OpenAIInputGuardrail()
+        guardrail._stages = [("input", [Mock()])]
+        run = AsyncMock(side_effect=RuntimeError("connection refused"))
+        monkeypatch.setattr("agentkernel.guardrail.openai.run_guardrails", run)
+
+        result = await guardrail.on_run(mock_session, mock_agent, sample_requests)
+
+        assert "unable to process your request at this time" in result.response
+        assert run.call_args.kwargs["raise_guardrail_errors"] is True
+
 
 class TestOpenAIOutputGuardrail:
     """Tests for OpenAIOutputGuardrail class."""

@@ -17,8 +17,6 @@ from .guardrail import BaseGuardrailUtil, InputGuardrail, OutputGuardrail
 
 log = logging.getLogger("ak.guardrail.openai")
 
-_PIPELINE_STAGES = ("pre_flight", "input", "output")
-
 
 @dataclass
 class _CheckContext:
@@ -81,9 +79,6 @@ class BaseOpenAIGuardrail(ABC):
                     return
 
                 pipeline = load_pipeline_bundles(config_file)
-                for stage in _PIPELINE_STAGES:
-                    if stage not in self._get_stages() and getattr(pipeline, stage) and getattr(pipeline, stage).guardrails:
-                        log.warning(f"Guardrail config {config_path}: the {stage} stage is not run by the {self._get_guardrail_type()} guardrail")
                 self._stages = [
                     (stage, instantiate_guardrails(getattr(pipeline, stage), default_spec_registry))
                     for stage in self._get_stages()
@@ -104,14 +99,15 @@ class BaseOpenAIGuardrail(ABC):
 
     async def _check(self, text: str, conversation: list[dict[str, str]]) -> None:
         """
-        Runs this guardrail's stages on the text, stage by stage.
+        Runs this guardrail's stages on the text, stage by stage. A check that fails to run raises, so the hook's own
+        error handling decides, as it did when the checks ran inside a model call.
         :param text: The text the checks run on.
         :param conversation: The conversation so far, for conversation-aware checks.
         :raises GuardrailTripwireTriggered: When a check trips.
         """
         ctx = _CheckContext(guardrail_llm=self._guardrail_llm, conversation_history=conversation)
         for stage, guardrails in self._stages:
-            await run_guardrails(ctx, text, "text/plain", guardrails, stage_name=stage)
+            await run_guardrails(ctx, text, "text/plain", guardrails, stage_name=stage, raise_guardrail_errors=True)
 
 
 class OpenAIInputGuardrail(BaseGuardrailUtil, BaseOpenAIGuardrail, InputGuardrail):
