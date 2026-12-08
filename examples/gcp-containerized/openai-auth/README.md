@@ -148,7 +148,10 @@ gateway_endpoints = [
    - `project_id` - Your GCP project ID
    - `region` - The GCP region to deploy to (e.g., `us-central1`)
    - `openai_api_key` - Your OpenAI API key or export it using the environment variable above
-   - `authorizer.audiences` - Your Google OAuth client ID for JWT validation
+
+   Then set your Google OAuth client ID in the two places that must agree: `authorizer.audiences` in
+   `deploy/main.tf`, which the gateway checks, and `identity.provider.audience` in `config.yaml`, which the
+   app checks. With only the first changed, the gateway admits a request and the app refuses it (401).
 
 3. **Navigate to the deployment directory and run the deployment script:**
    ```bash
@@ -159,6 +162,11 @@ gateway_endpoints = [
    ```bash
    cd deploy && ./deploy.sh local
    ```
+
+   `./deploy.sh` installs the `agentkernel` release that `uv.lock` names, and this example needs one newer
+   than 0.10.2: `provider.py` calls `RequestAuthenticator.bearer_token`, and `config.yaml` has an
+   `authorization` block. While the lock names 0.10.2, deploy with `./deploy.sh local`, which packages the
+   `agentkernel` that `ak-py/build.sh` builds from this repository into `ak-py/dist` (as CI does).
 
 ## Usage
 
@@ -245,7 +253,7 @@ This example demonstrates JWT authorization at the API Gateway level:
 3. **Token Verification**: Verifies issuer, audience, and signature using JWKS endpoint
 4. **Forward to Cloud Run**: If valid, request is forwarded to Cloud Run service, with the gateway's own token in `Authorization` and the caller's header moved to `X-Forwarded-Authorization`
 5. **Direct Access Blocked**: Direct access to Cloud Run URL is blocked without authentication
-6. **The app authenticates the caller**: the identity block of `config.yaml` validates the forwarded token, so routes and tools know who is calling (next section)
+6. **The app authenticates the caller**: the identity block of `config.yaml` validates the forwarded token, so routes and tools know who is calling, and its authorization block runs the agents for authenticated callers only (next section)
 
 ### The caller in the app
 
@@ -265,10 +273,25 @@ identity:
 
 [`provider.py`](provider.py) is the `oidc` provider (`OIDCIdentityProvider`) reading
 `X-Forwarded-Authorization` from the request's headers instead of the token in `Authorization`. It checks
-the caller's token again, signature, issuer, audience and expiry, so a request that did not come through
-the gateway, or whose forwarded header was tampered with, is refused (401). The principal's `subject` is
+the caller's token again, signature, issuer, audience and expiry, so a request whose forwarded header is
+missing or was tampered with is refused (401). The principal's `subject` is
 the token's `sub`, its `namespace` the issuer, its `provider` `google`, and every other claim (`email`,
 ...) arrives in `claims`. Keep `audience` equal to the gateway's `authorizer.audiences`.
+
+A request with no `Authorization` header at all is not handed to the provider: it runs as the anonymous
+principal. Only a caller allowed to invoke the Cloud Run service directly can send one (Cloud Run also
+takes the IAM token in `X-Serverless-Authorization`), so `config.yaml` grants the agents to authenticated
+callers alone, and such a request gets the 404 of an agent that does not exist:
+
+```yaml
+authorization:
+  type: static
+  static:
+    grants:
+      - subjects: [authenticated]
+        agents: [triage, math, history]
+        level: write
+```
 
 `GET /api/v1/whoami` returns that principal, and the tests compare it with the claims of the token they
 sent: the subject is the caller's, never the gateway's service account. The provider needs the `auth`

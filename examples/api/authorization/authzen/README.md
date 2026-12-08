@@ -30,7 +30,7 @@ The same agents, users, policy and tests run on four authorizers: [`static`](../
 [`casbin`](../casbin), [`openfga`](../openfga) and [`authzen`](../authzen). Only `config.yaml` and the
 policy's own files differ.
 
-## The policy
+## The Cerbos policy
 
 `policies/agent.yaml` is a Cerbos resource policy for the resource kind `agent`. An AuthZEN question
 from OAK names the caller as the subject (type `user`), the agent as the resource (type `agent`) and the

@@ -4132,8 +4132,12 @@ exchange, across the same surfaces.
         - The GCP pair: `ForwardedCallerProvider(OIDCIdentityProvider)`, `name = "google"`, reads `issuer`,
           `audience` and `jwks_uri` from the block's own fields, which every provider block has, not from
           `model_extra`. A request with a token in `Authorization` and no `X-Forwarded-Authorization` is
-          refused, so the gateway's own token never authenticates anyone (Cloud Run admits no request
-          without a token, `allow_unauthenticated_invocation = false`). The custom routes' `overwrite_path` values were `/app` and
+          refused, so the gateway's own token never authenticates anyone. A request with no
+          `Authorization` header runs as the anonymous principal without reaching the provider; Cloud Run
+          (`allow_unauthenticated_invocation = false`) admits one only from a caller allowed to invoke it,
+          its IAM token in `X-Serverless-Authorization`, so the `authorization` block grants the three
+          agents to `authenticated` alone and such a request gets the unknown agent's 404 (the review of
+          #1054). The custom routes' `overwrite_path` values were `/app` and
           `/app_info`, which the app does not serve (its routes are under `/custom`); they are
           `/custom/app` and `/custom/app_info` now. `gcp-serverless/openai` and
           `gcp-serverless/openai-firestore` keep the old paths (outside #603).
@@ -4262,7 +4266,9 @@ exchange, across the same surfaces.
         - The weekly runner sets `TF_VAR_identity_platform_enabled=true` for an example that declares
           the variable when the Identity Toolkit admin API returns the project's configuration, so
           the Firebase example's first run creates Identity Platform and every later one imports it.
-          Anything else leaves the default (create).
+          A 404, or a 403 `SERVICE_DISABLED` while the API is off, leaves the default (create). Any
+          other answer says nothing either way: it leaves the variable as it was, with a warning, and the
+          runner asks again before its next attempt (the review of #1054).
         - What the CI login needs for the three cloud suites (Cognito resources; the Graph permission
           `Application.ReadWrite.OwnedBy` for the Entra app registrations; Identity Platform and the
           Identity Toolkit API) is recorded in `.github/INTEGRATION_TESTS.md`, not granted by the

@@ -16,7 +16,7 @@ principals:
     id: "%no-user"
     roles: [user]
     attr:
-      subjects: ["*"]
+      subjects: ["*", "provider:anonymous"]
 resources:
   triage:
     kind: agent

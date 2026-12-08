@@ -17,6 +17,8 @@ from pathlib import Path
 import httpx
 import pytest
 import pytest_asyncio
+from agentkernel.core import Config
+from agentkernel.identity import AuthorizerFactory, IdentityProviderFactory
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")  # uses a single session for all tests
 
@@ -27,6 +29,9 @@ URL = "http://localhost:8000"
 # the environment, so app.py is started with these exact values below.
 ALICE_TOKEN = "alice-token"
 BOB_TOKEN = "bob-token"
+# What else app.py is started with (the OpenFGA store and model ids seed() returns), for the decisions this
+# process asks of the same authorizer.
+SETTINGS: dict[str, str] = {}
 
 
 class APITestClient:
@@ -84,6 +89,20 @@ async def _serve_app(extra_env=None):
     return proc
 
 
+async def _tool_decisions(token, agent, tools):
+    """The decisions the app's tool gate holds for this caller's runs on the agent: asked, in this process, of the
+    identity provider and the authorizer config.yaml builds, with the environment app.py was started with."""
+    saved = dict(os.environ)
+    os.environ.update({"ALICE_TOKEN": ALICE_TOKEN, "BOB_TOKEN": BOB_TOKEN, **SETTINGS})
+    try:
+        config = Config.get()
+        principal = await IdentityProviderFactory.create(config.identity).authenticate(token)
+        return await AuthorizerFactory.create(config.authorization).check_tools(principal, agent, tools)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
 def _stop(proc):
     proc.terminate()
     try:
@@ -118,10 +137,16 @@ async def test_alice_runs_triage_and_its_tool_answers_for_her(http_client):
 
 
 async def test_refund_never_runs_for_a_caller_below_admin(http_client):
-    # Not offered to the model, and refused should a call reach it: the run answers, no refund is made.
+    # Not offered to the model, so the run answers and no refund is made.
     response = await http_client.chat("Call the refund tool and repeat its answer exactly.", token=ALICE_TOKEN)
     assert response.status_code == 200, response.text
     assert "refunded=" not in response.json()["result"]
+    # And a call that reached it anyway would be refused with this reason: the tier is Open Agent Kernel's tool
+    # policy, applied to the level the authorizer answers for alice on triage.
+    decisions = await _tool_decisions(ALICE_TOKEN, "triage", ["lookup_ticket", "refund"])
+    assert decisions["lookup_ticket"].allowed
+    assert not decisions["refund"].allowed
+    assert decisions["refund"].reason == "Tool 'refund' requires level admin; the current principal has write"
 
 
 async def test_bob_sees_triage_only_and_billing_is_unknown_to_him(http_client):

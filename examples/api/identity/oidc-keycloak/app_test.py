@@ -13,6 +13,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -57,10 +58,14 @@ def keycloak():
         deadline = time.monotonic() + 180
         while not _issuer_answers():
             if time.monotonic() > deadline:
-                raise TimeoutError("Keycloak did not serve the realm in time; see `docker compose logs keycloak`")
+                raise TimeoutError(
+                    "Keycloak did not serve the realm in time; its log is printed before the containers are removed"
+                )
             time.sleep(2)
         yield
     finally:
+        # The containers' own log, before `down` removes it: why one would not start, or refused what it was sent.
+        subprocess.run(["docker", "compose", "logs", "--no-color"], cwd=HERE, check=False)
         subprocess.run(["docker", "compose", "down", "--volumes"], cwd=HERE, check=False)
 
 
@@ -140,13 +145,20 @@ async def test_a_token_of_the_realm_reaches_the_tool_as_its_user(http_client):
         assert fact in answer, answer
 
 
+def _groups(answer):
+    """The groups= field of a whoami answer; a failure shows the answer when the model left the field out."""
+    match = re.search(r"groups=([^;\n]*)", answer)
+    assert match, answer
+    return match.group(1)
+
+
 async def test_realm_roles_arrive_as_groups_and_the_mapper_turns_them_into_roles(http_client):
     alice = await http_client.whoami(token_for("alice", "alice-password"))
     bob = await http_client.whoami(token_for("bob", "bob-password"))
 
     # `claims.groups: realm_access.roles` reads the nested claim; `role_mapper` maps ops and finance.
-    assert "ops" in alice.split("groups=")[1].split(";")[0] and "roles=admin" in alice, alice
-    assert "finance" in bob.split("groups=")[1].split(";")[0] and "roles=reader" in bob, bob
+    assert "ops" in _groups(alice) and "roles=admin" in alice, alice
+    assert "finance" in _groups(bob) and "roles=reader" in bob, bob
 
 
 async def test_two_users_are_two_principals(http_client):

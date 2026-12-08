@@ -329,9 +329,6 @@ class ApiKeyProvider(IdentityProvider):
         if key is None:
             raise AuthenticationError("unknown api key")   # logged, never returned to the caller
         return Principal(subject=key.id, kind="service", provider=self.name, namespace="acme", claims={"tier": key.tier})
-
-    def security_scheme(self):
-        return ("apiKey", {"in": "header"})
 ```
 
 ```yaml
@@ -343,7 +340,11 @@ identity:
 
 A provider returns the facts it can vouch for (subject, groups, claims, the namespace the subject is
 unique within) and never writes `roles`; `context` carries the request path, method and headers when
-the surface knows them. `agentkernel.identity.provider.testing.IdentityProviderContract` and
+the surface knows them. `security_scheme()` is what an agent card and the MCP surface advertise. Every
+surface reads the credential as a bearer token (or `?token=` on a WebSocket handshake), so the default,
+bearer, fits a key like this one; only a provider in front of an OpenID Connect issuer overrides it, with
+`("openIdConnect", {"url": <discovery URL>})` as `oidc` does, and any other answer is advertised as bearer.
+`agentkernel.identity.provider.testing.IdentityProviderContract` and
 `RoleMapperContract` are reusable pytest contract suites for provider and mapper implementations.
 
 ### Role mapper
@@ -1335,8 +1336,11 @@ credential of a static provider reaches that process as an environment variable 
   `X-Forwarded-Authorization`, which the built-in providers do not read. A provider of your own can,
   since `context.headers` carries it: the `openai-auth` examples
   ([containerized](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-containerized/openai-auth), [serverless](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-auth))
-  subclass `OIDCIdentityProvider` to verify the forwarded token, and keep
-  `allow_unauthenticated_invocation = false` so the gateway is the only caller Cloud Run admits. The
+  subclass `OIDCIdentityProvider` to verify the forwarded token, keep
+  `allow_unauthenticated_invocation = false` so that only callers allowed to invoke the service (the
+  gateway's service account, and whoever holds `run.routes.invoke` on it) reach Cloud Run, and grant the
+  agents to authenticated callers alone: one of those calling without the gateway, and without an
+  `Authorization` header, runs as the anonymous principal and is refused. The
   guides say when the forwarded headers can be trusted. A service called on its Cloud Run URL directly
   reads `Authorization` as any other, as
   [`examples/gcp-containerized/openai-firebase`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-containerized/openai-firebase) does.

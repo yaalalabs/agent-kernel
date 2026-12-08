@@ -61,9 +61,11 @@ Python script that runs a single test. Used by the parallel GitHub Actions jobs.
   for examples whose `config.yaml` uses the `aws_ssm` secret provider; a no-op for every other example.
   The CI role needs `ssm:PutParameter` on `arn:aws:ssm:<region>:<account>:parameter/ak/*`
 - A GCP deploy of an example that declares `identity_platform_enabled` (`gcp-containerized/openai-firebase`)
-  asks the Identity Toolkit admin API whether the project already has Identity Platform, and sets
-  `TF_VAR_identity_platform_enabled=true` when it does, so Terraform imports the configuration rather than
-  failing to enable it again (it cannot be disabled, `terraform destroy` included)
+  asks the Identity Toolkit admin API, before each attempt, whether the project already has Identity Platform,
+  and sets `TF_VAR_identity_platform_enabled=true` when it does, so Terraform imports the configuration rather
+  than failing to enable it again (it cannot be disabled, `terraform destroy` included). Only a 404, or a 403
+  `SERVICE_DISABLED` while the API is off, counts as not enabled; any other answer leaves the variable as it was,
+  with a warning, and is asked again before the next attempt
 - Used by GitHub Actions matrix strategy for parallel execution
 - Detailed logging and error reporting
 

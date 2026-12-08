@@ -127,6 +127,8 @@ async def http_client():
             _stop(proc)
         os.environ.clear()
         os.environ.update(saved)
+        # The containers' own log, before `down` removes it: why one would not start, or refused what it was sent.
+        subprocess.run(["docker", "compose", "logs", "--no-color"], cwd=HERE, check=False)
         subprocess.run(["docker", "compose", "down", "-v"], cwd=HERE, check=False)
 
 

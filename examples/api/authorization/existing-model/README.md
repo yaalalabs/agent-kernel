@@ -23,7 +23,7 @@ see, with the tools that caller is offered.
 
 ## The store
 
-The model has three types. `ai_agent` has three levels, each implying the one before (`owner`, `operator`,
+The model has three types. `ai_agent` has three levels, each implying the one after it (`owner`, `operator`,
 `viewer`), and one relation per permission the agent's tools need:
 
 ```

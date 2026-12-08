@@ -8,7 +8,7 @@ services:
       # The admin of the master realm (http://localhost:8080/admin). Development values.
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: admin
-    ports:
-      - "8080:8080"
+    ports:  # on loopback only: nothing on the network reaches the service while the demo runs
+      - "127.0.0.1:8080:8080"
     volumes:
       - ./keycloak/realm.json:/opt/keycloak/data/import/realm.json:ro

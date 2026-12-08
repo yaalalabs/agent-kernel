@@ -28,3 +28,15 @@ identity:
     issuer: https://accounts.google.com
     jwks_uri: https://www.googleapis.com/oauth2/v3/certs
     audience: 32555940559.apps.googleusercontent.com   # the audience `authorizer.audiences` names in deploy/main.tf
+
+# What each caller may do: every caller the provider authenticated may run the three agents. A request with no
+# Authorization header runs as the anonymous principal, which only a caller allowed to invoke Cloud Run directly
+# can send (its IAM token in X-Serverless-Authorization); this grants it nothing, so it gets the 404 of an
+# agent that does not exist.
+authorization:
+  type: static
+  static:
+    grants:
+      - subjects: [authenticated]
+        agents: [triage, math, history]
+        level: write

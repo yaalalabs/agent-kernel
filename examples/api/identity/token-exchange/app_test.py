@@ -82,10 +82,14 @@ def services():
         deadline = time.monotonic() + 180
         while not (_realm_answers() and _redis_answers()):
             if time.monotonic() > deadline:
-                raise TimeoutError("Keycloak or Redis did not answer in time; see `docker compose logs`")
+                raise TimeoutError(
+                    "Keycloak or Redis did not answer in time; their logs are printed before the containers are removed"
+                )
             time.sleep(2)
         yield
     finally:
+        # The containers' own log, before `down` removes it: why one would not start, or refused what it was sent.
+        subprocess.run(["docker", "compose", "logs", "--no-color"], cwd=HERE, check=False)
         subprocess.run(["docker", "compose", "down", "--volumes"], cwd=HERE, check=False)
 
 
@@ -247,8 +251,13 @@ async def test_the_callers_token_is_kept_encrypted_for_the_run_and_deleted_when_
     # request was authenticated, read when the tool asked for a token, and deleted when the run ended. The route
     # deletes it again as it answers, which finds nothing; nothing writes it back.
     assert px.upper() == "PX" and 0 < int(milliseconds) <= 300_000
+    # One write first; a read each time the tool asked for a token (once, unless the model called it again); then
+    # only deletes.
     done = store.done_on(reference)
-    assert done[:3] == ["SET", "GET", "DEL"] and set(done[3:]) <= {"DEL"}, done
+    assert "DEL" in done, done
+    first_delete = done.index("DEL")
+    assert done[0] == "SET" and done[1:first_delete] and set(done[1:first_delete]) == {"GET"}, done
+    assert set(done[first_delete:]) == {"DEL"}, done
     assert not redis.Redis.from_url(REDIS_URL).exists(reference)
 
 
@@ -267,9 +276,9 @@ async def test_the_exchanged_token_is_kept_encrypted_until_it_expires_and_served
     with StoreWatch() as second:
         answer = await app.ask(token)
 
-    # A second run with the same token is served the cached one: read, and no new token written.
+    # A second run with the same token is served the cached one: read (once per tool call), and no new token written.
     assert "customer=alice" in answer, answer
-    assert second.done_on(key) == ["GET"]
+    assert second.done_on(key) and set(second.done_on(key)) == {"GET"}, second.done_on(key)
     assert second.written(ISSUED_TOKEN) == []
 
 
@@ -281,12 +290,12 @@ async def test_keycloak_refuses_to_exchange_a_token_that_does_not_name_the_agent
 
     answer = await app.ask(token)
 
-    refused = "the token exchange for audience 'orders-api' was refused: access_denied"
-    assert f"Cannot reach the orders API: {refused}" in answer, answer
+    # The model words the rest of the answer as it likes; the error code is what the tool reported.
+    assert "access_denied" in answer, answer
 
 
 async def test_an_anonymous_run_has_no_credential_and_the_tool_reports_it(app):
     # A request without a token runs as the anonymous principal: nothing is kept, so there is nothing to exchange.
     answer = await app.ask()
 
-    assert "Cannot reach the orders API: no inbound credential for this run" in answer, answer
+    assert "no inbound credential" in answer, answer

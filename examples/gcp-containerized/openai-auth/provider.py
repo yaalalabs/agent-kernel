@@ -49,9 +49,11 @@ class ForwardedCallerProvider(OIDCIdentityProvider):
     async def authenticate(self, credential: str, context: RequestContext | None = None) -> Principal:
         """Return the principal of the caller whose token API Gateway forwarded.
 
-        `credential` is the gateway's own token, which Cloud Run already checked before the request reached the
-        app (deploy/main.tf allows no other invoker), so it is not looked at again. The forwarded token is
-        checked as the `oidc` provider checks any token: signature, issuer, audience and expiry.
+        `credential` is whatever `Authorization` carries, the gateway's own token on the gateway's path; it is not
+        looked at, since the caller is the one in the forwarded header. That token is checked as the `oidc`
+        provider checks any token: signature, issuer, audience and expiry. A request with no `Authorization`
+        header is never handed to a provider: it runs as the anonymous principal, which config.yaml's
+        `authorization` block grants nothing.
 
         :raises AuthenticationError: When the request carries no forwarded bearer token, or the token is refused.
         """

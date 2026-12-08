@@ -1,7 +1,7 @@
 services:
   cerbos:
     image: ghcr.io/cerbos/cerbos:0.58.0
-    ports:
-      - "3592:3592"
+    ports:  # on loopback only: nothing on the network reaches the service while the demo runs
+      - "127.0.0.1:3592:3592"
     volumes:
       - ./policies:/policies:ro

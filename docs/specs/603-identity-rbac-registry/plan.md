@@ -2127,8 +2127,9 @@ and one PR (`feature/603-examples`), after Phase H merges. No framework change.
   - Departures from the reference, each recorded in the spec's "Phase I examples" point:
     - `custom-provider` keeps the default bearer security scheme. The reference had it return
       `("apiKey", {"in": "header"})`, but the key travels as the bearer token, and a card renders
-      every scheme but `openIdConnect` as HTTP bearer whatever a provider answers. The identity
-      page's own bring-your-own snippet still shows the `apiKey` override: iteration 40 decides.
+      every scheme but `openIdConnect` as HTTP bearer whatever a provider answers. The review of
+      #1054 dropped the same `apiKey` override from the identity page's bring-your-own snippet, which
+      now says when a provider overrides `security_scheme()` (an OpenID Connect issuer only).
     - `principal-in-tools` has two agents, one open and one behind the hook.
     - The Keycloak fixture uses a realm already answering on `localhost:8080` before it starts the
       compose stack; "another realm" is the `master` realm's bootstrap admin, and "another audience"
@@ -2340,8 +2341,8 @@ and one PR (`feature/603-examples`), after Phase H merges. No framework change.
   settled beyond the spec's text is in its CI point.
   - CI: `.github/test-config.yaml` gains the thirteen local suites (78 entries to 91),
     `.github/integration-test-config.yaml` the three cloud ones in the weekly tier (25 to 28), and
-    `.github/scripts/run_single_test.py` the Identity Platform check (`gcp_identity_platform_env`, called
-    once before a GCP deploy's attempts). `.github/INTEGRATION_TESTS.md` records the check and what the
+    `.github/scripts/run_single_test.py` the Identity Platform check (`gcp_identity_platform_env`, asked
+    before each of a GCP deploy's attempts since the review of #1054). `.github/INTEGRATION_TESTS.md` records the check and what the
     CI login needs.
   - Docs: the identity page (the providers table's *Example* column; the token exchange, authorization
     and existing-policy examples where those sections are; the GCP deployment point and the
@@ -2387,7 +2388,8 @@ What Phase I delivered (iterations 36 to 40 with 37b, 2026-12-04 to 2026-12-07),
     Cerbos's schemas only), so their first real runs are the e2e job's;
   - nothing was deployed: the three cloud suites and the GCP pair ran against stand-ins for the
     issuers and gateways, with `terraform validate` as the only check of their Terraform;
-  - no suite ran against a real model; a scripted stand-in answered.
+  - only the five local suites of iteration 36 ran against a real model; every other suite ran against
+    a scripted stand-in.
 - **Before the weekly jobs can pass:** the CI login's permissions in `.github/INTEGRATION_TESTS.md`
   (Cognito; the Graph permission for Entra; Identity Platform and its API for Firebase).
 - **Left open:** re-locking every Phase I example once a release carries #603 (the locks resolve 0.10.2,
@@ -2395,6 +2397,28 @@ What Phase I delivered (iterations 36 to 40 with 37b, 2026-12-04 to 2026-12-07),
   `RequestAuthenticator.bearer_token`; CI installs the branch's wheel); the same `overwrite_path` bug in
   `gcp-serverless/openai` and `gcp-serverless/openai-firestore`, outside #603; Q28, which only decides
   whether `existing-model` moves off OpenFGA.
+- **After `develop` merged in (2026-12-08):** the 21 Phase I agents run `gpt-6-luna` with reasoning off, as
+  #1020 moved every other example. Re-run offline with the scripted model and the stand-ins, every count as
+  before; nothing has run on luna itself.
+- **The review of #1054 (2026-12-08)**, each fix checked locally (scripts not committed):
+  - `openai-firebase/deploy/deploy.sh` copied a `provider.py` the example does not have, which stopped both
+    deploy modes; it copies `app.py` and `config.yaml`.
+  - The Identity Platform check counts only a 404, or a 403 `SERVICE_DISABLED`, as absent, warns on any other
+    answer, and asks again before each attempt (a faked API: ten kinds of answer, and a deploy loop whose first
+    answer is a 503).
+  - The four backend suites assert `refund`'s refusal through the configured authorizer's `check_tools` (a copy
+    of `static` without the tier, prompted never to call `refund`, now fails); the five container suites print
+    the containers' logs before `down`; `token-exchange` and `oidc-keycloak` assert only what a real model cannot
+    reword (iteration 38's thirteen breakages still each fail).
+  - The GCP `openai-auth` examples gain the `authorization` block granting `authenticated` their three agents. A
+    request reaching Cloud Run with no `Authorization` header (an invoker's IAM token in
+    `X-Serverless-Authorization`) ran as the anonymous principal and chatted; it now gets the unknown agent's 404
+    (checked against iteration 39's stand-ins). Their READMEs say a deploy from PyPI needs a release newer than
+    0.10.2, and that `identity.provider.audience` changes with `authorizer.audiences`.
+  - Smaller: the Cognito test password draws only symbols the AWS CLI's shorthand syntax reads back (its parser,
+    run offline, refuses `[`, `]`, `{`, `}` and a leading `=`); the compose files publish on loopback only; the
+    identity page's bring-your-own snippet drops its `apiKey` scheme; a README heading, an implication's
+    direction and the Cerbos test's anonymous subjects corrected.
 
 ### Reference: the 2026-11-10 example plan
 

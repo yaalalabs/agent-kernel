@@ -15,7 +15,7 @@ create_deployment_package() {
       # The lock resolves agentkernel from PyPI, whose metadata may lack the unreleased pubsub extra.
       uv pip install --target=dist/data "$(ls ../../../ak-py/dist/agentkernel-*.whl)[pubsub]"
     fi
-    cp -r app.py provider.py config.yaml dist/data
+    cp -r app.py config.yaml dist/data
     popd || exit 1
     cp Dockerfile ../dist/
 }

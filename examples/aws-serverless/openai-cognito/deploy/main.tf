@@ -47,6 +47,9 @@ resource "random_password" "test_user" {
   min_upper   = 1
   min_numeric = 1
   min_special = 1
+  # Symbols Cognito accepts and the AWS CLI's shorthand syntax reads back unchanged in any position (it refuses
+  # [, ], { and }, and = at the start), so the README's `--auth-parameters "USERNAME=...,PASSWORD=..."` works.
+  override_special = "!@#$%&*()-_+<>:?"
 }
 
 resource "aws_cognito_user" "test" {

@@ -173,8 +173,9 @@ make the caller visible to agents, tools and hooks as a `Principal`,
 its `authenticate` receives every request header in `context.headers`, so it can verify the caller's
 token from `X-Forwarded-Authorization` against the issuer and audience the gateway checks.
 `X-Apigateway-Api-Userinfo` carries no signature, so read it only with
-`allow_unauthenticated_invocation = false`, which leaves the gateway as the one caller Cloud Run
-accepts; with the default public Cloud Run URL a client can send that header directly. See
+`allow_unauthenticated_invocation = false`, which leaves only callers allowed to invoke the service (the
+gateway's service account, and whoever holds `run.routes.invoke` on it), any of whom can still send it;
+with the default public Cloud Run URL any client can send that header directly. See
 [Identity and Access](../advanced/identity-and-access.md).
 
 [`examples/gcp-containerized/openai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-containerized/openai-auth) does this: `provider.py` subclasses
