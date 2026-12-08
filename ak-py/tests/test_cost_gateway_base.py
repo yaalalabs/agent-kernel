@@ -274,6 +274,9 @@ class TestRaiseForStatus:
     def test_a_long_text_body_is_cut(self):
         assert len(self._fail(httpx.Response(502, text="x" * 2000)).detail) == 500
 
+    def test_a_long_json_message_is_cut(self):
+        assert len(self._fail(httpx.Response(400, json={"error": {"message": "x" * 2000}})).detail) == 500
+
     def test_an_empty_body_gives_the_reason_phrase(self):
         assert self._fail(httpx.Response(502)).detail == "Bad Gateway"
 
@@ -303,6 +306,15 @@ class TestRaiseForStatus:
         with pytest.raises(UsageRetrievalError) as raised:
             _build(api=respond).fetch_usage(UsageQuery(user_id="u", start=START, end=START + timedelta(days=1)))
         assert raised.value.operation == "fetch usage"
+
+    @pytest.mark.parametrize("raised", [ValueError, KeyError, TypeError, AttributeError])
+    def test_an_answer_that_does_not_parse_is_the_gateways_failure(self, raised):
+        gateway = _build(admin_key=ADMIN_KEY)
+        with pytest.raises(UsageRetrievalError) as caught, gateway._reading("fetch usage", 200, UsageRetrievalError):
+            raise raised(f"no field in an answer that echoed {ADMIN_KEY}")
+        error = caught.value
+        assert (error.operation, error.status_code) == ("fetch usage", 200)
+        assert error.detail.startswith(f"unreadable answer: {raised.__name__}") and ADMIN_KEY not in error.detail
 
     def test_an_accepted_status_is_returned(self):
         gateway = _build(api=lambda request: httpx.Response(404, json={}))

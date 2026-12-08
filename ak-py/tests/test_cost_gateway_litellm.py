@@ -14,6 +14,7 @@ from agentkernel.core.util.error_util import GatewayAdminError
 from agentkernel.core.util.factory import AKConfigError
 from agentkernel.cost import Attribution, Budget, LiteLLMGateway, LLMGatewayFactory, UnsupportedCapabilityError, UsageQuery, UsageRetrievalError
 from agentkernel.cost.testing import LLMGatewayContract
+from agentkernel.secret import SecretManager, SecretProvider
 
 litellm = pytest.importorskip("litellm")
 
@@ -220,10 +221,23 @@ class TestCreateUserKey:
         assert (error.operation, error.status_code) == ("create user key", 400)
         assert "already exists" in error.detail and KEY not in error.detail
 
-    def test_a_different_key_under_the_same_alias_raises(self, gateway, proxy):
+    def test_a_different_key_under_the_same_alias_raises_naming_the_recovery(self, gateway, proxy):
         gateway.create_user_key(ALICE, None, KEY)
-        with pytest.raises(GatewayAdminError):
+        with pytest.raises(GatewayAdminError) as raised:
             gateway.create_user_key(ALICE, None, "sk-ak-another-value")
+        assert "revoke the user's key to recover" in raised.value.detail
+
+    def test_another_400_is_raised_without_the_recovery(self):
+        def proxy(request):
+            if request.url.path == "/user/new":
+                return httpx.Response(200, json={})
+            if request.url.path == "/key/info":
+                return _envelope(404, "Key not found in database", "not_found")
+            return _envelope(400, "max_budget must be positive")
+
+        with pytest.raises(GatewayAdminError) as raised:
+            _gateway(proxy).create_user_key(ALICE, None, KEY)
+        assert raised.value.detail == "max_budget must be positive"
 
     def test_disabled_custom_keys_name_the_setting(self, gateway, proxy):
         proxy.custom_keys_off = True
@@ -299,9 +313,24 @@ class TestFetchUsage:
             gateway.fetch_usage(UsageQuery(user_id=ALICE, request_id="req-1", start=START, end=END))
         assert not proxy.requests
 
-    def test_a_tampered_position_is_a_value_error(self, gateway):
+    @pytest.mark.parametrize("position", ["not-a-page", "0", "-1"])
+    def test_a_tampered_position_is_a_value_error(self, gateway, proxy, position):
         with pytest.raises(ValueError):
-            gateway.fetch_usage(UsageQuery(user_id=ALICE, start=START, end=END, position="not-a-page"))
+            gateway.fetch_usage(UsageQuery(user_id=ALICE, start=START, end=END, position=position))
+        assert not proxy.requests
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            httpx.Response(200, text="<html>login</html>"),
+            httpx.Response(200, json={"data": [{"user": ALICE, "spend": 0.1}], "total_pages": 1}),
+            httpx.Response(200, json=["not", "an", "object"]),
+        ],
+    )
+    def test_an_answer_that_does_not_parse_is_a_usage_retrieval_error(self, answer):
+        with pytest.raises(UsageRetrievalError) as raised:
+            _gateway(lambda request: answer).fetch_usage(UsageQuery(user_id=ALICE, start=START, end=END))
+        assert (raised.value.status_code, raised.value.detail.startswith("unreadable answer")) == (200, True)
 
     def test_a_failure_is_a_usage_retrieval_error(self):
         proxy = _FakeProxy()
@@ -364,6 +393,17 @@ class TestModelCalls:
     def test_validate_duration_refuses_anything_else(self, gateway, duration):
         with pytest.raises(ValueError):
             gateway.validate_duration(duration)
+
+
+class TestAdminKey:
+    def test_an_empty_admin_key_is_refused(self):
+        class Empty(SecretProvider):
+            def get_secret(self, key):
+                return None
+
+        config = _CostGatewayConfig(type="litellm", base_url="http://litellm.localhost:4000")
+        with pytest.raises(AKConfigError, match="LiteLLM needs an admin key.*LLM_GATEWAY_ADMIN_KEY"):
+            LiteLLMGateway(config, secrets=SecretManager(provider=Empty(), cache_ttl=0), transport=httpx.MockTransport(_FakeProxy()))
 
 
 class TestFactory:

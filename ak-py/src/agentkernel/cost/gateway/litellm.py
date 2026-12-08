@@ -4,12 +4,19 @@ import hashlib
 import json
 import re
 from decimal import Decimal
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
+
+import httpx
 
 from ...core.util.error_util import GatewayAdminError, GatewayError
+from ...core.util.factory import AKConfigError
+from ...secret import SecretManager
 from ..errors import UnsupportedCapabilityError, UsageRetrievalError
 from ..model import Attribution, Budget, ModelUsage, UsageQuery, UsageReport, UserKey
 from .base import GatewayCapabilities, LLMGateway
+
+if TYPE_CHECKING:  # pragma: no cover
+    from ...core.config import _CostGatewayConfig
 
 
 class LiteLLMGateway(LLMGateway):
@@ -20,6 +27,19 @@ class LiteLLMGateway(LLMGateway):
     _DURATION: ClassVar[re.Pattern] = re.compile(r"\d+(s|m|h|d|w|mo)")
     _DATE_FORMAT: ClassVar[str] = "%Y-%m-%d %H:%M:%S"
     _CUSTOM_KEYS_OFF: ClassVar[str] = "general_settings.disable_custom_api_keys must be false: Agent Kernel generates each user's key value"
+
+    def __init__(
+        self,
+        config: "_CostGatewayConfig",
+        *,
+        secrets: SecretManager | None = None,
+        transport: httpx.BaseTransport | None = None,
+    ):
+        super().__init__(config, secrets=secrets, transport=transport)
+        if not self._admin_key:
+            # Every admin route needs the master key; without it provisioning fails on the first user, not at startup.
+            self.close()
+            raise AKConfigError(f"cost.gateway: LiteLLM needs an admin key: set admin_key, or the secret '{config.admin_key_key}'")
 
     def route(self, model: str) -> tuple[str, str]:
         return f"litellm_proxy/{model}", self._config.base_url
@@ -62,7 +82,10 @@ class LiteLLMGateway(LLMGateway):
         # The key row is an upsert with an empty update, so a re-send never fails on the token; a 400 is the alias
         # already taken, which is this key when LiteLLM holds it active for this user (gateway-verification.md 6).
         if response.status_code == 400 and not self._holds(user_id, key):
-            self._raise_for_status("create user key", response, (key,))
+            detail = self._detail(response)
+            if "already exists" in detail:
+                detail = f"{detail}. LiteLLM does not hold this key active for {alias}; revoke the user's key to recover"
+            raise GatewayAdminError("create user key", 400, self._redact(detail, (key,)))
         return UserKey(key=key, alias=alias)
 
     def _create_user(self, user_id: str, budget: Budget | None) -> None:
@@ -77,8 +100,9 @@ class LiteLLMGateway(LLMGateway):
         """Whether LiteLLM holds ``key`` active for this user. Asked by the key's hash, so the value is in no URL or log."""
         digest = hashlib.sha256(key.encode()).hexdigest()
         response = self._request("look up user key", "GET", "/key/info", params={"key": digest}, accept=frozenset({404}))
-        info = (response.json().get("info") or {}) if response.status_code == 200 else {}
-        return info.get("status") == "active" and info.get("user_id") == user_id
+        with self._reading("look up user key", response.status_code):
+            info = (response.json().get("info") or {}) if response.status_code == 200 else {}
+            return info.get("status") == "active" and info.get("user_id") == user_id
 
     def update_budget(self, user_id: str, budget: Budget, key: str) -> Budget:
         body = {"user_id": user_id, "max_budget": budget.max_budget, "budget_duration": budget.duration}
@@ -87,10 +111,11 @@ class LiteLLMGateway(LLMGateway):
 
     def current_budget(self, user_id: str, key: str) -> Budget | None:
         response = self._request("read budget", "GET", "/user/info", params={"user_id": user_id}, accept=frozenset({404}))
-        info = (response.json().get("user_info") or {}) if response.status_code == 200 else {}
-        if info.get("max_budget") is None or not info.get("budget_duration"):
-            return None
-        return Budget(max_budget=info["max_budget"], duration=info["budget_duration"])
+        with self._reading("read budget", response.status_code):
+            info = (response.json().get("user_info") or {}) if response.status_code == 200 else {}
+            if info.get("max_budget") is None or not info.get("budget_duration"):
+                return None
+            return Budget(max_budget=info["max_budget"], duration=info["budget_duration"])
 
     def revoke_user_key(self, user_id: str) -> None:
         # A key already gone is not an error: this is the operator's recovery.
@@ -100,6 +125,8 @@ class LiteLLMGateway(LLMGateway):
         if query.request_id:
             raise UnsupportedCapabilityError("LiteLLM cannot filter usage by request id")
         page = int(query.position or 1)  # a tampered cursor is a ValueError, which the routes answer as 400
+        if page < 1:
+            raise ValueError("Invalid usage cursor")
         params: dict[str, Any] = {
             # shortcut: LiteLLM's end_date is inclusive at second precision, so a call in the window's end second is
             # counted; exact if LiteLLM ever takes an exclusive bound.
@@ -114,9 +141,11 @@ class LiteLLMGateway(LLMGateway):
             params["user_id"] = query.user_id
         if query.session_id:
             params["session_id"] = query.session_id
-        body = self._request("fetch usage", "GET", "/spend/logs/v2", params=params, error=UsageRetrievalError).json()
-        rows = [self._row(row) for row in body.get("data") or []]
-        next_position = str(page + 1) if page < int(body.get("total_pages") or 0) else None
+        response = self._request("fetch usage", "GET", "/spend/logs/v2", params=params, error=UsageRetrievalError)
+        with self._reading("fetch usage", response.status_code, UsageRetrievalError):
+            body = response.json()
+            rows = [self._row(row) for row in body.get("data") or []]
+            next_position = str(page + 1) if page < int(body.get("total_pages") or 0) else None
         return UsageReport.from_rows(query, "USD", rows, next_position)
 
     @staticmethod

@@ -286,6 +286,23 @@ class TestBudgets:
         gateway.create_user_key(ALICE, None, KEY)
         assert gateway.current_budget(ALICE, KEY) is None and gateway.current_budget(BOB, KEY) is None
 
+    def test_a_budget_entry_without_a_limit_is_the_gateways_failure(self, gateway, fake):
+        gateway.create_user_key(ALICE, Budget(max_budget=10, duration="720h"), KEY)
+        del fake.records[0]["value"]["budgets"][0]["limit"]
+        with pytest.raises(GatewayAdminError) as raised:
+            gateway.current_budget(ALICE, KEY)
+        assert raised.value.operation == "read budget" and raised.value.detail.startswith("unreadable answer: KeyError")
+
+
+class TestKeyList:
+    @pytest.mark.parametrize("answer", [httpx.Response(200, text="<html>login</html>"), httpx.Response(200, json=[{"id": "1"}])])
+    def test_a_list_that_does_not_parse_is_the_gateways_failure(self, answer):
+        gateway = _gateway(lambda request: answer if request.method == "GET" else httpx.Response(200, json={}))
+        gateway._checked = True
+        with pytest.raises(GatewayAdminError) as raised:
+            gateway.revoke_user_key(ALICE)
+        assert (raised.value.operation, raised.value.status_code) == ("list user keys", 200)
+
 
 class TestRevoke:
     def test_every_record_for_the_alias_is_deleted(self, gateway, fake):
@@ -344,6 +361,21 @@ class TestFetchUsage:
         report = gateway.fetch_usage(UsageQuery(user_id=ALICE, start=START, end=END))
         assert (report.rows[0].cost, report.unpriced_requests) == (None, 1)
 
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            httpx.Response(200, text="<html>login</html>"),
+            httpx.Response(200, json={"logs": [{"attributes": {}, "usage": {}}]}),
+            httpx.Response(200, json=["not", "an", "object"]),
+        ],
+    )
+    def test_an_answer_that_does_not_parse_is_a_usage_retrieval_error(self, gateway, fake, answer):
+        gateway.startup_check()
+        fake.search = lambda body: answer
+        with pytest.raises(UsageRetrievalError) as raised:
+            gateway.fetch_usage(UsageQuery(user_id=ALICE, start=START, end=END))
+        assert (raised.value.status_code, raised.value.detail.startswith("unreadable answer")) == (200, True)
+
     def test_an_unknown_field_names_the_tested_version(self, gateway, fake):
         gateway.startup_check()
         fake.reject_fields = True
@@ -399,6 +431,11 @@ class TestModelCalls:
     def test_route(self, gateway):
         assert gateway.route("gpt-4o-mini") == ("openai/gpt-4o-mini", "http://agentgateway.localhost:4000/v1")
 
+    @pytest.mark.parametrize("base_url", ["http://agentgateway.localhost:4000/v1", "http://agentgateway.localhost:4000/v1/"])
+    def test_a_base_url_ending_in_v1_is_not_doubled(self, base_url):
+        config = _CostGatewayConfig(type="agentgateway", base_url=base_url, admin_url="http://agentgateway.localhost:15000")
+        assert AgentgatewayGateway(config).route("m")[1] == "http://agentgateway.localhost:4000/v1"
+
     def test_attribution_headers(self, gateway):
         attribution = Attribution(user_id=ALICE, session_id="s1", agent_id="assistant", request_id="req-1")
         assert gateway.attribution_headers(attribution) == {"x-ak-session-id": "s1", "x-ak-agent-id": "assistant", "x-ak-request-id": "req-1"}
@@ -429,6 +466,11 @@ class TestFactory:
             budget={"default": budget} if budget else {},
         )
         return LLMGatewayFactory.create(config, transport=httpx.MockTransport(_FakeAgentgateway()))
+
+    def test_no_admin_url_is_a_config_error(self):
+        config = _CostConfig(gateway={"type": "agentgateway", "base_url": "https://agentgateway.example"})
+        with pytest.raises(AKConfigError, match=r"cost\.gateway\.admin_url is required"):
+            LLMGatewayFactory.create(config, transport=httpx.MockTransport(_FakeAgentgateway()))
 
     def test_agentgateway_is_built_in(self):
         assert isinstance(self._create(), AgentgatewayGateway)
