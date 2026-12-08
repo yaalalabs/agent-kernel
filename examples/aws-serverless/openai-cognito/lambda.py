@@ -4,7 +4,8 @@ from agentkernel.aws import Lambda
 from agentkernel.core import ToolContext
 from agentkernel.openai import OpenAIModule, OpenAIToolBuilder
 from agentkernel.secret import SecretManager
-from agents import Agent, set_default_openai_key
+from agents import Agent, ModelSettings, set_default_openai_key
+from openai.types.shared import Reasoning
 
 # OPENAI_API_KEY from the environment when set, else from SSM (/ak/<prefix>/openai_api_key). The value is
 # handed to the SDK in memory; it is never written back to os.environ.
@@ -27,7 +28,8 @@ assistant = Agent(
         "and repeat its answer verbatim on a single line. Never guess."
     ),
     tools=OpenAIToolBuilder.bind([whoami]),
-    model="openai/gpt-4.1-mini",
+    model="openai/gpt-6-luna",
+    model_settings=ModelSettings(reasoning=Reasoning(effort="none")),
 )
 
 OpenAIModule([assistant])

@@ -1,7 +1,8 @@
 from agentkernel.api import RESTAPI
 from agentkernel.core import ToolContext
 from agentkernel.openai import OpenAIModule, OpenAIToolBuilder
-from agents import Agent
+from agents import Agent, ModelSettings
+from openai.types.shared import Reasoning
 
 
 def _caller() -> str:
@@ -36,13 +37,15 @@ triage = Agent(
     name="triage",
     instructions=INSTRUCTIONS,
     tools=OpenAIToolBuilder.bind([lookup_ticket, refund]),
-    model="openai/gpt-4.1-mini",
+    model="openai/gpt-6-luna",
+    model_settings=ModelSettings(reasoning=Reasoning(effort="none")),
 )
 billing = Agent(
     name="billing",
     instructions=INSTRUCTIONS,
     tools=OpenAIToolBuilder.bind([invoice_total]),
-    model="openai/gpt-4.1-mini",
+    model="openai/gpt-6-luna",
+    model_settings=ModelSettings(reasoning=Reasoning(effort="none")),
 )
 
 OpenAIModule([triage, billing])

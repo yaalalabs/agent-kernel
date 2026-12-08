@@ -5,7 +5,8 @@ from agentkernel.api import RESTAPI
 from agentkernel.core import ToolContext
 from agentkernel.identity import CredentialError
 from agentkernel.openai import OpenAIModule, OpenAIToolBuilder
-from agents import Agent
+from agents import Agent, ModelSettings
+from openai.types.shared import Reasoning
 
 # Where the orders API (orders_api.py) answers.
 ORDERS_API = os.environ.get("ORDERS_API_URL", "http://localhost:8090")
@@ -37,7 +38,8 @@ orders = Agent(
         "and repeat its answer verbatim on a single line. Never guess."
     ),
     tools=OpenAIToolBuilder.bind([list_orders]),
-    model="openai/gpt-4.1-mini",
+    model="openai/gpt-6-luna",
+    model_settings=ModelSettings(reasoning=Reasoning(effort="none")),
 )
 
 OpenAIModule([orders])

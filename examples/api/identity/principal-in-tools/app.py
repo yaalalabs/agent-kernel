@@ -2,7 +2,8 @@ from agentkernel.api import RESTAPI
 from agentkernel.core import AgentReplyText, PreHook, Session, ToolContext
 from agentkernel.core.model import AgentReply, AgentRequest
 from agentkernel.openai import OpenAIModule, OpenAIToolBuilder
-from agents import Agent
+from agents import Agent, ModelSettings
+from openai.types.shared import Reasoning
 
 
 def whoami() -> str:
@@ -63,7 +64,8 @@ assistant = Agent(
     name="assistant",
     instructions=INSTRUCTIONS,
     tools=OpenAIToolBuilder.bind(TOOLS),
-    model="openai/gpt-4.1-mini",
+    model="openai/gpt-6-luna",
+    model_settings=ModelSettings(reasoning=Reasoning(effort="none")),
 )
 
 # The same tools behind a hook that reads the principal first.
@@ -71,7 +73,8 @@ support_desk = Agent(
     name="support-desk",
     instructions=INSTRUCTIONS,
     tools=OpenAIToolBuilder.bind(TOOLS),
-    model="openai/gpt-4.1-mini",
+    model="openai/gpt-6-luna",
+    model_settings=ModelSettings(reasoning=Reasoning(effort="none")),
 )
 
 OpenAIModule([assistant, support_desk]).pre_hook(support_desk, [SupportGroupOnly()])

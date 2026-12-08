@@ -1,7 +1,8 @@
 from agentkernel.cli import CLI
 from agentkernel.core import ToolContext
 from agentkernel.openai import OpenAIModule, OpenAIToolBuilder
-from agents import Agent
+from agents import Agent, ModelSettings
+from openai.types.shared import Reasoning
 
 
 def whoami() -> str:
@@ -20,7 +21,8 @@ assistant = Agent(
         "and repeat its answer verbatim on a single line. Never guess."
     ),
     tools=OpenAIToolBuilder.bind([whoami]),
-    model="openai/gpt-4.1-mini",
+    model="openai/gpt-6-luna",
+    model_settings=ModelSettings(reasoning=Reasoning(effort="none")),
 )
 
 OpenAIModule([assistant])

@@ -1,6 +1,7 @@
 from agentkernel.api import RESTAPI
 from agentkernel.openai import OpenAIModule
-from agents import Agent
+from agents import Agent, ModelSettings
+from openai.types.shared import Reasoning
 
 # There is no identity code in this app: no pre-hook, no principal resolver, no token handling.
 # config.yaml does all of it. The `identity` block authenticates each request into the run's
@@ -13,7 +14,8 @@ coder_agent = Agent(
         "exactly as given, and report the sandbox's actual output verbatim. If the sandbox refuses or fails, "
         "report its error message verbatim instead. Never invent output."
     ),
-    model="openai/gpt-4.1-mini",
+    model="openai/gpt-6-luna",
+    model_settings=ModelSettings(reasoning=Reasoning(effort="none")),
 )
 
 OpenAIModule([coder_agent])
