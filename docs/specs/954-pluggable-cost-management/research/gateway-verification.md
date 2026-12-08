@@ -178,3 +178,7 @@ budget body `{"error":{"message":"Budget has been exceeded! …","type":"budget_
 - **Consequence:** `error_from` reads `error.body["message"]` and the status from `error.status_code`. It returns `None`
   when there is no body: the 401 above, and `litellm.APIConnectionError`, which has `status_code` 500 and no body.
 - The prefix on `.message` changes with the exception type, so it is not parsed.
+- The same run through the `openai/` provider (Agentgateway's route), against a stub answering Agentgateway's
+  `429 {"error":{"message":"budget exceeded","type":"rate_limit_error","code":"budget_exceeded"}}`, raised
+  `litellm.RateLimitError` with `status_code` 429, `.message` `litellm.RateLimitError: RateLimitError: OpenAIException -
+  budget exceeded` and `.body` the envelope's `error` object. Both gateways share the rule.

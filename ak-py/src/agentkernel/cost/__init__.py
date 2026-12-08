@@ -12,6 +12,7 @@ _LAZY_EXPORTS = {
     "GatewayAttributionError": ".errors",
     "UnsupportedCapabilityError": ".errors",
     "UsageRetrievalError": ".errors",
+    "AgentgatewayGateway": ".gateway.agentgateway",
     "GatewayCapabilities": ".gateway.base",
     "LLMGateway": ".gateway.base",
     "LLMGatewayFactory": ".gateway.base",
@@ -32,6 +33,7 @@ __all__ = sorted(_LAZY_EXPORTS)
 if TYPE_CHECKING:  # pragma: no cover: static resolution only, preserves laziness at runtime
     from .attribution import AttributionResolver
     from .errors import GatewayAttributionError, UnsupportedCapabilityError, UsageRetrievalError
+    from .gateway.agentgateway import AgentgatewayGateway
     from .gateway.base import GatewayCapabilities, LLMGateway, LLMGatewayFactory
     from .gateway.litellm import LiteLLMGateway
     from .model import Attribution, Budget, BudgetChange, KeyRecord, ModelUsage, UsageCursor, UsageQuery, UsageReport, UserKey
