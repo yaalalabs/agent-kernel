@@ -28,6 +28,7 @@ from .model import (
 from .registry import AgentNotFoundError
 from .service import AgentService
 from .util.async_bridge import iterate_async_sync, run_async_sync
+from .util.error_util import ErrorUtil, GatewayError
 from .util.payload import PayloadCodec
 
 
@@ -579,7 +580,7 @@ class ChatService:
                 async for chunk in handler.run_stream_async(requests, principal=req.principal, request_id=getattr(req, "request_id", None)):
                     yield chunk
             except Exception as e:
-                yield StreamChunk(error=str(e), done=True)
+                yield StreamChunk(error=ErrorUtil.error_text(e), done=True)
 
         return _stream()
 
@@ -616,7 +617,7 @@ class ChatService:
                     for chunk in chunks:
                         yield chunk
                 except Exception as e:
-                    yield StreamChunk(error=str(e), done=True)
+                    yield StreamChunk(error=ErrorUtil.error_text(e), done=True)
 
         return _stream()
 
@@ -831,6 +832,10 @@ class ChatService:
         try:
             result, session_id = self.execute_sync(req, requests)
             return ResponseBuilder.build_response(self.success_status(req, result), session_id, self.rest_api_mode, result=result)
+        except GatewayError as ge:
+            # The gateway refused the model call: its status and its own message reach the caller (#954).
+            self._log.warning(f"LLM gateway refused the request: {ge.status_code} {ge}")
+            return ResponseBuilder.build_response(ge.http_status, req.session_id, self.rest_api_mode, error=ge)
         except ValueError as ve:
             self._log.error(f"ValueError processing request: {ve}")
             return ResponseBuilder.build_response(400, req.session_id, self.rest_api_mode, error=ve)
@@ -857,6 +862,10 @@ class ChatService:
         try:
             result, session_id = await self.execute(req)
             return ResponseBuilder.build_response(self.success_status(req, result), session_id, self.rest_api_mode, result=result)
+        except GatewayError as ge:
+            # The gateway refused the model call: its status and its own message reach the caller (#954).
+            self._log.warning(f"LLM gateway refused the request: {ge.status_code} {ge}")
+            return ResponseBuilder.build_response(ge.http_status, req.session_id, self.rest_api_mode, error=ge)
         except ValueError as ve:
             self._log.error(f"ValueError processing request: {ve}")
             return ResponseBuilder.build_response(400, req.session_id, self.rest_api_mode, error=ve)
@@ -896,7 +905,7 @@ class ChatService:
                 async for chunk in chunks:
                     yield ResponseBuilder.stream_chunk(chunk, session_id, sse_format=sse_format)
             except Exception as e:
-                error_chunk = StreamChunk(error=str(e), done=True)
+                error_chunk = StreamChunk(error=ErrorUtil.error_text(e), done=True)
                 yield ResponseBuilder.stream_chunk(error_chunk, session_id, sse_format=sse_format)
 
         return _stream()
@@ -932,7 +941,7 @@ class ChatService:
                     for chunk in raw_chunks:
                         yield ResponseBuilder.stream_chunk(chunk, session_id, sse_format=sse_format)
                 except Exception as e:
-                    error_chunk = StreamChunk(error=str(e), done=True)
+                    error_chunk = StreamChunk(error=ErrorUtil.error_text(e), done=True)
                     yield ResponseBuilder.stream_chunk(error_chunk, session_id, sse_format=sse_format)
 
         return _stream()

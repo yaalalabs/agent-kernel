@@ -12,6 +12,7 @@ from ..core.chat_service import ChatService
 from ..core.model import USER_ID_NOT_A_FIELD, BaseChatRequest, ChatRunRequest, Principal
 from ..core.registry import AgentDescriptorPage, AgentNotFoundError
 from ..core.runtime import Runtime
+from ..core.util.error_util import ErrorUtil, GatewayError
 from ..core.util.factory import AKConfigError
 from ..core.util.pagination import decode_cursor
 from ..identity.provider.factory import IdentityProviderFactory
@@ -181,7 +182,8 @@ class AgentRESTRequestHandler(RESTRequestHandler):
         :param req: The chat request.
         :param start: Starts the stream; raises what the chat service refuses with.
         :return: The streaming response.
-        :raises HTTPException: 400, 403, 404 or 500 for a request refused before the stream starts.
+        :raises HTTPException: 400, 403, 404 or 500 for a request refused before the stream starts, or the gateway's
+            status for a model call it refused (#954).
         """
         from ..identity.credential.manager import CredentialManager
 
@@ -189,6 +191,8 @@ class AgentRESTRequestHandler(RESTRequestHandler):
             async with CredentialManager.released_on_error(req.principal):
                 gen = await start()
             return StreamingResponse(gen, media_type="text/event-stream")
+        except GatewayError as e:
+            raise HTTPException(status_code=e.http_status, detail=str(e))
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         except PermissionError as e:
@@ -196,7 +200,7 @@ class AgentRESTRequestHandler(RESTRequestHandler):
         except AgentNotFoundError as e:
             raise HTTPException(status_code=404, detail=str(e))
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Streaming failed: {str(e)}")
+            raise HTTPException(status_code=500, detail=f"Streaming failed: {ErrorUtil.error_text(e)}")
 
     @staticmethod
     async def _reply(req: BaseChatRequest, answer: Callable[[], Awaitable[Any]]) -> Any:

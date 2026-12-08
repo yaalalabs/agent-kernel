@@ -37,6 +37,7 @@ from agentkernel.core.registry import InMemoryAgentRegistry
 from agentkernel.core.runtime import Runtime
 from agentkernel.core.session.in_memory import InMemorySessionStore
 from agentkernel.core.tool import ToolContext
+from agentkernel.core.util.error_util import GatewayAdminError, GatewayError
 from agentkernel.core.util.factory import AKConfigError
 from agentkernel.identity import AuthenticationError, IdentityProvider, IdentityProviderFactory, RequestAuthenticator
 from agentkernel.integration.agui import AGUIRequestHandler
@@ -672,6 +673,24 @@ class TestRunLifecycle:
             response = client.post("/agui/assistant", headers=AUTH, json=body())
             assert types_of(response) == ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "RUN_ERROR"]
             assert "model exploded" in events(response)[-1]["message"]
+
+    @pytest.mark.parametrize(
+        "error, expected",
+        [
+            (GatewayError(429, "Budget exceeded for this key"), "Budget exceeded for this key"),
+            (GatewayAdminError("create_user_key", 500, "db down: sk-secret"), "Internal server error"),
+        ],
+    )
+    def test_a_gateway_error_ends_with_its_own_message_not_the_wrappers(self, monkeypatch, error, expected):
+        """#954: a framework's wrapper may print its cause; RUN_ERROR carries only the gateway's text."""
+        try:
+            raise RuntimeError(f"framework wrapper around {error!r}: {getattr(error, 'detail', '')}") from error
+        except RuntimeError as wrapped:
+            script = [MessageStart(message_id="m1"), wrapped]
+        with serving(monkeypatch, [ScriptedAgent("assistant", script)]) as (client, _):
+            response = client.post("/agui/assistant", headers=AUTH, json=body())
+            assert events(response)[-1]["message"] == expected
+            assert "sk-secret" not in response.text
 
     def test_a_failed_run_leaves_the_message_unterminated(self, monkeypatch):
         """RunError is AG-UI's terminal event and the protocol imposes no balance requirement, so a
