@@ -261,7 +261,8 @@ cost:
        the key insert is a no-op upsert and an alias error is resolved with `/key/info`. On Agentgateway, every
        collection `PUT` creates a new record, so the adapter lists by alias, creates only when there is none, then
        deletes every record for that alias except the oldest, so concurrent senders all end on the same one.
-       Verified in iteration 1.1 ([research/gateway-verification.md](research/gateway-verification.md)).
+       A sender that dies after another already marked the key active can still leave a duplicate, so each process
+       also runs that cleanup once per user, the first time it reads the active key. Verified in iteration 1.1 ([research/gateway-verification.md](research/gateway-verification.md)).
   - A value reaches the gateway only after the store holds it, so no process can lose a key it created. Provisioning
     never orphans a key and never revokes one.
 - `UserKeyManager.forget(user_id)` deletes the stored key and calls `revoke_user_key(user_id)`, so the next call

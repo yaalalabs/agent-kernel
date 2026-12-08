@@ -80,6 +80,14 @@ class TestUsageQuery:
     def test_the_limit_is_clamped(self, limit, expected):
         assert _query(limit=limit).limit == expected
 
+    @pytest.mark.parametrize("limit, expected", [("5", 5), ("500", MAX_PAGE_SIZE), ("0", DEFAULT_PAGE_SIZE)])
+    def test_a_limit_from_a_query_string_is_parsed_before_it_is_clamped(self, limit, expected):
+        assert _query(limit=limit).limit == expected
+
+    def test_a_limit_that_is_not_a_number_is_a_validation_error(self):
+        with pytest.raises(ValidationError, match="limit"):
+            _query(limit="abc")
+
     def test_the_default_limit(self):
         assert _query().limit == DEFAULT_PAGE_SIZE
 

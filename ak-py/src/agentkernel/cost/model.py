@@ -84,8 +84,9 @@ class UsageQuery(BaseModel):
 
     @field_validator("limit", mode="before")
     @classmethod
-    def _clamp(cls, value: int | None) -> int:
-        return clamp_limit(value, DEFAULT_PAGE_SIZE)
+    def _clamp(cls, value: int | str | None) -> int:
+        # Runs before Pydantic's int parsing, so a query-string "5" is converted here; int("abc") is a ValidationError.
+        return clamp_limit(None if value is None else int(value), DEFAULT_PAGE_SIZE)
 
     @model_validator(mode="after")
     def _check(self) -> "UsageQuery":
