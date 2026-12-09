@@ -17,6 +17,12 @@ _LAZY_EXPORTS = {
     "LLMGateway": ".gateway.base",
     "LLMGatewayFactory": ".gateway.base",
     "LiteLLMGateway": ".gateway.litellm",
+    "DynamoDBUserKeyStore": ".keys.dynamodb",
+    "InMemoryUserKeyStore": ".keys.in_memory",
+    "RedisUserKeyStore": ".keys.redis",
+    "UserKeyStore": ".keys.store",
+    "UserKeyStoreFactory": ".keys.store",
+    "ValkeyUserKeyStore": ".keys.valkey",
     "Attribution": ".model",
     "Budget": ".model",
     "BudgetChange": ".model",
@@ -36,6 +42,11 @@ if TYPE_CHECKING:  # pragma: no cover: static resolution only, preserves lazines
     from .gateway.agentgateway import AgentgatewayGateway
     from .gateway.base import GatewayCapabilities, LLMGateway, LLMGatewayFactory
     from .gateway.litellm import LiteLLMGateway
+    from .keys.dynamodb import DynamoDBUserKeyStore
+    from .keys.in_memory import InMemoryUserKeyStore
+    from .keys.redis import RedisUserKeyStore
+    from .keys.store import UserKeyStore, UserKeyStoreFactory
+    from .keys.valkey import ValkeyUserKeyStore
     from .model import Attribution, Budget, BudgetChange, KeyRecord, ModelUsage, UsageCursor, UsageQuery, UsageReport, UserKey
 
 

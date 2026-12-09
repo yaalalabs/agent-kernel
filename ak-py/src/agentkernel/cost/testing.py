@@ -1,24 +1,29 @@
-"""Public testing helpers for LLM gateways (#954).
+"""Public testing helpers for cost management (#954).
 
 ``LLMGatewayContract`` is a reusable pytest suite asserting what every ``LLMGateway`` must honour, read against the
 gateway's own declared capabilities, so the same suite runs over a fake, a mocked admin API and a live gateway.
-Subclass it in a test module and override its fixtures; it is deliberately NOT named ``Test*`` so pytest does not
-collect it on its own.
+``UserKeyStoreContract`` does the same for a ``UserKeyStore`` backend. Subclass one in a test module and override its
+fixtures; neither is named ``Test*``, so pytest does not collect it on its own.
 
 This module imports ``pytest``, so it is only meant to be imported from test code and is left out of
 ``agentkernel.cost``'s exports.
 """
 
+import os
 import re
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from ..core.util.error_util import GatewayError
+from ..identity.credential.store import CredentialCipher
+from ..identity.errors import CredentialError
 from .errors import UnsupportedCapabilityError, UsageRetrievalError
 from .gateway.base import LLMGateway
-from .model import Attribution, Budget, UsageCursor, UsageQuery
+from .keys.store import UserKeyStore
+from .model import Attribution, Budget, KeyRecord, UsageCursor, UsageQuery
 
 _MAX_PAGES = 50
 
@@ -166,3 +171,96 @@ class LLMGatewayContract:
             pytest.skip("the gateway does not declare user_budgets")
         with pytest.raises(ValueError):
             gateway.validate_duration("not-a-duration")
+
+
+class UserKeyStoreContract:
+    """Reusable contract suite for ``UserKeyStore`` backends.
+
+    Subclass in a backend's tests and override ``make_store``: a function taking a ``CredentialCipher`` and returning a
+    store over the same backend on every call, so a second store can read, or fail to read, what the first wrote. Every
+    check uses a fresh user id, so a backend needs no clearing between checks.
+    """
+
+    @pytest.fixture
+    def make_store(self) -> Callable[[CredentialCipher], UserKeyStore]:
+        raise NotImplementedError("override make_store in the backend's test class")
+
+    @pytest.fixture
+    def cipher(self) -> CredentialCipher:
+        return CredentialCipher(os.urandom(CredentialCipher.KEY_BYTES))
+
+    @pytest.fixture
+    def store(self, make_store: Callable[[CredentialCipher], UserKeyStore], cipher: CredentialCipher) -> UserKeyStore:
+        return make_store(cipher)
+
+    @staticmethod
+    def _user() -> str:
+        return f"https://issuer.example|{uuid.uuid4().hex}"
+
+    @staticmethod
+    def _record(active: bool = False) -> KeyRecord:
+        return KeyRecord(key=f"sk-ak-contract-{uuid.uuid4().hex}", alias=f"ak-{uuid.uuid4().hex}", active=active)
+
+    def test_contract_an_unknown_user_has_no_record(self, store: UserKeyStore) -> None:
+        assert store.get(self._user()) is None
+
+    def test_contract_a_record_reads_back_with_its_real_key(self, store: UserKeyStore) -> None:
+        user, record = self._user(), self._record()
+        assert store.put_if_absent(user, record) == record
+        held = store.get(user)
+        assert (held.key.get_secret_value(), held.alias, held.active) == (record.key.get_secret_value(), record.alias, False)
+
+    def test_contract_the_stored_value_holds_neither_the_key_nor_the_alias(self, store: UserKeyStore) -> None:
+        user, record = self._user(), self._record()
+        store.put_if_absent(user, record)
+        stored = store._read(store.store_key(user))
+        assert record.key.get_secret_value().encode() not in stored and record.alias.encode() not in stored
+        assert user.encode() not in store.store_key(user).encode()
+
+    def test_contract_the_first_record_wins(self, store: UserKeyStore) -> None:
+        user, first, second = self._user(), self._record(), self._record()
+        store.put_if_absent(user, first)
+        won = store.put_if_absent(user, second)
+        assert won.key.get_secret_value() == first.key.get_secret_value()
+        assert store.get(user).key.get_secret_value() == first.key.get_secret_value()
+
+    def test_contract_mark_active_keeps_the_key(self, store: UserKeyStore) -> None:
+        user, record = self._user(), self._record()
+        store.put_if_absent(user, record)
+        store.mark_active(user)
+        held = store.get(user)
+        assert (held.key.get_secret_value(), held.active) == (record.key.get_secret_value(), True)
+
+    def test_contract_mark_active_leaves_an_unknown_user_without_a_record(self, store: UserKeyStore) -> None:
+        user = self._user()
+        store.mark_active(user)
+        assert store.get(user) is None
+
+    def test_contract_a_record_copied_to_another_user_does_not_decrypt(self, store: UserKeyStore) -> None:
+        alice, bob = self._user(), self._user()
+        store.put_if_absent(alice, self._record())
+        store._overwrite(store.store_key(bob), store._read(store.store_key(alice)))
+        with pytest.raises(CredentialError):
+            store.get(bob)
+
+    def test_contract_a_changed_byte_is_detected(self, store: UserKeyStore) -> None:
+        user = self._user()
+        store.put_if_absent(user, self._record())
+        stored = bytearray(store._read(store.store_key(user)))
+        stored[-1] ^= 0x01
+        store._overwrite(store.store_key(user), bytes(stored))
+        with pytest.raises(CredentialError):
+            store.get(user)
+
+    def test_contract_another_key_cannot_read_it(self, make_store: Callable[[CredentialCipher], UserKeyStore], store: UserKeyStore) -> None:
+        user = self._user()
+        store.put_if_absent(user, self._record())
+        with pytest.raises(CredentialError):
+            make_store(CredentialCipher(os.urandom(CredentialCipher.KEY_BYTES))).get(user)
+
+    def test_contract_delete_removes_the_record(self, store: UserKeyStore) -> None:
+        user = self._user()
+        store.put_if_absent(user, self._record())
+        store.delete(user)
+        store.delete(self._user())
+        assert store.get(user) is None
