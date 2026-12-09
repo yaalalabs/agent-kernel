@@ -385,7 +385,8 @@ capabilities = GatewayCapabilities(user_keys=True, user_budgets=True,
      and does not stop key provisioning; a usage read then reports it.
   3. An unreachable gateway logs an error and is checked again on the first admin call.
 - **First-call 401:** `GatewayLiteLLM` retries a call once after 2 s when the gateway answers 401 and
-  `UserKeyManager.created_within(user_id, seconds=10)` is true. Writes apply asynchronously. Nothing else retries.
+  `UserKeyManager.created_within(user_id, seconds=10)` is true: this process created the key, or found another
+  process creating it, in that window. Writes apply asynchronously. Nothing else retries.
 - **Version pin:** the logs API is undocumented. A new minor version is added after the contract suite passes against
   it. A 422 naming an unknown field (the request types are `deny_unknown_fields`, `log_store.rs:470`) is a
   `UsageRetrievalError` naming the gateway version.
@@ -431,16 +432,19 @@ class UserKeyManager:
     async def akey_for(self, user_id: str) -> str: ...     # cache hit inline, else asyncio.to_thread(key_for)
     def forget(self, user_id: str) -> None: ...
     def created_within(self, user_id: str, seconds: float) -> bool: ...
+    def known_key(self, user_id: str) -> str | None: ...   # cached, else stored; never provisions or calls the gateway
 ```
 
-- **Cache:** a per-instance `dict[user_id, str]`, plus `dict[user_id, float]` creation times for `created_within`.
+- **Cache:** a per-instance `dict[user_id, str]`, plus `dict[user_id, float]` creation times for `created_within`
+  (set on a create, and on a lost race, whose key may not be at the gateway yet).
   One `threading.Lock` per user id (a `WeakValueDictionary` behind a guard lock) serialises a process's own concurrent
   first calls, from any thread or event loop. It is instance state, not a module global. A cache hit takes no lock.
 - **Provisioning** (design.md decision 9, the same on every gateway):
   1. Generate `"sk-ak-" + secrets.token_urlsafe(32)` (LiteLLM requires `sk-` and at least 16 characters).
   2. `put_if_absent(KeyRecord(active=False))`.
   3. If the stored value differs, use it and stop: another process owns the create. It is not cached, so the next
-     call reads the store again and sends the record if its creator died leaving it pending.
+     call reads the store again and sends the record if its creator died leaving it pending. The time is kept for
+     `created_within`, so this process's first call gets the first-call 401 retry too.
   4. Else `create_user_key(..., key=value)`, then `mark_active`.
   - A record read back with `active=False` is sent again (`create_user_key` with its value), then marked active,
     before use. `create_user_key` is idempotent for the same value on LiteLLM, so this never adds a second key there.
@@ -454,7 +458,8 @@ class UserKeyManager:
     LiteLLM keeps the no-op, because its key insert never duplicates. **Remaining gap:** a process that already cached
     the key does not look again, so the duplicate lasts until a process without the cache serves that user.
   - Provisioning never revokes. A value reaches the gateway only after the store holds it.
-- **`forget`:** `gateway.revoke_user_key`, then `store.delete`; the cache entry is dropped whatever happens.
+- **`forget`:** under the user's lock, `gateway.revoke_user_key`, then `store.delete`; the cache entry is dropped
+  whatever happens. The lock keeps a `key_for` of this process part-way through a create from caching the revoked key.
   - Revoke comes first so a failed `forget` can be run again until it completes: the stored key is kept until the
     revoke succeeds, and a revoke of keys already gone is a no-op (404 on both gateways). Deleting first would leave
     the old key at the gateway with nothing to revoke it by; every new key would then clash with it (a different key
@@ -599,12 +604,16 @@ class CostManager:
   4. Check its filters against `instance_capabilities.usage_filters` (`UnsupportedCapabilityError`).
   5. Call `gateway.fetch_usage`, which reads one gateway page. A `GatewayAdminError` is logged here and re-raised.
 - **`change_budget`:**
-  1. `validate_duration` (`ValueError`).
-  2. `current = await gateway.current_budget(...)`, best effort, `None` on failure.
-  3. The authorizer (`PermissionError` with the reason).
-  4. `key_for(user_id)`.
-  5. `update_budget`.
-  6. Log the principal's id, the user id, and the old and new budget at INFO.
+  1. The gateway declares `user_budgets` (`UnsupportedCapabilityError`), so nothing is authorized or created otherwise.
+  2. `validate_duration` (`ValueError`).
+  3. The current budget, best effort: when `keys.known_key(user_id)` finds a key, `gateway.current_budget(user_id, key)`
+     through `to_thread`, `None` on any failure (a stored key that does not decrypt included); `None` without a key,
+     since a user never provisioned has no budget at the gateway. `current_budget` takes the key, and authorizing
+     comes before provisioning, so a refused change creates no key.
+  4. The authorizer (`PermissionError` with the reason).
+  5. `key_for(user_id)`.
+  6. `update_budget`.
+  7. Log the principal's id, the user id, and the old and new budget at INFO.
 - **The two routes reach the gateway through `CostManager`**, so the business logic stays out of the FastAPI module.
 
 ### REST routes (`cost/handler.py`)
