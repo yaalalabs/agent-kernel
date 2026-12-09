@@ -331,6 +331,38 @@ class TestForgetDuringACreate:
         new = manager.key_for(user)
         assert new != mine["key"] and store.get(user).active
 
+    def test_a_create_that_fails_after_the_gateway_kept_the_key_revokes_it(self, manager, gateway, store, user):
+        # Agentgateway's PUT succeeds, then its re-list fails: the key is at the gateway, but the call raises.
+        def forget_then_fail_after_the_put():
+            UserKeyManager(gateway, store, BUDGET).forget(user)
+            gateway.fail.add("create")
+
+        mine = self._before_create(gateway, forget_then_fail_after_the_put)
+
+        with pytest.raises(GatewayAdminError) as raised:
+            manager.key_for(user)
+
+        assert raised.value.operation == "create"  # the create's own error, not the cleanup's
+        created = gateway.calls.index(("create", user, BUDGET, mine["key"]))
+        assert gateway.calls[created + 1 :] == [("revoke_value", user, mine["key"])]
+        assert user not in manager._keys and store.get(user) is None
+
+    def test_a_failed_create_of_a_key_still_stored_stays_pending(self, manager, gateway, store, user):
+        gateway.fail.add("create")
+        with pytest.raises(GatewayAdminError):
+            manager.key_for(user)
+        assert not gateway.named("revoke_value") and store.get(user).active is False
+
+    def test_a_failed_cleanup_is_logged_and_the_create_error_raised(self, manager, gateway, store, user, caplog):
+        def forget_then_fail():
+            UserKeyManager(gateway, store, BUDGET).forget(user)
+            gateway.fail.update({"create", "revoke_value"})
+
+        self._before_create(gateway, forget_then_fail)
+        with caplog.at_level(logging.WARNING, logger=manager._log.name), pytest.raises(GatewayAdminError) as raised:
+            manager.key_for(user)
+        assert raised.value.operation == "create" and "Could not clean up the forgotten gateway key" in caplog.text
+
     def test_a_key_another_process_made_meanwhile_survives(self, manager, gateway, store, user):
         others = {}
 

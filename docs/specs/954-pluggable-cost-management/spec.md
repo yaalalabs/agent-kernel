@@ -481,9 +481,12 @@ class UserKeyManager:
   `gateway.revoke_key_value(user_id, removed.key)` when it removed a record; the cache entry is dropped whatever happens.
   The lock keeps a `key_for` of this process part-way through a create from caching the revoked key.
   - The revoke by value removes a key another process created and activated between the first revoke and the delete.
-    A create that lands after the delete fails its activation and revokes its own key (provisioning step 4), so no
-    interleaving leaves a key at the gateway the store has lost, without a lock across processes.
-  - **Remaining gap:** if that compensating `revoke_key_value` itself fails, the key stays at the gateway until an
+    A create that lands after the delete fails its activation and revokes its own key (provisioning step 4). A create
+    that raises (the gateway may have kept the key, as Agentgateway does when its re-list after the `PUT` fails) checks
+    the store: a key it no longer holds is revoked by value, best effort, before the error is raised; a key it still
+    holds stays pending and is sent again. So no interleaving leaves a key at the gateway the store has lost, without
+    a lock across processes, unless a compensating revoke itself fails (below).
+  - **Remaining gap:** if a compensating `revoke_key_value` itself fails, the key stays at the gateway until an
     operator runs `forget` again, which clears it by alias. Logged through `key_for`'s error path.
   - Revoke comes first so a failed `forget` can be run again until it completes: the stored key is kept until the
     revoke succeeds, and a revoke of keys already gone is a no-op (404 on both gateways). Deleting first would leave
