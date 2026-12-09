@@ -68,6 +68,14 @@ class UserKeyManager:
             self._keys[user_id] = key
             return key
 
+    def known_key(self, user_id: str) -> str | None:
+        """The user's key if this process or the store already has one; never creates one or calls the gateway."""
+        key = self._keys.get(user_id)
+        if key is not None:
+            return key
+        record = self._store.get(user_id)
+        return None if record is None else record.key.get_secret_value()
+
     async def akey_for(self, user_id: str) -> str:
         """``key_for`` for async callers: a cache hit inline, a miss on a worker thread."""
         key = self._keys.get(user_id)
