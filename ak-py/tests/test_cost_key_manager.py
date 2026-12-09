@@ -1,6 +1,7 @@
 """The user-key manager (#954, spec.md "User keys"): get-or-create with the store settling races, and forget."""
 
 import asyncio
+import logging
 import os
 import threading
 import uuid
@@ -110,6 +111,12 @@ class TestProvisioning:
         assert [call[3] for call in gateway.named("create")] == [pending.key.get_secret_value()] * 2
         assert store.get(user).active
 
+    def test_a_gateway_failure_is_logged_with_the_user_id(self, manager, gateway, user, caplog):
+        gateway.fail.add("create")
+        with caplog.at_level(logging.ERROR, logger="ak.cost.keys.manager"), pytest.raises(GatewayAdminError):
+            manager.key_for(user)
+        assert f"Could not provide the gateway key of {user}" in caplog.text
+
     def test_no_provisioning_path_revokes(self, manager, gateway, store, user):
         gateway.fail.add("create")
         with pytest.raises(GatewayAdminError):
@@ -150,6 +157,7 @@ class TestRaces:
 
         assert manager.key_for(user) == "sk-ak-winner-value"
         assert not gateway.calls
+        assert manager.created_within(user, 10)  # the winner's key may not be at the gateway yet: the 401 retry applies
         monkeypatch.undo()
         # The winner died before creating it: the next call finds the record pending and sends it.
         assert manager.key_for(user) == "sk-ak-winner-value"
@@ -192,6 +200,30 @@ class TestForget:
         gateway.fail.clear()
         manager.forget(user)
         assert store.get(user) is None and len(gateway.named("revoke")) == 2
+
+    def test_it_waits_for_a_create_in_progress_so_no_revoked_key_is_cached(self, manager, gateway, store, user):
+        created, release = threading.Event(), threading.Event()
+        real_create = gateway.create_user_key
+
+        def slow_create(*args):
+            created.set()
+            release.wait(5)
+            return real_create(*args)
+
+        gateway.create_user_key = slow_create
+        provisioning = threading.Thread(target=manager.key_for, args=(user,))
+        provisioning.start()
+        assert created.wait(5)
+        forgetting = threading.Thread(target=manager.forget, args=(user,))
+        forgetting.start()
+        forgetting.join(0.2)
+        assert forgetting.is_alive() and not gateway.named("revoke")  # held on the user's lock
+
+        release.set()
+        provisioning.join(5)
+        forgetting.join(5)
+        assert [call[0] for call in gateway.calls] == ["create", "revoke"]
+        assert user not in manager._keys and store.get(user) is None
 
 
 class TestCreatedWithin:

@@ -6,11 +6,14 @@ only after the store holds it, so provisioning never loses a key and never revok
 """
 
 import asyncio
+import logging
 import secrets
 import threading
 import time
 import weakref
 
+from ...core.util.error_util import GatewayAdminError
+from ...identity.errors import CredentialError
 from ..gateway.base import LLMGateway
 from ..model import Budget, KeyRecord
 from .store import UserKeyStore
@@ -20,6 +23,7 @@ class UserKeyManager:
     """Hands out each user's gateway key, creating it on the user's first call."""
 
     _PREFIX = "sk-ak-"  # LiteLLM requires `sk-` and at least 16 characters
+    _log = logging.getLogger("ak.cost.keys.manager")
 
     def __init__(self, gateway: LLMGateway, store: UserKeyStore, default_budget: Budget | None):
         """
@@ -50,23 +54,33 @@ class UserKeyManager:
             key = self._keys.get(user_id)
             if key is not None:
                 return key
-            record = self._store.get(user_id)
-            if record is None:
-                value = self._PREFIX + secrets.token_urlsafe(32)
-                record = self._store.put_if_absent(user_id, KeyRecord(key=value, alias=self._gateway.alias_for(user_id), active=False))
-                if record.key.get_secret_value() != value:
-                    # Another process owns the create. Not cached: if it died, the next call finds the record pending.
-                    return record.key.get_secret_value()
-            key = record.key.get_secret_value()
-            if record.active:
-                # Removes a duplicate a sender that died after the key went active may have left (Agentgateway).
-                self._gateway.converge_user_key(user_id, key)
-            else:
-                self._gateway.create_user_key(user_id, self._default_budget, key)
-                self._store.mark_active(user_id)
+            try:
+                return self._provision(user_id)
+            except (GatewayAdminError, CredentialError) as e:
+                self._log.error(f"Could not provide the gateway key of {user_id}: {type(e).__name__}: {e}")
+                raise
+
+    def _provision(self, user_id: str) -> str:
+        """``key_for``'s miss, under the user's lock."""
+        record = self._store.get(user_id)
+        if record is None:
+            value = self._PREFIX + secrets.token_urlsafe(32)
+            record = self._store.put_if_absent(user_id, KeyRecord(key=value, alias=self._gateway.alias_for(user_id), active=False))
+            if record.key.get_secret_value() != value:
+                # Another process owns the create. Not cached: if it died, the next call finds the record pending.
+                # Timed as a create: the key may not be at the gateway yet, so the first-call 401 retry applies here too.
                 self._created[user_id] = time.monotonic()
-            self._keys[user_id] = key
-            return key
+                return record.key.get_secret_value()
+        key = record.key.get_secret_value()
+        if record.active:
+            # Removes a duplicate a sender that died after the key went active may have left (Agentgateway).
+            self._gateway.converge_user_key(user_id, key)
+        else:
+            self._gateway.create_user_key(user_id, self._default_budget, key)
+            self._store.mark_active(user_id)
+            self._created[user_id] = time.monotonic()
+        self._keys[user_id] = key
+        return key
 
     def known_key(self, user_id: str) -> str | None:
         """The user's key if this process or the store already has one; never creates one or calls the gateway."""
@@ -88,17 +102,20 @@ class UserKeyManager:
 
         Revoke comes first: if it fails, the stored key is kept, so calling ``forget`` again revokes it again before
         deleting. Deleting first would leave the old key at the gateway with nothing to revoke it by, and every new key
-        would clash with it. Other processes keep a key they cached until they restart.
+        would clash with it. Other processes keep a key they cached until they restart. Holds the user's lock, so a
+        ``key_for`` of this process part-way through a create cannot cache the revoked key afterwards.
         """
-        try:
-            self._gateway.revoke_user_key(user_id)
-            self._store.delete(user_id)
-        finally:
-            self._keys.pop(user_id, None)
-            self._created.pop(user_id, None)
+        with self._lock_for(user_id):
+            try:
+                self._gateway.revoke_user_key(user_id)
+                self._store.delete(user_id)
+            finally:
+                self._keys.pop(user_id, None)
+                self._created.pop(user_id, None)
 
     def created_within(self, user_id: str, seconds: float) -> bool:
-        """Whether this process created the user's key at the gateway less than ``seconds`` ago."""
+        """Whether this process created the user's key at the gateway, or found another process creating it, less than
+        ``seconds`` ago."""
         created = self._created.get(user_id)
         return created is not None and time.monotonic() - created < seconds
 
