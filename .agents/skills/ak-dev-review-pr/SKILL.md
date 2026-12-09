@@ -247,7 +247,7 @@ Then run three more checks before posting:
 
 ## Step 6: Deduplicate Against Existing Feedback
 
-Fetch the comments and reviews of Step 1 again: other reviewers post while a review is written. Compare surviving findings against them (both issue comments and inline review comments, including resolved threads). Skip any finding that a human or previous automated review has already raised on the same code, even if worded differently. A skipped finding that would be a `[blocker]` still counts for the first line of the summary, and the summary links it under `Open from other reviewers`.
+Fetch the comments and reviews of Step 1 again: other reviewers post while a review is written. Compare surviving findings against them (both issue comments and inline review comments, including resolved threads). Skip any finding that a human or previous automated review has already raised on the same code, even if worded differently. A skipped finding is still open, also when its thread is resolved: it counts under its tag for the first line of the summary, and the summary links it under `Open from other reviewers`.
 
 An earlier review whose body opens with `**Ready` or `**Not ready`, or whose inline comments open with a severity tag, is an earlier pass of this skill. When one exists:
 

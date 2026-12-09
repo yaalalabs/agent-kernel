@@ -37,7 +37,7 @@ Before you begin development, ensure you have the following installed:
 
 4. **Create a branch** for your changes:
    ```bash
-   git checkout -b feature/<issue-number>-your-feature-name
+   git checkout -b feature/123-your-feature-name   # 123 is the issue number
    ```
 
 
@@ -155,7 +155,7 @@ code; they only call the GitHub API. Keep it that way when editing them.
 
 2. **Create a feature branch**
    ```bash
-   git checkout -b feature/<issue-number>-your-feature-name
+   git checkout -b feature/123-your-feature-name   # 123 is the issue number
    ```
 
 3. **Make your changes**
@@ -188,7 +188,7 @@ code; they only call the GitHub API. Keep it that way when editing them.
 
 8. **Push to your branch**
    ```bash
-   git push origin feature/<issue-number>-your-feature-name
+   git push origin feature/123-your-feature-name
    ```
 
 ### Commit Message Convention

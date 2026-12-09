@@ -64,7 +64,7 @@ Turn a request into a GitHub issue that the rest of the Open Agent Kernel (OAK) 
    - Pass `--assignee` once per assignee in the template's front matter.
    - Pass `--type` only when the second command lists the type. Otherwise create without it and say so in the report.
    - When the create call still fails on `--type`, run the search of Step 1 first: the failed call may already have created the issue. Complete that one (Step 7). Otherwise create without `--type`.
-7. **Complete an existing issue.** Read it with `gh issue view <n> --json title,body,author,issueType,labels`. Map its text into the sections, add what is missing, and update it with `gh issue edit <n> --body-file <file>`, adding `--type <type>` when `issueType` is null. When `author.login` is not the current user (`gh api user --jq .login`), keep the original body at the end:
+7. **Complete an existing issue.** Read it with `gh issue view <n> --json title,body,author,issueType,labels`. Map its text into the sections, add what is missing, and update it with `gh issue edit <n> --body-file <file>`, adding `--type <type>` when `issueType` is null and the second command of Step 6 lists the type. When `author.login` is not the current user (`gh api user --jq .login`), keep the original body at the end:
 
    ```markdown
    <details><summary>Original description</summary>

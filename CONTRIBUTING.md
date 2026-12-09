@@ -151,7 +151,7 @@ If you have followed the guidelines in [Developer Guide](DEVELOPER_GUIDE.md) to 
 
 1. **Push to your fork**:
    ```bash
-   git push origin feature/<issue-number>-your-feature-name
+   git push origin feature/123-your-feature-name
    ```
 
 2. **Create a Pull Request** on GitHub with:

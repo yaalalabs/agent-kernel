@@ -21,9 +21,9 @@ The shared procedure for merging `develop` into a working branch, read from `ak-
    |---|---|---|
    | citation | only line numbers moved | fix the citation |
    | implementation | a name, path, signature or default changed | update `spec.md`, `plan.md` or code; list it in the report |
-   | design | an `R`, `T`, `DD` or `D` no longer holds, or `develop` already delivers it | update `design.md` and set `Status: In review`; a change to an issue item (`R`, `T` or `D`) is written there as an open question (on the short path, in the issue) and is not made. Report it. Stop with `State: waiting-for-human` when review stops are on, and with `State: blocked` whenever an issue item is affected |
+   | design | an `R`, `T`, `DD` or `D` no longer holds, or `develop` already delivers it | update `design.md` and set `Status: In review`; a change to an issue item (`R`, `T` or `D`) is written there as an open question (on the short path, in the issue) and is not made. Report it. Once every file has had its action, stop with `State: waiting-for-human` when review stops are on, and with `State: blocked` whenever an issue item is affected |
 
-5. Before a PR, also run the tests of each `ak-py/src/agentkernel/<pkg>/` the branch changed (`cd ak-py && uv run pytest tests -k <pkg>`, or the full suite when that selects nothing), and `make lint-check-all` when the branch changes a file under `ak-py/` or `examples/` that is not Markdown.
+5. Before a PR, also run the full suite (`cd ak-py && uv run pytest`) when the branch changes a file under `ak-py/` that is not Markdown, and `make lint-check-all` when it changes such a file under `ak-py/` or `examples/`.
 6. The report goes into the stage report and, before a PR, into the PR description. After a merge it has the first four lines below, where `Files hit` is the impact set. Before a PR the `Checks` line follows, also after the one-line report of rule 1:
 
    ```text

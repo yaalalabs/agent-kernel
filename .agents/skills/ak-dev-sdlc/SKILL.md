@@ -43,7 +43,7 @@ Every PR needs an issue. The one exemption is a PR opened by automation (`author
 2. An issue found by search counts only when it describes the same change. If it is closed, it is not reused: a new one is created and lists it under References.
 3. None is found: run `ak-dev-create-issue`.
 4. Read the issue with `gh issue view <n> --json number,title,state,body,labels,url`.
-5. The body has no `R` item under `## Requirements`, or no `D` item under `## Definition of done`: run `ak-dev-create-issue` to complete it.
+5. The body has no filled `R` item under `## Requirements`, or no filled `D` item under `## Definition of done`: run `ak-dev-create-issue` to complete it.
 6. Several issues may share one branch and one spec folder. `<issue>` in a name is then their numbers in ascending order, joined by `-`, and every issue the name lists is read. The path is full, and review stops are on, when that holds for any of them. `Issue:` in the handover block lists them all (`#881, #882`). When two of them use the same ID, a reference carries the issue number (`#881 D1`).
 
 ## Paths and Branch

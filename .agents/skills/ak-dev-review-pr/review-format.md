@@ -6,6 +6,7 @@ The request, the comment shape and the summary shape for a review, read from `ak
 
 ```json
 {
+  "commit_id": "<the commit that was read: git rev-parse pr/<N>>",
   "event": "COMMENT",
   "body": "<the summary, in the shape below>",
   "comments": [
@@ -77,7 +78,7 @@ Sections with nothing to say are left out, except the first line, the table and 
 
 **Earlier findings:** <n fixed, n open (links), n withdrawn>
 
-**Open from other reviewers:** <links to findings of blocker grade that this review skipped as duplicates>
+**Open from other reviewers:** <links to the findings that this review skipped as duplicates>
 
 **Assumed decisions:** <DD ids, for the approver>
 
@@ -85,5 +86,5 @@ Sections with nothing to say are left out, except the first line, the table and 
 ```
 
 - The first line says `Not ready` when a `[blocker]` is open, from this review, an earlier one or another reviewer, and names what blocks it.
-- Otherwise it says `Ready`, followed by what is left: `no findings`, or the count by tag (`2 suggestions, 1 nit`).
+- Otherwise it says `Ready`, followed by what is left: `no findings`, or the count by tag (`2 suggestions, 1 nit`). The count includes the findings skipped as duplicates.
 - A row may add a short reason after its value (`n/a: the issue predates the done-item structure`).
