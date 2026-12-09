@@ -456,6 +456,13 @@ module "queues" {
   })
 }
 
+check "rest_requires_response_store" {
+  assert {
+    condition     = local.is_websocket_mode || var.create_dynamodb_response_store || var.create_redis_response_store || var.create_valkey_response_store
+    error_message = "[IMPORTANT] A REST deployment waits for each reply in a response store, and this one creates none. Unless execution.response_store in config.yaml points at an existing store, the request Lambda refuses to start. Set create_dynamodb_response_store, create_redis_response_store or create_valkey_response_store to true."
+  }
+}
+
 check "queue_visibility_timeouts" {
   assert {
     condition = (

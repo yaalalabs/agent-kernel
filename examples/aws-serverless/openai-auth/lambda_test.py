@@ -46,7 +46,9 @@ class APITestClient:
                     if attempt == 2:
                         raise
                     continue
-                if resp.status_code < 500 or attempt == 2:
+                # A cold start can outlast the response-store wait: the router then answers 200 with no result, so retry that too
+                missed_reply = resp.status_code == 200 and "result" not in resp.json()
+                if (resp.status_code < 500 and not missed_reply) or attempt == 2:
                     return resp
                 await asyncio.sleep(5)
             return resp

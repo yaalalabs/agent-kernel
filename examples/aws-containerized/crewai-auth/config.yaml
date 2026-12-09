@@ -13,7 +13,7 @@ execution:
     # Terraform, so only this declaration tells each process which transport it is on.
     type: sqs
   response_store:
-    # Where the rest service waits for each reply. Terraform creates the table in queue mode.
+    # Where the rest service waits for each reply. Terraform creates the table.
     type: dynamodb
     retry_count: 25
     delay: 1

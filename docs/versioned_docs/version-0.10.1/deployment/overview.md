@@ -7,7 +7,7 @@ sidebar_position: 1
 :::warning Direct mode is removed in a later release
 A later release of Agent Kernel runs every agent behind a queue: direct mode, the `queue_mode`
 Terraform variable, `RESTAPI.run()` and `IOHandler` are removed. See
-[Migrate to queue mode](https://kernel.yaala.ai/docs/deployment/migrate-to-queue-mode).
+[Migrate to queue mode](https://kernel.yaala.ai/docs/next/deployment/migrate-to-queue-mode).
 :::
 
 Open Agent Kernel (OAK) is a **multi-cloud AI agent runtime** that supports multiple deployment flavors across AWS, Azure, and GCP, from a single REST container to queue-backed, auto-scaling, WebSocket-streaming topologies.

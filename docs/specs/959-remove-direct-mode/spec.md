@@ -250,6 +250,15 @@ Deleted, each with its only callers (all deleted above):
   `RESTAPI.get_default_handlers` is gone, but it still builds the WebSocket handlers, and the acceptance
   grep allows it.
 
+**Attachments on the three AWS chat edges** (`pipeline/attachments.py`): the Lambda REST and WebSocket
+routers and the ECS WebSocket chat route run `AttachmentOffloader(transport_type="sqs").offload(body)`
+before the enqueue, as the REST chat routes already did. File and image bytes go to the attachment store
+and only their ids ride SQS, whose message limit is far below `api.max_file_size`. A request carrying
+base64 files without multimodal storage the agent runner can read (`multimodal.enabled` with
+`storage_type: redis` or `dynamodb`) is refused with a 400 naming the setting, so this is a breaking
+change for an app that sent small files with multimodal off (changelog `959.breaking.5.md`, and a step
+in the guide's `config.yaml` section). Links travel as they are.
+
 **Lambda webhook host** (`deployment/aws/serverless/core/webhook_host.py`): `_check_transport` loses its
 `requires_pipeline` early return (section 5). Its error message stops telling users to "Set queue_mode
 = true in the ak-serverless Terraform module" (`:142`) and says only "set execution.queues.type: sqs in

@@ -1,13 +1,13 @@
 # #959: Remove direct mode; queue mode is the only mode — Implementation Plan
 
-Six iterations. Iterations 1 to 4 are the four PRs of the design's rollout, in that order. Iterations 5
-and 6 are sweeps that close the work. Every iteration leaves `develop` green. Each PR adds to, or
-updates, the one changelog fragment `changelog.d/959.breaking.md`.
+Six iterations, all in one PR (#1070). Iterations 1 to 4 are the steps of the design's rollout, in that
+order; iterations 5 and 6 are sweeps that close the work. The changelog fragments are
+`changelog.d/959.*.md`.
 
 **Before you start**
 
-- Draft 02 (resume over SQS, blocker B3) must be merged before the release that ships iteration 2.
-  Iterations can be built and merged before then.
+- Draft 02 (resume over SQS, blocker B3) is done: the AWS routers queue a resume with an empty
+  `prompt`, which `SQSHandler.QueueMessageBody` accepts (design.md, "Before this can start").
 - Iterations 3 and 4 do the handler decoupling draft 04 describes. If draft 04 lands first, skip
   what it already did.
 - Rebase on #905, #989 and #924 as they merge (design.md, "Before this can start").
@@ -22,8 +22,8 @@ updates, the one changelog fragment `changelog.d/959.breaking.md`.
   `.github/workflows/integration-test-weekly.yaml:371-377`.
 - **Steps:**
   1. For each deployment: add `execution.queues` and a response store to `config.yaml`, add the
-     agent runner entry point (and the response handler on Lambda), and set `queue_mode = true` in
-     `deploy/main.tf` with the module's agent-runner settings.
+     agent runner entry point (and the response handler on Lambda), and give `deploy/main.tf` the
+     module's agent-runner settings.
   2. Wire each converted AWS example to the shared CI security groups, as
      `docs/specs/716-reuse-sg-in-integration-test-pipeline/` describes.
   3. Weekly workflow: pass the agent-runner and response-handler security groups to every

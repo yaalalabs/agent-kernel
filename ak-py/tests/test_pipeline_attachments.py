@@ -1,6 +1,7 @@
 """#959: file bytes never ride the queue. Every edge that enqueues a client's chat body saves its files to the attachment
 store first and queues only their ids: the REST chat routes (covered in test_pipeline_request_handler.py), the AWS
-Lambda REST and WebSocket routers, and the ECS WebSocket chat route."""
+Lambda REST and WebSocket routers, and the ECS WebSocket chat route. The same AWS routers queue a HITL resume that
+carries no prompt."""
 
 import json
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from agentkernel.core.model import ChatRunRequest, ExecutionMode, Principal
 from agentkernel.core.multimodal.storage import AttachmentStorageManager
 from agentkernel.core.multimodal.storage.in_memory import InMemoryAttachmentStore
 from agentkernel.deployment.aws.containerized.core.api.websocket_api import ECSWebSocketRequestHandler
+from agentkernel.deployment.aws.core.sqs_handler import SQSHandler
 from agentkernel.deployment.aws.serverless.core.router.rest_lambda import DefaultEndpointsHandler
 from agentkernel.deployment.aws.serverless.core.router.ws_lambda import SystemRoutesHandler
 from agentkernel.pipeline.attachments import AttachmentOffloader
@@ -25,6 +27,7 @@ ALICE = Principal(subject="alice", provider="static", namespace="static")
 BASE64_HELLO = "aGVsbG8="  # "hello"
 FILE = {"file_data": BASE64_HELLO, "name": "a.txt", "mime_type": "text/plain"}
 FILE_BODY = {"prompt": "hi", "session_id": "s1", "files": [FILE]}
+RESUME_BODY = {"session_id": "s1", "resume": {"decisions": [{"id": "t1", "status": "approved"}]}}
 
 
 @pytest.fixture(autouse=True)
@@ -58,6 +61,13 @@ def _stored(session_id: str, queued_body: dict) -> list[str]:
     """The data of each attachment the queued body references, read back from the store as the runner would."""
     ids = [req["attachment_id"] for req in queued_body["requests"] if req["type"] == "attachment_ref"]
     return [attachment.data for attachment in AttachmentStorageManager(session_id).get_attachment_data(ids)]
+
+
+def _assert_the_resume_is_queued(queued_body: dict) -> None:
+    """A HITL decision with no prompt passes the SQS message check (direct mode used to resume it in place)."""
+    message = SQSHandler.QueueMessageBody.model_validate(queued_body)
+    decision = message.model_dump()["resume"]["decisions"][0]
+    assert (decision["id"], decision["status"]) == ("t1", "approved")
 
 
 def _assert_only_ids_were_queued(queued_body: dict) -> None:
@@ -163,6 +173,15 @@ class TestTheLambdaRESTRouter:
 
         _assert_only_ids_were_queued(send.call_args.kwargs["message_body"])
 
+    def test_a_resume_without_a_prompt_is_queued(self):
+        handler = DefaultEndpointsHandler()
+        event = self._event(RESUME_BODY)
+
+        with patch(f"{REST_LAMBDA_MODULE}.SQSHandler.send_message_to_input_queue", return_value={}) as send:
+            handler._send_to_queue(handler._parse_body(event), event)
+
+        _assert_the_resume_is_queued(send.call_args.kwargs["message_body"])
+
     def test_a_file_that_cannot_be_queued_is_a_400_and_nothing_is_sent(self, config):
         config.multimodal = _MultimodalConfig()
         handler = DefaultEndpointsHandler()
@@ -196,6 +215,14 @@ class TestTheLambdaWebSocketRouter:
         assert status == 200
         _assert_only_ids_were_queued(sqs.send_message_to_input_queue.call_args.kwargs["message_body"])
 
+    def test_a_resume_without_a_prompt_is_queued(self):
+        with patch(f"{WS_LAMBDA_MODULE}.SQSHandler") as sqs:
+            sqs.CustomAttribute = MagicMock(side_effect=lambda **kwargs: kwargs)
+            status, _ = self._handler()._handle_chat(self._event(RESUME_BODY))
+
+        assert status == 200
+        _assert_the_resume_is_queued(sqs.send_message_to_input_queue.call_args.kwargs["message_body"])
+
     def test_a_file_that_cannot_be_queued_is_a_400_naming_the_reason(self, config):
         config.multimodal = _MultimodalConfig()
 
@@ -228,6 +255,14 @@ class TestTheECSWebSocketChatRoute:
 
         assert response.status_code == 200
         _assert_only_ids_were_queued(sqs.send_message_to_input_queue.call_args.kwargs["message_body"])
+
+    @pytest.mark.asyncio
+    async def test_a_resume_without_a_prompt_is_queued(self):
+        with patch(f"{ECS_MODULE}.SQSHandler") as sqs:
+            response = await self._handler()._handle_chat(self._request(RESUME_BODY))
+
+        assert response.status_code == 200
+        _assert_the_resume_is_queued(sqs.send_message_to_input_queue.call_args.kwargs["message_body"])
 
     @pytest.mark.asyncio
     async def test_a_file_that_cannot_be_queued_is_a_400_naming_the_reason(self, config):

@@ -118,6 +118,11 @@ agent_runner = {
 `scaling_config` scales the agent runner on the input queue's backlog. The single-container option
 (`queue_mode = false`) no longer exists.
 
+Cost and IAM: the agent runner is a second Fargate service that runs all the time (its `cpu`, `memory` and
+`desired_count`), beside SQS (per request) and the on-demand DynamoDB table. The REST service's task role may
+send to the input queue, receive from the output queue and use the response table; the agent runner's may
+receive from the input queue and send to the output queue.
+
 ### Azure Container Apps (`ak-containerized/azurerm`)
 
 The module always creates a Service Bus namespace with an input and an output queue, an **agent runner**
@@ -125,10 +130,19 @@ Container App scaled by KEDA on the input queue, and an Azure Cache for Redis th
 the sessions, when `config.yaml` selects `session.type: redis`). Both apps run the same image; the agent
 runner starts with `agent_runner_command` (default `python app_agent_runner.py`).
 
+Cost and IAM: the fixed costs are the Service Bus namespace (Standard tier) and the Redis cache; the agent
+runner scales on the queue. The web app's managed identity is a Data Sender on the input queue and a Data
+Receiver on the output queue; the agent runner's is a Data Owner on the input queue and a Data Sender on the
+output queue.
+
 ### GCP Cloud Run (`ak-serverless/google`, `ak-containerized/google`)
 
 Queue mode was already the default on GCP. What goes away is the single-service option
 (`queue_mode = false`) and `create_redis_cluster`: Memorystore is always created.
+
+Cost and IAM: Memorystore is the new fixed cost for a deployment that turned it off; Pub/Sub is per message.
+The edge's service account may publish to the input topic and pull the output subscription; the agent
+runner's may publish to the output topic, and Pub/Sub's push identity may invoke the agent runner.
 
 ### Kubernetes (Helm chart)
 
@@ -139,7 +153,9 @@ with a message naming the new key.
 The gateway's Deployment and Service are renamed from `<fullname>-io` to `<fullname>-rest-gateway`
 (and the load-balancer Service from `<fullname>-io-lb` to `<fullname>-rest-gateway-lb`). `helm upgrade`
 deletes the old ones and creates the new ones, because their selector labels change too, so the gateway
-is briefly unavailable while the new pods start. Update anything that names the old Service.
+is briefly unavailable while the new pods start. Update anything that names the old Service. The new
+load-balancer Service gets a new cloud load balancer, so its external IP or hostname changes: update the
+DNS records and clients that point at the old one.
 
 ## 2. Update `config.yaml`
 
@@ -162,6 +178,17 @@ execution:
 
 The AWS Lambda request handler refuses to start without an input queue URL and a response store, so a
 missing setting fails the first cold start, not a user's request.
+
+On AWS (the Lambda routers and the ECS WebSocket chat route), file and image bytes are saved to the
+attachment store and only their ids are queued. A request carrying base64 files is refused with a 400
+unless multimodal storage is on, even a small upload that worked before, so turn it on if your clients
+send files:
+
+```yaml
+multimodal:
+  enabled: true
+  storage_type: dynamodb   # or redis: a store the agent runner can read too
+```
 
 ## 3. Split your entry points
 
@@ -212,6 +239,10 @@ if __name__ == "__main__":
     AgentRunner.run()
 ```
 
+WebSocket mode on ECS (`execution.mode: async`): the web tier runs `AWSWebsocketAPI.run()` (from
+`agentkernel.aws`), which hands `RESTGateway` the API Gateway push client, and the agent runner
+`AgentRunner.run()`. `RESTGateway.run()` alone would ask for `websocket_api.push_auth_token` and refuse to start.
+
 The plain chat routes do not need your agents in the web tier: a request naming an agent the web tier does
 not know is left to the agent runner to answer. Every other surface judges each request by the agents the web
 tier knows, so it needs them there too: import the same agent modules in the web tier, or share the agent
@@ -243,7 +274,14 @@ The web tier logs a warning at startup when it serves threads, AG-UI, A2A or age
 | `AgentThreadRequestHandler` | `RESTGateway.run(request_handler=ThreadRequestHandler())` |
 | `AGUIRequestHandler` | `RESTGateway.run(handlers=[AGUIPipelineRequestHandler()])` |
 | `RestHandler` | `RequestHandler` for routes, `PipelineClient` for the send-and-wait client |
-| `agentkernel.deployment.common.*` | `agentkernel.pipeline` (for example `from agentkernel.pipeline import ThreadRunner`) |
+| `agentkernel.deployment.common` (`ThreadRunner`) and `agentkernel.deployment.common.thread_runner` | `from agentkernel.pipeline import ThreadRunner` |
+| `agentkernel.deployment.common.response_store` (`ResponseStore`) | `from agentkernel.pipeline.response_store.base import ResponseStore` |
+| `agentkernel.deployment.common.websocket_service` (`WebSocketConnectionStoreABC`, `WebSocketHandlerABC`) | `from agentkernel.pipeline.ws.base import WebSocketConnectionStoreABC, WebSocketHandlerABC` |
+| `agentkernel.deployment.common.rest_handler` (`RestHandler`) | `from agentkernel.pipeline import RequestHandler` (routes) or `PipelineClient` (send-and-wait client) |
+| `agentkernel.deployment.aws.core.response_store` (`ResponseStoreFactory`) | `from agentkernel.pipeline.response_store.factory import ResponseStoreFactory` |
+| `agentkernel.deployment.aws.core.response_store.dynamodb`, `.redis`, `.valkey` | `agentkernel.pipeline.response_store.dynamodb`, `.redis`, `.valkey` (same class names) |
+| `ChatService.execute`, `execute_stream`, `process_async_chat_request`, `process_stream_chat_async` | `execute_sync`, `execute_stream_sync`, `process_chat_request`, `process_stream_chat_sync` |
+| The `rest_api_mode` argument of `ChatService.build_response` | Nothing: it always returns `(status_code, body)` |
 | `RESTRequestHandler.requires_pipeline` | Nothing: every handler is served on the queue pipeline |
 
 ## What a single-Lambda deployment gains and loses
@@ -253,7 +291,7 @@ The web tier logs a warning at startup when it serves threads, AG-UI, A2A or age
 - The agent runs in its own Lambda, so a slow model call no longer holds the request handler, and each
   tier scales on its own.
 - A request that fails in the agent runner is retried from the queue, up to the queue's
-  `max_receive_count`, and then answered with an error (and copied to a dead-letter queue when you create
+  `input_queue_max_receive_count`, and then answered with an error (and copied to a dead-letter queue when you create
   one with `input_queue_create_dlq`).
 - `rest_async` becomes available: the client submits a request and polls for the reply, for runs that
   outlast API Gateway's 29 seconds.

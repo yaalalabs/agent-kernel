@@ -420,6 +420,11 @@ variable "agent_runner" {
     environment_variables = {}
     security_group_id     = null
   }
+
+  validation {
+    condition     = var.agent_runner.package_path != null || var.agent_runner.image_uri != null || var.agent_runner.command != null
+    error_message = "The agent runner needs its own image (agent_runner.package_path or image_uri) or a command: on the REST service's image without one it would run the REST service's CMD and serve REST instead of reading the input queue."
+  }
 }
 
 # Scaling Configuration Object

@@ -391,7 +391,7 @@ flowchart LR
 
 | Prerequisite | Status at `9c4eb4a6` |
 |---|---|
-| Resume-only (HITL) request on the SQS paths (draft 02, blocker B3) | **Open.** `SQSHandler.QueueMessageBody.prompt` is still required (`deployment/aws/core/sqs_handler.py:57`) |
+| Resume-only (HITL) request on the SQS paths (draft 02, blocker B3) | **Done.** The three AWS routers queue the parsed body, which always carries `prompt` (empty for a resume), so `SQSHandler.QueueMessageBody` accepts it; `test_pipeline_attachments.py` covers each router |
 | Handler decoupling (draft 04) | **Open.** `RequestHandler` still inherits `AgentRESTRequestHandler` through `RestHandler`, and `AGUIPipelineRequestHandler` still inherits `AGUIRequestHandler` |
 | Agent runner fault tolerance (#440) | **Open. Not a blocker:** the risk is accepted and documented (decision 9) |
 | ECS on the shared pipeline (#870), file uploads on brokers (#871), `execution.mode` default (#872), Azure Functions retired (#957), GCP queue mode (PR #923), Azure queue mode (PR #955) | Done |
@@ -403,10 +403,11 @@ flowchart LR
 
 ## Rollout
 
-The work lands as a series of PRs. The code deletion goes last, after nothing depends on it.
+The work lands as one PR (#1070), its steps in the order below, so no caller ever sets an interim
+`queue_mode = true`. The code deletion goes last, after nothing depends on it.
 
-1. **Examples, e2e, `agent/`, use cases and CI move to the split.** Each sets `queue_mode = true`
-   explicitly for now. This step changes config and Terraform callers only, not Python entry points.
+1. **Examples, e2e, `agent/`, use cases and CI move to the split.** This step changes config and
+   Terraform callers only, not Python entry points.
 2. **Remove `queue_mode` from every module, and `create_redis_cluster` from Azure and GCP, with docs
    and the migration guide.** The same PR deletes those lines from every caller, because CI plans the
    examples against the local modules.

@@ -1977,7 +1977,7 @@ registry:
      restrictions in one file both processes read (or declare them in code with
      `Module.describe`). The gateway process decides what it lists and mounts, and answers the 404
      itself for a chat request naming an agent its registry does not know or keeps off `rest`;
-     the agent runner checks again from its own copy of the descriptor. An gateway process whose
+     the agent runner checks again from its own copy of the descriptor. A gateway process whose
      registry knows no agent at all queues every request and leaves the answer to the runner.
    - Descriptors do not expire and a `ttl` is refused at startup. After a deployment that renames
      or removes an agent, delete its record from the store.

@@ -327,7 +327,7 @@ class TestConstructorGuards:
         with Runtime(InMemorySessionStore()), caplog.at_level(logging.WARNING, logger="ak.integration.agui.queue_handler"):
             AGUIPipelineRequestHandler()
 
-        assert "AG-UI is mounted but the agent registry knows no agents" in caplog.text
+        assert "AG-UI mounted, but the agent registry knows no agents" in caplog.text
 
     def test_a_web_tier_that_knows_its_agents_is_not_warned(self, monkeypatch, caplog):
         _install_cfg(monkeypatch, _AGUIConfig())

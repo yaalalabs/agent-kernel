@@ -266,7 +266,7 @@ helm install ak oci://ghcr.io/yaalalabs/charts/agent-kernel --version 0.10.2 -f 
 
 - **Development** → **Local/CLI**: fast iteration, no setup
 - **Small web app** → **REST API**: simple, self-hosted
-- **Variable traffic on AWS** → **AWS Lambda**: auto-scales, pay per use; add queue mode for backpressure and retries
+- **Variable traffic on AWS** → **AWS Lambda**: auto-scales, pay per use; the agent runs in its own Lambda behind SQS, which absorbs bursts and retries failures
 - **High traffic / long-running agents on AWS** → **AWS ECS**: consistent performance, backlog-based auto-scaling
 - **Real-time UX on AWS** → **WebSocket mode** (`async`): `message_type: complete` for push delivery, `delta` for token streaming: both on Lambda or ECS
 - **Variable traffic on Azure** → **Azure Functions**; **high traffic** → **Azure Container Apps** (KEDA scaling, SSE streaming)

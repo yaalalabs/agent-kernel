@@ -388,6 +388,10 @@ variable "agent_runner" {
   })
   default = {}
   validation {
+    condition     = var.agent_runner.package_type != "LocalZip" || try(var.agent_runner.package_path, null) != null
+    error_message = "agent_runner: when package_type is LocalZip (the default), package_path must be set: every request goes through this Lambda."
+  }
+  validation {
     condition     = (var.agent_runner.package_type != "S3Zip" || try(var.agent_runner.package_path, null) != null || try(var.agent_runner.lambda_package_s3, null) != null)
     error_message = "agent_runner: when package_type is S3Zip, at least one of package_path or lambda_package_s3 must be set."
   }
@@ -423,6 +427,10 @@ variable "response_handler" {
     security_group_id                 = optional(string, null) # Response handler security group ID. If not provided, a new one will be created
   })
   default = {}
+  validation {
+    condition     = var.response_handler.package_type != "LocalZip" || try(var.response_handler.package_path, null) != null
+    error_message = "response_handler: when package_type is LocalZip (the default), package_path must be set: every request goes through this Lambda."
+  }
   validation {
     condition     = (var.response_handler.package_type != "S3Zip" || try(var.response_handler.package_path, null) != null || try(var.response_handler.lambda_package_s3, null) != null)
     error_message = "response_handler: when package_type is S3Zip, at least one of package_path or lambda_package_s3 must be set."

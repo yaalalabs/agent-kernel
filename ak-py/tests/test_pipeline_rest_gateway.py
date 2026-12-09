@@ -206,8 +206,8 @@ class TestNoAgentsWarning:
         with caplog.at_level("WARNING"):
             RESTGateway._warn_if_no_agents(_cfg(a2a=True, mcp=True, expose_agents=True))
 
-        assert "A2A and MCP enabled but the agent registry knows no agents" in caplog.text
-        assert "Import the same agent modules here as in the agent runner" in caplog.text
+        assert "A2A and MCP mounted, but the agent registry knows no agents" in caplog.text
+        assert "Import the agent modules in this process too" in caplog.text
         assert "registry.type" in caplog.text  # or share the registry the agent runner registers into
 
     def test_agents_known_through_a_shared_registry_are_enough_without_hosting_any(self, registry, caplog):
@@ -249,7 +249,8 @@ class TestNoAgentsWarning:
             RESTGateway._warn_if_no_agents(_cfg(a2a=True, mcp=True, expose_agents=True))
 
         [message] = [record.getMessage() for record in caplog.records]
-        assert "could not read the agent registry" in message and "the registry store is unreachable" in message
+        assert "could not read the agent registry" in message and "ConnectionError" in message
+        assert "unreachable" not in message  # the error's text can name the store's endpoint
 
     def test_the_check_asks_whether_any_agent_is_known_without_listing_them(self, monkeypatch, caplog):
         from agentkernel.core.runtime import Runtime

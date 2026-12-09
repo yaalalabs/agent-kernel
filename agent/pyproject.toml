@@ -5,7 +5,7 @@ description = "Agent Kernel Knowledge Agent"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "agentkernel[openai,api,redis,langfuse]>=0.2.11",
+    "agentkernel[openai,api,aws,redis,langfuse]>=0.2.11",
     "llama-index>=0.11.0,<0.15.0",
     "llama-index-core>=0.11.0,<0.15.0",
     "llama-index-embeddings-openai>=0.2.0,<0.7.0",

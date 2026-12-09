@@ -545,7 +545,7 @@ class ChatService:
 
     @staticmethod
     def _acknowledgement_stream_sync(ack: AgentReplyAny) -> Generator[StreamChunk, None, None]:
-        """Synchronous counterpart of _acknowledgement_stream().
+        """Stream a scheduled request's acknowledgement as one done chunk.
 
         :param ack: The acknowledgement built by :meth:`_maybe_schedule`.
         :return: Generator yielding exactly one done chunk.
@@ -554,7 +554,7 @@ class ChatService:
 
     @staticmethod
     def _skipped_stream_sync(skipped: SkippedOccurrenceReply) -> Generator[StreamChunk, None, None]:
-        """Synchronous counterpart of _skipped_stream().
+        """Stream a skipped occurrence's reply as one done error chunk.
 
         :param skipped: The reply built by :meth:`_record_trigger`.
         :return: Generator yielding exactly one done chunk.
@@ -605,7 +605,7 @@ class ChatService:
         return 200
 
     def _prepare_sync(self, req: BaseRunRequest, requests: list[AgentRequest] | None) -> list[AgentRequest]:
-        """Synchronous counterpart of _prepare_async().
+        """Validate the request and build the list of requests to run the agent with.
 
         :param req: Run request to validate
         :param requests: Optional prebuilt AgentRequest list

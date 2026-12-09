@@ -69,11 +69,12 @@ class RESTRequestHandler(ABC):
         try:
             empty = Runtime.current().registry.is_empty()
         except Exception as e:
-            log.warning(f"{surface}: this process could not read the agent registry to check it knows any agent: {e}")
+            # The type only: a store error can name its endpoint.
+            log.warning(f"{surface}: this process could not read the agent registry to check it knows any agent ({type(e).__name__})")
             return
         if empty:
             log.warning(
-                f"{surface} is mounted but the agent registry knows no agents: {consequence}. Import the agent modules in "
+                f"{surface} mounted, but the agent registry knows no agents: {consequence}. Import the agent modules in "
                 "this process too, or share the registry the agent runner registers into (registry.type: redis, valkey or "
                 "dynamodb) and start the runner first"
             )

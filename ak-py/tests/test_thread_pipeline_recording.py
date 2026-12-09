@@ -675,7 +675,7 @@ class TestMounting:
         with Runtime(InMemorySessionStore()), caplog.at_level("WARNING", logger="ak.integration.thread.pipeline"):
             ThreadRequestHandler()
 
-        assert "Conversation thread support is mounted but the agent registry knows no agents" in caplog.text
+        assert "Conversation thread support mounted, but the agent registry knows no agents" in caplog.text
 
     def test_a_web_tier_that_knows_its_agents_is_not_warned(self, monkeypatch, caplog, dummy_agent):
         _configure(monkeypatch)

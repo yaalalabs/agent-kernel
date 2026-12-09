@@ -269,22 +269,15 @@ class RESTGateway:
         the one that should stop the start, since cards and tools built from an unread registry would
         stay empty until a restart.
         """
-        from ..api.http import RESTAPI  # local import: api.http is needed only on this path
-        from ..core.runtime import Runtime
+        from ..api.handler import RESTRequestHandler  # local imports: api is needed only on this path
+        from ..api.http import RESTAPI
 
         surfaces = RESTAPI.agent_protocol_surfaces(config)
         if not surfaces:
             return
-        try:
-            empty = Runtime.current().registry.is_empty()
-        except Exception as e:
-            cls._log.warning(f"{' and '.join(surfaces)} enabled, but this process could not read the agent registry to check it knows any agent: {e}")
-            return
-        if empty:
-            cls._log.warning(
-                f"{' and '.join(surfaces)} enabled but the agent registry knows no agents: the A2A catalog and the MCP agent tool "
-                "list will be empty, and per-agent A2A routes are not mounted, so they return 404. Import the same agent modules "
-                "here as in the agent runner, or share the registry the agent runner registers into (registry.type: redis, "
-                "valkey or dynamodb) and start the runner first: cards and tools are built from the registry when this process "
-                "mounts them"
-            )
+        RESTRequestHandler._warn_if_no_agents_known(
+            cls._log,
+            " and ".join(surfaces),
+            "the A2A catalog and the MCP agent tool list will be empty, and per-agent A2A routes are not mounted, so they "
+            "return 404 (cards and tools are built from the registry when this process mounts them)",
+        )
