@@ -214,7 +214,8 @@ pass: the body then says `Fixes #881` and `Fixes #882`. Title:
   `ak-dev-raise-pr` run reports no mismatch. `gh pr view --json body --jq .body | grep -c -E '^Fixes #(881|882)$'`
   prints 2, and the body has no unticked done item.
 
-Status (2026-12-09): the PR is #1062, raised with `partial`. Both reviews are posted (on #1062 and on #1040) and
-the script reports no failure on either. The findings of the review of #1062 are fixed on the branch, and the
-three questions they raised about issue items are answered (DD14 to DD16 of `design.md`). Open: the maintainer's
-cold read (D8), and the last `ak-dev-raise-pr` run, which ticks D11. D9 is done: the PR carries the reports.
+Status (2026-12-09): the PR is #1062. Both reviews are posted (on #1062 and on #1040) and the script reports no
+failure on either. The findings of the reviews of #1062 are fixed on the branch, and the three questions they
+raised about issue items are answered (DD14 to DD16 of `design.md`). The maintainer read the 13 comments of the
+two reviews cold and marked none as unclear (D8). The last `ak-dev-raise-pr` run reports no mismatch, and the
+body of the PR says `Fixes #881` and `Fixes #882` (D11). D9 is done: the PR carries the reports.
