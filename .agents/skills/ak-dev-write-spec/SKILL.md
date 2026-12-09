@@ -101,7 +101,7 @@ docs/specs/<issue>-<slug>/
 
 ### Prepare
 
-1. Load **`ak-dev-architecture`**: the design must fit the documented architecture (coupling direction, adapter pattern, config via `AKConfig`, pluggable interfaces), not re-derive it. Its **House Patterns for New Features** section is the rubric every design is held to: pluggable by default (ABC + factory + dotted-path BYO, even when one backend ships first), reuse of existing configuration over new knobs (existing config implicitly enables the feature where it applies), and classes over script-style functions. A design that departs from one of them says so in an explicit point with the reason; a silent departure is a review finding. When the change adds a component of a kind covered by an `ak-dev-new-*` skill (framework adapter, guardrail provider, knowledge base, messaging integration, multimodal storage, tracing provider, sandbox provider, queue transport), load that skill too: its checklist defines what "complete" means for the requirements.
+1. Read **`ak-dev-architecture`** by section (`ak-dev-sdlc`, `token-use.md`): the design must fit the documented architecture (coupling direction, adapter pattern, config via `AKConfig`, pluggable interfaces), not re-derive it. Its **House Patterns for New Features** section is the rubric every design is held to: pluggable by default (ABC + factory + dotted-path BYO, even when one backend ships first), reuse of existing configuration over new knobs (existing config implicitly enables the feature where it applies), and classes over script-style functions. A design that departs from one of them says so in an explicit point with the reason; a silent departure is a review finding. When the change adds a component of a kind covered by an `ak-dev-new-*` skill (framework adapter, guardrail provider, knowledge base, messaging integration, multimodal storage, tracing provider, sandbox provider, queue transport), load that skill too: its checklist defines what "complete" means for the requirements.
 2. Do a **scoped evidence pass**: read the code the change touches well enough that every point you write is verified, and record `path:line` for the claims that motivate the change. The document stays point-form, but the points must still be true.
 3. If a `research/` folder exists (or you just did investigation worth keeping), draw the Motivation and decisions from it. If the investigation is worth preserving but isn't captured yet, write it under `research/` first (see Optional: `research/`).
 
@@ -144,7 +144,7 @@ Record one design decision for each choice a reviewer could have made differentl
 
 ### Step 1: Load the Standards to Design Against
 
-Load these skills before writing, so the spec fits the documented architecture instead of re-deriving it:
+Load these skills before writing, the two long ones by section (`ak-dev-sdlc`, `token-use.md`), so the spec fits the documented architecture instead of re-deriving it:
 
 1. **`ak-dev-architecture`** (always): design principles, core abstractions, coupling rules, directory structure.
 2. **`ak-dev-code-quality`** (always): the conventions the implementation must follow (typing, logging, formatting, commit/PR rules).

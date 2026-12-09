@@ -25,18 +25,19 @@ the two reports D9 asks for.
 ## Iteration 1: Shared rules (`ak-dev-sdlc`)
 
 - **Goal:** the shared skill exists, so every later skill can cite its sections by name.
-- **Files:** create `.agents/skills/ak-dev-sdlc/SKILL.md`, and `develop-sync.md` and `routing.md` beside it.
+- **Files:** create `.agents/skills/ak-dev-sdlc/SKILL.md`, and `develop-sync.md`, `routing.md` and `token-use.md`
+  beside it.
 - **Steps:**
   1. Write the frontmatter and H1 ("Rules for the four new skill files", rules 1, 2 and 8; "`ak-dev-sdlc` (new)").
   2. Write the ten H2 sections in the given order, with their tables, commands and blocks ("`ak-dev-sdlc` (new)").
-  3. Write `develop-sync.md` from the rules listed under "**`develop-sync.md`**", and `routing.md` from those
-     under "**`routing.md`**".
+  3. Write `develop-sync.md` from the rules listed under "**`develop-sync.md`**", `routing.md` from those
+     under "**`routing.md`**", and `token-use.md` from those under "**`token-use.md`**".
   4. Count the words. When `SKILL.md` is over 1,700, cut the examples in parentheses first, then other
      explanation (rule 9).
 - **Closes:** none.
 - **Verify:**
   - `wc -w .agents/skills/ak-dev-sdlc/SKILL.md` prints 1,700 or fewer; `wc -w` prints 500 or fewer for
-    `develop-sync.md` and 400 or fewer for `routing.md`.
+    `develop-sync.md`, 400 or fewer for `routing.md` and 300 or fewer for `token-use.md`.
   - `grep -c '^## ' .agents/skills/ak-dev-sdlc/SKILL.md` prints 10.
   - `grep -ci "no issue" .agents/skills/ak-dev-sdlc/SKILL.md .agents/skills/ak-dev-sdlc/develop-sync.md` prints 0 for both.
 

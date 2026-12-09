@@ -29,7 +29,7 @@ Every change to Open Agent Kernel (OAK) follows one flow, with one skill per sta
 | 6 Pull request | `ak-dev-raise-pr` | the branch | the PR, the issue update | the PR is open |
 | 7 Review | `ak-dev-review-pr` | the PR, the issue, the spec set | one review | the review is posted |
 
-A stage report names the next skill in its handover block. To find the stage of an issue without one, follow `routing.md`, beside this file.
+A stage report names the next skill in its handover block. To find the stage of an issue without one, follow `routing.md`, beside this file. Token rules: `token-use.md`, beside this file.
 
 ## Issue Gate
 

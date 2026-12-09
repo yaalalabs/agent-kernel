@@ -43,49 +43,43 @@ Gather everything first:
 # Metadata, with the linked issues
 gh pr view <N> --json number,title,body,author,baseRefName,headRefName,headRefOid,state,isDraft,additions,deletions,changedFiles,closingIssuesReferences,url
 
-# The changed files. The `files` field of `gh pr view` stops at 100 and is not used.
-gh api repos/{owner}/{repo}/pulls/<N>/files --paginate --jq '.[].filename'
+# The changed files with their status. The `files` field of `gh pr view` stops at 100 and is not used.
+gh api repos/{owner}/{repo}/pulls/<N>/files --paginate --jq '.[] | "\(.status) \(.filename)"'
 
-# The full diff
-gh pr diff <N>
+# Discussion, inline comments and earlier reviews, for Step 6. STRIP drops the markup bots wrap around their text.
+STRIP='gsub("<!--[\\s\\S]*?-->|<picture>[\\s\\S]*?</picture>|<details>[\\s\\S]*?</details>"; "")'
+gh api repos/{owner}/{repo}/issues/<N>/comments --paginate --jq ".[] | {user: .user.login, body: (.body | $STRIP)}"
+gh api repos/{owner}/{repo}/pulls/<N>/comments --paginate --jq ".[] | {id, user: .user.login, path, line: (.line // .original_line), commit_id, body: (.body | $STRIP)}"
+gh api repos/{owner}/{repo}/pulls/<N>/reviews --paginate --jq ".[] | select(.body != \"\") | {id, user: .user.login, commit_id, body: (.body | $STRIP)}"
 
-# Discussion, inline comments and earlier reviews, for Step 6
-gh pr view <N> --comments
-gh api repos/{owner}/{repo}/pulls/<N>/comments --paginate
-gh api repos/{owner}/{repo}/pulls/<N>/reviews --paginate
-
-# CI status. Checks that are still running are reported as pending: the review does not wait for them.
-gh pr checks <N>
+# CI status: the jobs that did not pass (no output: all passed). Checks that are still running are reported as pending: the review does not wait for them.
+gh pr checks <N> --json name,bucket --jq '.[] | select(.bucket != "pass" and .bucket != "skipping") | "\(.bucket) \(.name)"'
 ```
+
+These calls return only the fields the review uses (`ak-dev-sdlc`, `token-use.md`). Unfiltered, they are several times larger than the diff.
 
 The linked issues are the numbers in `closingIssuesReferences` plus each `#<n>` in the PR body that follows `Fixes`, `Closes`, `Resolves`, `Relates to` or `Related to` (any case). Read each with `gh issue view <n> --json number,title,body,state`, before any code. `Relates to` marks a partial PR, which claims only the done items its description ticks.
 
-Then make the PR head readable locally **without touching the developer's working tree**:
+Then make the PR head readable locally **without touching the developer's working tree**, and take the diff from the merge base with the base branch (`baseRefName`):
 
 ```bash
 git fetch origin pull/<N>/head:refs/remotes/pr/<N>
-git show pr/<N>:<path>          # read any file at the PR head
-```
-
-Never run `gh pr checkout`: it would switch the developer's branch.
-
-Check freshness against the base branch (`baseRefName`):
-
-```bash
 git fetch origin <base>
 BASE=$(git merge-base origin/<base> pr/<N>)
-git diff --name-only "$BASE" origin/<base>
+git diff "$BASE" pr/<N> --diff-filter=a      # the diff, without the added files
+git show pr/<N>:<path>                       # any file at the PR head
+git diff --name-only "$BASE" origin/<base>   # what the base branch changed since
 ```
 
-A file in both that list and the PR's file list is a stale file.
+Never run `gh pr checkout`: it would switch the developer's branch. A file in both the last list and the PR's file list is a stale file.
 
-Read every changed source file in full at the PR head, not just the diff hunks. When that is not possible, record the files or directories left unread for the summary.
+Read every changed source file in full at the PR head, not just the diff hunks. An added file is read once: its full text is its diff. When that is not possible, record the files or directories left unread for the summary.
 
 While listing the changed files, check whether the PR includes spec documents: any added or modified `design.md`, `spec.md`, or `plan.md` under `docs/specs/<issue-number>-<short-title>/` (case-insensitive; also match a bare `spec.md` elsewhere from before the staged layout). If any exists, Step 3 is mandatory and runs before any code is reviewed.
 
 ## Step 2: Load the Standards to Review Against
 
-Load these skills and use them as the review rubric. Do not review from memory. A rubric skill that the PR itself changes is read from the base branch.
+Load these skills and use them as the review rubric. Do not review from memory. A rubric skill that the PR itself changes is read from the base branch. The two long ones are read by section (`ak-dev-sdlc`, `token-use.md`).
 
 1. **`ak-dev-code-quality`**, always: formatting, typing, logging, Python style, commit conventions, PR guidelines.
 2. **`ak-dev-architecture`** and **`ak-dev-testing-conventions`**, when the PR changes a file under `ak-py/`, `examples/` or `ak-deployment/`. The first holds the design principles and the **House Patterns for New Features** that every new feature is reviewed against; the second holds the test patterns and CI workflows.
@@ -252,7 +246,7 @@ Fetch the comments and reviews of Step 1 again: other reviewers post while a rev
 An earlier review whose body opens with `**Ready` or `**Not ready`, or whose inline comments open with a severity tag, is an earlier pass of this skill. When one exists:
 
 1. Each earlier finding gets one status: `fixed` (the code at the head no longer has the problem, verified by reading it and not by the author's reply), `open`, or `withdrawn` (the reply shows the finding was wrong).
-2. The new review covers `git diff <commit_id of the earlier review> pr/<N>` in full, on every dimension.
+2. The new review covers `git diff <commit_id of the earlier review> pr/<N> -- <the file list of Step 1>` in full, on every dimension. Without the file list, a merge of the base branch since that review enters the diff.
 3. An `open` finding is not posted again. The summary lists it with its link.
 
 ## Step 7: Post the Review to the PR
