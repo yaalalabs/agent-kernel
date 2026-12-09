@@ -344,7 +344,7 @@ the kind.
 **Preconditions**
 
 1. `gh auth status` succeeds. Otherwise `State: blocked`, `Needs human: run gh auth login`.
-2. The repository resolves from the `origin` remote.
+2. `gh repo view --json nameWithOwner --jq .nameWithOwner` prints the repository of the `origin` remote.
 
 **Steps**
 
@@ -377,19 +377,25 @@ the kind.
    requester's word. Create with:
 
    ```bash
+   # the labels that exist
+   gh label list --limit 200 --json name --jq '.[].name'
+   # the issue types that exist (prints nothing when the repository has none)
+   gh api graphql -F owner='{owner}' -F name='{repo}' -f query='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){issueTypes(first:20){nodes{name}}}}' --jq '.data.repository.issueTypes.nodes[]?.name'
    gh issue create --title "<prefix><title>" --body-file <file> --type <type> --label <label> --assignee <login>
    ```
 
    - The title is the template prefix followed by one line that states the outcome, with no final period.
-   - `--label` is passed once per template label that exists in `gh label list --limit 200 --json name`. A
-     label that does not exist is skipped and named in the report.
+   - `--label` is passed once per template label that the first command lists. A label that it does not list
+     is skipped and named in the report.
    - `--assignee` is passed once per assignee in the template front matter.
-   - When `--type` is rejected (issue types are not set up for the repository), run the search of Step 1 first:
-     the failed call may already have created the issue. Complete that one (Step 7). Otherwise create without
-     `--type`. Say so in the report.
-7. Complete mode: map the existing text into the sections, add what is missing, and update with
-   `gh issue edit <n> --body-file <file>`, adding `--type <type>` when the type is unset. When the issue's
-   author is not the current user (`gh api user --jq .login`), the original body is kept at the end:
+   - `--type` is passed only when the second command lists the type. Otherwise the issue is created without
+     it, and the report says so.
+   - When the create call still fails on `--type`, run the search of Step 1 first: the failed call may already
+     have created the issue. Complete that one (Step 7). Otherwise create without `--type`.
+7. Complete mode: read the issue with `gh issue view <n> --json title,body,author,issueType,labels`, map the
+   existing text into the sections, add what is missing, and update with
+   `gh issue edit <n> --body-file <file>`, adding `--type <type>` when `issueType` is null. When `author.login`
+   is not the current user (`gh api user --jq .login`), the original body is kept at the end:
 
    ```markdown
    <details><summary>Original description</summary>
@@ -525,7 +531,7 @@ The skill keeps its file and its three stages. The changes, by section of today'
 | `## Stage 1` (`:82-135`) | Rewrite as specified below. |
 | `## Stage 2` (`:139-255`) | Step 3 (`:167-177`) moves to Stage 1. The template (`:183-229`) moves to `templates/spec.md`. The rest as specified below. |
 | `## Stage 3` (`:259-294`) | The template (`:263-291`) moves to `templates/plan.md`. The rest as specified below. |
-| (new) `## After plan.md` | Add: commit the documents, because the sync needs a clean tree; run `ak-dev-sdlc`, *Develop Sync*; then edit the issue once: add the spec folder under References, and apply any item change the requester agreed to. |
+| (new) `## After plan.md` | Add: commit the documents, because the sync needs a clean tree; run `ak-dev-sdlc`, *Develop Sync*; then edit the issue once: add the spec folder under References, and apply any item change the requester agreed to. The step gives the two commands of SD30. |
 | `## PR Guidance` (`:298-308`) | Delete. Its rules move to `ak-dev-raise-pr`. |
 | `## Output Expectations` (`:310-320`) | Rename to `## Output`. Keep items 1 to 4. Replace item 5 and `:320` with: the line `Writes: files under docs/specs/; commits of them; one merge commit; one issue edit.`; the report ends with the handover block; `Stage` is `design`, `spec` or `plan`. |
 | (new) `## Next` | With review stops on: the same skill for the next document, after the requester's word. After `plan.md`: `ak-dev-implement-issue`. |
@@ -801,9 +807,10 @@ H1: `# Implement an Issue`
    own `Verify`.
 5. Short path. Implement from the issue: one step per `R`, within each `T`, with tests by
    `ak-dev-testing-conventions`. Then run `make lint-check-all` on the condition of step 4.
-6. Review findings. When the branch has an open PR whose review has open findings, they are the work. Read the
-   review and its inline comments (`gh api repos/{owner}/{repo}/pulls/<n>/reviews` and `.../pulls/<n>/comments`),
-   fix each finding, run the checks of the code it touches, and commit with a message in the form of step 3. A
+6. Review findings. When the branch has an open PR (`gh pr list --head <branch> --state open --json number`)
+   whose review has open findings, they are the work. Read the review and its inline comments
+   (`gh api repos/{owner}/{repo}/pulls/<n>/reviews --paginate` and
+   `gh api repos/{owner}/{repo}/pulls/<n>/comments --paginate`), fix each finding, run the checks of the code it touches, and commit with a message in the form of step 3. A
    finding that is wrong is not fixed: the report says why, for the requester to answer on the PR.
 7. A deviation from `spec.md` that is implementation level is written into `spec.md` (and `plan.md`) in the same
    commit and listed in the report. A design-level one follows the `design` row of `ak-dev-sdlc`, *Develop Sync*.
@@ -816,7 +823,8 @@ H1: `# Implement an Issue`
 
 **Output:** the iterations completed, the deviations, a table of each `D` with pass or fail.
 `Writes: one commit per plan iteration, or one on the short path; one commit per round of review fixes; one merge commit; an edit of the issue only to add a T, a D or an open question.`
-`Stage: code`. The skill does not push and does not open a PR.
+`Stage: code`. The skill does not push and does not open a PR. A second bullet gives the two commands that
+edit the issue (SD30).
 
 **Next:** `ak-dev-raise-pr` when every `D` checked in step 9 passes, and after a round of review fixes, so that
 the fixes reach the PR; otherwise this skill again.
@@ -859,7 +867,9 @@ is missing or its `Progress` list has an unticked line.
    requester's word (`ak-dev-sdlc`, *Review Stops and Questions*): create a follow-up issue with
    `ak-dev-create-issue`, and mark the item in the issue as `(deferred to #<m>)`.
 4. Run the consistency pass (`ak-dev-sdlc`, *Consistency*) and fix each stale artifact, a missing changelog
-   fragment included (`ak-dev-sync-changelog-from-branch`). In the issue, tick the done items that passed.
+   fragment included (`ak-dev-sync-changelog-from-branch`). In the issue, tick the done items that passed:
+   fetch the body with `gh issue view <n> --json body --jq .body > <file>`, edit the file, and send it with
+   `gh issue edit <n> --body-file <file>`. Steps 3 and 11 edit the issue the same way.
 5. Commit the changes of steps 1 to 4.
 6. Write the title: Conventional Commits, `type(scope): description`, with `!` for a breaking change. A
    spec-only PR is titled `docs: add <documents> for #<n> <short title>`, where `<documents>` names what it adds:
@@ -876,8 +886,9 @@ is missing or its `Progress` list has an unticked line.
      `research/` folder ships with the `design.md` it backs.
 8. Changelog label: when the branch adds or changes no fragment under `changelog.d/` and the title type is `feat`, `fix`,
    `perf`, `refactor`, `build` or `chore`, the Changelog Check fails until a maintainer adds the `no-changelog`
-   label: the skill asks for it under `Needs human`. (A fragment that is missing is written in step 4, so that
-   step 5 commits it.)
+   label: the skill asks for it under `Needs human`. When the PR exists,
+   `gh pr view <number> --json labels --jq '.labels[].name'` shows whether the label is already set. When it
+   is, nothing is asked. (A fragment that is missing is written in step 4, so that step 5 commits it.)
 9. Push with `git push -u origin <branch>`. A rejected push stops the skill with `State: blocked`; it never forces.
 10. When `gh pr list --head <branch> --state open --json number` returns a PR, refresh it with
     `gh pr edit <number> --title "<title>" --body-file <file>`. Otherwise create it with
@@ -1521,6 +1532,21 @@ still accepts `+<slug>` fragments; the bundled skills under `ak-py/src/agentkern
     predates the format switches the format checks off for its whole spec set; a `[nit]` may carry a suggestion
     block. Left as they are: a `Not ready` line names what blocks it and carries no count, and a `Why` line
     alone does not forbid a `Chosen` line.
+- **SD30: A step that reads or writes GitHub carries its `gh` command** (asked for by the maintainer on
+  2026-12-09, so that a run does not spend calls on working a command out).
+  - Chosen: the command is written in the step that uses it, with the exact fields. Added: the repository check,
+    the list of issue types and the read of an existing issue in `ak-dev-create-issue`; the lookup of the open
+    PR and `--paginate` on its reviews and comments in `ak-dev-implement-issue` (a page holds 30 entries); the
+    label check in `ak-dev-raise-pr`; and, wherever a skill edits an issue body, the pair
+    `gh issue view <n> --json body --jq .body > <file>` and `gh issue edit <n> --body-file <file>`
+    (`ak-dev-write-spec`, `ak-dev-implement-issue`, `ak-dev-raise-pr`).
+  - `ak-dev-create-issue` lists the issue types before it creates, and passes `--type` only for a type in the
+    list. The search after a rejected `--type` stays for a call that fails all the same.
+  - Each command was run against the repository on 2026-12-09 (the read ones), or checked against
+    `gh <command> --help` of gh 2.96.0 (the write ones).
+  - Unchanged: `ak-dev-review-pr`, `ak-dev-sdlc` and `routing.md` already give a command for each GitHub step.
+  - Rejected: one command sheet in `ak-dev-sdlc` (it is 8 words under its cap, and a step would point to a
+    second place). The pair is repeated in three skills because it is a command, not a rule.
 
 ## Error handling
 

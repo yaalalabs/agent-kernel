@@ -41,7 +41,7 @@ Build what an Open Agent Kernel (OAK) issue asks for, on its branch, and leave e
    6. With review stops on (`ak-dev-sdlc`, *Review Stops and Questions*), stop with `State: waiting-for-human`. Otherwise take the next line.
 4. The Tests iteration runs the full suite (`cd ak-py && uv run pytest`) and `make lint-check-all` when the branch changes a file under `ak-py/` or `examples/` that is not Markdown. Every other iteration runs only its own `Verify`.
 5. **Short path.** Implement from the issue: one step per `R`, inside the limits each `T` sets, with tests written by `ak-dev-testing-conventions`. Then run `make lint-check-all` on the condition of step 4.
-6. **Review findings.** When the branch has an open pull request whose review has open findings, they are the work. Read the review and its inline comments (`gh api repos/{owner}/{repo}/pulls/<n>/reviews` and `.../pulls/<n>/comments`), fix each finding, run the checks of the code it touches, and commit with a message in the form of step 3. A finding that is wrong is not fixed: the report says why, for the requester to answer on the pull request.
+6. **Review findings.** When the branch has an open pull request (`gh pr list --head <branch> --state open --json number`) whose review has open findings, they are the work. Read the review and its inline comments (`gh api repos/{owner}/{repo}/pulls/<n>/reviews --paginate` and `gh api repos/{owner}/{repo}/pulls/<n>/comments --paginate`), fix each finding, run the checks of the code it touches, and commit with a message in the form of step 3. A finding that is wrong is not fixed: the report says why, for the requester to answer on the pull request.
 7. **Deviations.** When the code must differ from `spec.md` at implementation level (a name, a path, a signature, a default), write the change into `spec.md` and `plan.md` in the same commit and list it in the report. A design-level deviation follows the `design` row of the develop sync procedure.
 8. **End of branch**, which on the full path is the last plan iteration: run `ak-dev-sync-docs-from-branch`, `ak-dev-sync-skills-from-branch` and `ak-dev-sync-changelog-from-branch`. On the short path the one commit follows them, with a message in the form of step 3.
 9. **Self-check each `D`** with the check the Done map of `spec.md` names, or with the item's own command on the short path. A `D` that fails is fixed and checked again, with the three-run limit of step 3. A `D` listed under After the pull request in `plan.md` is left to `ak-dev-raise-pr`.
@@ -50,6 +50,7 @@ Build what an Open Agent Kernel (OAK) issue asks for, on its branch, and leave e
 
 - The iterations completed, the deviations, and a table of each `D` with pass or fail.
 - `Writes:` one commit per plan iteration, or one on the short path; one commit per round of review fixes; one merge commit; an edit of the issue only to add a `T`, a `D` or an open question. This skill does not push and does not open a pull request.
+- To edit the issue, fetch the body with `gh issue view <n> --json body --jq .body > <file>`, edit the file, and send it with `gh issue edit <n> --body-file <file>`.
 - The report ends with the handover block (`ak-dev-sdlc`, *Handover Block*), with `Stage: code`.
 
 ## Next

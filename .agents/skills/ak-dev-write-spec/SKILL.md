@@ -220,7 +220,7 @@ Walk this checklist before calling the spec done. These are the gaps reviews fin
 
 1. Commit the documents, because the sync needs a clean tree.
 2. Run `ak-dev-sdlc`, *Develop Sync*.
-3. Edit the issue once: add the spec folder under References, and apply any item change the requester agreed to.
+3. Edit the issue once: add the spec folder under References, and apply any item change the requester agreed to. To do it, fetch the body with `gh issue view <n> --json body --jq .body > <file>`, edit the file, and send it with `gh issue edit <n> --body-file <file>`.
 
 ## Output
 

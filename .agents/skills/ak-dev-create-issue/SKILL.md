@@ -25,7 +25,7 @@ Turn a request into a GitHub issue that the rest of the Open Agent Kernel (OAK) 
 ## Preconditions
 
 1. `gh auth status` succeeds. Otherwise report `State: blocked` with `Needs human: run gh auth login`.
-2. The repository resolves from the `origin` remote. Otherwise report `State: blocked` and name the remote.
+2. `gh repo view --json nameWithOwner --jq .nameWithOwner` prints the repository of the `origin` remote. Otherwise report `State: blocked` and name the remote.
 
 ## Steps
 
@@ -52,14 +52,19 @@ Turn a request into a GitHub issue that the rest of the Open Agent Kernel (OAK) 
 6. **Create the issue.** Write the body to a file from `mktemp`. In an interactive session, show the draft and create or edit the issue on the requester's word.
 
    ```bash
+   # the labels that exist
+   gh label list --limit 200 --json name --jq '.[].name'
+   # the issue types that exist (prints nothing when the repository has none)
+   gh api graphql -F owner='{owner}' -F name='{repo}' -f query='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){issueTypes(first:20){nodes{name}}}}' --jq '.data.repository.issueTypes.nodes[]?.name'
    gh issue create --title "<prefix><title>" --body-file <file> --type <type> --label <label> --assignee <login>
    ```
 
    - The title is the template's prefix followed by one line that states the outcome, with no final period.
-   - Pass `--label` once per template label that exists in `gh label list --limit 200 --json name`. Skip a label that does not exist and name it in the report.
+   - Pass `--label` once per template label that the first command lists. Skip a label that it does not list and name it in the report.
    - Pass `--assignee` once per assignee in the template's front matter.
-   - When `--type` is rejected (issue types are not set up for the repository), run the search of Step 1 first: the failed call may already have created the issue. Complete that one (Step 7). Otherwise create without `--type`. Say so in the report.
-7. **Complete an existing issue.** Map its text into the sections, add what is missing, and update it with `gh issue edit <n> --body-file <file>`, adding `--type <type>` when the type is unset. When its author is not the current user (`gh api user --jq .login`), keep the original body at the end:
+   - Pass `--type` only when the second command lists the type. Otherwise create without it and say so in the report.
+   - When the create call still fails on `--type`, run the search of Step 1 first: the failed call may already have created the issue. Complete that one (Step 7). Otherwise create without `--type`.
+7. **Complete an existing issue.** Read it with `gh issue view <n> --json title,body,author,issueType,labels`. Map its text into the sections, add what is missing, and update it with `gh issue edit <n> --body-file <file>`, adding `--type <type>` when `issueType` is null. When `author.login` is not the current user (`gh api user --jq .login`), keep the original body at the end:
 
    ```markdown
    <details><summary>Original description</summary>
