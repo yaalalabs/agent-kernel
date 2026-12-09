@@ -1,9 +1,12 @@
-# ADR-0002: The core never depends on a framework, an integration, a deployment adapter or an API layer
+---
+status: Accepted
+date: 2026-12-09
+issue: 882
+source: "`ak-dev-architecture`, *Design Principles* 1, 2 and 6; the rule is older than this record"
+applies_to: "code under `ak-py/src/agentkernel/core/` or `ak-py/src/agentkernel/pipeline/`"
+---
 
-- **Status:** Accepted
-- **Date:** 2026-12-09 (date recorded; the rule is older)
-- **Source:** `ak-dev-architecture`, *Design Principles* 1, 2 and 6
-- **Applies to:** code under `ak-py/src/agentkernel/core/` or `pipeline/`
+# The core never depends on a framework, an integration, a deployment adapter or an API layer
 
 ## Context
 

@@ -1,9 +1,12 @@
-# ADR-NNNN: <the decision in one sentence>
+---
+status: Accepted
+date: <YYYY-MM-DD, the day the decision was made>
+issue: <the issue number of the file name>
+source: "<where the decision was made: `docs/specs/<folder>/design.md` (DD<n>)>"
+applies_to: "<the paths or the kind of change, as the index will show it>"
+---
 
-- **Status:** Accepted
-- **Date:** <YYYY-MM-DD, the day the decision was made>
-- **Source:** #<issue>, `docs/specs/<folder>/design.md` (DD<n>)
-- **Applies to:** <the paths or the kind of change, as the index will show it>
+# <the decision in one sentence>
 
 ## Context
 

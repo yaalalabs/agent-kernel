@@ -1,9 +1,12 @@
-# ADR-0006: The changelog is built from one fragment file per change
+---
+status: Accepted
+date: 2026-11-25
+issue: 664
+source: "`docs/specs/664-changelog/design.md`, merged by pull request #1012"
+applies_to: "a change to how the changelog is built (`towncrier.toml`, `scripts/changelog_fragments.py`, `.github/workflows/publish.yaml`, `.github/workflows/changelog-check.yaml`), or an edit of `CHANGELOG.md`"
+---
 
-- **Status:** Accepted
-- **Date:** 2026-11-25
-- **Source:** #664, `docs/specs/664-changelog/design.md`, merged by #1012
-- **Applies to:** `changelog.d/`, `CHANGELOG.md`, `.github/workflows/publish.yaml`
+# The changelog is built from one fragment file per change
 
 ## Context
 

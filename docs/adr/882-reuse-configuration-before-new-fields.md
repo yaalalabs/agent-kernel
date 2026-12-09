@@ -1,9 +1,12 @@
-# ADR-0004: A feature reuses existing configuration before it adds a field
+---
+status: Accepted
+date: 2026-09-07
+issue: 882
+source: "`ak-dev-architecture`, *House Patterns for New Features* 2, added by pull request #702; recorded on 2026-12-09"
+applies_to: "`AKConfig` (`ak-py/src/agentkernel/core/config.py`)"
+---
 
-- **Status:** Accepted
-- **Date:** 2026-09-07 (recorded 2026-12-09)
-- **Source:** `ak-dev-architecture`, *House Patterns for New Features* 2, added by #702
-- **Applies to:** `AKConfig` (`ak-py/src/agentkernel/core/config.py`)
+# A feature reuses existing configuration before it adds a field
 
 ## Context
 

@@ -61,13 +61,13 @@ flowchart LR
     `ak-dev-review-pr`; shared rules in `ak-dev-sdlc`.
   - Rejected: one large "deliver" skill (an agent loads every stage to run one, and a stage cannot go to its own
     agent). Rejected: shared rules repeated in each skill (they drift and every skill grows).
-  - ADR: `docs/adr/0007-one-flow-from-issue-to-pull-request.md`.
+  - ADR: `docs/adr/882-one-flow-from-issue-to-pull-request.md`.
 - **DD2: The stage of an issue is read from its artifacts, never stored separately.**
   - Chosen: the issue, `design.md` and its `Status` line, `spec.md`, `plan.md` and its progress list, the open
     PR. A person's approval of a design is recorded on that `Status` line (answer to Q3).
   - Rejected: stage or approval labels, or a project-board field (a second copy that goes stale and needs label
     rights).
-  - ADR: `docs/adr/0007-one-flow-from-issue-to-pull-request.md`.
+  - ADR: `docs/adr/882-one-flow-from-issue-to-pull-request.md`.
 - **DD3: Items carry stable IDs:** requirements `R1`, technical requirements `T1`, done items `D1`, design
   decisions `DD1`, open questions `Q1`.
   - Why: later artifacts cite IDs, so coverage and consistency checks are mechanical and a comment can name its item.
@@ -89,7 +89,7 @@ flowchart LR
 - **DD8: Every PR needs an issue, except PRs opened by automation (answer to Q4).**
   - Why: the issue gate creates the issue when none exists, so a small fix costs one skill run.
   - Rejected: only `feat`, `fix`, `perf` and `refactor` PRs (docs and chore work would stay untracked).
-  - ADR: `docs/adr/0007-one-flow-from-issue-to-pull-request.md`.
+  - ADR: `docs/adr/882-one-flow-from-issue-to-pull-request.md`.
 - **DD9: Skills never widen git authority.** Each lists its writes (commit, merge commit, push, PR, issue edit).
   - Interactive sessions keep the git rules for agents (`AGENTS.md:239-241`): confirm before each commit; push
     and open a PR only when asked (running `ak-dev-raise-pr` is that request).
@@ -142,10 +142,13 @@ flowchart LR
 - **DD18: Decisions that later changes must follow are kept as records in `docs/adr/` (decided by the requester
   on 2026-12-09).**
   - Chosen: one short record per decision, an index in `docs/adr/README.md`, seven records to start. The design
-    stage reads the index and writes new records. The review checks a change against them.
+    stage reads the index and writes new records. The review checks a change against them. A record is named
+    by the issue whose design made the decision (`docs/adr/<issue>-<slug>.md`), and its metadata is front
+    matter.
   - Rejected: decisions kept only in the spec folders (65 of them, and most decisions in them are local to one
     change). Rejected: the reasons added to `ak-dev-architecture` (it is rewritten as the code changes).
-  - ADR: `docs/adr/0001-record-architecture-decisions.md`.
+    Rejected: a running number for each record (two branches that each add a record take the same number).
+  - ADR: `docs/adr/882-record-architecture-decisions.md`.
 
 ## Requirements
 

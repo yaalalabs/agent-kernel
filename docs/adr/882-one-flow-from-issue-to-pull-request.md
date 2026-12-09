@@ -1,9 +1,12 @@
-# ADR-0007: Every change starts from a GitHub issue and follows one flow, with one skill per stage
+---
+status: Accepted
+date: 2026-12-09
+issue: 882
+source: "`docs/specs/881-882-sdlc-skill-flow/design.md` (DD1, DD2, DD8)"
+applies_to: "a change to the flow: `ak-dev-sdlc`, a stage skill, the issue or pull request templates"
+---
 
-- **Status:** Accepted
-- **Date:** 2026-12-09
-- **Source:** #882, `docs/specs/881-882-sdlc-skill-flow/design.md` (DD1, DD2, DD8)
-- **Applies to:** a change to the flow: `ak-dev-sdlc`, a stage skill, the issue or pull request templates
+# Every change starts from a GitHub issue and follows one flow, with one skill per stage
 
 ## Context
 

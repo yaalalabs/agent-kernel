@@ -176,7 +176,7 @@ the two reports D9 asks for.
 
 ## Iteration 9: Token use and decision records
 
-Added on 2026-12-09, after the first review rounds, on the requester's word (SD34 to SD37 of `spec.md`).
+Added on 2026-12-09, after the first review rounds, on the requester's word (SD34 to SD38 of `spec.md`).
 
 - **Goal:** a run reads only what its step needs, and the decisions that later changes must follow have one place.
 - **Files:** `.agents/skills/ak-dev-sdlc/token-use.md`; `.agents/skills/ak-dev-architecture/SKILL.md` and its
@@ -188,7 +188,7 @@ Added on 2026-12-09, after the first review rounds, on the requester's word (SD3
      section at its file (SD35).
   3. Cut the descriptions (SD36).
   4. Create `docs/adr/` with its index, its template and seven records, and name it in the spec, review, flow
-     and architecture skills (SD37).
+     and architecture skills (SD37, SD38).
 - **Closes:** D12, D13.
 - **Verify:** Testing 1, 9, 10 and 11 of `spec.md`. This iteration updates its own docs surfaces (`AGENTS.md`,
   `docs/docs/agent-skills.md`), and it needs no changelog fragment: it changes dev skills and repository

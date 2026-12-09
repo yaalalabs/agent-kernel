@@ -1,9 +1,12 @@
-# ADR-0003: Every touchpoint with an external system is an interface with thin adapters behind a factory
+---
+status: Accepted
+date: 2026-09-07
+issue: 882
+source: "`ak-dev-architecture`, *House Patterns for New Features* 1, added by pull request #702; recorded on 2026-12-09"
+applies_to: "a new backend, provider, store, transport or integration"
+---
 
-- **Status:** Accepted
-- **Date:** 2026-09-07 (recorded 2026-12-09)
-- **Source:** `ak-dev-architecture`, *House Patterns for New Features* 1, added by #702
-- **Applies to:** a new backend, provider, store, transport or integration
+# Every touchpoint with an external system is an interface with thin adapters behind a factory
 
 ## Context
 

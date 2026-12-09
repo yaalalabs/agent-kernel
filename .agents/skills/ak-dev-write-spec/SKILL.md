@@ -101,7 +101,7 @@ docs/specs/<issue>-<slug>/
 1. Load **`ak-dev-architecture`**, and the reference files its table names for the change: the design must fit the documented architecture (coupling direction, adapter pattern, config via `AKConfig`, pluggable interfaces), not re-derive it. Its **House Patterns for New Features** section is the rubric every design is held to: pluggable by default (ABC + factory + dotted-path BYO, even when one backend ships first), reuse of existing configuration over new knobs (existing config implicitly enables the feature where it applies), and classes over script-style functions. A design that departs from one of them says so in an explicit point with the reason; a silent departure is a review finding. When the change adds a component of a kind covered by an `ak-dev-new-*` skill (the path table of `ak-dev-review-pr`, Step 2, lists them), load that skill too: its checklist defines what "complete" means for the requirements.
 2. Do a **scoped evidence pass**: read the code the change touches well enough that every point you write is verified, and record `path:line` for the claims that motivate the change. The document stays point-form, but the points must still be true.
 3. If a `research/` folder exists (or you just did investigation worth keeping), draw the Motivation and decisions from it. If the investigation is worth preserving but isn't captured yet, write it under `research/` first (see Optional: `research/`).
-4. Read the index of the architecture decision records in `docs/adr/README.md`, then each record whose `Applies to` matches the change. The design follows them. A departure is a design decision that names the record, by rule 3 of that file.
+4. Read the index of the architecture decision records in `docs/adr/README.md`, then each accepted record whose `applies_to` matches the change, as that file defines it. The design follows them. A departure is a design decision whose `Why` line names the record, by rule 3 of that file.
 
 ### Make the Design Decisions
 
@@ -117,7 +117,7 @@ Design decisions are made here. Design within the documented rules, and when the
 
 Record one design decision for each choice a reviewer could have made differently, in the template's form. Write `Why` only when `Chosen` and `Rejected` do not already say it. A decision with no second option has a `Why` line alone.
 
-A decision that meets the three conditions of `docs/adr/README.md` also gets a record: write `docs/adr/NNNN-<slug>.md` from `docs/adr/template.md`, add its row to the index, and end the decision with its `ADR:` line.
+A decision that meets the three conditions of `docs/adr/README.md` also gets a record: write `docs/adr/<issue>-<slug>.md` from `docs/adr/template.md`, add its row to the index, and end the decision with its `ADR:` line.
 
 ### Write the Document
 

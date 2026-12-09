@@ -1,9 +1,12 @@
-# ADR-0005: Feature logic is written as classes, not as script-style functions
+---
+status: Accepted
+date: 2026-09-07
+issue: 882
+source: "`ak-dev-architecture`, *House Patterns for New Features* 3, added by pull request #702, and `ak-dev-code-quality`; recorded on 2026-12-09"
+applies_to: "a new component (class, module or entry point) under `ak-py/src/agentkernel/`"
+---
 
-- **Status:** Accepted
-- **Date:** 2026-09-07 (recorded 2026-12-09)
-- **Source:** `ak-dev-architecture`, *House Patterns for New Features* 3, added by #702; `ak-dev-code-quality`
-- **Applies to:** a new component (class, module or entry point) under `ak-py/src/agentkernel/`
+# Feature logic is written as classes, not as script-style functions
 
 ## Context
 

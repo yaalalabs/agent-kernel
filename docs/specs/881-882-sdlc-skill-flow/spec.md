@@ -36,7 +36,7 @@ normative: every clause must appear in the file, and the wording may be tightene
 | `.agents/skills/ak-dev-architecture/SKILL.md`, `.agents/skills/ak-dev-testing-conventions/SKILL.md` | modify: the long sections move out (SD35), the description is cut (SD36) |
 | `.agents/skills/ak-dev-architecture/references/` (17 files), `.agents/skills/ak-dev-testing-conventions/test-files.md`, `ci-workflows.md` | create, from the moved sections (SD35) |
 | `.agents/skills/ak-dev-sync-skills-from-branch/SKILL.md`, `.agents/skills/ak-dev-sync-skills-and-docs-from-commit/SKILL.md`, `.github/workflows/auto-sync-skills-docs.yaml` | modify: reference files and the description rule (SD35, SD36) |
-| `docs/adr/README.md`, `template.md`, `0001` to `0007` | create (SD37) |
+| `docs/adr/README.md`, `template.md`, seven records named `<issue>-<slug>.md` | create (SD37, SD38) |
 | `.agents/skills/ak-dev-write-spec/templates/design.md` | modify, one line (SD37) |
 | `changelog.d/README.md` | modify, one line |
 | `scripts/changelog_fragments.py` | modify, one message string |
@@ -662,7 +662,7 @@ A decision with no second option has a Why line alone. -->
   - Chosen: <what was chosen>.
   - Rejected: <the option> (<why not>).
   - Why: <the reason, when the two lines above do not already say it>.
-  - ADR: <`docs/adr/NNNN-<slug>.md`, only when the decision also has a record there>.
+  - ADR: <`docs/adr/<issue>-<slug>.md`, only when the decision also has a record there>.
 
 ## Requirements
 
@@ -1740,10 +1740,10 @@ still accepts `+<slug>` fragments; the bundled skills under `ak-py/src/agentkern
 - **SD37: Decisions that later changes must follow are records in `docs/adr/` (on the requester's word,
   2026-12-09; DD18 of `design.md`).**
   - `docs/adr/README.md` holds the three conditions for a record, six rules and the index. `template.md` gives
-    the form: `Status`, `Date`, `Source`, `Applies to`, then Context, Decision, Rejected, Consequences.
-  - Seven records to start: 0001 (this decision), 0002 to 0005 (the framework-agnostic core and the three house
-    patterns, taken from `ak-dev-architecture`), 0006 (changelog fragments, #664) and 0007 (the flow of this
-    change, DD1, DD2 and DD8). Each states only what its source states.
+    the form: front matter (SD38), then Context, Decision, Rejected, Consequences.
+  - Seven records to start: this decision, the framework-agnostic core and the three house patterns (taken
+    from `ak-dev-architecture`), the changelog fragments (#664) and the flow of this change (DD1, DD2 and
+    DD8). Each states only what its source states.
   - Left out: a record for the queue pipeline of #495. Issue #959 (remove direct mode) is open, so that
     decision is still moving and its record belongs to that change.
   - Wiring: `ak-dev-write-spec` Stage 1 reads the index and the records that apply (Prepare, step 4) and writes
@@ -1755,14 +1755,46 @@ still accepts `+<slug>` fragments; the bundled skills under `ak-py/src/agentkern
     files and findings in each: a fix in one package reads `SKILL.md` of the two rubric skills and one
     reference file, and searches the table of test files. Its report led to these changes: a one-off
     exception to a record is a design decision that names it, and only a change of the rule supersedes it
-    (rule 3); `Applies to` of five records names what a change touches, so that a bug fix reads none of them;
-    the numbering rule covers two branches that take the same number; a decision that only applies a record
+    (rule 3); `applies_to` of five records names what a change touches, so that a bug fix reads none of them;
+    the numbering rule covered two branches that take the same number (SD38 removes the number); a decision
+    that only applies a record
     gets none of its own; the review reads the records at the PR head. `ak-dev-write-spec` no longer carries
     its own list of the `ak-dev-new-*` kinds, which had fallen four behind: it points to the path table of
     the review skill.
   - Rejected: a `Proposed` status (the PR that merges a record is its review). Rejected:
     records written at merge by a separate step (the design that makes the decision is where a reviewer reads
     it first, as DD5 says).
+- **SD38: A record is named by its issue, `docs/adr/<issue>-<slug>.md`, and its metadata is front matter (on
+  the requester's word, 2026-12-09; DD18 of `design.md`).**
+  - Before, a record took the next free number (`0001` to `0007`). Two branches that each add a record take
+    the same number, and the later one is renamed together with every reference to it. An issue number needs
+    no coordination, and it is also the name of the spec folder that holds the detail.
+  - `<issue>` is the issue whose design made the decision: 664 for the changelog fragments, 882 for this
+    decision and for the flow. A rule that no design made takes the issue that records it: the
+    framework-agnostic core and the three house patterns, which pull request #702 added to
+    `ak-dev-architecture`, carry 882. Two records of one issue differ by slug.
+  - The front matter has `status`, `date`, `issue`, `source` and `applies_to`, in place of four bullet lines
+    under the title, and the title no longer carries a number. It is a form that a script can read.
+  - Rule 2 of `docs/adr/README.md` now allows an edit to the front matter of a merged record: `status` when
+    it is superseded, `applies_to` when the files it names move. The body stays as merged.
+  - The index stays a table kept by hand, in the order of issue number and then name.
+  - Not in this change: path globs in the front matter, a script that matches records to the changed files,
+    and an index generated from the front matter. They pay off when there are enough records for the index
+    to cost something, and they belong to an issue of their own.
+  - A fresh agent applied the new rules to nine scenarios on 2026-12-09 and named the intended files in each:
+    two branches that each add a record rename nothing, a one-off exception changes no file under
+    `docs/adr/`, and a fix in one sandbox file reads no record. Its report led to these changes: the file
+    says when `applies_to` matches (a path alone, against "a new component under a path"), and that only
+    accepted records are read; `<issue>` is one number also when the spec folder carries several; the slug,
+    the order of the index and its `Decision` column are defined; a departure is named on the `Why` line of
+    a design decision; spelling and links of a merged record may be corrected; the change that moves a file
+    updates `applies_to`; a dropped decision gets `status: Withdrawn`; `date` and `source` say what an older
+    rule puts there. The changelog record no longer matches every change that adds a fragment: it names the
+    files that build the changelog.
+  - Left as it is: a decision that should have a record and has none is a `[suggestion]` in the review. The
+    design skill asks for the record, and the miss does not block a merge.
+  - Rejected: the running number kept beside the issue number (the counter is the part that collides).
+    Rejected: a date as the name (it does not say where the detail is).
 
 ## Error handling
 
@@ -1808,7 +1840,8 @@ trial.
    each of the 17 names is in the table of `SKILL.md`.
 10. Descriptions: no `description` in `.agents/skills/*/SKILL.md` is longer than 450 characters, counted with
     the folded lines joined by one space.
-11. Decision records: `ls docs/adr/0*.md | wc -l` prints 7, each has a row in the index of `docs/adr/README.md`,
+11. Decision records: `ls docs/adr/[0-9]*.md | wc -l` prints 7, each starts with front matter that has `status`,
+    `date`, `issue`, `source` and `applies_to`, each has a row in the index of `docs/adr/README.md`,
     and `wc -w` prints 300 or fewer for each.
 
 ## Done map
