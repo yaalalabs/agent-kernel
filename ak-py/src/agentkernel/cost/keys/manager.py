@@ -85,7 +85,12 @@ class UserKeyManager:
             # Removes a duplicate a sender that died after the key went active may have left (Agentgateway).
             self._gateway.converge_user_key(user_id, key)
         else:
-            self._gateway.create_user_key(user_id, self._default_budget, key)
+            try:
+                self._gateway.create_user_key(user_id, self._default_budget, key)
+            except Exception:
+                # The gateway may have stored the key before the call failed (Agentgateway's re-list after its PUT).
+                self._revoke_if_lost(user_id, key)
+                raise
             if not self._store.mark_active(user_id, key):
                 # A forget (or a forget and a new key) in another process landed during the create: the store no
                 # longer holds this key, so the gateway must not either. Only this exact value is revoked.
@@ -94,6 +99,20 @@ class UserKeyManager:
             self._created[user_id] = time.monotonic()
         self._keys[user_id] = key
         return key
+
+    def _revoke_if_lost(self, user_id: str, key: str) -> None:
+        """
+        After a failed create: if the store no longer holds ``key`` (another process forgot the user meanwhile), revokes
+        that exact value in case the gateway kept it. A key the store still holds stays pending and is sent again next
+        time. Best effort: the create's own error is the one raised.
+        """
+        try:
+            held = self._store.get(user_id)
+            if held is None or held.key.get_secret_value() != key:
+                self._gateway.revoke_key_value(user_id, key)
+        except Exception as e:
+            detail = f"{e.operation} ({e.status_code}): {e.detail}" if isinstance(e, GatewayAdminError) else f"{type(e).__name__}: {e}"
+            self._log.warning(f"Could not clean up the forgotten gateway key of {user_id} after a failed create: {detail}")
 
     def known_key(self, user_id: str) -> str | None:
         """The user's key if this process or the store already has one; never creates one or calls the gateway."""
