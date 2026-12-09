@@ -336,15 +336,12 @@ async def test_cricket_knowledge():
         await test.start()
         
         # Test basic question - expected is a list
-        await test.send("Who won the 1996 cricket world cup?")
-        await test.expect(["Sri Lanka won the 1996 cricket world cup."])
+        await test.send("Who won the 1996 cricket world cup?, answer with only the country name")
+        await test.expect(["Sri Lanka"])
         
-        # Test follow-up question with multiple acceptable answers
-        await test.send("Which countries hosted the tournament?")
-        await test.expect([
-            "Co-hosted by India, Pakistan and Sri Lanka.",
-            "India, Pakistan and Sri Lanka co-hosted the tournament."
-        ])
+        # Test a follow-up that only makes sense if the session remembers the first turn
+        await test.send("Who captained that team? Answer with only the captain's name.")
+        await test.expect(["Arjuna Ranatunga"])
         
         print("All tests passed!")
         

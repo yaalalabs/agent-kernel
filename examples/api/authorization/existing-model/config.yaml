@@ -1,0 +1,48 @@
+# Who may call. The static provider maps one credential to one principal, here with the job roles Acme's
+# directory would assert. The credential VALUES are not written here: each key names a secret resolved when the
+# app starts (an environment variable by default), so export ALICE_TOKEN, BOB_TOKEN and CAROL_TOKEN before
+# `python app.py` and send that value as the bearer token.
+identity:
+  provider:
+    type: static
+    static:
+      principals:
+        ALICE_TOKEN:
+          subject: alice
+          roles: [FIN_APPROVER]
+        BOB_TOKEN:
+          subject: bob
+          roles: [SUPPORT]
+        CAROL_TOKEN:
+          subject: carol
+
+# What each caller may do: Acme's OpenFGA store decides, in Acme's names. The store's id and its model's id are
+# not written here: seed.py creates the store and prints them as the environment variables
+# AK_AUTHORIZATION__OPENFGA__STORE_ID and AK_AUTHORIZATION__OPENFGA__AUTHORIZATION_MODEL_ID.
+authorization:
+  type: openfga
+  openfga:
+    api_url: http://localhost:8089
+    # The names model.fga uses, in place of Open Agent Kernel's defaults.
+    mapping:
+      subject:
+        user: "employee:{subject}"     # the caller
+        role: "job_role:{name}"        # each role it holds, sent as employee:<subject> member job_role:<name>
+        group: null                    # null: the model has no such subject, and it is never asked about
+        provider: null
+        authenticated: null
+      resource:
+        agent: "ai_agent:{id}"
+        tag: null                      # the model holds nothing about tags
+      levels:
+        read: viewer
+        write: operator
+        admin: owner
+      # The model holds a permission for each tool, so OpenFGA decides tools too: each tool is one check of a
+      # relation on the agent. Without this block, the levels above would decide tools through a `tools` list.
+      tool:
+        resource: "ai_agent:{agent}"
+        action: "{tool}"
+        names:
+          lookup_invoice: can_view_invoices
+          refund: can_refund

@@ -55,15 +55,19 @@ async def http_client():
 
 @pytest.mark.asyncio
 async def test_support_agent(http_client):
-    response = await http_client.send("Hi, I am Bob.")
+    prompt = "Hi, I am Bob."
+    response = await http_client.send(prompt)
     Test.compare(
         response,
         ["Hello Bob! How can I help you today?"],
         threshold=0.1,
+        user_input=prompt,
     )
 
-    response = await http_client.send("What is my name?")
-    Test.compare(response, ["Your name is Bob."], threshold=0.1)
+    prompt = "What is my name?"
+    response = await http_client.send(prompt)
+    Test.compare(response, ["Your name is Bob."], threshold=0.1, user_input=prompt)
 
-    response = await http_client.send("What is the weather in Paris?")
-    Test.compare(response, ["The weather in Paris is 72 degrees and sunny."], threshold=0.1)
+    prompt = "What is the weather in Paris?"
+    response = await http_client.send(prompt)
+    Test.compare(response, ["The weather in Paris is 72 degrees and sunny."], threshold=0.1, user_input=prompt)

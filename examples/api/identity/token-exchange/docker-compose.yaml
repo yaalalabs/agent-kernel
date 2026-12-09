@@ -1,0 +1,19 @@
+# What the demo runs against, for development only: a Keycloak with an in-memory database over plain HTTP,
+# the realm in keycloak/realm.json imported at start-up, and a Redis for the credential store. Not a
+# production setup. Keycloak answers on port 8180, so it does not clash with the oidc-keycloak example's.
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.2
+    command: ["start-dev", "--import-realm"]
+    environment:
+      # The admin of the master realm (http://localhost:8180/admin). Development values.
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+    ports:  # on loopback only: nothing on the network reaches the service while the demo runs
+      - "127.0.0.1:8180:8080"
+    volumes:
+      - ./keycloak/realm.json:/opt/keycloak/data/import/realm.json:ro
+  redis:
+    image: redis:7.4-alpine
+    ports:
+      - "127.0.0.1:6379:6379"

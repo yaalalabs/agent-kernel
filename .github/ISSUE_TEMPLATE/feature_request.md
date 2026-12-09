@@ -6,20 +6,36 @@ labels: enhancement
 assignees: amithad
 ---
 
-## Feature Description
-A clear and concise description of the feature you'd like to see.
+## Summary
+<!-- What and why, three sentences at most. -->
 
-## Problem Statement
-What problem does this feature solve? Is your feature request related to a specific issue?
+## Problem
+<!-- Point form. Evidence: path:line, error text, links. -->
 
-## Proposed Solution
-Describe the solution you'd like to see implemented.
+### Use case
 
-## Alternative Solutions
-Have you considered any alternative solutions or features?
+## Requirements
+<!-- What must be true for the user or caller. One testable point each. -->
+- **R1:**
 
-## Use Case
-Describe how this feature would be used and who would benefit from it.
+## Design and technical requirements
+<!-- Constraints on the solution: areas touched, config, compatibility, performance, security, a known design direction. -->
+Spec set: required | not required (reason)
+Review stops: none | each step
+- **T1:**
 
-## Additional Context
-Add any other context, mockups, or examples about the feature request here.
+### Proposed solution
+
+### Alternatives considered
+
+## Definition of done
+<!-- Each item is checkable by a command, a test or an observable result. Every requirement has at least one. -->
+- [ ] **D1:**
+- [ ] **Standard items:** tests; `make lint-check-all`; docs; dev skills; bundled skills; changelog; example; migration note
+
+## Out of scope
+
+## Open questions
+
+## References
+<!-- Related issues. The spec folder and pull requests are added as they appear. -->

@@ -84,6 +84,10 @@ weekly:
     - type: aws-serverless
       path: examples/aws-serverless/openai-auth
       deploy_dir: deploy
+    # Cognito (#603): the stack creates its own user pool, app client, group and test user.
+    - type: aws-serverless
+      path: examples/aws-serverless/openai-cognito
+      deploy_dir: deploy
     - type: aws-serverless
       path: examples/aws-serverless/schedule-openai
       deploy_dir: deploy
@@ -105,6 +109,11 @@ weekly:
       deploy_dir: deploy
     - type: azure-containerized
       path: examples/azure-containerized/openai-queue-mode
+      deploy_dir: deploy
+    # Entra ID (#603): the stack creates two app registrations, so the CI principal needs the
+    # Microsoft Graph application permission Application.ReadWrite.OwnedBy, admin-consented.
+    - type: azure-containerized
+      path: examples/azure-containerized/openai-entra
       deploy_dir: deploy
 
     # GCP Serverless
@@ -130,4 +139,8 @@ weekly:
     - type: gcp-containerized
       path: examples/gcp-containerized/openai-auth
       deploy_dir: deploy
-    
+    # Firebase (#603): Identity Platform on the CI project. It cannot be disabled once enabled, so
+    # run_single_test.py imports its configuration when the project already has it.
+    - type: gcp-containerized
+      path: examples/gcp-containerized/openai-firebase
+      deploy_dir: deploy

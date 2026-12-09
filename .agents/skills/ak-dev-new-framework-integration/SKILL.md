@@ -1,10 +1,9 @@
 ---
 name: ak-dev-new-framework-integration
 description: >
-  Step-by-step guide for adding a new agent framework adapter to Open Agent Kernel (OAK).
-  Use this skill when you need to integrate a new agent framework (beyond OpenAI,
-    CrewAI, LangGraph, Google ADK, Smolagents, Pydantic AI, Microsoft Agent Framework, Claude Agent SDK). Covers creating the adapter module, implementing
-  Agent/Runner/Module subclasses, adding optional dependencies, exports, and tests.
+  Step-by-step guide for adding a new agent framework adapter to Open Agent Kernel (OAK). Use this
+  skill when you need to integrate a new agent framework (beyond OpenAI, CrewAI, LangGraph, Google
+  ADK, Smolagents, Pydantic AI, Microsoft Agent Framework, Claude Agent SDK).
 license: Apache-2.0
 metadata:
   author: yaalalabs
@@ -168,7 +167,7 @@ async def stream(self, agent, session: Session, requests: list[AgentRequest]) ->
         tool_context.reset()
 ```
 
-**If the framework has no native token streaming** (e.g. CrewAI, smolagents), override `supports_streaming` to `False` and implement `stream()` as a generator that always raises, so a caller can check the property before invoking `stream()` instead of provoking the raise, while `stream()` itself still satisfies the abstract method contract and fails fast with a clear message:
+**If the framework has no native token streaming**, override `supports_streaming` to `False` and implement `stream()` as a generator that always raises, so a caller can check the property before invoking `stream()` instead of provoking the raise, while `stream()` itself still satisfies the abstract method contract and fails fast with a clear message:
 
 ```python
 async def stream(self, agent: Any, session: Session, requests: list[AgentRequest]) -> AsyncGenerator[StreamEvent, None]:
@@ -540,4 +539,4 @@ Create at minimum:
 - [ ] Landing page inventories: integration item (`HomeSections/integrations.data.tsx`), `pick()` chip on the Agent frameworks card (`ArchitectureOverview/data.tsx`), the framework count in the Build stage's points (`HomeSections/index.tsx`)
 - [ ] The Framework adapters capability on `docs/src/pages/features.tsx` (count and `more` link), the FAQ answers, and `docs/docs/intro.md`
 - [ ] Every other framework roll call updated (Step 14: installation, quick start, examples overview, streaming lists, AG-UI and tracing tables, session handles, FrameworkSelector, marketing pages, bundled and developer skills)
-- [ ] Changelog fragment `changelog.d/<issue>.added.md` (`+<short-slug>.added.md` when the PR has no issue; `.breaking.md` only when existing code, config or deployments stop working), written for users with `ak-dev-sync-changelog-from-branch`
+- [ ] Changelog fragment `changelog.d/<issue>.added.md` (`.breaking.md` only when existing code, config or deployments stop working), written for users with `ak-dev-sync-changelog-from-branch`

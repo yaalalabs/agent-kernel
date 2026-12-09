@@ -85,6 +85,41 @@ class TestAuthorizerDefaults:
         assert authorizer.asked == [("tool", "faq", "get_a"), ("tool", "faq", "set_b"), ("tool", "faq", "get_c")]
 
     @pytest.mark.asyncio
+    async def test_check_tools_is_filter_tools_and_then_the_reason_of_each_tool_it_left_out(self):
+        authorizer = self._OnlyTheTwoQuestions()
+
+        assert await authorizer.check_tools(ALICE, "faq", ["get_a", "set_b", "get_c"]) == {
+            "get_a": Decision(allowed=True),
+            "set_b": Decision(allowed=False, reason="not a read tool"),
+            "get_c": Decision(allowed=True),
+        }
+        # The three of `filter_tools`, then one more for the reason of the tool it left out.
+        assert authorizer.asked == [("tool", "faq", "get_a"), ("tool", "faq", "set_b"), ("tool", "faq", "get_c"), ("tool", "faq", "set_b")]
+
+    @pytest.mark.asyncio
+    async def test_check_tools_keeps_the_answer_of_a_list_form_a_backend_wrote_itself(self):
+        class _ListsItsOwn(self._OnlyTheTwoQuestions):
+            async def filter_tools(self, principal, agent_id, tools):
+                self.asked.append(("list", agent_id, None))
+                return [tool for tool in tools if tool == "get_a"]
+
+        authorizer = _ListsItsOwn()
+
+        decisions = await authorizer.check_tools(ALICE, "faq", ["get_a", "set_b", "get_c"], READ)
+
+        # `get_c` is refused though `check_tool` would allow it: what the list form left out stays out.
+        assert {tool: decision.allowed for tool, decision in decisions.items()} == {"get_a": True, "set_b": False, "get_c": False}
+        assert decisions["set_b"].reason == "not a read tool"
+        assert authorizer.asked == [("list", "faq", None), ("tool", "faq", "set_b"), ("tool", "faq", "get_c")]
+
+    @pytest.mark.asyncio
+    async def test_check_tools_decides_a_tool_named_twice_once(self):
+        authorizer = self._OnlyTheTwoQuestions()
+
+        assert list(await authorizer.check_tools(ALICE, "faq", ["get_a", "get_a"])) == ["get_a"]
+        assert authorizer.asked == [("tool", "faq", "get_a")]
+
+    @pytest.mark.asyncio
     async def test_visible_agents_are_the_candidates_with_a_level(self):
         authorizer = self._OnlyTheTwoQuestions()
 
@@ -463,6 +498,15 @@ class TestStaticToolDecisions:
         assert decision.reason == "Tool 'delete_ticket' is denied for agent 'support-triage'"
 
     @pytest.mark.asyncio
+    async def test_an_allow_list_refusal_is_reported_before_the_level_is_looked_at(self):
+        # Like a denial: a tool the allow-list leaves out is not something a higher level would unlock.
+        authorizer = _authorizer(self.GRANTS, tools=[{"agent": "support-triage", "allow": ["lookup_ticket"]}])
+
+        decision = await authorizer.check_tool(self.VIEWER, "support-triage", "create_ticket")
+
+        assert decision.reason == "Tool 'create_ticket' is not in the allow-list of agent 'support-triage'"
+
+    @pytest.mark.asyncio
     async def test_an_empty_allow_list_offers_no_tool(self):
         authorizer = _authorizer(self.GRANTS, tools=[{"agent": "support-triage", "allow": []}])
 
@@ -742,10 +786,44 @@ class TestAuthorizerFactory:
             assert await authorizer.agent_level(ALICE, "billing") == WRITE
             assert await authorizer.agent_level(ALICE, "faq") is None
 
-    @pytest.mark.parametrize("name", ["casbin", "openfga", "cedar", "authzen"])
+    @pytest.mark.parametrize("name", ["cedar", "Cedar"])
     def test_a_reserved_engine_name_says_it_is_not_shipped_yet(self, name):
-        with pytest.raises(AKConfigError, match=f"authorization.type: {name} is not shipped yet; use a dotted path"):
+        with pytest.raises(AKConfigError, match="authorization.type: cedar is not shipped yet; use a dotted path"):
             AuthorizerFactory.create(_AuthorizationConfig(type=name))
+
+    def test_cedar_is_the_one_name_still_reserved(self):
+        from agentkernel.identity.authz import factory
+
+        assert factory._RESERVED_ENGINES == ("cedar",)
+
+    def test_the_casbin_type_without_its_library_names_the_extra_that_ships_it(self, monkeypatch):
+        import sys
+
+        monkeypatch.setitem(sys.modules, "agentkernel.identity.authz.casbin", None)  # as if `casbin` were not installed
+        block = _AuthorizationConfig.model_validate({"type": "casbin", "casbin": {"policy": "policy.csv"}})
+
+        with pytest.raises(ImportError, match="authorization.type: casbin requires the 'casbin' extra"):
+            AuthorizerFactory.create(block)
+
+    def test_the_openfga_type_without_its_sdk_names_the_extra_that_ships_it(self, monkeypatch):
+        import sys
+
+        monkeypatch.setitem(sys.modules, "agentkernel.identity.authz.openfga", None)  # as if `openfga-sdk` were not installed
+        block = _AuthorizationConfig.model_validate(
+            {"type": "openfga", "openfga": {"api_url": "http://openfga:8080", "store_id": "01JDF0T9Z8Q5X8V4N7K2M6R3WY"}}
+        )
+
+        with pytest.raises(ImportError, match="authorization.type: openfga requires the 'openfga' extra"):
+            AuthorizerFactory.create(block)
+
+    def test_the_authzen_type_without_httpx_names_the_extra_that_ships_it(self, monkeypatch):
+        import sys
+
+        monkeypatch.setitem(sys.modules, "agentkernel.identity.authz.authzen", None)  # as if `httpx` were not installed
+        block = _AuthorizationConfig.model_validate({"type": "authzen", "authzen": {"pdp_url": "https://pdp.internal"}})
+
+        with pytest.raises(ImportError, match="authorization.type: authzen requires the 'auth' extra"):
+            AuthorizerFactory.create(block)
 
     def test_a_dotted_path_builds_that_authorizer_with_the_whole_block(self):
         block = _AuthorizationConfig.model_validate({"type": f"{__name__}.RecordingAuthorizer", "endpoint": "https://pdp.acme.test"})
@@ -765,7 +843,9 @@ class TestAuthorizerFactory:
             AuthorizerFactory.create(_AuthorizationConfig(type="acme.authz.Missing"))
 
     def test_an_unknown_short_name_lists_what_is_available(self):
-        with pytest.raises(AKConfigError, match="unknown authorization type 'rbac'.*static.*dotted path"):
+        with pytest.raises(
+            AKConfigError, match=r"unknown authorization type 'rbac'; expected one of \['static', 'casbin', 'openfga', 'authzen'\] or a dotted path"
+        ):
             AuthorizerFactory.create(_AuthorizationConfig(type="rbac"))
 
     def test_an_unusable_policy_fails_when_the_authorizer_is_built(self):

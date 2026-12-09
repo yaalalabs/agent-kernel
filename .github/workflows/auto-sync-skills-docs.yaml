@@ -182,6 +182,9 @@ jobs:
           Analyze the commit delta against its first parent. Then:
 
           1. **Developer skills** — inspect and patch `.agents/skills/*/SKILL.md`.
+             Also patch the reference files of a skill (`.agents/skills/*/*.md` beside `SKILL.md`,
+             `.agents/skills/ak-dev-architecture/references/*.md`): a fact about one area goes into
+             that area's reference file, not into `SKILL.md`.
              Add a new skill only if the commit introduces a repeatable contributor task.
              Remove only if the capability is gone and a replacement is documented.
 
