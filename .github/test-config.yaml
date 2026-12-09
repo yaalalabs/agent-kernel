@@ -78,6 +78,9 @@ e2e:
       path: examples/cli/opik-evaluator
     - type: cli
       path: examples/cli/jev-evaluator
+    # Identity (#603): the bearer token in AK_CLI_TOKEN and --token.
+    - type: cli
+      path: examples/cli/openai-identity
     # - type: cli
     #   path: examples/cli/guardrail/walledai
 
@@ -99,6 +102,8 @@ e2e:
     #   path: examples/sandbox/boxd
     - type: api
       path: examples/sandbox/identity
+    - type: api
+      path: examples/sandbox/identity-provider
     # Self-skips unless docker, kind, kubectl, and OPENAI_API_KEY are all available.
     - type: containerized
       path: examples/sandbox/broker-kafka
@@ -172,6 +177,31 @@ e2e:
       path: examples/api/agui
     - type: api
       path: examples/api/schedule-openai
+
+    # Identity and access (#603). The suites marked "docker" start their compose stack and skip
+    # themselves when Docker is unavailable.
+    - type: api
+      path: examples/api/identity/oidc-keycloak  # docker: Keycloak
+    - type: api
+      path: examples/api/identity/custom-provider
+    - type: api
+      path: examples/api/identity/principal-in-tools
+    - type: api
+      path: examples/api/identity/protocols
+    - type: api
+      path: examples/api/identity/token-exchange  # docker: Keycloak, Redis
+    - type: api
+      path: examples/api/authorization/static
+    - type: api
+      path: examples/api/authorization/casbin
+    - type: api
+      path: examples/api/authorization/openfga  # docker: OpenFGA
+    - type: api
+      path: examples/api/authorization/authzen  # docker: Cerbos
+    - type: api
+      path: examples/api/authorization/existing-model  # docker: OpenFGA
+    - type: api
+      path: examples/api/authorization/custom-engine
     
     # Memory examples
     - type: memory

@@ -191,8 +191,9 @@ pins every dependency with.
 
 ### 6. Documentation
 
-- `docs/docs/advanced/identity-and-access.md`: a row in the providers table and a subsection with
-  the configuration block, what is validated, the extra and how to get a test token.
+- `docs/docs/advanced/identity-and-access.md`: a row in the providers table, its *Example* column
+  included, and a subsection with the configuration block, what is validated, the extra and how to get a
+  test token.
 - `docs/docs/core-concepts/configuration.md`: the new sub-block and the `type` value.
 - `ak-py/README.md` (its *Identity* configuration fields) and the root `README.md` (the *Identity
   and Access* bullet), which list the providers by name.
@@ -213,6 +214,16 @@ pins every dependency with.
   look) and the identity provider node of the Mermaid diagram under *How it fits together* in
   `docs/docs/advanced/identity-and-access.md`. Logo sourcing and the build check are in
   `ak-dev-sync-docs-from-branch`.
+- An example where the provider belongs, whose agent has a `whoami` tool and whose app a `whoami` route,
+  the test comparing both with the claims of the token it sends. A hosted issuer's example runs in its
+  cloud (`aws-serverless/openai-cognito`, `azure-containerized/openai-entra`,
+  `gcp-containerized/openai-firebase`): its Terraform creates the issuer's side (a user pool, an app
+  registration, Identity Platform), and its suite reads what CI does not pass beyond `AK_TEST_ENDPOINT`
+  from `terraform output -json` in `deploy/`, skipping when neither has it. Register it in the weekly
+  tier of `.github/integration-test-config.yaml` (an issuer that runs locally in a container goes in
+  `.github/test-config.yaml`, as `api/identity/oidc-keycloak` does), note any permission the CI login
+  needs in `.github/INTEGRATION_TESTS.md`, and link it from the identity page's *Examples*,
+  `docs/docs/examples/overview.md` and the bundled skills' example lists.
 
 ## Gotchas
 
@@ -249,5 +260,6 @@ pins every dependency with.
 - [ ] `IdentityProviderContract` subclass plus provider-specific tests on a fake transport (`tests/test_identity_oidc.py` or `tests/test_identity_providers.py`)
 - [ ] Factory tests (`TestFactoryBranches` in `test_identity_oidc.py` for a token issuer, `TestIdentityProviderFactory` in `test_identity_providers.py` otherwise)
 - [ ] Docs: `identity-and-access.md`, `configuration.md`, `ak-py/README.md`, root `README.md`, architecture skill, bundled skills and evals, landing inventories
+- [ ] An example in the provider's deployment, registered in CI and linked from the docs and the bundled skills
 - [ ] `cd ak-py && uv run pytest tests/test_identity_*.py` and `make lint-check-all` clean
 - [ ] Changelog fragment `changelog.d/<issue>.added.md` (`.breaking.md` only when existing code, config or deployments stop working), written for users with `ak-dev-sync-changelog-from-branch`

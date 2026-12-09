@@ -362,6 +362,13 @@ dependency with.
   joins the engines point of the **Authorization** capability under Guard in
   `docs/src/pages/features.tsx` and `AUTHORIZERS` in `docs/src/components/AccessFlowDiagram`. Logo
   sourcing and the build check are in `ak-dev-sync-docs-from-branch`.
+- An example, `examples/api/authorization/<name>`: the policy `static`, `casbin`, `openfga` and `authzen`
+  share (the agents `triage` and `billing`, the users `alice` and `bob`) in the engine's own form, and
+  the same test table. An engine that runs as a service starts its compose stack in a fixture and skips
+  when docker is unavailable, as `openfga` and `authzen` do. Register it in `.github/test-config.yaml`
+  and link it from the *Authorization* introduction and the *Examples* section of
+  `identity-and-access.md`, `docs/docs/examples/overview.md`, and the examples line under *Granting
+  access* in `ak-add-capabilities`.
 
 ## Gotchas
 
@@ -395,5 +402,6 @@ dependency with.
 - [ ] `AuthorizerContract` twice on a fake engine loaded through `policy_rows` (OAK's names, and every name remapped), `EngineToolContract`, backend-specific tests (each `AuthorizerError`), factory and config tests
 - [ ] For an engine that is a service: the fake refuses what the service refuses, and `...Live` classes run the contracts against a real one behind an `AK_TEST_<ENGINE>_URL` variable
 - [ ] Docs: `identity-and-access.md`, `configuration.md`, `ak-py/README.md`, architecture skill, bundled skills and evals, landing inventories
+- [ ] `examples/api/authorization/<name>` over the shared table, registered in `.github/test-config.yaml` and linked from the docs and `ak-add-capabilities`
 - [ ] `cd ak-py && uv run pytest tests/test_authorizer_*.py tests/test_access_gate.py tests/test_config.py` and `make lint-check-all` clean
 - [ ] Changelog fragment `changelog.d/<issue>.added.md`, written for users with `ak-dev-sync-changelog-from-branch`
