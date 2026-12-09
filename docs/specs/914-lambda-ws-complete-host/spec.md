@@ -29,7 +29,9 @@ benchmark/
 │   │   ├── aws.py                         # NEW: HOSTS = {"lambda": ...}
 │   │   └── registry.py                    # _BUILTINS = {**aws.HOSTS}
 │   ├── load/generator.py                  # summary() / sent_count() for the progress lines
-│   └── fetchers/aws/                      # NEW (each folder has an empty __init__.py)
+│   └── fetchers/
+│       ├── common/open_spans.py           # OpenSpans: a count of open (start, end) spans, any platform (2026-12-09)
+│       └── aws/                           # NEW (each folder has an empty __init__.py)
 │       ├── common/
 │       │   ├── session.py                 # AwsClients
 │       │   ├── cloudwatch_logs.py         # LogsInsights, LogsInsightsLimitError
@@ -38,12 +40,13 @@ benchmark/
 │       ├── queue_depth/sqs.py             # SqsQueueDepthFetcher
 │       ├── trace/cloudwatch_logs.py       # CloudWatchLogsTraceFetcher
 │       ├── scaling/
-│       │   ├── cloudwatch_metric.py       # CloudWatchMetricScalingInfoFetcher
+│       │   ├── cloudwatch_metric.py       # CloudWatchMetricScalingInfoFetcher (not bound since 2026-12-09)
+│       │   ├── lambda_invocations.py      # LambdaInvocationsScalingInfoFetcher (START / END lines, bound 2026-12-09)
 │       │   └── lambda_log_streams.py      # LambdaLogStreamsScalingInfoFetcher (not bound)
 │       ├── cost/cost_explorer.py          # CostExplorerCostFetcher
 │       └── resources/
 │           ├── memory_bins.py             # MemoryBinsResourceFetcher (shared base of the two below)
-│           ├── lambda_report_memory.py    # LambdaReportMemoryResourceFetcher
+│           ├── lambda_report_memory.py    # LambdaReportMemoryResourceFetcher (not bound)
 │           └── lambda_insights.py         # LambdaInsightsResourceFetcher
 ├── app/
 │   ├── README.md                          # mock delays reach every component that imports agent
@@ -688,21 +691,21 @@ class CostExplorerCostFetcher(CostFetcher):
 clients = AwsClients()
 sqs = SqsQueueDepthFetcher(clients, settle_window_s=60)
 traces = CloudWatchLogsTraceFetcher(clients)
-concurrent = CloudWatchMetricScalingInfoFetcher(clients, "AWS/Lambda", "ConcurrentExecutions", "FunctionName")
+invocations = LambdaInvocationsScalingInfoFetcher(clients)
 lambda_insights = LambdaInsightsResourceFetcher(clients)
-report_memory = LambdaReportMemoryResourceFetcher(clients)
 cost = CostExplorerCostFetcher(clients)
-# Written, not bound: LambdaLogStreamsScalingInfoFetcher(clients) can replace or join `concurrent` in cooldown_checks /
-# after_all_steps once R1/R2 favour it; it gives "running" per tier, so validate() accepts it there.
+# Written, not bound (one fetcher per family): LambdaLogStreamsScalingInfoFetcher(clients) or
+# CloudWatchMetricScalingInfoFetcher(clients, "AWS/Lambda", "ConcurrentExecutions", "FunctionName") can replace
+# `invocations`, and LambdaReportMemoryResourceFetcher(clients) can replace `lambda_insights`, in after_all_steps.
 
 HOSTS: dict[str, Host] = {
     "lambda": Host(
         platform="aws",
         fetchers=FetcherSchedule(
             during_step=[sqs],
-            cooldown_checks=[sqs, concurrent],
+            cooldown_checks=[sqs],      # no worker check: empty queues mean nothing is running
             after_step=[],
-            after_all_steps=[traces, concurrent, lambda_insights, report_memory],  # read per step, at the end
+            after_all_steps=[traces, invocations, lambda_insights],  # read per step, at the end
             after_teardown=[cost],      # run by `ak-bench post-run`, about a day after finish
         ),
     ),
@@ -783,13 +786,14 @@ signatures; `app/` code and `config.yaml`; every `ak-py` and `ak-deployment` fil
 | No credentials / region at import time | none: `AwsClients` makes no client until a fetcher runs |
 
 **Concurrency:** `AwsClients.get` is lock-guarded; boto3 clients are shared across threads (thread-safe per boto3).
-A `during_step` poll of `sqs` and the cool-down's `sqs` / `concurrent` reads can run at once; every fetcher keeps
+A `during_step` poll of `sqs` and the cool-down's `sqs` read can run at once; every fetcher keeps
 per-call state in locals only. `LogsInsights` / `MetricData` objects are created per `fetch()` call.
 
 **Per-operation cost:** `sqs` makes 2 `GetQueueAttributes` per poll (each `poll_interval_s`, default 5 s) and per
-cool-down poll. after-all-steps runs, per step, one Logs Insights query for traces, 3 for REPORT memory and 1 for
-Lambda Insights (more when split), billed per GB scanned; the Lambda Insights one searches from the step's start to
-the time of the read, so an early step read at the end of the run scans the later steps' events too; one `GetMetricData` per `concurrent` read. Accepted: record and
+cool-down poll. after-all-steps runs, per step, one Logs Insights query for traces, 3 for the START / END lines (one per tier, read
+from `timeout_s` before the step; two lines per invocation, so a big step splits into many) and 1 for Lambda Insights
+(more when split), billed per GB scanned; the Lambda Insights one searches from the step's start to the time of the
+read, so an early step read at the end of the run scans the later steps' events too. Accepted: record and
 report only; the first-run check measures the trace split for the 1000 step. `aws.cost_explorer`: one
 `GetCostAndUsage` per page, $0.01 each, once per `post-run` (one or two pages per deployment); not on any step path.
 
@@ -812,10 +816,12 @@ returns them; `LogsInsights(poll_s=0)` in tests; the metric fetcher's clock thro
 | `tests/fetchers/aws/trace/test_aws_trace_cloudwatch_logs.py` | parsing via `TraceLine`, non-trace lines skipped, all log groups in one query, earliest stage kept for a repeated stage, line timestamp used (not `@timestamp`) |
 | `tests/fetchers/aws/scaling/test_aws_scaling_cloudwatch_metric.py` | period-end `ts`; missing minute → 0 once older than `metric_delay_s`; newer minutes left out; short read moved back; idle lookback → zeros; one query per tier with `FunctionName`; a datapoint off the grid raises; empty `resources` → no samples and no call; `name == "aws.cloudwatch_metric.ConcurrentExecutions"`; `is_settled` through the base; an old step read at the end of the run has every minute known |
 | `tests/fetchers/aws/scaling/test_aws_scaling_lambda_log_streams.py` | rows per bin = running count; the same missing-period cases with `log_delay_s`; `period_s=120` queries `bin(2m)`; a bin off the grid raises; `period_s` 30, 90 and 3660 refused |
+| `tests/fetchers/aws/scaling/test_aws_scaling_lambda_invocations.py` | query over `[start − timeout_s, min(end + timeout_s, now))` per tier; a line without its pair → one error per request id, not for an END before the step, a START at or after its end, or a START whose END may still come; START / END paired by id; a START before the step counts from its start; a START with no END open to the end; non-matching rows skipped; no tiers → no call; `holds_value` set |
+| `tests/fetchers/common/test_fetchers_common_open_spans.py` | no spans → 0 at start and end; overlapping spans; open before start or unseen; never closed; spans outside left out; close and open in the same millisecond → one sample, no dip |
 | `tests/fetchers/aws/resources/test_aws_resources_lambda_report_memory.py` | `mem_mb` = value ÷ 10⁶, `mem_pct` maths for max and avg, bin-end `ts`, worker = log stream, `fetch_and_store` writes `resource-usage.<fetcher>.csv` |
 | `tests/fetchers/aws/resources/test_aws_resources_lambda_insights.py` | per-stream grouping; `per_log_stream=False` drops `@logStream` from the query and gives `worker=None`; `function_name` → tier; no rows → empty; `ResourceNotFoundException` → empty; another `ClientError` raises |
 | `tests/fetchers/aws/cost/test_aws_cost_cost_explorer.py` | the request (Stubber `expected_params`): tag `ak-bench-run-id` = `run.deployment_id` with `EQUALS`, `UnblendedCost`, `DAILY`, `GroupBy` SERVICE + USAGE_TYPE, `Start` = deploy day and `End` = teardown day + 1 (a run across UTC midnight covers both days); client asked for `("ce", "us-east-1")`; groups → one `CostItem` per day × service with usage types summed and `metric == "UnblendedCost"`; two pages read through `NextPageToken`, a day split over both pages summed; `USE2-DataScanned-Bytes` and `DataScanned-Bytes` groups dropped; an empty `Deployment("", {}, {}, {}, {})` gives the same request; no groups → empty `CostInfo`; a `ClientError` raises; `fetch_and_store` writes `cost.<fetcher>.csv` with the `aws.cost_explorer` fetcher column; constructing it makes no client |
-| `tests/hosts/test_aws_hosts.py` | `HostRegistry.get("lambda")` passes `validate()`; per list, the fetcher names equal the design table in order (`after_step` empty, the four per-step fetchers in `after_all_steps`, `after_teardown == ["aws.cost_explorer"]`); no two distinct fetcher objects share a name; importing `ak_bench.hosts.aws` with `AWS_REGION` / credentials unset works |
+| `tests/hosts/test_aws_hosts.py` | `HostRegistry.get("lambda")` passes `validate()`; per list, the fetcher names equal the design table in order (`after_step` empty, the three per-step fetchers in `after_all_steps`, `after_teardown == ["aws.cost_explorer"]`); no two distinct fetcher objects share a name; importing `ak_bench.hosts.aws` with `AWS_REGION` / credentials unset works |
 
 Changed tests:
 

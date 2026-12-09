@@ -171,6 +171,27 @@ def test_timeline_draws_a_span_value_flat_across_its_period_clipped_to_the_step(
     assert numpy.allclose(y, [1, 1, 2, 2, numpy.nan, 5, 5], equal_nan=True)
 
 
+def test_a_held_count_and_queue_are_drawn_as_steps_without_dots(host, deployment, run_log):  # noqa: F811
+    import matplotlib.pyplot as plt
+
+    scaling, transport = host.fetchers.during_step
+    scaling.holds_value = transport.holds_value = True  # a count of open spans: true until the next change
+    scaling.count_types = frozenset({"running"})
+    rows = [
+        timeline_row(0, True, **{"runner.running.scaling": "1", "input.waiting.transport": "2"}),
+        timeline_row(2.5, **{"runner.running.scaling": "3"}),
+    ]
+    tl = Timeline(rows, host, KeyedCsv.cell(at(5)))
+    fig, axes = plt.subplots(4)
+    try:
+        StepPlots(run_log)._queue_panels(axes[:2], tl, host, deployment)
+        StepPlots(run_log)._count_panels(axes[2:], tl, host, deployment)
+        lines = [line for ax in axes for line in ax.lines]
+        assert lines and all(line.get_drawstyle() == "steps-post" and line.get_marker() in ("None", None, "") for line in lines)
+    finally:
+        plt.close(fig)
+
+
 def test_cost_graph_only_when_cost_csv_exists(tmp_path, run_log):
     CostReport(run_log).draw(tmp_path)
     assert not (tmp_path / "graphs").exists()

@@ -13,7 +13,7 @@ LAMBDA_LISTS = {
     "after_step": [],
     "after_all_steps": [
         "aws.cloudwatch_logs",
-        "aws.cloudwatch_metric.ConcurrentExecutions",
+        "aws.lambda_invocations",
         "aws.lambda_insights",
     ],
     "after_teardown": ["aws.cost_explorer"],

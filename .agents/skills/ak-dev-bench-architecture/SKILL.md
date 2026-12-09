@@ -134,6 +134,7 @@ The numbered stage list (0 pre-checks → 6 post-run, with sub-stages and the co
 ak_bench/
   fetchers/                 the ONLY code that calls a cloud / platform SDK
     core/                   contracts: BaseFetcher + the five family bases and their result dataclasses, FetcherSchedule
+    common/                 maths any platform's fetchers share, no SDK and no I/O (OpenSpans: a count of open spans)
     <platform>/             aws/, later gcp/, azure/, kubernetes/: named after the system the code CALLS, not where AK runs
       common/               shared helpers that aren't contracts (SDK session, log-query helper); only when needed
       <family>/             scaling/, resources/, trace/, queue_depth/, cost/: one file per implementation

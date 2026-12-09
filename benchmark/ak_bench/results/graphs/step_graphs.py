@@ -135,6 +135,8 @@ class StepPlots(Plots):
                 color = SERIES[i % len(SERIES)]
                 if f.period_s:  # flat across each period, no dots: one value per period, not per reading
                     ax.plot(xs, values, color=color, label=f"{ct} ({f.name}, one value per {f.period_s:g} s)")
+                elif f.holds_value:  # held until the next change, no dots: one dot per change would smear
+                    ax.plot(xs, values, color=color, label=f"{ct} ({f.name})", drawstyle="steps-post")
                 else:
                     ax.plot(xs, values, color=color, label=f"{ct} ({f.name})", **DOT)
             if self.has_data(*drawn):
@@ -157,12 +159,13 @@ class StepPlots(Plots):
 
     def _queue_panels(self, axes, tl: Timeline, host: Host, deployment: Deployment) -> None:
         """One panel per queue: waiting and in flight of each queue depth fetcher."""
-        transports = [f.name for f in host.fetchers.in_step_lists(QueueDepthFetcher)]
+        transports = host.fetchers.in_step_lists(QueueDepthFetcher)
         for ax, queue in zip(axes, deployment.queues, strict=True):
             drawn = []
-            for i, (fetcher, kind) in enumerate((f, k) for f in transports for k in ("waiting", "in_flight")):
-                xs, values = tl.series(f"{queue}.{kind}.{fetcher}", fetcher)
-                ax.plot(xs, values, color=SERIES[i % len(SERIES)], label=f"{kind} ({fetcher})", **DOT)
+            for i, (f, kind) in enumerate((f, k) for f in transports for k in ("waiting", "in_flight")):
+                xs, values = tl.series(f"{queue}.{kind}.{f.name}", f.name)
+                style = {"drawstyle": "steps-post"} if f.holds_value else DOT
+                ax.plot(xs, values, color=SERIES[i % len(SERIES)], label=f"{kind} ({f.name})", **style)
                 drawn.append(values)
             ax.set_ylabel(f"{queue} queue\n(messages)")
             self.no_data(ax, self.has_data(*drawn))

@@ -149,7 +149,7 @@ with history. Live tracking runs from the start of "before" to the end of the co
   - ECS: `aws.ecs_api` (in `during_step` and `cooldown_checks`) reads the current state, so the end is seen within
     one poll.
   - Lambda: **no worker check; the cool-down ends on the first two checks** (decided 2026-12-02, after the review of
-    the 2026-12-02 run). `aws.cloudwatch_metric.ConcurrentExecutions` is only in `after_all_steps` (per step), so the worker counts are
+    the 2026-12-02 run). `aws.lambda_invocations` is only in `after_all_steps` (per step), so the worker counts are
     still recorded. Why the first two are enough:
     - `ConcurrentExecutions` is "the number of active concurrent invocations at a given point in time", so it's 0 as
       soon as the last invocation returns. Warm, idle environments aren't counted.
@@ -303,7 +303,8 @@ Fetchers per host (✓ = available now, later = when the platform is added):
 |------|---------|-------------------|-------|------------|
 | ECS ✓ | `aws.ecs_api`: `DescribeServices` (`desiredCount`, `runningCount`) + `DescribeTasks` (task `createdAt` / `pullStartedAt` / `startedAt` / `stoppedAt`) | `during_step`, `cooldown_checks` | desired, running, spans | poll interval; spans exact |
 | ECS ✓ | `aws.ecs_scaling_activities`: Application Auto Scaling `DescribeScalingActivities` (`StartTime`, "Setting desired count to N") | `after_step` | desired | exact |
-| Lambda ✓ | `aws.cloudwatch_metric.ConcurrentExecutions`: CloudWatch `AWS/Lambda` metric per function (`FunctionName` dimension), `Maximum` statistic | `after_all_steps` (per step) | running | 1 min |
+| Lambda ✓ | `aws.lambda_invocations`: invocations between their `START` and `END` log lines, per function (decided 2026-12-09) | `after_all_steps` (per step) | running | exact (one sample per change, ms) |
+| Lambda (written, not bound to the host since 2026-12-09) | `aws.cloudwatch_metric.ConcurrentExecutions`: CloudWatch `AWS/Lambda` metric per function (`FunctionName` dimension), `Maximum` statistic | none (added by hand if needed) | running | 1 min |
 | Lambda (written, not bound to the host) | `aws.lambda_log_streams`: number of execution environments (log streams) with a `REPORT` line in each period | none (added by hand if needed) | running | `period_s` (default 1 min) |
 | Azure Container Apps (later) | `azure.aca_replicas_api`: List Replicas (`createdTime`, `runningState`) | – | running, spans | poll interval |
 | Azure Container Apps (later) | `azure.monitor_metric.Replicas` (split by revision only) | – | running | 1 min |
@@ -314,8 +315,32 @@ Fetchers per host (✓ = available now, later = when the platform is added):
 
 - Only ECS exposes a **desired** count. Lambda, Cloud Run and Azure Functions have none, and Azure Container Apps
   doesn't expose one.
-- **Lambda: only `aws.cloudwatch_metric.ConcurrentExecutions` is bound to the host.** `aws.lambda_log_streams` is
+- **Lambda: only `aws.lambda_invocations` is bound to the host** (decided 2026-12-09, replacing
+  `aws.cloudwatch_metric.ConcurrentExecutions`, which gives one value per minute, so the worker graph couldn't show
+  the count change second by second). `aws.cloudwatch_metric.ConcurrentExecutions` and `aws.lambda_log_streams` are
   written too but not bound; see [Lambda: `ConcurrentExecutions` bound, log streams written but not bound](#lambda-concurrentexecutions-bound-log-streams-written-but-not-bound) below.
+  - Every invocation writes `START RequestId: <id> ...` when it starts and `END RequestId: <id>` when it ends; an
+    invocation that times out or crashes still writes END. Plain text is the default Lambda log format, and our
+    functions don't change it. The lines are matched by their text, not by `@type` (AWS lists `@type` as a discovered
+    field but doesn't say it takes the values START and END).
+  - One Logs Insights query per function: `fields @timestamp, @message | filter @message like "START RequestId: " or
+    @message like "END RequestId: "`, from `step start − timeout_s` to `step end + timeout_s` (the tier's timeout,
+    capped at the time of the read), so every line of an invocation in the step finds its pair. The lines are paired by request id into (start, end) spans, and the busy workers at each moment
+    are the spans open then: one `running` sample per change, at its own millisecond, plus one at the step start and
+    one at its end. A START with no END (logs lost) stays open to the step end.
+  - A line still without its pair is a lost line: the run log gets one `ERROR` per request id ("has a START line at
+    <ts> but no END line", or an END line but no START line), so it can be looked up in CloudWatch. Not an error: an
+    END before the step (its START was before the read), a START at or after the step end (the next step's), and a
+    START whose END may still come (less than `timeout_s` before the time of the read).
+  - START is written after INIT, so a cold start's init time isn't counted as busy (START → END is "busy running a
+    request").
+  - The span count is shared maths with no SDK (`fetchers/common/`): most other platforms give a start and end per
+    request, or a start and a duration (Cloud Run request logs, Azure Functions Application Insights `requests`,
+    Container Apps `ContainerAppHTTPLogs`, ALB access logs), so their fetchers only pair their own rows. Kubernetes
+    gives nothing per request itself; AK's TRACE lines cover it.
+  - Cost: two lines per invocation, read through the same Logs Insights helper as the trace lines (a big step splits
+    into many queries).
+- `aws.cloudwatch_metric.ConcurrentExecutions` (bound until 2026-12-09):
   - `ConcurrentExecutions` is "the number of active concurrent invocations at a given point in time". Lambda emits it
     for all functions, versions and aliases (no reserved concurrency needed), at 1-minute granularity, and AWS says to
     read it with the `Maximum` statistic.
@@ -353,6 +378,9 @@ Fetchers per host (✓ = available now, later = when the platform is added):
 
 #### Lambda: `ConcurrentExecutions` bound, log streams written but not bound
 
+- **Superseded 2026-12-09:** `aws.lambda_invocations` replaced `ConcurrentExecutions` on the Lambda host (one sample
+  per change instead of one value per minute). This section records why the metric was tried first and how the two
+  written fetchers compare.
 - **Both fetchers are written.** Only `aws.cloudwatch_metric.ConcurrentExecutions` is bound to the Lambda host (it's
   the only scaling fetcher in the Lambda host's lists in `hosts/aws.py`, in `after_all_steps`). `aws.lambda_log_streams` is implemented, but not listed in any
   host.
@@ -401,7 +429,7 @@ Scale down, measured from `t_load_down` (the end of the step's load part):
 - **Scale-down done:** `t_load_down` → running workers back to the baseline count.
 
 The times above and the worker counts below are computed per tier and per scaling info fetcher. On Lambda
-(`aws.cloudwatch_metric.ConcurrentExecutions`) the `workers_*` counts are concurrent invocations, not execution
+(`aws.lambda_invocations`) the `workers_*` counts are concurrent invocations, not execution
 environments.
 
 Worker counts (from → to), recorded per tier, count type (desired / running) and fetcher, next to the times:
@@ -453,8 +481,9 @@ Worker counts (from → to), recorded per tier, count type (desired / running) a
 - **Lambda:** no explicit workers. With the SQS event source mapping in default mode, Lambda starts with 5 concurrent
   invokes and adds up to **300 per minute**, up to **1,250** per mapping (and within the account concurrency quota,
   1,000 by default). An optional *provisioned mode* (min/max event pollers) scales faster. Scale-down is effectively
-  immediate. The worker count is read from the `ConcurrentExecutions` metric
-  (`aws.cloudwatch_metric.ConcurrentExecutions`). Each execution environment also writes to its own CloudWatch log
+  immediate. The worker count is read from the functions' `START` / `END` log lines
+  (`aws.lambda_invocations`; the `ConcurrentExecutions` metric, `aws.cloudwatch_metric.ConcurrentExecutions`, is
+  written but not bound). Each execution environment also writes to its own CloudWatch log
   stream (`YYYY/MM/DD/[version]<env GUID>`), so counting distinct log streams per window gives the environment count
   (`aws.lambda_log_streams`, written but not bound to the host).
   - **How AK uses it (checked in the code):** the agent runner's SQS event source mapping has `batch_size = 10` and
@@ -569,8 +598,10 @@ The billed cost is AWS Cost Explorer `GetCostAndUsage` filtered by the run tag, 
 - Not verified: the exact API name of the Azure Functions Flex instance count metric (the docs show both
   "Automatic Scaling Instance Count" and `InstanceCount`). Check with `az monitor metrics list-definitions`.
 - Which one fetcher to keep for ECS: `aws.ecs_api` alone, or with `aws.ecs_scaling_activities`.
-- Whether Lambda stays on `ConcurrentExecutions` or switches to `aws.lambda_log_streams`: decided after the first
-  Lambda runs (see [Lambda: `ConcurrentExecutions` bound, log streams written but not bound](#lambda-concurrentexecutions-bound-log-streams-written-but-not-bound)).
+- ~~Whether Lambda stays on `ConcurrentExecutions` or switches to `aws.lambda_log_streams`~~: decided 2026-12-09,
+  `aws.lambda_invocations` is bound (see [Lambda: `ConcurrentExecutions` bound, log streams written but not bound](#lambda-concurrentexecutions-bound-log-streams-written-but-not-bound)). Checked on the first runs: the per-minute maximum of its count
+  against `ConcurrentExecutions` (Maximum) for the same minute (a big gap means lost lines or that INIT matters), and
+  that `@timestamp` of the START / END lines has milliseconds.
 - Whether the 1-min default wait before the after-cool-down fetch (the `after_step` list) is enough for each
   log backend (log ingestion delay differs per backend). Checked on the first runs.
 
@@ -587,6 +618,9 @@ The billed cost is AWS Cost Explorer `GetCostAndUsage` filtered by the run tag, 
 - Lambda with SQS (batch hidden for the visibility timeout while the function runs, deleted only after it returns successfully; checked 2026-12-02): https://docs.aws.amazon.com/lambda/latest/dg/with-sqs.html
 - Lambda execution environment lifecycle (the invoke phase ends once the runtime and every extension are done, then the environment is frozen; checked 2026-12-02): https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtime-environment.html
 - `ConcurrentExecutions` definition ("the number of active concurrent invocations at a given point in time"; checked 2026-12-02): https://docs.aws.amazon.com/lambda/latest/dg/monitoring-concurrency.html
+- Lambda log format, plain text is the default (checked 2026-12-09): https://docs.aws.amazon.com/lambda/latest/dg/monitoring-cloudwatchlogs-logformat.html
+- `START` / `END` / `REPORT` line text, timeout and crash examples, INIT before Invoke (checked 2026-12-09): https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtime-environment.html
+- Logs Insights discovered Lambda fields (`@type`, `@requestId`; values of `@type` not stated): https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/CWL_AnalyzeLogData-discoverable-fields.html
 - Lambda log streams: https://docs.aws.amazon.com/lambda/latest/dg/monitoring-cloudwatchlogs-view.md
 - ECS `awslogs` stream name format: https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_LogConfiguration.html
 - ECS stopped tasks visible ≥ 1 hour: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/stopped-task-errors.html

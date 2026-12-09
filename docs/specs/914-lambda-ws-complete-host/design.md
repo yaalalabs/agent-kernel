@@ -293,6 +293,22 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
     and its worker-count graph ends early. Lambda runs set `after_all_steps_wait_s` to 300 s (testing checklist; the example config keeps the default 0 and
     names 300 s in its comment).
     Earlier steps are read long after they ended, so every minute of them is known.
+  - Written, not bound (2026-12-09): `aws.lambda_invocations` replaced it on the Lambda host.
+- **`LambdaInvocationsScalingInfoFetcher`** (`scaling/lambda_invocations.py`, bound 2026-12-09):
+  - `name = "aws.lambda_invocations"`, `count_types = {"running"}`, `period_s = None`, `holds_value = True` (each
+    sample is true until the next one, so the graph draws steps);
+  - per tier, one Logs Insights query of `deployment.logs[tier]`: `fields @timestamp, @message | filter @message like
+    "START RequestId: " or @message like "END RequestId: "`, from `start − timeout_s` to `min(end + timeout_s, now)`
+    (the tier's `settings.tiers.<tier>.timeout_s`): no invocation runs longer, so every line of an invocation in the
+    step finds its pair;
+  - each `@message` matched with `^(START|END) RequestId: (\S+)` (others skipped), paired by request id into (start,
+    end) spans (a repeated line keeps the earliest START and the latest END);
+  - the spans go to the shared `OpenSpans.counts` (`fetchers/common/open_spans.py`): one `running` sample per change
+    at its exact time, plus one at the step start and one at its end; a START with no END stays open to the end;
+  - a line still without its pair is a lost line, returned in `ScalingInfo.errors` and logged by `FetcherInvoker` as
+    one `ERROR` per request id (`<tier>: invocation <id> has a START line at <ts> but no END line`, or an END line but
+    no START line). Not an error: an END before the step (its START was before the read), a START at or after the step
+    end (the next step's), a START whose END may still come (`START + timeout_s` after `now`). Still counted as above.
 - **Run-log on failure, never a fallback value:** every fetcher lets SDK errors raise; `FetcherInvoker` logs them and
   the columns stay empty (`benchmark/ak_bench/run/fetcher_invoker.py:19-35`).
 
@@ -379,13 +395,14 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   | List | Fetchers, in order |
   |---|---|
   | `during_step` | `sqs` |
-  | `cooldown_checks` | `sqs` (`settle_window_s = 60`), `aws.cloudwatch_metric.ConcurrentExecutions` |
+  | `cooldown_checks` | `sqs` (`settle_window_s = 60`) |
   | `after_step` | none |
-  | `after_all_steps` | trace fetcher, `aws.cloudwatch_metric.ConcurrentExecutions`, `aws.lambda_insights`, `aws.lambda_report_memory` (all per step) |
+  | `after_all_steps` | trace fetcher, `aws.lambda_invocations`, `aws.lambda_insights` (all per step) |
   | `after_teardown` | `aws.cost_explorer` |
 
-- `aws.lambda_insights` before `aws.lambda_report_memory`, so the resource graph draws it first.
-- `ConcurrentExecutions`: `CloudWatchMetricScalingInfoFetcher("AWS/Lambda", "ConcurrentExecutions", "FunctionName")`.
+- Written, not bound (one fetcher per family): `aws.lambda_report_memory`, `aws.lambda_log_streams` and
+  `CloudWatchMetricScalingInfoFetcher("AWS/Lambda", "ConcurrentExecutions", "FunctionName")`, which
+  `aws.lambda_invocations` replaced on 2026-12-09 (one value per minute vs one per change).
 - No `poll_interval_s` in the host: `sqs` takes `fetchers.sqs.poll_interval_s` (or the default) from `ak-bench.yaml`.
 - Importing `hosts/aws.py` makes no cloud call and needs no credentials or region.
 
@@ -398,7 +415,7 @@ later. On this host (fetchers moved to `after_all_steps` 2026-12-06, so a run wa
   after-step wait: the next step starts right after the cool-down.
 - **After-all-steps:** waits what is left of `after_all_steps_wait_s` (300 s for Lambda: covers `metric_delay_s`,
   Lambda Insights and the Logs Insights lag of the `REPORT` and trace lines) since the last step ended, then reads the
-  trace, `ConcurrentExecutions`, `aws.lambda_insights` and `aws.lambda_report_memory` once per step, over that step's
+  trace, `aws.lambda_invocations` and `aws.lambda_insights` once per step, over that step's
   `[started, ended]`, into its step folder; the next `plot` builds the step CSVs from them.
 - **Finish:** `destroy.sh` only; prints `post-run needed: aws.cost_explorer`. `terraform destroy` deletes the
   functions' log groups, which `after-all-steps` reads, so it runs before `finish` (as `run` does).
@@ -447,6 +464,9 @@ Lambda work and progress logging only. Each is described in the #912 spec and th
   - `ConcurrentExecutions`: period-end `ts`, missing minute → 0 once older than `metric_delay_s`, newer minutes left
     out, short read moved back, empty lookback → zeros, nothing old enough → no samples;
   - `aws.lambda_log_streams`: the same missing-period cases with `log_delay_s`;
+  - `aws.lambda_invocations`: query and read-back start per tier timeout, START / END paired by id, a START before
+    the step counts from its start, non-matching rows skipped, no tiers → no call; `OpenSpans` on its own (overlaps,
+    open before start, never closed, outside the window, close and open in the same millisecond);
   - `aws.lambda_report_memory`: `mem_mb` / `mem_pct` maths, bin-end `ts`, worker = log stream;
   - `aws.lambda_insights`: per-stream and `per_log_stream=false` grouping, events without `function_name`, no
     events;
@@ -511,10 +531,10 @@ Lambda work and progress logging only. Each is described in the #912 spec and th
 ### Acceptance
 
 - As in the issue: deploy / `finish`; tag on every resource; secret only in SSM and the tokens accepted; steady and
-  burst steps fill every Lambda column (queue depth both queues, trace stages, `ConcurrentExecutions` per tier,
-  memory from both fetchers; CPU empty); the cool-down check order; `lambda_insights: false` path; cloud-free tests;
+  burst steps fill every Lambda column (queue depth both queues, trace stages, `aws.lambda_invocations` per tier,
+  memory from Lambda Insights; CPU empty); the cool-down check order; `lambda_insights: false` path; cloud-free tests;
   first real run answers R1-R4; its run log shows deploy → steps (no after-step wait) → after-all-steps (one wait, then
-  4 fetchers per step) → plot → finish, and
+  3 fetchers per step) → plot → finish, and
   `finish` runs only `destroy.sh`; `post-run` about a day after `finish` writes `cost.<fetcher>.csv` and only the billed cost
   graph, and answers R7.
 

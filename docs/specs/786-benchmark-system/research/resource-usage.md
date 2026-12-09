@@ -274,7 +274,8 @@ The standard `AWS/Lambda` metrics have no CPU or memory metric. Two sources, bot
     shuts down (not verified).
     `aws.lambda_report_memory` gives the same memory and is complete.
 
-Bound: both. `aws.lambda_report_memory` always (free). `aws.lambda_insights` is **on by default**; a per-run config
+Bound: `aws.lambda_insights` only (decided 2026-12-07: one fetcher per family per host). `aws.lambda_report_memory`
+stays written, not bound; it replaces `aws.lambda_insights` in the host by hand if needed. `aws.lambda_insights` is **on by default**; a per-run config
 value switches it off (e.g. to check how much latency the extension adds). The `aws/lambda/*` deployment folders add the
 layer when it's on (no IAM change, see above); the run metadata records whether it was.
 
