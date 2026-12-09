@@ -250,7 +250,7 @@ These apply to everything a skill writes for people: the issue, the spec documen
 
 **`develop-sync.md`** (a reference file: H1 `# Develop Sync`, no frontmatter)
 
-The shared procedure for merging `develop` into a working branch, read from `ak-dev-sdlc`, *Develop Sync*.
+The procedure for merging `develop` into a working branch, read from `ak-dev-sdlc`, *Develop Sync*.
 
 1. Commands, in order:
 
@@ -271,19 +271,19 @@ The shared procedure for merging `develop` into a working branch, read from `ak-
 3. The impact set is the incoming files that are also (a) cited or planned in `design.md`, `spec.md` or `plan.md`,
    or (b) changed by the branch; plus (c) files added on `develop` in a directory whose contents the spec set lists
    (`git diff --name-only --diff-filter=A "$OLD_BASE" origin/develop -- <that directory>`).
-4. Re-read each file in the impact set and class it. A file that fits no class needs no action:
+4. The classes. A file that fits no class needs no action:
 
    | Class | Meaning | Action |
    |---|---|---|
    | citation | only line numbers moved | fix the citation |
    | implementation | a name, path, signature or default changed | update `spec.md`, `plan.md` or code; list it in the report |
-   | design | an `R`, `T`, `DD` or `D` no longer holds, or `develop` already delivers it | update `design.md` and set `Status: In review`; a change to an issue item (`R`, `T` or `D`) is written there as an open question (on the short path, in the issue) and is not made. Report it. After every file's action, commit the edits and stop with `State: waiting-for-human` when review stops are on, and with `State: blocked` whenever an issue item is affected |
+   | design | an `R`, `T`, `DD` or `D` no longer holds, or `develop` already delivers it | update `design.md` and set `Status: In review`; a change to an issue item (`R`, `T` or `D`) is written there as an open question (on the short path, in the issue) and is not made. After every file's action, commit the edits and stop with `State: waiting-for-human` when review stops are on, and with `State: blocked` and `Next: ak-dev-write-spec` (`ak-dev-create-issue` on the short path) whenever an issue item is affected: that skill applies the requester's answer |
 
 5. Before a PR, also run the full suite (`cd ak-py && uv run pytest`) when the branch changes a file under `ak-py/`
    that is not Markdown, and `make lint-check-all` when it changes such a file under `ak-py/` or `examples/`.
-6. The report goes into the stage report and, before a PR, into the PR description. After a merge it has the first
-   four lines below, where `Files hit` is the impact set. Before a PR the `Checks` line follows, also after the
-   one-line report of rule 1:
+6. The report goes into the stage report and, before a PR, the PR description. After a merge it has the first four
+   lines, where `Files hit` is the impact set. Before a PR the `Checks` line follows, also after the one-line
+   report of rule 1:
 
    ```text
    Develop sync: <old base>..<new origin/develop>, <n> commits
@@ -308,12 +308,12 @@ An issue closed by its merged PR is finished, and no stage runs. Otherwise:
 
 1. The issue gate resolves nothing, or an issue that `ak-dev-create-issue` must complete: stage 1.
 
-A PR is open for the branch:
+A PR is open for the branch. When the local branch has a commit that the PR head lacks, the stage is 6, to push it.
+Otherwise:
 
 2. No review by `ak-dev-review-pr` covers its head commit: stage 7.
 3. The first line of the newest review that covers it says `Not ready` or counts a suggestion (`**Ready: 2
-   suggestions, 1 nit.**`): stage 5, to fix the findings. When the local branch already has a commit that the PR
-   head lacks, the fixes are made: stage 6, to push them.
+   suggestions, 1 nit.**`): stage 5, to fix the findings.
 4. Its description has an unticked done item that is not marked "not in this pull request": stage 6, to verify it
    and refresh the PR.
 5. Otherwise no stage runs: a person merges the PR. What the PR leaves for later (a missing document, an unticked
@@ -605,7 +605,10 @@ refactor, or fix before it is implemented, e.g. "write a design spec for issue #
    `docs/adr/template.md`, with its row in the index, and the decision ends with its `ADR:` line (SD37).
 6. Requirements keep today's rules (`:126-131`: pluggability, configuration reuse, components are classes, one
    diagram at most, complete but concise, testable).
-7. Definition of done is the issue's checklist copied as it is, IDs kept, the standard items line last.
+7. Definition of done is the issue's checklist copied as it is, IDs kept, the standard items line last. For
+   several issues it is their checklists as one list: an ID that two of them use carries the issue number
+   (`#881 D1`), and the standard items line appears once when the issues' lines are equal, and once per issue
+   with its number when they differ (SD40).
 8. Each open question carries a recommendation. An answered question becomes a design decision and leaves the
    section, which then reads "None.". `Approved` needs zero open questions.
 9. Length: the target is 300 lines. Detail moves to `spec.md` or `research/` first. A design that is still
@@ -1855,6 +1858,21 @@ still accepts `+<slug>` fragments; the bundled skills under `ak-py/src/agentkern
   - Left as it is: Step 2 of the review reads a rubric skill that the PR changes from the base branch, and
     Step 3 does not say the same for `ak-dev-write-spec`. It matters only for a PR that changes that skill and
     adds spec documents, as this one does.
+- **SD40: Four bot threads had a part still open after the fixes, and three of them led to a change
+  (2026-12-09).**
+  - `routing.md`: with an open PR, a local branch that has a commit the PR head lacks goes to stage 6 before
+    any other rule. Before, only rule 3 checked it, so rule 5 could send a person to merge a head that lacked
+    a local commit, and rule 2 could review it. The thread had two findings, and SD39 covered the first only.
+  - `develop-sync.md`: a sync that stops because an issue item is affected names the skill that applies the
+    requester's answer, `ak-dev-write-spec`, or `ak-dev-create-issue` on the short path. Before, the stop named
+    no next skill, and a second run of the stage found `develop` up to date and went on without the answer.
+  - `ak-dev-write-spec`, Stage 1: the definition of done of a design that several issues share is their
+    checklists as one list, with the issue number on an ID that two of them use, and one standard items line
+    when the issues' lines are equal.
+  - Declined: the issue gate does not judge whether a done item is checkable. The gate runs at the start of
+    every stage and stays a check that two runs answer the same way. An item that nothing can check is caught
+    where its check is named: by the Done map of `spec.md` on the full path, by step 9 of
+    `ak-dev-implement-issue` on the short path, and by Step 3 of the review.
 
 ## Error handling
 

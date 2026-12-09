@@ -8,10 +8,10 @@ An issue closed by its merged PR is finished, and no stage runs. Otherwise:
 
 1. The issue gate resolves nothing, or an issue that `ak-dev-create-issue` must complete: stage 1.
 
-A PR is open for the branch:
+A PR is open for the branch. When the local branch has a commit that the PR head lacks, the stage is 6, to push it. Otherwise:
 
 2. No review by `ak-dev-review-pr` covers its head commit: stage 7.
-3. The first line of the newest review that covers it says `Not ready` or counts a suggestion (`**Ready: 2 suggestions, 1 nit.**`): stage 5, to fix the findings. When the local branch already has a commit that the PR head lacks, the fixes are made: stage 6, to push them.
+3. The first line of the newest review that covers it says `Not ready` or counts a suggestion (`**Ready: 2 suggestions, 1 nit.**`): stage 5, to fix the findings.
 4. Its description has an unticked done item that is not marked "not in this pull request": stage 6, to verify it and refresh the PR.
 5. Otherwise no stage runs: a person merges the PR. What the PR leaves for later (a missing document, an unticked plan iteration) starts after the merge.
 

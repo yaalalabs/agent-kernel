@@ -131,7 +131,7 @@ A decision that meets the three conditions of `docs/adr/README.md` also gets a r
    - **Component diagram**: add **one** simple diagram (Mermaid) only if it genuinely clarifies how components relate. Do not add more diagrams, sequence charts, or decoration: an over-diagrammed design is harder to review, not easier.
    - **Complete but concise**: every requirement is present, with no prose padding and no implementation detail (that belongs in `spec.md`). A point that needs a paragraph to explain is probably an implementation detail: push it down to Stage 2 or split it.
    - **Testable**: each requirement is concrete enough to test (see the high bar above). Point form is a format constraint, not a precision discount.
-5. Definition of done is the issue's checklist copied as it is, IDs kept, the standard items line last.
+5. Definition of done is the issue's checklist copied as it is, IDs kept, the standard items line last. For several issues it is their checklists as one list: an ID that two of them use carries the issue number (`#881 D1`), and the standard items line appears once when the issues' lines are equal, and once per issue with its number when they differ.
 6. Each open question carries a recommendation. An answered question becomes a design decision and leaves the section, which then reads "None.". `Approved` needs zero open questions.
 7. Length: the target is 300 lines. Detail moves to `spec.md` or `research/` first. A design that is still longer adds `- **Length:** <reason>` to its header.
 8. The rules of `ak-dev-sdlc`, *Writing Rules*, apply.
