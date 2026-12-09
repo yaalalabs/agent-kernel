@@ -1,31 +1,22 @@
 import logging
 
-import uvicorn
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 
 from ..core.config import AKConfig
 from ..identity.provider.request import RequestAuthenticator
-from .handler import AgentRESTRequestHandler, RESTRequestHandler
+from .handler import RESTRequestHandler
 
 
 class RESTAPI:
     """
-    Handles the initialization and running of the REST API server.
-    Can run any FastAPI app instance or assemble one from routers.
+    Assembles the REST API app: the handlers' routers, the A2A and MCP mounts, and the custom
+    routers added with ``add``. ``RESTGateway.run()`` serves it.
     """
 
     _log = logging.getLogger("ak.api.http")
     _custom_routers = []
-
-    @classmethod
-    def get_default_handlers(cls) -> list[RESTRequestHandler]:
-        """Return the default handler(s) used by run() when none are provided; override to customize (e.g. lazy construction).
-
-        :return: List of REST request handlers
-        """
-        return [AgentRESTRequestHandler()]
 
     @classmethod
     def _get_router_dependencies(cls):
@@ -90,51 +81,6 @@ class RESTAPI:
                 cls._log.debug(f"Route: {route_path} [{route_methods}]")
         cls._custom_routers.append(router)
 
-    @classmethod
-    def run(cls, handlers: list[RESTRequestHandler] = None):
-        """Start the REST API server.
-
-        With no explicit handlers on RESTAPI itself, an in_memory queue transport boots the
-        single-process pipeline topology (#495): subclasses (AWSWebsocketAPI) and
-        explicit-handler callers keep their own paths.
-
-        :param handlers: List of REST request handlers to use (default: AgentRESTRequestHandler)
-        """
-        if cls is RESTAPI and handlers is None:
-            from ..pipeline.transport.base import QueueTransportFactory
-
-            if QueueTransportFactory.resolve_type() == "in_memory":
-                from ..pipeline.rest_gateway import RESTGateway
-
-                cls._log.info("in_memory queue transport resolved: starting the single-process pipeline topology")
-                return RESTGateway.run()
-
-        handlers = handlers if handlers is not None else cls.get_default_handlers()
-        cls._reject_pipeline_only_handlers(handlers)
-        cls.reject_unqueued_protocols()
-
-        host = AKConfig.get().api.host
-        port = AKConfig.get().api.port
-        cls._log.info(f"Agent Kernel REST API listening on http://{host}:{port}")
-        uvicorn.run(app=cls.build_app(handlers), host=host, port=port, reload=False)
-
-    @classmethod
-    def _reject_pipeline_only_handlers(cls, handlers: list[RESTRequestHandler] = None) -> None:
-        """Refuse to serve a handler that only works inside the queue pipeline.
-
-        :param handlers: The handlers this run was asked to serve.
-        :raises AKConfigError: If any of them declares ``requires_pipeline``.
-        """
-        offenders = sorted({type(handler).__name__ for handler in handlers or [] if getattr(handler, "requires_pipeline", False) is True})
-        if offenders:
-            from ..core.util.factory import AKConfigError
-
-            raise AKConfigError(
-                f"{', '.join(offenders)} require the queue pipeline: serve them with "
-                "RESTGateway.run(handlers=[...]) instead of RESTAPI.run([...]), which builds a bare "
-                "API with no runner to drain what they enqueue"
-            )
-
     @staticmethod
     def agent_protocol_surfaces(config: AKConfig | None = None) -> list[str]:
         """The protocol surfaces that run agents for their callers: A2A, and MCP when it exposes agents.
@@ -153,37 +99,15 @@ class RESTAPI:
         return surfaces
 
     @classmethod
-    def reject_unqueued_protocols(cls) -> None:
-        """Refuse to serve A2A or agent MCP from an entry point that starts no agent runner.
-
-        Their executors put each request on the input queue and wait for the runner's reply (#780),
-        so on a bare API every call would wait out its budget and fail. Called by ``run`` past the
-        ``cls is RESTAPI`` hand-off, so subclasses are covered.
-
-        :raises AKConfigError: If ``agent_protocol_surfaces()`` is non-empty.
-        """
-        surfaces = cls.agent_protocol_surfaces()
-        if surfaces:
-            from ..core.util.factory import AKConfigError
-
-            raise AKConfigError(
-                f"{' and '.join(surfaces)} run agents on the queue pipeline's agent runner, which this entry point does not start: "
-                "serve them with RESTGateway.run(handlers=[...]), or a plain RESTAPI.run() on the in_memory transport"
-            )
-
-    @classmethod
-    def build_app(cls, handlers: list[RESTRequestHandler] = None) -> FastAPI:
+    def build_app(cls, handlers: list[RESTRequestHandler]) -> FastAPI:
         """Assemble the complete FastAPI app (handlers, A2A/MCP mounts, custom routers) without serving it.
 
-        Used by run(), and by the pipeline RESTGateway, which serves the app through its own
-        uvicorn.Server so its main-thread signal handlers can stop it (SIGTERM/SIGINT).
+        ``RESTGateway.run()`` serves it through its own uvicorn.Server, so its main-thread signal
+        handlers can stop it (SIGTERM/SIGINT).
 
-        :param handlers: List of REST request handlers to use (default: get_default_handlers())
+        :param handlers: The REST request handlers whose routers the app serves.
         :return: The assembled FastAPI application
         """
-        if handlers is None:
-            handlers = cls.get_default_handlers()
-
         routers = []
         self_authenticating = []
         for handler in handlers:

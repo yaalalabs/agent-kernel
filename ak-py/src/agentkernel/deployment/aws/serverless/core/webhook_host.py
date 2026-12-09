@@ -104,7 +104,7 @@ class LambdaWebhookGuard:
         """
         webhook_handler = self._check_type(handler)
         self._check_mode()
-        self._check_transport(webhook_handler)
+        self._check_transport()
         self._check_base_path_env()
         self._check_verification_settings(webhook_handler)
         return webhook_handler
@@ -131,15 +131,13 @@ class LambdaWebhookGuard:
             )
 
     @staticmethod
-    def _check_transport(handler: WebhookRESTRequestHandler) -> None:
-        if not handler.requires_pipeline:
-            return
+    def _check_transport() -> None:
         transport_type = QueueTransportFactory.resolve_type()
         if transport_type != "sqs":
             raise AKConfigError(
                 f"LambdaWebhookHost needs the sqs queue transport, but execution.queues resolves to '{transport_type}': "
                 "the serverless agent runner consumes the input queue through an SQS event source mapping. "
-                "Set queue_mode = true in the ak-serverless Terraform module and execution.queues.type: sqs in config.yaml"
+                "Set execution.queues.type: sqs in config.yaml"
             )
 
     def _check_base_path_env(self) -> None:

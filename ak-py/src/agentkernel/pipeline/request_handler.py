@@ -3,35 +3,44 @@ import base64
 import json
 import uuid
 from collections.abc import AsyncGenerator
-from typing import Any, NoReturn
+from typing import Annotated, Any, NoReturn
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 
-from ..api.handler import AgentRESTRequestHandler
+from ..api.handler import RESTRequestHandler
 from ..core.chat_service import ChatService, RequestBuilder
 from ..core.logger import TRACE, TraceStage
-from ..core.model import BaseRunRequest, ChatRunRequest, ExecutionMode, FileData, ImageData
+from ..core.model import USER_ID_NOT_A_FIELD, BaseRunRequest, ChatRunRequest, ExecutionMode, FileData, ImageData, Principal
 from ..core.multimodal.storage import AttachmentStorageManager
+from ..core.registry import AgentDescriptorPage
+from ..core.runtime import Runtime
 from ..core.util.factory import AKConfigError
+from ..core.util.pagination import decode_cursor
 from .client import PipelineClient
 from .transport.base import QueueTransportFactory
 
 
-class RequestHandler(PipelineClient, AgentRESTRequestHandler):
-    """The REST chat surface (spec #495 §8): enqueues to the configured transport and serves
-    the poll/SSE routes. The transport decides the topology.
+class RequestHandler(PipelineClient, RESTRequestHandler):
+    """The REST chat surface (spec #495 §8): enqueues each chat request to the configured transport
+    and serves the reply, the poll route and SSE. The transport decides the topology.
 
-    ``requires_pipeline``, for the same reason the messaging webhook host declares it: this is a
-    queue producer, so on a bare ``RESTAPI.run([...])`` app it would enqueue into a queue no
-    runner drains while the caller still waits out its response-store budget. Mount it (and its
-    subclasses) through ``RESTGateway.run``, which starts the runner behind it.
+    Endpoints:
+    - GET /api/v1/agents: the agent catalog
+    - POST /api/v1/chat: enqueue a chat request (SSE when execution.message_type is delta, otherwise JSON)
+    - GET /api/v1/chat: poll for a reply (REST_ASYNC)
+    - POST /api/v1/chat-multipart: the same chat request as multipart form data with file/image uploads
+
+    A queue producer: ``RESTGateway.run`` mounts it and starts the agent runner behind it on the
+    ``in_memory`` transport.
     """
 
-    requires_pipeline = True
-
+    # Endpoint paths, shared with subclasses so route paths stay consistent.
+    AGENTS_PATH = "/api/v1/agents"
+    CHAT_PATH = "/api/v1/chat"
+    CHAT_MULTIPART_PATH = "/api/v1/chat-multipart"
     # Poll route reuses the chat path (GET vs the enqueue POST).
-    CHAT_POLL_PATH = AgentRESTRequestHandler.CHAT_PATH
+    CHAT_POLL_PATH = CHAT_PATH
 
     # Attachment values that carry no bytes of their own: the adapter fetches them, so they cross any broker.
     _LINK_PREFIXES = ("http://", "https://", "s3://")
@@ -76,7 +85,7 @@ class RequestHandler(PipelineClient, AgentRESTRequestHandler):
 
         :param body: The chat request, with the principal and surface its entry point assigned.
         :raises HTTPException: 404 or 403 with ``{"error": ..., "session_id": ...}``, the detail a
-            queued refusal carries (``_build_sync_response``) and the direct chat route answers with.
+            queued refusal carries (``_build_sync_response``).
         """
         refusal = await self._availability_refusal(body)
         if refusal is not None:
@@ -87,17 +96,16 @@ class RequestHandler(PipelineClient, AgentRESTRequestHandler):
     def _build_sync_response(self, record: Any) -> Any:
         """Map a stored response record to the HTTP response, honoring its stored status.
 
-        Keeps the direct-mode contract on every queue-backed REST surface: an error status
-        raises (as ``ResponseBuilder`` does in rest_api_mode) instead of returning HTTP 200 with
-        an error body, and a 2xx-non-200 status (the 202 of a deferred chat) is preserved rather
-        than collapsing to 200. A record without a status_code defaults to 200, so records
+        An error status raises instead of returning HTTP 200 with an error body, and a
+        2xx-non-200 status (the 202 of a deferred chat) is preserved rather than collapsing
+        to 200. A record without a status_code defaults to 200, so records
         written before the status was forwarded keep their behavior.
 
         The 2xx-non-200 body is written with ``json.dumps`` into a plain ``Response`` rather than
         handed to ``JSONResponse``, whose encoder rejects values FastAPI's own return path accepts.
-        Without that the same payload would succeed on direct REST and fail here, which is the
-        per-surface divergence this work exists to remove. The ``json.dumps`` is safe because the
-        record came off the wire as text; see ``ResponseBuilder.build_response``.
+        Without that a payload FastAPI's return path accepts would fail here on a 202. The
+        ``json.dumps`` is safe because the record came off the wire as text; see
+        ``ResponseBuilder.build_response``.
         """
         if not isinstance(record, dict) or "body" not in record:
             return record
@@ -235,6 +243,54 @@ class RequestHandler(PipelineClient, AgentRESTRequestHandler):
 
     # -- routes ----------------------------------------------------------------------------
 
+    def list_agents(
+        self, request: Request, cursor: str | None = None, limit: int | None = None, tags: Annotated[list[str] | None, Query()] = None
+    ) -> dict[str, Any]:
+        """
+        The agent catalog: one page of the descriptors of the agents exposed on the REST surface, ordered by id.
+        Served from the registry, so it lists agents this process does not host. An entry is the agent's
+        descriptor without its `identity`, which is the agent's own and not a caller's to read.
+
+        With an `authorization` block the catalog is the caller's own: the agents its principal holds a level
+        on or whose visibility admits it, each entry's `tools` the ones it is offered and its `skills`
+        narrowed with them. An agent the caller may not see is left out before the page is cut, so a page is
+        never short because of it. Without the block every agent on the surface is listed whole.
+        :param request: The incoming request; the identity dependency put the caller's principal on it.
+        :param cursor: The `next_cursor` of the page before; omitted for the first page.
+        :param limit: The page size, clamped to the shared maximum.
+        :param tags: Keep only the agents carrying every one of these tags (repeat the parameter for several).
+        :return: `{"agents": [<catalog entry>, ...], "next_cursor": <cursor or null>}`.
+        :raises HTTPException: 400 for a malformed cursor.
+        """
+        try:
+            # Before the registry is read: a malformed cursor is the caller's 400 whatever the store answers.
+            decode_cursor(cursor)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        gate = Runtime.access_gate()
+        # A router mounted on a bare app has no principal on the request: the caller is nobody.
+        principal = getattr(request.state, "principal", None) or Principal.anonymous()
+        known = Runtime.current().registry.descriptors() if gate is None else gate.visible_agents(principal)
+        page = AgentDescriptorPage.of([descriptor for descriptor in known if descriptor.exposed_on("rest")], cursor=cursor, limit=limit, tags=tags)
+        if gate is not None:
+            # Only what the page shows: narrowing asks the authorizer about each agent's tools.
+            page = page.model_copy(update={"agents": gate.narrow(principal, page.agents)})
+        return page.catalog()
+
+    @staticmethod
+    async def _reject_user_id_form(request: Request) -> None:
+        """Refuse a multipart form carrying ``user_id``, as a JSON body carrying it is refused.
+
+        FastAPI drops a form field the route does not declare, so without reading the raw form a
+        client sending the old field would get a 200 and silently act as nobody. The form is
+        already parsed and cached on the request, so this costs no second read.
+
+        :param request: The incoming request.
+        :raises ValueError: If the form carries ``user_id``.
+        """
+        if "user_id" in await request.form():
+            raise ValueError(USER_ID_NOT_A_FIELD)
+
     def get_router(self) -> APIRouter:
         self._validate_access()
         router = APIRouter()
@@ -359,7 +415,7 @@ class RequestHandler(PipelineClient, AgentRESTRequestHandler):
 
     @staticmethod
     def _reject_unprocessable(body: BaseRunRequest) -> None:
-        """Run the service's first guard at the edge, in the direct-mode error shape.
+        """Run the service's first guard at the edge, in the service's error shape.
 
         A request the runner's ChatService would refuse on arrival (a ``user_id`` extra, a schedule
         beside a resume) is refused before it is recorded or enqueued, so the refusal costs no

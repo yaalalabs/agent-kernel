@@ -1,5 +1,5 @@
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -10,10 +10,7 @@ from agentkernel.core.event import MessageEnd, MessageStart, TextDelta
 from agentkernel.core.model import (
     AgentReplyAny,
     AgentReplyText,
-    AgentRequestAny,
-    AgentRequestImage,
     AgentRequestText,
-    BaseChatRequest,
     BaseRunRequest,
     Principal,
     StreamChunk,
@@ -30,7 +27,6 @@ def _mock_handler(reply=None):
     handler = MagicMock()
     handler.get_response_session_id.side_effect = lambda sid: sid
     if reply is not None:
-        handler.run_async = AsyncMock(return_value=reply)
         handler.run_sync.return_value = reply
     return handler
 
@@ -40,94 +36,55 @@ def _stream_handler(chunks):
     handler = MagicMock()
     handler.get_response_session_id.side_effect = lambda sid: sid
 
-    async def _achunks(requests, principal=None):
-        for chunk in chunks:
-            yield chunk
-
     def _chunks(requests, principal=None):
         # A generator, not a list: run_stream_sync hands back an iterator now (#741), and the
         # wrapper closes it, so a double that returns a list no longer matches the interface.
         yield from chunks
 
-    handler.run_stream_async.side_effect = _achunks
     handler.run_stream_sync.side_effect = _chunks
     return handler
 
 
-class TestExecute:
-    @pytest.mark.asyncio
-    async def test_returns_typed_reply_and_session_id(self):
-        reply = AgentReplyText(response="agent says hi")
-        handler = _mock_handler(reply)
-        with patch("agentkernel.core.chat_service.AgentHandler", return_value=handler):
-            service = ChatService()
-            result, session_id = await service.execute(BaseRunRequest(prompt="hi", session_id="s1", agent="a1"))
-        assert result is reply
-        assert session_id == "s1"
-        handler.initialize.assert_called_once_with("s1", "a1", surface=None, principal=None)
-        built = handler.run_async.call_args.args[0]
-        assert isinstance(built[0], AgentRequestText)
-        assert built[0].prompt == "hi"
+class TestExecuteSyncRefusals:
+    """What execute_sync refuses before a run, and what it lets propagate from one."""
 
-    @pytest.mark.asyncio
-    async def test_prebuilt_requests_skip_request_builder(self):
-        prebuilt = [AgentRequestImage(image_data="aW1n", name="pic.png", mime_type="image/png"), AgentRequestAny(name="body", content={"k": "v"})]
-        handler = _mock_handler(AgentReplyText(response="ok"))
-
-        async def _fail(req):
-            raise AssertionError("RequestBuilder must not run on the prebuilt path")
-
-        with patch("agentkernel.core.chat_service.RequestBuilder.from_base_request_async", _fail):
-            with patch("agentkernel.core.chat_service.AgentHandler", return_value=handler):
-                service = ChatService()
-                # prompt is optional on the prebuilt path (attachment-only message)
-                result, _ = await service.execute(BaseChatRequest(prompt="", session_id="s1"), requests=prebuilt)
-        assert str(result) == "ok"
-        assert handler.run_async.call_args.args[0] is prebuilt
-
-    @pytest.mark.asyncio
-    async def test_missing_session_id_raises(self):
+    def test_missing_session_id_raises(self):
         service = ChatService()
         with pytest.raises(ValueError, match="session_id"):
-            await service.execute(BaseChatRequest(prompt="hi", session_id=None))
+            service.execute_sync(BaseRunRequest(prompt="hi", session_id=None))
 
-    @pytest.mark.asyncio
-    async def test_built_path_requires_prompt(self):
+    def test_built_path_requires_prompt(self):
         service = ChatService()
         with pytest.raises(ValueError, match="prompt"):
-            await service.execute(BaseChatRequest(prompt="", session_id="s1"))
+            service.execute_sync(BaseRunRequest(prompt="", session_id="s1"))
 
-    @pytest.mark.asyncio
-    async def test_empty_prebuilt_list_raises(self):
+    def test_empty_prebuilt_list_raises(self):
         service = ChatService()
         with pytest.raises(ValueError, match="requests"):
-            await service.execute(BaseChatRequest(prompt="hi", session_id="s1"), requests=[])
+            service.execute_sync(BaseRunRequest(prompt="hi", session_id="s1"), requests=[])
 
-    @pytest.mark.asyncio
-    async def test_no_agent_value_error_propagates(self):
+    def test_no_agent_value_error_propagates(self):
         handler = _mock_handler()
         handler.initialize.side_effect = ValueError("No agent available")
         with patch("agentkernel.core.chat_service.AgentHandler", return_value=handler):
             service = ChatService()
             with pytest.raises(ValueError, match="No agent available"):
-                await service.execute(BaseRunRequest(prompt="hi", session_id="s1"))
+                service.execute_sync(BaseRunRequest(prompt="hi", session_id="s1"))
 
-    @pytest.mark.asyncio
-    async def test_an_unknown_agent_propagates_as_not_found(self):
+    def test_an_unknown_agent_propagates_as_not_found(self):
         handler = _mock_handler()
         handler.initialize.side_effect = AgentNotFoundError("ghost")
         with patch("agentkernel.core.chat_service.AgentHandler", return_value=handler):
             with pytest.raises(AgentNotFoundError, match="Agent 'ghost' not found"):
-                await ChatService().execute(BaseRunRequest(prompt="hi", session_id="s1", agent="ghost"))
+                ChatService().execute_sync(BaseRunRequest(prompt="hi", session_id="s1", agent="ghost"))
 
-    @pytest.mark.asyncio
-    async def test_handler_exceptions_propagate_unmodified(self):
+    def test_handler_exceptions_propagate_unmodified(self):
         handler = _mock_handler()
-        handler.run_async = AsyncMock(side_effect=RuntimeError("agent blew up"))
+        handler.run_sync.side_effect = RuntimeError("agent blew up")
         with patch("agentkernel.core.chat_service.AgentHandler", return_value=handler):
             service = ChatService()
             with pytest.raises(RuntimeError, match="agent blew up"):
-                await service.execute(BaseRunRequest(prompt="hi", session_id="s1"))
+                service.execute_sync(BaseRunRequest(prompt="hi", session_id="s1"))
 
 
 class TestExecuteSync:
@@ -169,42 +126,6 @@ class TestExecuteSync:
         assert handler.run_sync.call_args.args[0] is prebuilt
 
 
-class TestExecuteStream:
-    @pytest.mark.asyncio
-    async def test_yields_raw_stream_chunks(self):
-        chunks = [StreamChunk(delta="Hel"), StreamChunk(delta="lo"), StreamChunk(done=True)]
-        handler = _stream_handler(chunks)
-        with patch("agentkernel.core.chat_service.AgentHandler", return_value=handler):
-            service = ChatService()
-            gen = await service.execute_stream(BaseRunRequest(prompt="hi", session_id="s1"))
-            collected = [chunk async for chunk in gen]
-        assert collected == chunks
-        assert all(isinstance(chunk, StreamChunk) for chunk in collected)
-
-    @pytest.mark.asyncio
-    async def test_invalid_input_raises_at_call_time(self):
-        service = ChatService()
-        with pytest.raises(ValueError, match="session_id"):
-            await service.execute_stream(BaseRunRequest(prompt="hi", session_id=None))
-
-    @pytest.mark.asyncio
-    async def test_in_stream_exception_becomes_error_chunk(self):
-        async def _failing(requests, principal=None):
-            yield StreamChunk(delta="par")
-            raise RuntimeError("stream blew up")
-
-        handler = MagicMock()
-        handler.get_response_session_id.side_effect = lambda sid: sid
-        handler.run_stream_async.side_effect = _failing
-        with patch("agentkernel.core.chat_service.AgentHandler", return_value=handler):
-            service = ChatService()
-            gen = await service.execute_stream(BaseRunRequest(prompt="hi", session_id="s1"))
-            collected = [chunk async for chunk in gen]
-        assert collected[0].delta == "par"
-        assert collected[-1].error == "stream blew up"
-        assert collected[-1].done is True
-
-
 class TestExecuteStreamSync:
     def test_yields_raw_stream_chunks(self):
         chunks = [StreamChunk(delta="ok"), StreamChunk(done=True)]
@@ -227,6 +148,11 @@ class TestExecuteStreamSync:
             collected = list(service.execute_stream_sync(BaseRunRequest(prompt="hi", session_id="s1")))
         assert collected[-1].error == "stream blew up"
         assert collected[-1].done is True
+
+    def test_invalid_input_raises_at_call_time(self):
+        service = ChatService()
+        with pytest.raises(ValueError, match="session_id"):
+            service.execute_stream_sync(BaseRunRequest(prompt="hi", session_id=None))
 
 
 class TestProcessWrappers:
@@ -276,33 +202,14 @@ class TestProcessWrappers:
         assert body["error"] == "agent blew up"
         assert body["session_id"] == "s1"
 
-    @pytest.mark.asyncio
-    async def test_process_async_chat_request_success_tuple(self):
-        handler = _mock_handler(AgentReplyText(response="agent says hi"))
-        with patch("agentkernel.core.chat_service.AgentHandler", return_value=handler):
-            service = ChatService()
-            status, body = await service.process_async_chat_request(BaseRunRequest(prompt="hi", session_id="s1"))
-        assert status == 200
-        assert body == {"result": "agent says hi", "session_id": "s1"}
-
-    @pytest.mark.asyncio
-    async def test_process_async_chat_request_no_agent_maps_to_400(self):
+    def test_process_chat_request_no_agent_maps_to_400(self):
         handler = _mock_handler()
         handler.initialize.side_effect = ValueError("No agent available")
         with patch("agentkernel.core.chat_service.AgentHandler", return_value=handler):
             service = ChatService()
-            status, body = await service.process_async_chat_request(BaseRunRequest(prompt="hi", session_id="s1"))
+            status, body = service.process_chat_request(BaseRunRequest(prompt="hi", session_id="s1"))
         assert status == 400
         assert body["error"] == "No agent available"
-
-    @pytest.mark.asyncio
-    async def test_process_async_chat_request_unknown_agent_maps_to_404(self):
-        handler = _mock_handler()
-        handler.initialize.side_effect = AgentNotFoundError("ghost")
-        with patch("agentkernel.core.chat_service.AgentHandler", return_value=handler):
-            status, body = await ChatService().process_async_chat_request(BaseRunRequest(prompt="hi", session_id="s1", agent="ghost"))
-        assert status == 404
-        assert body == {"error": "Agent 'ghost' not found", "session_id": "s1"}
 
     def test_process_chat_request_unknown_agent_maps_to_404(self):
         handler = _mock_handler()
@@ -312,31 +219,15 @@ class TestProcessWrappers:
         assert status == 404
         assert body == {"error": "Agent 'ghost' not found", "session_id": "s1"}
 
-    @pytest.mark.asyncio
-    async def test_the_rest_form_of_an_unknown_agent_is_an_http_404(self):
-        from fastapi import HTTPException
-
-        handler = _mock_handler()
-        handler.initialize.side_effect = AgentNotFoundError("ghost")
-        with patch("agentkernel.core.chat_service.AgentHandler", return_value=handler):
-            with pytest.raises(HTTPException) as exc:
-                await ChatService(rest_api_mode=True).process_async_chat_request(BaseRunRequest(prompt="hi", session_id="s1", agent="ghost"))
-        assert exc.value.status_code == 404
-        assert exc.value.detail == {"error": "Agent 'ghost' not found", "session_id": "s1"}
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize("failure", [KeyError("customer_id"), IndexError("list index out of range")], ids=["key", "index"])
-    async def test_a_lookup_failure_inside_the_run_stays_a_500(self, failure):
+    def test_a_lookup_failure_inside_the_run_stays_a_500(self, failure):
         """A KeyError or IndexError a hook or a session store raises is a failure of the run. Both are LookupErrors,
         and reported as 404 they would read as an agent that does not exist."""
         handler = _mock_handler()
-        handler.run_async = AsyncMock(side_effect=failure)
         handler.run_sync.side_effect = failure
         with patch("agentkernel.core.chat_service.AgentHandler", return_value=handler):
-            service = ChatService()
-            async_status, _ = await service.process_async_chat_request(BaseRunRequest(prompt="hi", session_id="s1"))
-            sync_status, _ = service.process_chat_request(BaseRunRequest(prompt="hi", session_id="s1"))
-        assert (async_status, sync_status) == (500, 500)
+            status, _ = ChatService().process_chat_request(BaseRunRequest(prompt="hi", session_id="s1"))
+        assert status == 500
 
 
 class TestUnknownAgentThroughTheService:
@@ -352,14 +243,6 @@ class TestUnknownAgentThroughTheService:
             load.assert_not_called()
         assert (status, body) == (404, {"error": "Agent 'ghost' not found", "session_id": "s1"})
 
-    @pytest.mark.asyncio
-    async def test_the_async_wrapper_answers_the_same(self):
-        from agentkernel.core.session.in_memory import InMemorySessionStore
-
-        with Runtime(InMemorySessionStore()):
-            status, body = await ChatService().process_async_chat_request(BaseRunRequest(prompt="hi", session_id="s1", agent="ghost"))
-        assert (status, body) == (404, {"error": "Agent 'ghost' not found", "session_id": "s1"})
-
     def test_a_request_naming_no_agent_while_none_exists_stays_a_400(self):
         from agentkernel.core.session.in_memory import InMemorySessionStore
 
@@ -367,13 +250,10 @@ class TestUnknownAgentThroughTheService:
             status, body = ChatService().process_chat_request(BaseRunRequest(prompt="hi", session_id="s1"))
         assert (status, body) == (400, {"error": "No agent available", "session_id": "s1"})
 
-    @pytest.mark.asyncio
-    async def test_a_stream_for_an_unknown_agent_raises_before_it_opens(self):
+    def test_a_stream_for_an_unknown_agent_raises_before_it_opens(self):
         from agentkernel.core.session.in_memory import InMemorySessionStore
 
         with Runtime(InMemorySessionStore()):
-            with pytest.raises(AgentNotFoundError, match="Agent 'ghost' not found"):
-                await ChatService().process_stream_chat_async(BaseRunRequest(prompt="hi", session_id="s1", agent="ghost"), sse_format=True)
             with pytest.raises(AgentNotFoundError, match="Agent 'ghost' not found"):
                 ChatService().process_stream_chat_sync(BaseRunRequest(prompt="hi", session_id="s1", agent="ghost"))
 
@@ -435,13 +315,6 @@ class TestSurfaceThroughTheService:
         assert kept_off == (404, {"error": "Agent 'internal' not found", "session_id": "s1"})
         assert unknown == (404, {"error": "Agent 'ghost' not found", "session_id": "s1"})
 
-    @pytest.mark.asyncio
-    async def test_the_async_wrapper_answers_the_same(self):
-        with self._runtime():
-            status, body = await ChatService().process_async_chat_request(self._request("internal", "rest"))
-
-        assert (status, body) == (404, {"error": "Agent 'internal' not found", "session_id": "s1"})
-
     def test_no_session_is_loaded_for_it(self):
         from agentkernel.core.session.in_memory import InMemorySessionStore
 
@@ -472,28 +345,10 @@ class TestSurfaceThroughTheService:
 
         assert named == default == (200, {"result": "internal", "session_id": "s1"})
 
-    @pytest.mark.asyncio
-    async def test_the_async_core_and_stream_refuse_it_before_anything_runs(self):
-        with self._runtime():
-            service = ChatService()
-            with pytest.raises(AgentNotFoundError, match="Agent 'internal' not found"):
-                await service.execute(self._request("internal", "rest"))
-            with pytest.raises(AgentNotFoundError, match="Agent 'internal' not found"):
-                await service.execute_stream(self._request("internal", "rest"))
-
     def test_the_sync_stream_refuses_it_before_it_opens(self):
         with self._runtime():
             with pytest.raises(AgentNotFoundError, match="Agent 'internal' not found"):
                 ChatService().execute_stream_sync(self._request("internal", "rest"))
-
-    @pytest.mark.asyncio
-    async def test_the_async_core_and_stream_default_to_the_first_agent_on_the_surface(self):
-        with self._runtime():
-            service = ChatService()
-            reply, _ = await service.execute(self._request(surface="rest"))
-            streamed = [chunk.delta async for chunk in await service.execute_stream(self._request(surface="rest")) if chunk.delta]
-
-        assert (str(reply), streamed) == ("public", ["public"])
 
     def test_the_sync_stream_defaults_to_the_first_agent_on_the_surface(self):
         with self._runtime():
@@ -548,14 +403,6 @@ class TestTheGateThroughTheService:
         with gated:
             assert ChatService().process_chat_request(self._request("assistant", self.ALICE)) == (200, {"result": "assistant", "session_id": "s1"})
 
-    @pytest.mark.asyncio
-    async def test_it_is_served_on_the_async_path_too(self, gated):
-        # The check is synchronous and is reached here from inside the event loop.
-        with gated:
-            status, body = await ChatService().process_async_chat_request(self._request("assistant", self.ALICE))
-
-        assert (status, body) == (200, {"result": "assistant", "session_id": "s1"})
-
     def test_an_agent_the_caller_may_not_see_is_the_unknown_agents_404_and_loads_no_session(self, gated):
         store = gated.sessions()
         with gated:
@@ -576,40 +423,16 @@ class TestTheGateThroughTheService:
 
         assert (status, body) == (403, {"error": "Principal 'bob' holds no level on agent 'status'", "session_id": "s1"})
 
-    @pytest.mark.asyncio
-    async def test_the_async_wrapper_answers_the_same_two_statuses(self, gated):
-        with gated:
-            hidden, _ = await ChatService().process_async_chat_request(self._request("assistant", self.BOB))
-            forbidden, _ = await ChatService().process_async_chat_request(self._request("status", self.BOB))
-
-        assert (hidden, forbidden) == (404, 403)
-
     def test_a_request_nobody_authenticated_is_the_anonymous_principal(self, gated):
         with gated:
             status, body = ChatService().process_chat_request(self._request("assistant"))
 
         assert (status, body) == (404, {"error": "Agent 'assistant' not found", "session_id": "s1"})
 
-    @pytest.mark.asyncio
-    async def test_a_stream_is_refused_before_it_opens(self, gated):
-        with gated:
-            with pytest.raises(AgentNotFoundError, match="Agent 'assistant' not found"):
-                await ChatService().execute_stream(self._request("assistant", self.BOB))
-            with pytest.raises(PermissionError, match="holds no level on agent 'status'"):
-                await ChatService().execute_stream(self._request("status", self.BOB))
-
     def test_the_sync_stream_is_refused_before_it_opens(self, gated):
         with gated:
             with pytest.raises(AgentNotFoundError, match="Agent 'assistant' not found"):
                 ChatService().execute_stream_sync(self._request("assistant", self.BOB))
-
-    @pytest.mark.asyncio
-    async def test_a_stream_opens_for_a_principal_with_a_level(self, gated):
-        # Checked as nobody, alice would be refused the agent only she is granted.
-        with gated:
-            chunks = [chunk async for chunk in await ChatService().execute_stream(self._request("assistant", self.ALICE))]
-
-        assert ([chunk.error for chunk in chunks if chunk.error], [chunk.delta for chunk in chunks if chunk.delta]) == ([], ["assistant"])
 
     def test_the_sync_stream_opens_for_a_principal_with_a_level(self, gated):
         with gated:
@@ -712,40 +535,24 @@ class TestPrincipalPropagation:
         principal = Principal(subject=subject, provider="static", namespace="static") if subject else None
         return BaseRunRequest(prompt="hi", session_id=session_id, agent=ACTING_USER_AGENT, principal=principal)
 
-    @pytest.mark.asyncio
-    async def test_execute_exposes_the_principal(self, runner):
-        await ChatService().execute(self._request("s-acting-1", subject="u-1"))
-        assert runner.seen == ["u-1"]
-
     def test_execute_sync_exposes_the_principal(self, runner):
         ChatService().execute_sync(self._request("s-acting-2", subject="u-2"))
         assert runner.seen == ["u-2"]
-
-    @pytest.mark.asyncio
-    async def test_execute_stream_exposes_the_principal(self, runner):
-        chunks = await ChatService().execute_stream(self._request("s-acting-3", subject="u-3"))
-        collected = [chunk async for chunk in chunks]
-        assert runner.seen == ["u-3"]
-        # execute_stream turns a mid-stream raise into an error chunk, so asserting `seen` alone
-        # cannot tell a working stream from a broken one.
-        assert [chunk.error for chunk in collected if chunk.error] == []
 
     def test_execute_stream_sync_exposes_the_principal(self, runner):
         list(ChatService().execute_stream_sync(self._request("s-acting-4", subject="u-4")))
         assert runner.seen == ["u-4"]
 
-    @pytest.mark.asyncio
-    async def test_request_without_a_principal_runs_anonymous(self, runner):
-        await ChatService().execute(self._request("s-acting-5"))
+    def test_request_without_a_principal_runs_anonymous(self, runner):
+        ChatService().execute_sync(self._request("s-acting-5"))
         assert runner.seen == [None]
 
-    @pytest.mark.asyncio
-    async def test_the_principal_does_not_survive_into_the_next_run_of_the_same_session(self, runner):
+    def test_the_principal_does_not_survive_into_the_next_run_of_the_same_session(self, runner):
         """Runtime unpublishes the principal when a run ends, so it is per-run and never attributed
         to a later, unauthenticated request on the same session."""
         service = ChatService()
-        await service.execute(self._request("s-acting-6", subject="u-6"))
-        await service.execute(self._request("s-acting-6"))
+        service.execute_sync(self._request("s-acting-6", subject="u-6"))
+        service.execute_sync(self._request("s-acting-6"))
         assert runner.seen == ["u-6", None]
 
 
@@ -904,6 +711,10 @@ class TestSyncStreamIsIncremental:
     def runner(self, monkeypatch):
         monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
         AKConfig._reset()
+        # An earlier sync test may have left this (main) thread a loop: run_async_sync lets
+        # asyncio.get_event_loop() make one. iterate_async_sync reuses a loop the thread already has
+        # and leaves the run's tasks to it, so the teardown asserted here is the owned loop's.
+        asyncio.set_event_loop(None)
         streaming_runner = _IncrementalRunner()
         agent = _IncrementalAgent(streaming_runner)
         Runtime.current().register(agent)
@@ -963,14 +774,6 @@ class TestSyncStreamIsIncremental:
 
 class TestUserIdIsRefused:
     """``user_id`` left the request models (#603): a body still carrying one is refused before anything runs."""
-
-    @pytest.mark.asyncio
-    async def test_a_request_carrying_user_id_is_rejected_before_anything_runs(self):
-        handler = _mock_handler(AgentReplyText(response="never"))
-        with patch("agentkernel.core.chat_service.AgentHandler", return_value=handler):
-            with pytest.raises(ValueError, match="user_id is not a request field"):
-                await ChatService().execute(BaseRunRequest(prompt="hi", session_id="s1", user_id="u-1"))
-        handler.run_async.assert_not_called()
 
     def test_the_sync_path_refuses_it_too(self):
         handler = _mock_handler(AgentReplyText(response="never"))

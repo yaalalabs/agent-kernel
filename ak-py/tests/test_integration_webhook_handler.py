@@ -11,7 +11,6 @@ from agentkernel.api.handler import RESTRequestHandler
 from agentkernel.api.http import RESTAPI
 from agentkernel.core.config import AKConfig
 from agentkernel.core.model import AgentReply, AgentRequestText
-from agentkernel.core.util.factory import AKConfigError
 from agentkernel.identity.errors import AuthenticationError
 from agentkernel.identity.provider.base import IdentityProvider
 from agentkernel.identity.provider.request import RequestAuthenticator
@@ -221,18 +220,6 @@ class TestUnverifiedDeliveriesRunAnonymous:
             WebhookRESTRequestHandler(_UnverifiableAdapter(), producer=IntegrationProducer(InMemoryTransport()))
         [record] = [r for r in caplog.records if r.name == "ak.integration.webhook"]
         assert "fake.webhook_secret" in record.getMessage() and "anonymous" in record.getMessage()
-
-
-class TestPipelineRequirement:
-    def test_the_handler_declares_that_it_needs_the_pipeline(self):
-        assert WebhookRESTRequestHandler(FakeInboundAdapter()).requires_pipeline is True
-
-    def test_restapi_run_refuses_to_serve_it(self):
-        with pytest.raises(AKConfigError) as excinfo:
-            RESTAPI.run([WebhookRESTRequestHandler(FakeInboundAdapter())])
-        message = str(excinfo.value)
-        assert "WebhookRESTRequestHandler" in message
-        assert "RESTGateway.run" in message
 
 
 class _RefusingProvider(IdentityProvider):

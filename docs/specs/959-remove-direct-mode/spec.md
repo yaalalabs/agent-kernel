@@ -26,7 +26,6 @@ with a top-level folder. Line numbers are where things are today, before the cha
 | `integration/agui/queue_handler.py` | `AGUIPipelineRequestHandler` becomes the only AG-UI handler |
 | `integration/thread/thread_chat.py` | `AgentThreadRequestHandler` deleted |
 | `core/chat_service.py` | The async direct-only methods and `rest_api_mode` deleted (section 9) |
-| `core/util/removed.py` | **New.** `RemovedNames`, for clear errors on removed imports (section 8) |
 | `deployment/common/` | **Deleted** (the whole package: four #495 shims and an `__init__`) |
 | `deployment/aws/core/response_store/` | **Deleted** (#495 shim package) |
 | `deployment/aws/serverless/core/router/rest_lambda.py`, `ws_lambda.py` | Direct handlers deleted; queue required (section 10) |
@@ -175,47 +174,11 @@ It already overrides only `run_chat`, `_reject_unavailable`, `_enqueue_request` 
 `RESTGateway` has one public import path, `from agentkernel.pipeline import RESTGateway`, the path
 `IOHandler` has today. `agentkernel.api` does not re-export it.
 
-### 8. Clear errors for removed names (`core/util/removed.py`, new)
+### 8. Removed names
 
-The classes are deleted, so an app that still names one cannot even pass it to `RESTGateway.run`: the
-import fails first. The design asks that this failure tell the user what to use instead. So the
-packages that exported a removed name raise an `ImportError` that says so.
-
-```python
-class RemovedNames:
-    """Public names a package no longer exports, each with what replaces it.
-
-    A package's module-level __getattr__ calls check() before raising its own AttributeError,
-    so `from <package> import <removed name>` fails with the replacement in the message.
-    """
-
-    GUIDE = "https://<docs site>/docs/deployment/migrate-to-queue-mode"
-
-    def __init__(self, package: str, replacements: Mapping[str, str]) -> None: ...
-    def check(self, name: str) -> None:
-        """Raise ImportError("<package>.<name> was removed with direct mode: <replacement>. See <GUIDE>") for a removed name."""
-```
-
-| Name | Replacement text |
-|---|---|
-| `IOHandler` | `it is now RESTGateway: from agentkernel.pipeline import RESTGateway` |
-| `RestHandler` | `its routes are RequestHandler's, and request() is PipelineClient.request()` |
-| `AgentRESTRequestHandler` | `RESTGateway.run() serves the chat routes; mount your own routes with RESTGateway.run(handlers=[...])` |
-| `AgentThreadRequestHandler` | `mount ThreadRequestHandler with RESTGateway.run(request_handler=ThreadRequestHandler())` |
-| `AGUIRequestHandler` | `mount AGUIPipelineRequestHandler with RESTGateway.run(handlers=[AGUIPipelineRequestHandler()])` |
-
-- Wired into the lazy `__getattr__` of `agentkernel.api` and `agentkernel.pipeline`, and into a new
-  module `__getattr__` in `integration/thread/__init__.py` and `integration/agui/__init__.py`. The two
-  aliases, `agentkernel/thread.py` and `agentkernel/agui.py`, star-import their package, and a star
-  import skips `__getattr__`, so each also imports it explicitly
-  (`from .integration.thread import __getattr__`).
-- This is not an alias: nothing resolves, every lookup raises. A deep import of a deleted module
-  (`agentkernel.pipeline.io_handler`) still fails with Python's own `ModuleNotFoundError`, and the
-  migration guide lists those paths.
-- `RESTAPI.run` gets no such message: the acceptance criteria require `RESTAPI` to have no `run`. Python's
-  `AttributeError` names the attribute, and the migration guide covers it.
-- `GUIDE` holds the docs site URL as a literal, set when the migration guide page exists (plan,
-  iteration 5).
+No custom import errors (a maintainer decision). An app that still imports a removed name gets
+Python's own `ImportError` (`cannot import name ...`), and a removed module path Python's
+`ModuleNotFoundError`. The migration guide's table maps each removed name to its replacement.
 
 ### 9. `ChatService` (`core/chat_service.py`)
 
@@ -325,11 +288,11 @@ The same rules apply to every module:
 5. Rewrite every description that mentions `queue_mode`.
 6. Rename `queue_mode.tf` to `queues.tf` in the modules that have one.
 
-Removing `count` changes resource addresses (`module.queues[0]` → `module.queues`). **Each module adds
-`moved` blocks** for every address that changes, so an existing queue-mode deployment plans no destroy
-and recreate. The modules require Terraform 1.9.5 or later (`main.tf` of each), and
-`ak-aws/containerized/api_gateway.tf` already uses `moved`. A deployment that ran without the queue has
-nothing at the old address, so its plan simply creates the new resources.
+Removing `count` changes resource addresses (`module.queues[0]` → `module.queues`). **No `moved` blocks
+are added** (a maintainer decision): the next `apply` of an existing queue-mode deployment destroys and
+recreates the queues, the agent runner and the response store. The migration guide says so, and says to
+apply at a quiet time. A deployment that ran without the queue has nothing at the old address, so its plan
+simply creates the new resources.
 
 | Module | Files | Notes |
 |---|---|---|
@@ -439,8 +402,8 @@ All intentional; the reason is the change itself unless stated.
     so they could not be updated in place), and the gateway is briefly unavailable while the new pods
     start. Its address inside the cluster changes, so anything that names the old Service must
     follow. The migration guide says both.
-11. **Importing a removed name raises an `ImportError` naming its replacement** (section 8).
-    `requires_pipeline` gets no such message: it is a class attribute, not an import. An application
+11. **Importing a removed name raises Python's own `ImportError`** (section 8); the migration guide
+    maps each name. `requires_pipeline` is a class attribute, not an import. An application
     handler that still sets it keeps a harmless, unread attribute; one that reads it from an
     Agent Kernel handler gets an `AttributeError`.
 12. **Every deployment can now run an agent twice on a redelivered message** (#440, design decision
@@ -465,7 +428,7 @@ All intentional; the reason is the change itself unless stated.
 | Lambda REST router with no input queue URL or no response store | `AKConfigError` naming both settings and the migration guide, before any request | `DefaultEndpointsHandler.get_routes` |
 | Lambda WebSocket router with no input queue URL | `AKConfigError`, before any request | `SystemRoutesHandler.__init__` |
 | `AWSWebsocketAPI.run` on a transport other than `sqs` | `AKConfigError`, before any thread starts | `AWSWebsocketAPI.run` |
-| An app imports a removed name | `ImportError` naming the replacement and the guide | `RemovedNames.check` |
+| An app imports a removed name | Python's `ImportError` | — |
 | An app imports a removed module path | Python's `ModuleNotFoundError` | — |
 | An app calls `RESTAPI.run()` | Python's `AttributeError` | — |
 | A Terraform caller passes `queue_mode` or (Azure, GCP) `create_redis_cluster` | Terraform's unexpected-argument error at `plan` | Terraform |
@@ -482,7 +445,6 @@ Nothing new is caught or retried. No new thread-shared state: `PipelineClient` k
 | File | What it asserts |
 |---|---|
 | `tests/test_pipeline_client.py` | `PipelineClient.request` (moved from `test_pipeline_request_handler.py`'s `RestHandler.request` cases: envelope, validation with nothing sent, wait budget and loop, `ReplyTimeoutError` fields, `QueuedReply`, the precheck refusal as a `QueuedReply`); the injection seams (`get_transport`, `get_response_store`, `_response_retry_config`) overridable on a subclass; importing `agentkernel.pipeline.client` in a fresh interpreter loads no `fastapi` |
-| `tests/test_removed_names.py` | Each removed name, imported from each package that exported it (`agentkernel.api`, `agentkernel.pipeline`, `agentkernel.thread`, `agentkernel.integration.thread`, `agentkernel.agui`, `agentkernel.integration.agui`), raises `ImportError` with its replacement text and the guide; an unknown name still raises `AttributeError`; the surviving names still import |
 | `tests/test_lambda_router.py` (added cases) | The REST router refusing to build without an input queue URL, and without a response store; the WebSocket router refusing without an input queue URL; the chat route mapped to `_handle_chat` in both message types |
 | `tests/test_ecs_websocket_routes.py` (added cases) | `AWSWebsocketAPI.run` refusing `in_memory` and `kafka` before anything starts, and handing off to `RESTGateway.run` with the API Gateway `ws_handler` on `sqs` |
 | `tests/test_api_a2a.py`, `tests/test_api_mcp.py` (changed cases) | `get_client()` returns one `PipelineClient`, built once |

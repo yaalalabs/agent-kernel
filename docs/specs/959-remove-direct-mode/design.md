@@ -207,9 +207,8 @@ flowchart LR
 - Every other `RESTAPI.run()` call becomes `RESTGateway.run()`, in `examples/`, `ak-py/tests`, `e2e/`,
   `agent/` and `use-cases/`.
 - Importing a removed name (`IOHandler`, `RestHandler`, `AgentRESTRequestHandler`,
-  `AgentThreadRequestHandler`, `AGUIRequestHandler`) fails with an `ImportError` that names what to
-  use instead. The class no longer exists, so the app fails at the import, before it can pass the
-  class to `RESTGateway.run`. This is not an alias: nothing resolves.
+  `AgentThreadRequestHandler`, `AGUIRequestHandler`) fails with Python's own `ImportError`, at the
+  import. No alias and no custom message: the migration guide maps each name to its replacement.
 
 ### 3. Tests
 
@@ -219,7 +218,6 @@ flowchart LR
 - Keep the guards that refuse direct handlers inside the pipeline.
 - Rename `test_pipeline_io_handler.py` to `test_pipeline_rest_gateway.py`, and update the other 13 test
   files that use `IOHandler`.
-- Add a test that importing each removed name fails with its replacement in the message.
 - Add tests for the new client: it refuses an agent the caller can't use without enqueuing, returns
   the stored reply, and raises `ReplyTimeoutError` when the wait runs out. A2A and MCP still answer
   through it.

@@ -1,30 +1,24 @@
 """
 Conversation Thread Support as an integration-style handler.
 
-Two chat surfaces, one per execution topology, both mounted instead of the
-default chat handler — mounting is what enables threads, on either:
+The thread chat surface is mounted in place of the default chat handler, and
+mounting it is what enables threads:
 
-    RESTAPI.run(handlers=[AgentThreadRequestHandler()])           # direct, in-process
-    RESTGateway.run(request_handler=ThreadRequestHandler())         # queue pipeline
+    RESTGateway.run(request_handler=ThreadRequestHandler())
 
-AgentThreadRequestHandler runs the agent inside its own route, so it brackets
-one call: pre_run -> execute -> post_run. ThreadRequestHandler cannot, because
-the agent runs on the far side of the input queue: it records the user message
-before enqueueing and marks the message, and AgentRunner records the reply.
-Both serve the thread read routes.
+The agent runs on the far side of the input queue, so ThreadRequestHandler
+records the user message before enqueueing and marks the message, and
+AgentRunner records the reply. It also serves the thread read routes.
 """
 
 import asyncio
 import logging
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, HTTPException, Request
 
-from ...api.handler import AgentRESTRequestHandler, AuthorisedRESTRequestHandler
-from ...core import Config
-from ...core.chat_service import ChatService, RequestBuilder, ResponseBuilder
-from ...core.event import RunPaused
-from ...core.model import AgentPausedReplyAny, AgentSurface, BaseChatRequest, BaseRunRequest, ChatRunRequest, Principal, StreamChunk
+from ...api.handler import AuthorisedRESTRequestHandler
+from ...core.chat_service import RequestBuilder
+from ...core.model import BaseRunRequest, ChatRunRequest
 from ...core.registry import AgentNotFoundError
 from ...core.service import AgentService
 from ...pipeline.envelope import ATTR_THREAD
@@ -34,237 +28,11 @@ from .manager import ConversationThreadManager
 from .recorder import ThreadRecorder
 
 
-class AgentThreadRequestHandler(AgentRESTRequestHandler):
-    """
-    Chat handler with Conversation Thread Support: the inherited chat routes gain
-    thread recording around the ChatService execution core, and the thread read
-    routes are served from the same handler. Applications enable threads by
-    mounting this handler instead of the default AgentRESTRequestHandler; the
-    'thread' config block only parameterizes the store backend and naming.
-
-    Endpoints:
-    - GET /api/v1/agents: List available agents
-    - POST /api/v1/chat: Run an agent with thread recording (SSE when execution.message_type is delta)
-    - POST /api/v1/chat-multipart: Same as /api/v1/chat with multipart file/image uploads
-    - GET /api/v1/threads: List threads (see ThreadRESTRequestHandler)
-    - GET /api/v1/threads/{session_id}: Get a thread with message history
-    """
-
-    def __init__(self):
-        """
-        Initializes an AgentThreadRequestHandler instance. Fails fast when
-        Conversation Thread Support is not configured.
-
-        :raises ValueError: If no 'thread' block is present in the configuration.
-        :raises AKConfigError: If no identity provider is configured: threads are keyed on the
-            caller, so the handler composes the thread read routes, which require one.
-        """
-        super().__init__()
-        self._log = logging.getLogger("ak.integration.thread")
-        manager = ConversationThreadManager.get()
-        if manager is None:
-            raise ValueError("Conversation Thread Support is not configured. Add a 'thread' block to config.yaml")
-        self._recorder = ThreadRecorder(manager)
-        self._read_handler = ThreadRESTRequestHandler()
-
-    def get_router(self) -> APIRouter:
-        """
-        Returns the APIRouter instance: the inherited chat/agents routes plus the
-        thread read routes.
-        """
-        router = super().get_router()
-        router.include_router(self._read_handler.get_router())
-        return router
-
-    async def run(self, body: ChatRunRequest, request: Request):
-        # The surface assigns the principal, a client value is overwritten; unlike the plain REST
-        # route, a request nothing authenticated is refused here (401), since a thread is keyed on
-        # its caller.
-        body.principal = self._read_handler._resolve_user(request)
-        body.surface = "rest"
-        if Config.get().execution.is_sse:
-            return await self._stream_reply(body, lambda: self._stream_with_recording(body))
-        return await self._reply(body, lambda: self._run_with_recording(body))
-
-    async def run_multipart(
-        self,
-        request: Request,
-        prompt: str = Form(...),
-        agent: str | None = Form(None),
-        session_id: str | None = Form(None),
-        group_id: str | None = Form(None),
-        thread_name: str | None = Form(None),
-        files: list[UploadFile] | None = File(None),
-        images: list[UploadFile] | None = File(None),
-    ):
-        principal = self._read_handler._resolve_user(request)
-        try:
-            await self._reject_user_id_form(request)
-        except ValueError as e:
-            from ...identity.credential.manager import CredentialManager
-
-            await CredentialManager.release_unclaimed(principal)
-            raise HTTPException(status_code=400, detail=str(e))
-        req = AgentRESTRequestHandler.BaseMultimodalRunRequest(
-            prompt=prompt,
-            agent=agent,
-            session_id=session_id,
-            group_id=group_id,
-            thread_name=thread_name,
-            files=files,
-            images=images,
-            principal=principal,
-            surface="rest",
-        )
-        if Config.get().execution.is_sse:
-            return await self._stream_reply(req, lambda: self._stream_with_recording(req))
-        return await self._reply(req, lambda: self._run_with_recording(req))
-
-    async def _run_with_recording(self, req: BaseChatRequest):
-        """Non-stream chat with thread recording around the ChatService core.
-
-        :param req: The chat request (JSON body or multipart form)
-        :return: The success response dict; errors raise HTTPException (rest_api_mode)
-        """
-        try:
-            self._validate_chat_request(req)
-            self._check_agent_available(req.agent, req.surface, req.principal)
-            if req.schedule is not None:
-                # A deferred request produces no conversation: the thread and its messages are
-                # recorded when an occurrence actually runs, not when the schedule is created.
-                result, session_id = await self.chat_service.execute(req)
-                return ResponseBuilder.build_response(202, session_id, True, result=result)
-            requests = await RequestBuilder.from_base_request_async(req)
-            requests, _ = self._recorder.pre_run(req, requests)
-            result, session_id = await self.chat_service.execute(req, requests=requests)
-            self._recorder.post_run(req, result)
-            return ResponseBuilder.build_response(ChatService.success_status(req, result), session_id, True, result=result)
-        except ValueError as ve:
-            self._log.error(f"ValueError processing request: {ve}")
-            return ResponseBuilder.build_response(400, req.session_id, True, error=ve)
-        except PermissionError as pe:
-            self._log.warning(f"Refused request: {pe}")
-            return ResponseBuilder.build_response(403, req.session_id, True, error=pe)
-        except AgentNotFoundError as nf:
-            self._log.warning(f"Agent not found: {nf}")
-            return ResponseBuilder.build_response(404, req.session_id, True, error=nf)
-        except HTTPException:
-            raise
-        except Exception as e:
-            self._log.error(f"Error processing request: {e}")
-            return ResponseBuilder.build_response(500, req.session_id, True, error=e)
-
-    async def _stream_with_recording(self, req: BaseChatRequest):
-        """Streaming chat with thread recording: validates, records the user message,
-        streams SSE frames, and appends the accumulated assistant message at stream
-        end. A halted/errored stream (error chunk, no raise) or an empty one must not
-        record a blank assistant message in the thread.
-
-        A run that pauses records the pause alone, not the text that streamed before it, so this
-        surface and the non-streaming one hold the same history. An errored stream records nothing
-        at all, the pause included: `ChatService.execute_stream` turns a failure raised after the
-        pause into an error chunk, and that failure is the one that never persisted the pause — so
-        recording it would leave a question in the thread that nothing can answer.
-
-        :param req: The chat request
-        :return: Async generator yielding SSE-formatted frames
-        :raises ValueError: If validation fails, the request names no agent and none is hosted, or pre_run rejects
-        :raises AgentNotFoundError: If the request names an agent this process does not host
-        """
-        self._validate_chat_request(req)
-        self._check_agent_available(req.agent, req.surface, req.principal)
-        if req.schedule is not None:
-            return self._acknowledgement_frames(await self.chat_service.execute_stream(req), req.session_id)
-        requests = await RequestBuilder.from_base_request_async(req)
-        requests, _ = self._recorder.pre_run(req, requests)
-        chunks = await self.chat_service.execute_stream(req, requests=requests)
-        session_id = req.session_id
-        recorder = self._recorder
-
-        async def _stream():
-            deltas: list[str] = []
-            error_seen = False
-            paused: AgentPausedReplyAny | None = None
-            try:
-                async for chunk in chunks:
-                    if chunk.error:
-                        error_seen = True
-                    if chunk.delta:
-                        deltas.append(chunk.delta)
-                    if isinstance(chunk.event, RunPaused):
-                        paused = AgentPausedReplyAny(
-                            run_id=chunk.event.run_id,
-                            session_id=session_id,
-                            agent=chunk.event.agent,
-                            interruptions=chunk.event.interruptions,
-                        )
-                    yield ResponseBuilder.stream_chunk(chunk, session_id, sse_format=True)
-                if not error_seen:
-                    if paused is not None:
-                        recorder.post_run(req, paused)
-                    elif deltas:
-                        recorder.post_run(req, "".join(deltas))
-            except Exception as e:
-                error_chunk = StreamChunk(error=str(e), done=True)
-                yield ResponseBuilder.stream_chunk(error_chunk, session_id, sse_format=True)
-
-        return _stream()
-
-    @staticmethod
-    async def _acknowledgement_frames(chunks, session_id: str | None):
-        """Frame a deferred request's acknowledgement chunk as SSE, without any recording.
-
-        :param chunks: The single-chunk stream returned by the ChatService for a deferred request
-        :param session_id: Session identifier echoed on the frame
-        :return: Async generator yielding the acknowledgement as one SSE frame
-        """
-        async for chunk in chunks:
-            yield ResponseBuilder.stream_chunk(chunk, session_id, sse_format=True)
-
-    @staticmethod
-    def _validate_chat_request(req: BaseChatRequest) -> None:
-        """Validate the request envelope before any thread write.
-
-        :param req: The chat request to validate
-        :raises ValueError: If the service would refuse the request outright (a ``user_id`` extra,
-            a schedule beside a resume), session_id is missing, or the request carries neither a
-            prompt nor a resume block
-        """
-        # The service's own first guard, run here first: a 400 raised after the recorder has
-        # written would leave a thread holding a user message no reply ever answers.
-        ChatService.reject_unprocessable(req)
-        if not req.session_id:
-            raise ValueError("No session_id is provided in the request")
-        if not req.prompt and req.resume is None:
-            raise ValueError("No prompt provided in the request")
-
-    @staticmethod
-    def _check_agent_available(name: str | None, surface: AgentSurface | None = None, principal: Principal | None = None) -> None:
-        """Agent-availability precheck before any thread write, keeping a missing agent
-        from leaving a phantom thread with an unanswered user message. The rule itself is
-        shared with the other commit-before-running surfaces (AgentService.ensure_agent_available).
-
-        This handler runs the agent in its own process, so the agent must be hosted here: one a
-        shared registry knows from another process would pass a registry-wide check, have its user
-        message recorded, and then fail to be selected. An agent kept off the request's surface is
-        refused the same way, and for the same reason, and so is one the access gate refuses the caller.
-
-        :param name: The requested agent name, or None for the default agent
-        :param surface: The surface the request entered by
-        :param principal: The caller, for the access gate
-        :raises AgentNotFoundError: If the request names an agent this process does not host, one kept off its
-            surface, or one the caller may not see
-        :raises PermissionError: If the caller may see the agent and holds no level on it
-        :raises ValueError: If the request names no agent and this process hosts none on its surface
-        """
-        AgentService.ensure_agent_available(name, principal, hosted=True, surface=surface)
-
-
 class ThreadRequestHandler(RequestHandler):
     """
-    Pipeline chat handler with Conversation Thread Support: the queue-mode
-    counterpart of AgentThreadRequestHandler. Mount it in place of the pipeline's
-    own RequestHandler, which it extends, so the chat route stays a single route:
+    Pipeline chat handler with Conversation Thread Support. Mount it in place of
+    the pipeline's own RequestHandler, which it extends, so the chat route stays a
+    single route:
 
         RESTGateway.run(request_handler=ThreadRequestHandler())
 

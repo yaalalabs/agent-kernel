@@ -511,7 +511,7 @@ class _ThreadNamingConfig(BaseModel):
 
 class _ThreadStoreConfig(BaseModel):
     """Configuration for Conversation Thread Support (store backend, naming). The feature is
-    enabled by mounting AgentThreadRequestHandler; this block only parameterizes it."""
+    enabled by mounting ThreadRequestHandler; this block only parameterizes it."""
 
     type: str = Field(
         default="in_memory",
@@ -2292,7 +2292,7 @@ class _AGUIClientContextConfig(BaseModel):
 
 
 class _AGUIConfig(_SurfaceConfig):
-    """Parameterizes a mounted AGUIRequestHandler. Mounting the handler is what enables AG-UI;
+    """Parameterizes a mounted AGUIPipelineRequestHandler. Mounting the handler is what enables AG-UI;
     this block never switches the surface on. The two nested blocks do switch on agent-facing tools."""
 
     SURFACE: ClassVar[str] = "agui"
@@ -2328,7 +2328,7 @@ class AKConfig(YamlBaseSettingsModified):
     multimodal: _MultimodalConfig = Field(description="Multimodal attachment memory configurations", default_factory=_MultimodalConfig)
     thread: _ThreadStoreConfig | None = Field(
         default=None,
-        description="Conversation Thread Support configurations (store backend, naming). The feature is served by mounting AgentThreadRequestHandler; this block only parameterizes it.",
+        description="Conversation Thread Support configurations (store backend, naming). The feature is served by mounting ThreadRequestHandler; this block only parameterizes it.",
     )
 
     agui: _AGUIConfig = Field(description="AG-UI integration configurations", default_factory=_AGUIConfig)

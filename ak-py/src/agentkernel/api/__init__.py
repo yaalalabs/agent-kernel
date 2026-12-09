@@ -18,7 +18,6 @@ except importlib.metadata.PackageNotFoundError:
     __version__ = "0.1.0"
 
 _LAZY_EXPORTS = {
-    "AgentRESTRequestHandler": ".handler",
     "RESTRequestHandler": ".handler",
     "RESTAPI": ".http",
 }
@@ -26,7 +25,7 @@ _LAZY_EXPORTS = {
 __all__ = sorted(_LAZY_EXPORTS)
 
 if TYPE_CHECKING:  # pragma: no cover: static resolution only, preserves laziness at runtime
-    from .handler import AgentRESTRequestHandler, RESTRequestHandler
+    from .handler import RESTRequestHandler
     from .http import RESTAPI
 
 

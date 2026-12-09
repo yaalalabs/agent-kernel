@@ -7,7 +7,7 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from ....core.model import Principal
-from ...common.websocket_service import WebSocketConnectionStoreABC, WebSocketHandlerABC
+from ....pipeline.ws.base import WebSocketConnectionStoreABC, WebSocketHandlerABC
 
 
 class WebSocketConnectionStore(WebSocketConnectionStoreABC):

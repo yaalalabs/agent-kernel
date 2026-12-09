@@ -1,21 +1,10 @@
 """
-Tests for the AG-UI surface (spec #523 §9, `integration/agui/handler.py`).
+Tests for the AG-UI surface's edge (spec #523 §9, `integration/agui/queue_handler.py`): routes, discovery,
+authentication, constructor guards, agent resolution and access, and the refusals made before a run is
+enqueued. Nothing drains the queue here; the run itself is covered by `test_agui_queue_handler.py`.
 
-Four of these guard failures with no other symptom:
-
-- **The StateSnapshot deep copy.** The nv_cache entry for AG-UI state is the live dict, so a handler holding
-  the reference compares the object with itself and reports "unchanged" on every run. The surface
-  still works; it just never syncs state back. `test_a_tool_updating_state_emits_a_snapshot` is what
-  fails when that regresses.
-- **The unbalanced TextMessageStart.** A run that fails mid-message must end with `RunError` and no
-  synthesised `TextMessageEnd` — a handler that balanced the boundaries would assert a completion
-  that did not happen, and would pass every other test here.
-- **The session the run executes in.** The handler must stream through the same session object
-  `ChatService.prepare_agent_handler` loaded, after writing `forwardedProps` onto it. `test_client_context_reaches_a_tool_with_a_copying_store` uses a
-  store whose `load()` returns a fresh copy — the behaviour of every persistent store — so it fails
-  if the handler ever lets the run load its own.
-- **The 404 for an unexposed agent.** It must be indistinguishable from an unknown one, or the
-  surface confirms which agent names exist.
+The 404 for an unexposed agent must be indistinguishable from an unknown one, or the surface confirms which
+agent names exist.
 """
 
 import json
@@ -29,8 +18,8 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from agentkernel.core.base import Agent, Runner, Session
-from agentkernel.core.config import _AGUIConfig, _GuardrailConfig, _RegistryConfig
-from agentkernel.core.event import MessageEnd, MessageStart, TextDelta, ToolCallStart
+from agentkernel.core.config import _AGUIConfig, _ExecutionConfig, _GuardrailConfig, _MultimodalConfig, _RegistryConfig, _ResponseStoreConfig
+from agentkernel.core.event import MessageEnd, MessageStart, TextDelta
 from agentkernel.core.hooks import PreHook
 from agentkernel.core.model import AgentDescriptor, AgentReplyText, Principal
 from agentkernel.core.registry import InMemoryAgentRegistry
@@ -39,8 +28,8 @@ from agentkernel.core.session.in_memory import InMemorySessionStore
 from agentkernel.core.tool import ToolContext
 from agentkernel.core.util.factory import AKConfigError
 from agentkernel.identity import AuthenticationError, IdentityProvider, IdentityProviderFactory, RequestAuthenticator
-from agentkernel.integration.agui import AGUIRequestHandler
-from agentkernel.integration.agui.state import AGUI_STATE_KEY, AGUIState
+from agentkernel.integration.agui import AGUIPipelineRequestHandler
+from agentkernel.integration.agui.state import AGUI_STATE_KEY
 
 GOOD_TOKEN = "good-token"
 AUTH = {"Authorization": f"Bearer {GOOD_TOKEN}"}
@@ -161,7 +150,9 @@ def _install_cfg(monkeypatch, agui_cfg, registry_cfg=None):
         identity = None
         registry = registry_cfg
         authorization = None
-        multimodal = None
+        multimodal = _MultimodalConfig(enabled=False)
+        # The single-process topology; nothing drains the queue here, so a wait for a run ends fast.
+        execution = _ExecutionConfig(response_store=_ResponseStoreConfig(type="in_memory", retry_count=1, delay=0.05))
         sandbox = None
         guardrail = _GuardrailConfig()
 
@@ -203,7 +194,9 @@ def serving(monkeypatch, agents, agui_cfg=None, store=None, registry_cfg=None, r
     try:
         with runtime:
             app = FastAPI()
-            app.include_router(AGUIRequestHandler().get_router(), dependencies=[Depends(RequestAuthenticator(provider, credentials).dependency())])
+            app.include_router(
+                AGUIPipelineRequestHandler().get_router(), dependencies=[Depends(RequestAuthenticator(provider, credentials).dependency())]
+            )
             yield TestClient(app), runtime
     finally:
         Runtime._system_pre_hooks = None
@@ -271,12 +264,6 @@ class TestDiscovery:
         with serving(monkeypatch, [ScriptedAgent("support"), ScriptedAgent("billing")]) as (client, _):
             assert client.get("/agui/agents", headers=AUTH).json() == {"agents": ["billing", "support"]}
 
-    def test_lists_only_the_agents_this_process_hosts(self, monkeypatch):
-        """This handler runs agents itself. One a shared registry knows from another process cannot be run here,
-        so listing it would advertise an agent every run of which fails; the queue-mode handler lists those."""
-        with serving(monkeypatch, [ScriptedAgent("local")], registry=_SharedRegistry()) as (client, _):
-            assert client.get("/agui/agents", headers=AUTH).json() == {"agents": ["local"]}
-
     def test_discovery_publishes_names_only(self, monkeypatch):
         """Not agent.get_description(): several adapters return the agent's instructions from it, so
         including it would publish the system prompt, system-tool guidance and all."""
@@ -305,17 +292,6 @@ class TestAuthorization:
             response = client.post("/agui/assistant", headers={"Authorization": "Bearer nope"}, json=body())
             assert response.status_code == 401
 
-    def test_the_authenticated_principal_reaches_the_run(self, monkeypatch):
-        """What the token resolved to is what Runtime publishes for the run (#603)."""
-        runner = PrincipalRecordingRunner()
-        agent = ScriptedAgent("recorder")
-        agent._runner = runner
-        with serving(monkeypatch, [agent]) as (client, _):
-            assert client.post("/agui/recorder", headers=AUTH, json=body()).status_code == 200
-
-        [principal] = runner.seen
-        assert (principal.subject, principal.provider, principal.groups) == ("u1", "test", ["ops"])
-
 
 class TestConstructorGuards:
 
@@ -325,7 +301,7 @@ class TestConstructorGuards:
         _install_cfg(monkeypatch, _AGUIConfig())
         _with_provider(monkeypatch, None)
         with pytest.raises(AKConfigError, match="requires an identity block"):
-            AGUIRequestHandler()
+            AGUIPipelineRequestHandler()
 
     def test_a_default_agent_not_exposed_on_agui_is_a_startup_error(self, monkeypatch):
         """A startup error, not a per-request one: the route would exist but always 404."""
@@ -335,22 +311,14 @@ class TestConstructorGuards:
         runtime.register(ScriptedAgent("hidden"))
         with runtime:
             with pytest.raises(ValueError, match="agui.default_agent is 'hidden'.*registry.agents.hidden.surfaces"):
-                AGUIRequestHandler()
+                AGUIPipelineRequestHandler()
 
     def test_a_default_agent_the_registry_does_not_know_is_a_startup_error(self, monkeypatch):
         _install_cfg(monkeypatch, _AGUIConfig(default_agent="nobody"))
         _with_provider(monkeypatch, _TestProvider())
         with Runtime(InMemorySessionStore()):
             with pytest.raises(ValueError, match="agui.default_agent is 'nobody'"):
-                AGUIRequestHandler()
-
-    def test_a_default_agent_another_process_hosts_is_a_startup_error(self, monkeypatch):
-        """The bare route would exist and answer 404 on every call: this handler serves only what it hosts."""
-        _install_cfg(monkeypatch, _AGUIConfig(default_agent="remote"))
-        _with_provider(monkeypatch, _TestProvider())
-        with Runtime(InMemorySessionStore(), registry=_SharedRegistry()):
-            with pytest.raises(ValueError, match="agui.default_agent is 'remote'.*AGUIPipelineRequestHandler"):
-                AGUIRequestHandler()
+                AGUIPipelineRequestHandler()
 
 
 class TestAgentResolution:
@@ -385,47 +353,7 @@ class TestAgentResolution:
         with serving(monkeypatch, [ScriptedAgent("assistant", TEXT_SCRIPT)], registry=_NoStoreReads()) as (client, _):
             response = client.post("/agui/assistant", headers=AUTH, json=body())
             assert response.status_code == 200
-            assert types_of(response)[-1] == "RUN_FINISHED"
-
-    def test_an_agent_another_process_hosts_is_404_like_one_that_does_not_exist(self, monkeypatch):
-        """Not the 500 a run that cannot select its agent ends in: this handler does not serve the agent at all,
-        and says so the way it does for any name it does not serve."""
-        with serving(monkeypatch, [ScriptedAgent("local")], registry=_SharedRegistry()) as (client, _):
-            remote = client.post("/agui/remote", headers=AUTH, json=body())
-            unknown = client.post("/agui/nobody", headers=AUTH, json=body())
-            assert remote.status_code == unknown.status_code == 404
-            assert remote.json()["detail"].replace("remote", "X") == unknown.json()["detail"].replace("nobody", "X")
-
-    def test_a_run_is_prepared_as_a_request_that_entered_by_agui(self, monkeypatch):
-        """An agent on `agui` only runs here, where a REST chat request naming it is refused (#603, design
-        refinement 13): the handler says which surface the run came in by, and the selection applies that one."""
-        from agentkernel.core.chat_service import ChatService
-
-        prepared_with = []
-        prepare = ChatService.prepare_agent_handler
-
-        def _spy(self, session_id, agent, surface=None, principal=None):
-            prepared_with.append(surface)
-            return prepare(self, session_id, agent, surface=surface, principal=principal)
-
-        monkeypatch.setattr(ChatService, "prepare_agent_handler", _spy)
-        agui_only = _RegistryConfig(agents={"assistant": {"surfaces": ["agui"]}})
-
-        with serving(monkeypatch, [ScriptedAgent("assistant", TEXT_SCRIPT)], registry_cfg=agui_only) as (client, _):
-            response = client.post("/agui/assistant", headers=AUTH, json=body())
-            assert types_of(response)[-1] == "RUN_FINISHED"
-
-        assert prepared_with == ["agui"]
-
-    def test_with_authorization_the_run_is_prepared_for_the_caller_not_for_nobody(self, monkeypatch, authorization):
-        """The handler hands the caller's principal to the pre-run check, so a caller the policy names is served
-        (#603, iteration 18). Checked as nobody, it would be refused an agent only it is granted."""
-        with serving(monkeypatch, [ScriptedAgent("assistant", TEXT_SCRIPT)]) as (client, _):
-            authorization(grants=[{"subjects": ["group:ops"], "agents": ["assistant"], "level": "read"}])
-            response = client.post("/agui/assistant", headers=AUTH, json=body())
-
-            assert response.status_code == 200
-            assert types_of(response)[-1] == "RUN_FINISHED"
+            assert types_of(response)[0] == "RUN_STARTED"
 
     def test_a_non_streaming_agent_is_400_naming_its_framework(self, monkeypatch):
         """A live path from day one for any app with a CrewAI or smolagents agent, so the message
@@ -482,16 +410,6 @@ class TestAgentAccessOverAGUI:
 
             assert client.get("/agui/agents", headers=AUTH).json() == {"agents": ["assistant", "status", "vault"]}
 
-    def test_the_listing_is_among_the_hosted_agents_without_listing_the_registrys_store(self, monkeypatch, authorization):
-        class _NoStoreListing(InMemoryAgentRegistry):
-            def descriptors(self):
-                raise AssertionError("the registry's store was listed by a handler that serves only what it hosts")
-
-        with serving(monkeypatch, self._agents(), provider=_TwoCallers(), registry=_NoStoreListing()) as (client, _):
-            authorization(grants=self.GRANTS)
-
-            assert client.get("/agui/agents", headers=OTHER_AUTH).json() == {"agents": ["status"]}
-
     def test_a_run_for_a_hidden_agent_is_the_unknown_agents_404(self, monkeypatch, authorization):
         with serving(monkeypatch, self._agents(), provider=_TwoCallers()) as (client, _):
             authorization(grants=self.GRANTS)
@@ -514,15 +432,6 @@ class TestAgentAccessOverAGUI:
             assert response.status_code == 403
             assert response.json() == {"detail": "Principal 'u2' holds no level on agent 'status'"}
             load.assert_not_called()  # refused before a session is loaded or a stream opened
-
-    def test_a_caller_with_a_level_runs_the_agent(self, monkeypatch, authorization):
-        with serving(monkeypatch, self._agents(), provider=_TwoCallers()) as (client, _):
-            authorization(grants=self.GRANTS)
-
-            response = client.post("/agui/assistant", headers=AUTH, json=body())
-
-            assert response.status_code == 200
-            assert types_of(response)[-1] == "RUN_FINISHED"
 
     def test_a_hidden_agent_that_cannot_stream_is_still_a_404(self, monkeypatch, authorization):
         # The 400 names the agent's framework: answered first, it would say the name exists.
@@ -571,7 +480,7 @@ class TestAgentAccessOverAGUI:
         runtime = Runtime(InMemorySessionStore())
         runtime.register(_WithTools("assistant", TEXT_SCRIPT))
         with runtime:
-            handler = AGUIRequestHandler()
+            handler = AGUIPipelineRequestHandler()
             authorization(grants=self.GRANTS, tools=[{"agent": "assistant", "deny": ["lokup"]}])
 
             with pytest.raises(AKConfigError, match=r"authorization\.static\.tools\[0\] names tools agent 'assistant' does not have"):
@@ -642,167 +551,6 @@ class TestMediaType:
             assert response.headers["content-type"].startswith(EventEncoder(accept=accept).get_content_type())
 
 
-class TestRunLifecycle:
-
-    def test_a_successful_run_starts_and_finishes_exactly_once(self, monkeypatch):
-        with serving(monkeypatch, [ScriptedAgent("assistant", TEXT_SCRIPT)]) as (client, _):
-            response = client.post("/agui/assistant", headers=AUTH, json=body())
-            assert types_of(response) == [
-                "RUN_STARTED",
-                "TEXT_MESSAGE_START",
-                "TEXT_MESSAGE_CONTENT",
-                "TEXT_MESSAGE_END",
-                "RUN_FINISHED",
-            ]
-
-    def test_run_started_echoes_the_run_identity(self, monkeypatch):
-        with serving(monkeypatch, [ScriptedAgent("assistant", TEXT_SCRIPT)]) as (client, _):
-            response = client.post("/agui/assistant", headers=AUTH, json=body(parentRunId="run-0"))
-            started = events(response)[0]
-            assert (started["threadId"], started["runId"], started["parentRunId"]) == ("session-1", "run-1", "run-0")
-
-    def test_the_thread_id_is_the_session_id(self, monkeypatch):
-        with serving(monkeypatch, [ScriptedAgent("assistant", TEXT_SCRIPT)]) as (client, runtime):
-            client.post("/agui/assistant", headers=AUTH, json=body(threadId="thread-42"))
-            assert runtime.sessions().load("thread-42", strict=True).id == "thread-42"
-
-    def test_an_agent_raising_mid_stream_ends_with_run_error(self, monkeypatch):
-        script = [MessageStart(message_id="m1"), TextDelta(message_id="m1", content="hi"), RuntimeError("model exploded")]
-        with serving(monkeypatch, [ScriptedAgent("assistant", script)]) as (client, _):
-            response = client.post("/agui/assistant", headers=AUTH, json=body())
-            assert types_of(response) == ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "RUN_ERROR"]
-            assert "model exploded" in events(response)[-1]["message"]
-
-    def test_a_failed_run_leaves_the_message_unterminated(self, monkeypatch):
-        """RunError is AG-UI's terminal event and the protocol imposes no balance requirement, so a
-        synthesised TextMessageEnd would assert a completion that did not happen. A handler tracking
-        per-run message state to balance the boundaries fails here and nowhere else."""
-        script = [MessageStart(message_id="m1"), RuntimeError("boom")]
-        with serving(monkeypatch, [ScriptedAgent("assistant", script)]) as (client, _):
-            assert "TEXT_MESSAGE_END" not in types_of(client.post("/agui/assistant", headers=AUTH, json=body()))
-
-    def test_a_halted_pre_hook_ends_with_run_error(self, monkeypatch):
-        """RunStarted has already been sent when a guardrail rejects, so the halt reply's text
-        becomes the RunError message rather than an HTTP status."""
-        agent = ScriptedAgent("assistant", TEXT_SCRIPT)
-        agent.pre_hooks.append(HaltingPreHook())
-        with serving(monkeypatch, [agent]) as (client, _):
-            response = client.post("/agui/assistant", headers=AUTH, json=body())
-            assert types_of(response) == ["RUN_STARTED", "RUN_ERROR"]
-            assert "blocked by policy" in events(response)[-1]["message"]
-
-    def test_an_unmapped_event_is_skipped_rather_than_ending_the_run(self, monkeypatch):
-        """to_agui returning None must not become an empty frame or a terminal event."""
-        script = [MessageStart(message_id="m1"), ToolCallStart(tool_call_id="t1", name="lookup"), MessageEnd(message_id="m1")]
-        with serving(monkeypatch, [ScriptedAgent("assistant", script)]) as (client, _):
-            assert types_of(client.post("/agui/assistant", headers=AUTH, json=body()))[-1] == "RUN_FINISHED"
-
-
-class TestStateSnapshot:
-
-    def test_inbound_state_alone_does_not_emit(self, monkeypatch):
-        """State the client just sent is state the client already has. Copying after the inbound
-        mapping is what stops every run producing a snapshot."""
-        with serving(monkeypatch, [ScriptedAgent("assistant", TEXT_SCRIPT)]) as (client, _):
-            response = client.post("/agui/assistant", headers=AUTH, json=body(state={"step": 1}))
-            assert "STATE_SNAPSHOT" not in types_of(response)
-
-    def test_no_change_does_not_emit(self, monkeypatch):
-        with serving(monkeypatch, [ScriptedAgent("assistant", TEXT_SCRIPT)]) as (client, _):
-            response = client.post("/agui/assistant", headers=AUTH, json=body())
-            assert "STATE_SNAPSHOT" not in types_of(response)
-
-    def test_a_tool_updating_state_emits_a_snapshot(self, monkeypatch):
-        """The deep-copy regression guard. With a live reference instead of a copy, the comparison is
-        the mutated dict against itself and this is the only test that notices."""
-        script = [MessageStart(message_id="m1"), lambda: AGUIState.update_agui_state('{"step": 2}'), MessageEnd(message_id="m1")]
-        with serving(monkeypatch, [ScriptedAgent("assistant", script)]) as (client, _):
-            response = client.post("/agui/assistant", headers=AUTH, json=body(state={"step": 1}))
-            assert types_of(response) == ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_END", "STATE_SNAPSHOT", "RUN_FINISHED"]
-            snapshot = next(e for e in events(response) if e["type"] == "STATE_SNAPSHOT")
-            assert snapshot["snapshot"] == {"step": 2}
-
-    def test_a_tool_creating_state_from_nothing_emits_a_snapshot(self, monkeypatch):
-        """None != {...}: the common first-run case, and the one a `dict` comparison alone misses."""
-        script = [lambda: AGUIState.update_agui_state('{"created": true}')]
-        with serving(monkeypatch, [ScriptedAgent("assistant", script)]) as (client, _):
-            response = client.post("/agui/assistant", headers=AUTH, json=body())
-            assert types_of(response) == ["RUN_STARTED", "STATE_SNAPSHOT", "RUN_FINISHED"]
-
-    def test_the_snapshot_comes_before_the_terminal_event(self, monkeypatch):
-        script = [lambda: AGUIState.update_agui_state('{"a": 1}')]
-        with serving(monkeypatch, [ScriptedAgent("assistant", script)]) as (client, _):
-            types = types_of(client.post("/agui/assistant", headers=AUTH, json=body()))
-            assert types.index("STATE_SNAPSHOT") < types.index("RUN_FINISHED")
-
-    def test_a_failed_run_emits_no_snapshot(self, monkeypatch):
-        """Runtime.stream only persists the session once the stream drains, so on an error path the
-        change was never stored — announcing it would leave the client holding discarded state."""
-        script = [lambda: AGUIState.update_agui_state('{"step": 2}'), RuntimeError("boom")]
-        with serving(monkeypatch, [ScriptedAgent("assistant", script)]) as (client, _):
-            types = types_of(client.post("/agui/assistant", headers=AUTH, json=body()))
-            assert "STATE_SNAPSHOT" not in types
-            assert types[-1] == "RUN_ERROR"
-
-    def test_state_survives_into_the_next_run(self, monkeypatch):
-        """State lives in nv_cache so it outlives the run."""
-        script = [lambda: AGUIState.update_agui_state('{"turns": 1}')]
-        with serving(monkeypatch, [ScriptedAgent("assistant", script)]) as (client, runtime):
-            client.post("/agui/assistant", headers=AUTH, json=body())
-            assert runtime.sessions().load("session-1").get_non_volatile_cache().get(AGUI_STATE_KEY) == {"turns": 1}
-
-
-class TestClientContextDelivery:
-
-    def test_forwarded_props_and_context_reach_a_tool_mid_run(self, monkeypatch):
-        seen = {}
-
-        def capture():
-            from agentkernel.integration.agui.state import AGUIState
-
-            seen["props"] = AGUIState.get_forwarded_props()
-            seen["context"] = AGUIState.get_agui_context()
-
-        with serving(monkeypatch, [ScriptedAgent("assistant", [capture])]) as (client, _):
-            client.post(
-                "/agui/assistant",
-                headers=AUTH,
-                json=body(forwardedProps={"page": "/invoices"}, context=[{"description": "open", "value": "invoice-42"}]),
-            )
-        assert seen["props"] == {"page": "/invoices"}
-        assert seen["context"] == [{"description": "open", "value": "invoice-42"}]
-
-    def test_client_context_reaches_a_tool_with_a_copying_store(self, monkeypatch):
-        """The design guard for the handler owning the session load. `store()` excludes the volatile
-        cache by construction, so props written on one loaded copy can never reach a run that loads
-        another — which is every persistent store. In-memory alone would hide it."""
-        seen = {}
-
-        def capture():
-            from agentkernel.integration.agui.state import AGUIState
-
-            seen["props"] = AGUIState.get_forwarded_props()
-
-        agents = [ScriptedAgent("assistant", [capture])]
-        with serving(monkeypatch, agents, store=CopyingSessionStore()) as (client, _):
-            client.post("/agui/assistant", headers=AUTH, json=body(forwardedProps={"page": "/invoices"}))
-        assert seen["props"] == {"page": "/invoices"}
-
-    def test_client_context_does_not_leak_into_the_next_run(self, monkeypatch):
-        """Both are per-request by nature and live in the volatile cache, which Runtime clears."""
-        seen = []
-
-        def capture():
-            from agentkernel.integration.agui.state import AGUIState
-
-            seen.append(AGUIState.get_forwarded_props())
-
-        with serving(monkeypatch, [ScriptedAgent("assistant", [capture])]) as (client, _):
-            client.post("/agui/assistant", headers=AUTH, json=body(forwardedProps={"page": "/invoices"}))
-            client.post("/agui/assistant", headers=AUTH, json=body())
-        assert seen == [{"page": "/invoices"}, {}]
-
-
 class TestUnreadableInboundFields:
     """`set_agui_session_keys` writes state/props/context unconditionally, but the tools that read them are
     attached only when the config blocks are enabled — and both default to False. Silence there means
@@ -869,4 +617,4 @@ class TestOptionalDependency:
         _with_provider(monkeypatch, _TestProvider())
         monkeypatch.setattr(builtins, "__import__", _no_ag_ui)
         with pytest.raises(ValueError, match="agui"):
-            AGUIRequestHandler()
+            AGUIPipelineRequestHandler()

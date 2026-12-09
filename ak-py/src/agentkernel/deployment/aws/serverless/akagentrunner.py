@@ -195,7 +195,7 @@ class ServerlessAgentRunner(LambdaSQSConsumer):
             request_id = record_attributes["request_id"]
             cls._log.log(TRACE, "[%s] request_id=%s", TraceStage.AGENT_RECEIVED, request_id)
             cls._log.info(f"Processing message: {record}")
-            # ChatService(rest_api_mode=False) returns (status_code, response_dict). The status travels
+            # ChatService returns (status_code, response_dict). The status travels
             # to the output message as an attribute so the deferred-schedule 202 and the validation 4xx
             # survive the queue round trip instead of collapsing to 200 at the REST surface.
             cls._log.log(TRACE, "[%s] request_id=%s", TraceStage.AGENT_START, request_id)

@@ -7,7 +7,7 @@ from ....core.logger import TRACE, TraceStage
 from ....core.model import StreamChunk
 from ....pipeline.envelope import ATTR_STATUS_CODE
 from ....pipeline.integration_delivery import IntegrationDelivery
-from ..core.response_store import ResponseStoreFactory
+from ....pipeline.response_store.factory import ResponseStoreFactory
 from ..core.sqs_handler import SQSHandler
 from .core import LambdaSQSConsumer
 from .core.router.ws_lambda import LambdaWSHandler

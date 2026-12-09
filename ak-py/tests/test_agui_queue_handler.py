@@ -898,8 +898,7 @@ class TestPreconditions:
             self._construct(store, "sqs")
 
     def test_the_same_store_is_accepted_on_the_single_process_transport(self):
-        handler = self._construct(InMemoryResponseStore(), "in_memory")
-        assert handler.requires_pipeline is True
+        assert self._construct(InMemoryResponseStore(), "in_memory") is not None
 
     def test_an_in_memory_session_store_is_refused_on_a_broker(self, monkeypatch):
         class _Shared(InMemoryResponseStore):

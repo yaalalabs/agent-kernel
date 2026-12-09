@@ -45,7 +45,7 @@ class FakeClient:
 
 def _queue_reply(agent_reply, status_code=200) -> FakeClient:
     """Install a client answering with the body a runner really stores for ``agent_reply``."""
-    _status, body = ResponseBuilder.build_response(status_code, "s1", rest_api_mode=False, result=agent_reply)
+    _status, body = ResponseBuilder.build_response(status_code, "s1", result=agent_reply)
     MCP._client = FakeClient(QueuedReply(request_id="r1", status_code=status_code, body=body))
     return MCP._client
 

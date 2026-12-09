@@ -3,24 +3,21 @@ import decimal
 from unittest.mock import MagicMock
 
 import pytest
-from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
-from fastapi.testclient import TestClient
+from fastapi import HTTPException, Request
 from pydantic import ValidationError
 
 from agentkernel.core.base import Agent, Runner
 from agentkernel.core.config import AKConfig, _ThreadStoreConfig
-from agentkernel.core.model import AgentReplyAny, AgentReplyText, AgentRequestText, BaseRunRequest, Principal, ScheduleSpec, StreamChunk
+from agentkernel.core.model import AgentReplyAny, AgentReplyText, AgentRequestText, BaseRunRequest, Principal
 from agentkernel.core.runtime import Runtime
-from agentkernel.core.util.factory import AKConfigError
-from agentkernel.identity import AuthenticationError, IdentityProvider, IdentityProviderFactory, RequestAuthenticator
+from agentkernel.identity import AuthenticationError, IdentityProvider, IdentityProviderFactory
 from agentkernel.integration.thread import (
-    AgentThreadRequestHandler,
     ConversationThreadManager,
     ThreadAttachment,
     ThreadMessage,
     ThreadNamingStrategy,
     ThreadRecorder,
+    ThreadRequestHandler,
 )
 from agentkernel.integration.thread.model import HITL_MEDIA_TYPE
 from agentkernel.integration.thread.store.in_memory import InMemoryThreadStore
@@ -60,14 +57,6 @@ def identity(monkeypatch):
     return provider
 
 
-def _client(handler: AgentThreadRequestHandler, credentials=None) -> TestClient:
-    """The handler's routes behind the identity dependency, as ``RESTAPI`` mounts them, keeping each request's credential
-    in ``credentials`` (a ``CredentialManager``) when one is given."""
-    app = FastAPI()
-    app.include_router(handler.get_router(), dependencies=[Depends(RequestAuthenticator(_Provider(), credentials).dependency())])
-    return TestClient(app)
-
-
 class EchoNaming(ThreadNamingStrategy):
     """Offline test strategy: the first prompt becomes the name, no LLM call."""
 
@@ -97,28 +86,6 @@ class DummyAgent(Agent):
 
     def attach_tool(self, tool):
         pass
-
-
-class FakeChatService:
-    """Stands in for the ChatService core on the handler's chat routes."""
-
-    def __init__(self, reply=None, chunks=None):
-        self.reply = reply if reply is not None else AgentReplyText(response="agent says hi")
-        self.chunks = chunks or []
-        self.calls = []
-
-    async def execute(self, req, requests=None):
-        self.calls.append((req, requests))
-        return self.reply, req.session_id
-
-    async def execute_stream(self, req, requests=None):
-        self.calls.append((req, requests))
-
-        async def _gen():
-            for chunk in self.chunks:
-                yield chunk
-
-        return _gen()
 
 
 @pytest.fixture
@@ -204,486 +171,9 @@ class TestThreadRecorder:
         manager.append_message.assert_called_once_with("s1", "assistant", "agent says hi", media_type=None)
 
 
-class TestAgentThreadRequestHandler:
-    def test_construction_fails_fast_without_thread_config(self):
-        AKConfig.get().thread = None
-        ConversationThreadManager.reset()
-        with pytest.raises(ValueError, match="thread"):
-            AgentThreadRequestHandler()
-
-    def test_construction_fails_without_an_identity_block(self, thread_enabled, monkeypatch):
-        """Threads are keyed on the caller, so with nobody able to authenticate the handler is a configuration error (#603)."""
-        monkeypatch.setattr(IdentityProviderFactory, "get", classmethod(lambda cls: None))
-
-        with pytest.raises(AKConfigError, match="requires an identity block"):
-            AgentThreadRequestHandler()
-
-    def test_router_serves_chat_and_read_routes(self, thread_enabled):
-        handler = AgentThreadRequestHandler()
-        app = FastAPI()
-        app.include_router(handler.get_router())
-        paths = set(TestClient(app).get("/openapi.json").json()["paths"].keys())
-        assert {"/api/v1/agents", "/api/v1/chat", "/api/v1/chat-multipart", "/api/v1/threads", "/api/v1/threads/{session_id}"} <= paths
-
-    @pytest.mark.asyncio
-    async def test_chat_records_user_and_assistant_messages(self, thread_enabled, registered_agent):
-        handler = AgentThreadRequestHandler()
-        handler.chat_service = FakeChatService()
-
-        body = await handler._run_with_recording(BaseRunRequest(prompt="hi there", session_id="s1", principal=U1, agent=registered_agent.name))
-
-        assert body == {"result": "agent says hi", "session_id": "s1"}
-        messages = thread_enabled.get_messages("s1").messages
-        assert [(m.role, m.content) for m in messages] == [("user", "hi there"), ("assistant", "agent says hi")]
-
-    @pytest.mark.asyncio
-    async def test_another_users_thread_is_refused_with_403_and_left_untouched(self, thread_enabled, registered_agent):
-        """A thread is one caller's conversation: a second principal neither appends to it nor runs the agent in it (#603)."""
-        thread_enabled.get_or_create_thread("s1", "bob", first_prompt="bob's chat")
-        handler = AgentThreadRequestHandler()
-        handler.chat_service = FakeChatService()
-
-        with pytest.raises(HTTPException) as exc:
-            await handler._run_with_recording(BaseRunRequest(prompt="hi", session_id="s1", principal=U1, agent=registered_agent.name))
-
-        assert exc.value.status_code == 403
-        assert "Thread s1 is not owned by user u1" in exc.value.detail["error"]
-        assert thread_enabled.get_messages("s1").messages == []
-        assert handler.chat_service.calls == []
-
-    @pytest.mark.asyncio
-    async def test_no_agent_precheck_leaves_no_phantom_thread(self, thread_enabled):
-        handler = AgentThreadRequestHandler()
-        handler.chat_service = FakeChatService()
-
-        with pytest.raises(HTTPException) as exc:
-            await handler._run_with_recording(BaseRunRequest(prompt="hi", session_id="s1", principal=U1, agent="no-such-agent"))
-
-        assert exc.value.status_code == 404
-        assert exc.value.detail == {"error": "Agent 'no-such-agent' not found", "session_id": "s1"}
-        assert thread_enabled.get_thread("s1") is None
-        assert handler.chat_service.calls == []
-
-    @pytest.mark.asyncio
-    async def test_a_request_naming_no_agent_while_none_is_hosted_stays_a_400(self, thread_enabled):
-        from agentkernel.core.session.in_memory import InMemorySessionStore
-
-        handler = AgentThreadRequestHandler()
-        handler.chat_service = FakeChatService()
-
-        with Runtime(InMemorySessionStore()):
-            with pytest.raises(HTTPException) as exc:
-                await handler._run_with_recording(BaseRunRequest(prompt="hi", session_id="s1", principal=U1))
-
-        assert exc.value.status_code == 400
-        assert exc.value.detail["error"] == "No agent available"
-        assert thread_enabled.get_thread("s1") is None
-
-    @pytest.mark.asyncio
-    async def test_an_agent_another_process_hosts_is_refused_before_any_thread_write(self, thread_enabled, descriptor_only_registry):
-        """This handler runs the agent itself: one a shared registry only knows could never be selected here, so
-        its user message must not be recorded first (#603)."""
-        from agentkernel.core.model import AgentDescriptor
-        from agentkernel.core.runtime import Runtime
-        from agentkernel.core.session.in_memory import InMemorySessionStore
-
-        handler = AgentThreadRequestHandler()
-        handler.chat_service = FakeChatService()
-        registry = descriptor_only_registry([AgentDescriptor(id="billing", name="billing")])
-
-        with Runtime(InMemorySessionStore(), registry=registry):
-            with pytest.raises(HTTPException) as exc:
-                await handler._run_with_recording(BaseRunRequest(prompt="hi", session_id="s1", principal=U1, agent="billing"))
-
-        # The answer an unknown agent gets: this process cannot serve the name, and says no more about it.
-        assert exc.value.status_code == 404
-        assert exc.value.detail["error"] == "Agent 'billing' not found"
-        assert thread_enabled.get_thread("s1") is None
-        assert handler.chat_service.calls == []
-
-    @pytest.mark.asyncio
-    async def test_stream_accumulates_deltas_into_assistant_message(self, thread_enabled, registered_agent):
-        handler = AgentThreadRequestHandler()
-        handler.chat_service = FakeChatService(chunks=[StreamChunk(delta="Hel"), StreamChunk(delta="lo!"), StreamChunk(done=True)])
-
-        gen = await handler._stream_with_recording(BaseRunRequest(prompt="hi", session_id="s1", principal=U1, agent=registered_agent.name))
-        frames = [frame async for frame in gen]
-
-        assert all(frame.startswith("data: ") for frame in frames)
-        messages = thread_enabled.get_messages("s1").messages
-        assert [(m.role, m.content) for m in messages] == [("user", "hi"), ("assistant", "Hello!")]
-
-    @pytest.mark.asyncio
-    async def test_stream_error_chunk_records_no_assistant_message(self, thread_enabled, registered_agent):
-        handler = AgentThreadRequestHandler()
-        handler.chat_service = FakeChatService(chunks=[StreamChunk(error="blocked by guardrail", done=True)])
-
-        gen = await handler._stream_with_recording(BaseRunRequest(prompt="hi", session_id="s1", principal=U1, agent=registered_agent.name))
-        _ = [frame async for frame in gen]
-
-        messages = thread_enabled.get_messages("s1").messages
-        assert [(m.role,) for m in messages] == [("user",)]
-
-    @pytest.mark.asyncio
-    async def test_a_streamed_run_that_pauses_records_the_pause(self, thread_enabled, registered_agent):
-        """astream carries no reply, so the pause is rebuilt from the terminal RunPaused event."""
-        from agentkernel.core.event import PausedInterruption, RunPaused
-
-        event = RunPaused(
-            run_id="run-1",
-            agent=registered_agent.name,
-            interruptions=[PausedInterruption(id="i1", kind="input_required", payload={"question": "which card?"})],
-        )
-        handler = AgentThreadRequestHandler()
-        handler.chat_service = FakeChatService(chunks=[StreamChunk(event=event), StreamChunk(done=True)])
-
-        gen = await handler._stream_with_recording(BaseRunRequest(prompt="refund it", session_id="s1", principal=U1, agent=registered_agent.name))
-        _ = [frame async for frame in gen]
-
-        pause = thread_enabled.get_messages("s1").messages[1]
-        assert (pause.role, pause.media_type) == ("assistant", HITL_MEDIA_TYPE)
-        assert pause.content == {
-            "run_id": "run-1",
-            "session_id": "s1",
-            "agent": registered_agent.name,
-            "interruptions": [
-                {"id": "i1", "kind": "input_required", "tool_name": None, "arguments": None, "message": None, "payload": {"question": "which card?"}}
-            ],
-            "answer_together": False,
-        }
-
-    @pytest.mark.asyncio
-    async def test_a_stream_that_errors_after_pausing_records_nothing(self, thread_enabled, registered_agent):
-        """The pause the client saw was never persisted, so recording it would be unanswerable.
-
-        `ChatService.execute_stream` yields a failure raised after the pause as an error chunk rather
-        than letting it propagate — the session store in `Runtime.stream`'s tail is the realistic one
-        — so the recorder sees a pause and an error in the same stream.
-        """
-        from agentkernel.core.event import PausedInterruption, RunPaused
-
-        event = RunPaused(run_id="run-1", agent=registered_agent.name, interruptions=[PausedInterruption(id="i1", kind="tool_call")])
-        handler = AgentThreadRequestHandler()
-        handler.chat_service = FakeChatService(chunks=[StreamChunk(event=event), StreamChunk(error="session store unavailable", done=True)])
-
-        gen = await handler._stream_with_recording(BaseRunRequest(prompt="refund it", session_id="s1", principal=U1, agent=registered_agent.name))
-        _ = [frame async for frame in gen]
-
-        assert [m.role for m in thread_enabled.get_messages("s1").messages] == ["user"]
-
-    @pytest.mark.asyncio
-    async def test_text_streamed_before_a_pause_is_not_recorded_beside_it(self, thread_enabled, registered_agent):
-        """Parity: the non-streaming path returns the pause, never the partial message before it."""
-        from agentkernel.core.event import PausedInterruption, RunPaused
-
-        event = RunPaused(run_id="run-1", agent=registered_agent.name, interruptions=[PausedInterruption(id="i1", kind="tool_call")])
-        handler = AgentThreadRequestHandler()
-        handler.chat_service = FakeChatService(chunks=[StreamChunk(delta="Let me check"), StreamChunk(event=event), StreamChunk(done=True)])
-
-        gen = await handler._stream_with_recording(BaseRunRequest(prompt="refund it", session_id="s1", principal=U1, agent=registered_agent.name))
-        _ = [frame async for frame in gen]
-
-        messages = thread_enabled.get_messages("s1").messages
-        assert [m.role for m in messages] == ["user", "assistant"]
-        assert messages[1].media_type == HITL_MEDIA_TYPE
-        assert "Let me check" not in str(messages[1].content)
-
-    @pytest.mark.asyncio
-    async def test_scheduled_request_is_acknowledged_without_recording(self, thread_enabled, registered_agent):
-        # A deferred request is not a conversation turn: the thread and its messages belong to the
-        # occurrence that eventually runs, so nothing is recorded at creation time.
-        handler = AgentThreadRequestHandler()
-        handler.chat_service = FakeChatService(reply=AgentReplyAny(content={"status": "SCHEDULED", "scheduled_task_id": "t1", "session_id": "s1"}))
-        req = BaseRunRequest(
-            prompt="send the weekly report",
-            session_id="s1",
-            principal=U1,
-            agent=registered_agent.name,
-            schedule=ScheduleSpec(at="2030-06-01T09:00:00"),
-        )
-
-        response = await handler._run_with_recording(req)
-
-        assert isinstance(response, JSONResponse)
-        assert response.status_code == 202
-        assert thread_enabled.get_thread("s1") is None
-        # Called without prebuilt requests: the recorder's pre_run never ran.
-        assert handler.chat_service.calls[0][1] is None
-
-    @pytest.mark.asyncio
-    async def test_scheduled_stream_frames_the_acknowledgement_without_recording(self, thread_enabled, registered_agent):
-        handler = AgentThreadRequestHandler()
-        ack = AgentReplyAny(content={"status": "SCHEDULED", "scheduled_task_id": "t1", "session_id": "s1"})
-        handler.chat_service = FakeChatService(chunks=[StreamChunk(delta=str(ack), done=True)])
-        req = BaseRunRequest(
-            prompt="send the weekly report",
-            session_id="s1",
-            principal=U1,
-            agent=registered_agent.name,
-            schedule=ScheduleSpec(at="2030-06-01T09:00:00"),
-        )
-
-        frames = [frame async for frame in await handler._stream_with_recording(req)]
-
-        assert len(frames) == 1
-        assert "SCHEDULED" in frames[0]
-        assert thread_enabled.get_thread("s1") is None
-
-    @pytest.mark.asyncio
-    async def test_empty_stream_records_no_assistant_message(self, thread_enabled, registered_agent):
-        handler = AgentThreadRequestHandler()
-        handler.chat_service = FakeChatService(chunks=[StreamChunk(done=True)])
-
-        gen = await handler._stream_with_recording(BaseRunRequest(prompt="hi", session_id="s1", principal=U1, agent=registered_agent.name))
-        _ = [frame async for frame in gen]
-
-        messages = thread_enabled.get_messages("s1").messages
-        assert [(m.role,) for m in messages] == [("user",)]
-
-
 def _request(principal: Principal | None = U1) -> Request:
     """A request for calling a route method directly, carrying what the identity dependency puts on its state."""
     return Request({"type": "http", "headers": [], "state": {"principal": principal}})
-
-
-class TestEndToEnd:
-    def test_an_unknown_agent_is_404_on_the_chat_route_with_no_thread_written(self, thread_enabled):
-        client = _client(AgentThreadRequestHandler())
-
-        resp = client.post("/api/v1/chat", json={"prompt": "hello", "session_id": "s-ghost", "agent": "ghost"}, headers=AUTH)
-
-        assert resp.status_code == 404
-        assert resp.json()["detail"] == {"error": "Agent 'ghost' not found", "session_id": "s-ghost"}
-        assert client.get("/api/v1/threads/s-ghost", headers=AUTH).status_code == 404
-
-    @pytest.mark.parametrize("route", ["json", "multipart"])
-    def test_an_unknown_agent_is_404_before_the_stream_opens(self, thread_enabled, monkeypatch, route):
-        from agentkernel.core.config import _ExecutionConfig
-        from agentkernel.core.model import ExecutionMode
-
-        monkeypatch.setattr(AKConfig.get(), "execution", _ExecutionConfig(mode=ExecutionMode.REST_SYNC, message_type="delta"))
-        client = _client(AgentThreadRequestHandler())
-        fields = {"prompt": "hello", "session_id": "s-ghost", "agent": "ghost"}
-
-        if route == "json":
-            resp = client.post("/api/v1/chat", json=fields, headers=AUTH)
-        else:
-            resp = client.post("/api/v1/chat-multipart", data=fields, headers=AUTH)
-
-        assert resp.status_code == 404
-        assert resp.json()["detail"] == "Agent 'ghost' not found"
-        assert client.get("/api/v1/threads/s-ghost", headers=AUTH).status_code == 404
-
-    @pytest.mark.parametrize("message_type", ["complete", "delta"])
-    def test_an_unknown_agent_keeps_no_credential(self, thread_enabled, monkeypatch, credential_manager, message_type):
-        """The agent never ran, so nothing but the route would release what the identity dependency kept (#603)."""
-        from agentkernel.core.config import _ExecutionConfig
-
-        monkeypatch.setattr(AKConfig.get(), "execution", _ExecutionConfig(message_type=message_type))
-        client = _client(AgentThreadRequestHandler(), credentials=credential_manager)
-
-        resp = client.post("/api/v1/chat", json={"prompt": "hello", "session_id": "s-ghost", "agent": "ghost"}, headers=AUTH)
-
-        assert resp.status_code == 404
-        assert credential_manager.store._entries == {}
-
-    def test_an_agent_kept_off_rest_is_404_with_no_thread_written(self, thread_enabled, kept_off_rest):
-        """`surfaces` governs the thread chat route too (#603, design refinement 13): the unknown agent's answer,
-        refused before the user message is recorded."""
-        with kept_off_rest:
-            client = _client(AgentThreadRequestHandler())
-            resp = client.post("/api/v1/chat", json={"prompt": "hello", "session_id": "s-off", "agent": "internal"}, headers=AUTH)
-
-        assert resp.status_code == 404
-        assert resp.json()["detail"] == {"error": "Agent 'internal' not found", "session_id": "s-off"}
-        assert client.get("/api/v1/threads/s-off", headers=AUTH).status_code == 404
-
-    @pytest.mark.parametrize("route", ["json", "multipart"])
-    def test_an_agent_kept_off_rest_is_404_before_the_stream_opens(self, thread_enabled, kept_off_rest, monkeypatch, route):
-        from agentkernel.core.config import _ExecutionConfig
-        from agentkernel.core.model import ExecutionMode
-
-        monkeypatch.setattr(AKConfig.get(), "execution", _ExecutionConfig(mode=ExecutionMode.REST_SYNC, message_type="delta"))
-        fields = {"prompt": "hello", "session_id": "s-off", "agent": "internal"}
-
-        with kept_off_rest:
-            client = _client(AgentThreadRequestHandler())
-            if route == "json":
-                resp = client.post("/api/v1/chat", json=fields, headers=AUTH)
-            else:
-                resp = client.post("/api/v1/chat-multipart", data=fields, headers=AUTH)
-
-        assert resp.status_code == 404
-        assert resp.json()["detail"] == "Agent 'internal' not found"
-        assert client.get("/api/v1/threads/s-off", headers=AUTH).status_code == 404
-
-    @pytest.mark.parametrize("route", ["json", "multipart"])
-    def test_a_thread_chat_naming_no_agent_runs_the_first_agent_on_rest(self, thread_enabled, kept_off_rest, route):
-        fields = {"prompt": "hello", "session_id": "s-default"}
-
-        with kept_off_rest:
-            client = _client(AgentThreadRequestHandler())
-            if route == "json":
-                resp = client.post("/api/v1/chat", json=fields, headers=AUTH)
-            else:
-                resp = client.post("/api/v1/chat-multipart", data=fields, headers=AUTH)
-
-        assert resp.json() == {"result": "public", "session_id": "s-default"}
-        recorded = client.get("/api/v1/threads/s-default", headers=AUTH).json()["messages"]
-        assert [(message["role"], message["content"]) for message in recorded] == [("user", "hello"), ("assistant", "public")]
-
-    @staticmethod
-    def _gated_runtime(surface_agent) -> Runtime:
-        """`assistant` is private and granted to alice; `status` is public and granted to nobody."""
-        from agentkernel.core.session.in_memory import InMemorySessionStore
-
-        runtime = Runtime(InMemorySessionStore())
-        runtime.register(surface_agent("assistant"))
-        status = surface_agent("status")
-        status._set_descriptor(status.descriptor.model_copy(update={"visibility": "public"}))
-        runtime.register(status)
-        return runtime
-
-    def test_with_authorization_the_chat_is_decided_for_its_caller_before_any_thread_write(self, thread_enabled, authorization, surface_agent):
-        """The pre-check is handed the caller's principal (#603, iteration 18): alice runs and is recorded; bob gets
-        the unknown agent's 404 for an agent he may not see, a 403 for one he sees, and no thread either way."""
-        authorization(grants=[{"subjects": ["user:alice"], "agents": ["assistant"], "level": "read"}])
-
-        with self._gated_runtime(surface_agent):
-            client = _client(AgentThreadRequestHandler())
-            served = client.post("/api/v1/chat", json={"prompt": "hello", "session_id": "s-alice", "agent": "assistant"}, headers=AUTH)
-            hidden = client.post("/api/v1/chat", json={"prompt": "hello", "session_id": "s-hidden", "agent": "assistant"}, headers=BOB_AUTH)
-            forbidden = client.post("/api/v1/chat", json={"prompt": "hello", "session_id": "s-forbidden", "agent": "status"}, headers=BOB_AUTH)
-
-        assert served.json() == {"result": "assistant", "session_id": "s-alice"}
-        assert (hidden.status_code, hidden.json()["detail"]) == (404, {"error": "Agent 'assistant' not found", "session_id": "s-hidden"})
-        assert (forbidden.status_code, forbidden.json()["detail"]) == (
-            403,
-            {"error": "Principal 'bob' holds no level on agent 'status'", "session_id": "s-forbidden"},
-        )
-        assert [client.get(f"/api/v1/threads/{session}", headers=BOB_AUTH).status_code for session in ("s-hidden", "s-forbidden")] == [404, 404]
-        assert len(client.get("/api/v1/threads/s-alice", headers=AUTH).json()["messages"]) == 2
-
-    def test_with_authorization_a_refused_stream_never_opens(self, thread_enabled, authorization, surface_agent, monkeypatch):
-        from agentkernel.core.config import _ExecutionConfig
-        from agentkernel.core.model import ExecutionMode
-
-        monkeypatch.setattr(AKConfig.get(), "execution", _ExecutionConfig(mode=ExecutionMode.REST_SYNC, message_type="delta"))
-        authorization(grants=[{"subjects": ["user:alice"], "agents": ["assistant"], "level": "read"}])
-
-        with self._gated_runtime(surface_agent):
-            client = _client(AgentThreadRequestHandler())
-            hidden = client.post("/api/v1/chat", json={"prompt": "hello", "session_id": "s-hidden", "agent": "assistant"}, headers=BOB_AUTH)
-            forbidden = client.post(
-                "/api/v1/chat-multipart", data={"prompt": "hello", "session_id": "s-forbidden", "agent": "status"}, headers=BOB_AUTH
-            )
-
-        assert (hidden.status_code, hidden.json()["detail"]) == (404, "Agent 'assistant' not found")
-        assert (forbidden.status_code, forbidden.json()["detail"]) == (403, "Principal 'bob' holds no level on agent 'status'")
-        assert client.get("/api/v1/threads/s-hidden", headers=BOB_AUTH).status_code == 404
-
-    def test_an_anonymous_chat_is_401_before_any_thread_write(self, thread_enabled, registered_agent):
-        """The chat route refuses a request nothing authenticated before the recorder runs (#603)."""
-        client = _client(AgentThreadRequestHandler())
-
-        resp = client.post("/api/v1/chat", json={"prompt": "hello", "session_id": "s-anon", "agent": registered_agent.name})
-
-        assert resp.status_code == 401
-        assert resp.json()["detail"] == "Authentication required"
-        assert client.get("/api/v1/threads/s-anon", headers=AUTH).status_code == 404
-
-    def test_a_principal_sent_by_the_client_is_not_honoured(self, thread_enabled, registered_agent):
-        """The surface establishes the caller, whatever the body claims (#603)."""
-        client = _client(AgentThreadRequestHandler())
-
-        resp = client.post(
-            "/api/v1/chat",
-            json={"prompt": "hello", "session_id": "s-forged", "agent": registered_agent.name, "principal": ALICE.model_dump(mode="json")},
-        )
-
-        assert resp.status_code == 401
-        assert client.get("/api/v1/threads/s-forged", headers=AUTH).status_code == 404
-
-    def test_a_user_id_in_the_body_is_refused_before_any_thread_write(self, thread_enabled, registered_agent):
-        """The refusal has to run before the recorder: a 400 after it would leave an unanswered user turn."""
-        client = _client(AgentThreadRequestHandler())
-
-        resp = client.post(
-            "/api/v1/chat", json={"prompt": "hello", "session_id": "s-uid", "agent": registered_agent.name, "user_id": "u-1"}, headers=AUTH
-        )
-
-        assert resp.status_code == 400
-        assert "user_id is not a request field" in resp.json()["detail"]["error"]
-        assert client.get("/api/v1/threads/s-uid", headers=AUTH).status_code == 404
-
-    def test_a_user_id_form_field_is_refused_before_any_thread_write(self, thread_enabled, registered_agent):
-        """FastAPI drops a form field the route does not declare; the route reads the raw form so the refusal still fires."""
-        client = _client(AgentThreadRequestHandler())
-
-        resp = client.post(
-            "/api/v1/chat-multipart",
-            data={"prompt": "hello", "session_id": "s-uid-form", "agent": registered_agent.name, "user_id": "u-1"},
-            headers=AUTH,
-        )
-
-        assert resp.status_code == 400
-        assert "user_id is not a request field" in resp.json()["detail"]
-        assert client.get("/api/v1/threads/s-uid-form", headers=AUTH).status_code == 404
-
-    def test_chat_records_and_reads_back_through_the_api(self, thread_enabled, registered_agent):
-        client = _client(AgentThreadRequestHandler())
-
-        resp = client.post("/api/v1/chat", json={"prompt": "hello", "session_id": "s-e2e", "agent": registered_agent.name}, headers=AUTH)
-        assert resp.status_code == 200
-        assert resp.json() == {"result": "ok:hello", "session_id": "s-e2e"}
-
-        read = client.get("/api/v1/threads/s-e2e", headers=AUTH)
-        assert read.status_code == 200
-        body = read.json()
-        assert body["user_id"] == "alice"
-        assert [(m["role"], m["content"]) for m in body["messages"]] == [("user", "hello"), ("assistant", "ok:hello")]
-
-        listing = client.get("/api/v1/threads", headers=AUTH)
-        assert listing.status_code == 200
-        assert [t["session_id"] for t in listing.json()["threads"]] == ["s-e2e"]
-
-    def test_another_user_cannot_continue_or_read_the_thread(self, thread_enabled, registered_agent):
-        """Ownership holds on the chat route as on the read routes: a thread is one caller's conversation (#603)."""
-        client = _client(AgentThreadRequestHandler())
-        chat = {"session_id": "s-own", "agent": registered_agent.name}
-        assert client.post("/api/v1/chat", json={**chat, "prompt": "hello"}, headers=AUTH).status_code == 200
-
-        resp = client.post("/api/v1/chat", json={**chat, "prompt": "let me in"}, headers=BOB_AUTH)
-
-        assert resp.status_code == 403
-        assert "Thread s-own is not owned by user bob" in resp.json()["detail"]["error"]
-        assert client.get("/api/v1/threads/s-own", headers=BOB_AUTH).status_code == 403
-        assert client.get("/api/v1/threads", headers=BOB_AUTH).json()["threads"] == []
-        messages = client.get("/api/v1/threads/s-own", headers=AUTH).json()["messages"]
-        assert [(m["role"], m["content"]) for m in messages] == [("user", "hello"), ("assistant", "ok:hello")]
-
-    def test_a_labelled_reply_replays_as_an_object_with_its_label(self, thread_enabled, registered_agent):
-        """The whole point of #763: what rendered live must render again on reload.
-
-        Both messages go into one thread deliberately — the unlabelled one is the guarantee that an
-        application which never opted into A2UI reads exactly what it read before.
-        """
-        handler = AgentThreadRequestHandler()
-        handler.chat_service = FakeChatService(reply=AgentReplyAny(content={"version": "v1.0"}, media_type=MEDIA_TYPE))
-        client = _client(handler)
-        chat = {"session_id": "s-label", "agent": registered_agent.name}
-
-        assert client.post("/api/v1/chat", json={**chat, "prompt": "show me the form"}, headers=AUTH).status_code == 200
-        handler.chat_service = FakeChatService(reply=AgentReplyText(response="plain words"))
-        assert client.post("/api/v1/chat", json={**chat, "prompt": "and in words"}, headers=AUTH).status_code == 200
-
-        messages = client.get("/api/v1/threads/s-label", headers=AUTH).json()["messages"]
-        labelled, unlabelled = messages[1], messages[3]
-
-        assert labelled["content"] == {"version": "v1.0"}
-        assert labelled["media_type"] == MEDIA_TYPE
-        assert unlabelled["content"] == "plain words"
-        assert "media_type" not in unlabelled
 
 
 class TestThreadMessageShape:
@@ -892,50 +382,11 @@ class TestThreadPauseAndResume:
     """
 
     @pytest.mark.asyncio
-    async def test_a_paused_reply_is_acknowledged_with_202(self, thread_enabled, registered_agent):
-        from agentkernel.core.event import PausedInterruption
-        from agentkernel.core.model import AgentPausedReplyAny
-
-        handler = AgentThreadRequestHandler()
-        handler.chat_service = FakeChatService(
-            reply=AgentPausedReplyAny(
-                run_id="run-1",
-                session_id="s1",
-                agent=registered_agent.name,
-                interruptions=[PausedInterruption(id="i1", kind="tool_call", tool_name="refund")],
-            )
-        )
-        req = BaseRunRequest(prompt="refund it", session_id="s1", principal=U1, agent=registered_agent.name)
-
-        response = await handler._run_with_recording(req)
-
-        assert isinstance(response, JSONResponse)
-        assert response.status_code == 202
-
-    @pytest.mark.asyncio
-    async def test_a_resume_only_request_is_not_rejected_for_having_no_prompt(self, thread_enabled, registered_agent):
-        from agentkernel.core.model import ResumeDecision, ResumeSpec
-
-        handler = AgentThreadRequestHandler()
-        handler.chat_service = FakeChatService()
-        req = BaseRunRequest(
-            session_id="s1",
-            principal=U1,
-            agent=registered_agent.name,
-            resume=ResumeSpec(decisions=[ResumeDecision(id="i1", status="approved")]),
-        )
-
-        body = await handler._run_with_recording(req)
-
-        assert body["result"] == "agent says hi"
-
-    @pytest.mark.asyncio
     async def test_a_decision_is_recorded_as_its_payload_not_an_empty_message(self, thread_enabled, registered_agent):
         """`prompt` is "" on a resume-only request, which is what used to reach the store."""
         from agentkernel.core.model import ResumeDecision, ResumeSpec
 
-        handler = AgentThreadRequestHandler()
-        handler.chat_service = FakeChatService()
+        handler = ThreadRequestHandler()
         req = BaseRunRequest(
             session_id="s1",
             principal=U1,
@@ -943,7 +394,7 @@ class TestThreadPauseAndResume:
             resume=ResumeSpec(run_id="run-1", decisions=[ResumeDecision(id="i1", status="approved")]),
         )
 
-        await handler._run_with_recording(req)
+        await handler._record_user_message(req)
 
         decision = thread_enabled.get_messages("s1").messages[0]
         assert decision.role == "user"
@@ -957,8 +408,7 @@ class TestThreadPauseAndResume:
         """The words belong to the decision, so they ride in the same message — prompt first."""
         from agentkernel.core.model import ResumeDecision, ResumeSpec
 
-        handler = AgentThreadRequestHandler()
-        handler.chat_service = FakeChatService()
+        handler = ThreadRequestHandler()
         req = BaseRunRequest(
             prompt="Use the card ending 4242 if store credit fails.",
             session_id="s1",
@@ -967,7 +417,7 @@ class TestThreadPauseAndResume:
             resume=ResumeSpec(decisions=[ResumeDecision(id="i1", payload="Store credit")]),
         )
 
-        await handler._run_with_recording(req)
+        await handler._record_user_message(req)
 
         messages = thread_enabled.get_messages("s1").messages
         assert len([m for m in messages if m.role == "user"]) == 1
@@ -979,8 +429,7 @@ class TestThreadPauseAndResume:
         """The recorder never branches on what a decision meant; rendering that is the client's job."""
         from agentkernel.core.model import ResumeDecision, ResumeSpec
 
-        handler = AgentThreadRequestHandler()
-        handler.chat_service = FakeChatService()
+        handler = ThreadRequestHandler()
         for index, status in enumerate(("approved", "denied", "cancelled")):
             req = BaseRunRequest(
                 session_id=f"s{index}",
@@ -988,7 +437,7 @@ class TestThreadPauseAndResume:
                 agent=registered_agent.name,
                 resume=ResumeSpec(decisions=[ResumeDecision(id="i1", status=status)]),
             )
-            await handler._run_with_recording(req)
+            await handler._record_user_message(req)
 
         shapes = [
             (message.role, message.media_type, list(message.content), list(message.content["resume"]))
@@ -996,55 +445,6 @@ class TestThreadPauseAndResume:
             for message in [thread_enabled.get_messages(f"s{index}").messages[0]]
         ]
         assert len(set(map(str, shapes))) == 1
-
-    @pytest.mark.asyncio
-    async def test_a_paused_reply_is_recorded_as_its_own_content(self, thread_enabled, registered_agent):
-        from agentkernel.core.event import PausedInterruption
-        from agentkernel.core.model import AgentPausedReplyAny
-
-        reply = AgentPausedReplyAny(
-            run_id="run-1",
-            session_id="s1",
-            agent=registered_agent.name,
-            interruptions=[PausedInterruption(id="i1", kind="tool_call", tool_name="issue_refund", arguments='{"order_id": "ORD-1001"}')],
-        )
-        handler = AgentThreadRequestHandler()
-        handler.chat_service = FakeChatService(reply=reply)
-        req = BaseRunRequest(prompt="refund ORD-1001", session_id="s1", principal=U1, agent=registered_agent.name)
-
-        await handler._run_with_recording(req)
-
-        pause = thread_enabled.get_messages("s1").messages[1]
-        assert pause.role == "assistant"
-        assert pause.media_type == HITL_MEDIA_TYPE
-        assert pause.content == reply.content
-        assert pause.content["interruptions"][0]["tool_name"] == "issue_refund"
-
-    @pytest.mark.asyncio
-    async def test_a_rejected_decision_leaves_its_message_and_no_reply(self, thread_enabled, registered_agent):
-        """Recording happens before the run, so the outcome is not knowable at write time."""
-        from agentkernel.core.model import ResumeDecision, ResumeSpec
-
-        class RejectingChatService(FakeChatService):
-            async def execute(self, req, requests=None):
-                raise ValueError("No paused run in session 's1' matches this resume")
-
-        handler = AgentThreadRequestHandler()
-        handler.chat_service = RejectingChatService()
-        req = BaseRunRequest(
-            session_id="s1",
-            principal=U1,
-            agent=registered_agent.name,
-            resume=ResumeSpec(decisions=[ResumeDecision(id="stale-id", status="approved")]),
-        )
-
-        with pytest.raises(HTTPException) as exc:
-            await handler._run_with_recording(req)
-
-        assert exc.value.status_code == 400
-        assert "No paused run" in exc.value.detail["error"]
-        messages = thread_enabled.get_messages("s1").messages
-        assert [m.role for m in messages] == ["user"]
 
     @pytest.mark.asyncio
     async def test_the_queue_route_accepts_a_resume_without_a_prompt(self, thread_enabled, registered_agent):

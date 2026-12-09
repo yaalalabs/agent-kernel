@@ -2,8 +2,8 @@ import pytest
 
 from agentkernel.core.util.driver import valkey as valkey_driver_module
 from agentkernel.core.util.factory import AKConfigError
-from agentkernel.deployment.aws.core.response_store.factory import ResponseStoreFactory
-from agentkernel.deployment.aws.core.response_store.valkey import ValkeyResponseStore
+from agentkernel.pipeline.response_store.factory import ResponseStoreFactory
+from agentkernel.pipeline.response_store.valkey import ValkeyResponseStore
 
 
 class FakeValkeyClient:

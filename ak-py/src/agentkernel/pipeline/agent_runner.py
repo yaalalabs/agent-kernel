@@ -134,8 +134,8 @@ class AgentRunner:
 
         self._log.info(f"Agent start: request_id={request_id}, session_id={body.session_id}, agent={body.agent}")
 
-        # ChatService(rest_api_mode=False) returns (status_code, response_dict); unlike ECS,
-        # the status travels to the output message as the STATUS_CODE attribute (spec §12.6).
+        # ChatService returns (status_code, response_dict); the status travels to the output message
+        # as the STATUS_CODE attribute (spec §12.6).
         self._log.log(TRACE, "[%s] request_id=%s", TraceStage.AGENT_START, request_id)
         status_code, agent_response = self._chat_service.process_chat_request(req=body, requests=body.requests)
         self._log.log(TRACE, "[%s] request_id=%s", TraceStage.AGENT_DONE, request_id)

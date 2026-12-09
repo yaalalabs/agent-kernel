@@ -174,26 +174,37 @@ def test_dispatch_routes_agent_endpoint_to_default_when_resource_is_present(rout
     assert router.dispatch(event, context=None) == (201, {"routed_to": "default_handler"})
 
 
-def _router_with_execution(monkeypatch, input_queue_url, **execution):
+def _router_with_execution(monkeypatch, input_queue_url, response_store=_ResponseStoreConfig(type="dynamodb"), **execution):
     """Build a real RESTLambdaRouter (no DefaultEndpointsHandler stub) over the given execution config."""
     module = "agentkernel.deployment.aws.serverless.core.router.rest_lambda"
     config = MagicMock()
-    config.execution = _ExecutionConfig(response_store=_ResponseStoreConfig(type="dynamodb"), **execution)
+    config.execution = _ExecutionConfig(response_store=response_store, **execution)
     config.identity = None  # no identity block, so no credentials block for the router to check
     monkeypatch.setattr(f"{module}.AKConfig.get", lambda: config)
     monkeypatch.setattr(f"{module}.ResponseStoreFactory.create", lambda: MagicMock())
-    monkeypatch.setattr(f"{module}.ChatService", MagicMock())
     monkeypatch.setattr(f"{module}.SQSHandler.get_input_queue_url", lambda: input_queue_url)
     return RESTLambdaRouter()
 
 
 @pytest.mark.parametrize("input_queue_url", [None, "https://sqs.us-east-1.amazonaws.com/123/input"])
 def test_rest_sync_delta_is_refused_at_router_init(monkeypatch, input_queue_url):
-    """The Lambda REST router does not stream responses, so SSE fails at cold start, direct or queued."""
+    """The Lambda REST router does not stream responses, so SSE fails at cold start, whatever else is configured."""
     with pytest.raises(AKConfigError, match="rest_sync with message_type delta"):
         _router_with_execution(monkeypatch, input_queue_url, mode="rest_sync", message_type="delta")
 
 
-@pytest.mark.parametrize("input_queue_url", [None, "https://sqs.us-east-1.amazonaws.com/123/input"])
-def test_rest_sync_complete_builds_the_router(monkeypatch, input_queue_url):
-    _router_with_execution(monkeypatch, input_queue_url, mode="rest_sync", message_type="complete")
+def test_rest_sync_complete_builds_the_router(monkeypatch):
+    _router_with_execution(monkeypatch, "https://sqs.us-east-1.amazonaws.com/123/input", mode="rest_sync", message_type="complete")
+
+
+def test_the_router_refuses_to_start_without_an_input_queue(monkeypatch):
+    """Every request goes through the queue (#959): there is no in-process chat route to fall back to."""
+    with pytest.raises(AKConfigError, match="needs execution.queues"):
+        _router_with_execution(monkeypatch, None, mode="rest_sync", message_type="complete")
+
+
+def test_the_router_refuses_to_start_without_a_response_store(monkeypatch):
+    with pytest.raises(AKConfigError, match="execution.response_store"):
+        _router_with_execution(
+            monkeypatch, "https://sqs.us-east-1.amazonaws.com/123/input", response_store=None, mode="rest_sync", message_type="complete"
+        )

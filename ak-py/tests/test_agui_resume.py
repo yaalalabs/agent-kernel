@@ -13,6 +13,7 @@ session's records.
 """
 
 import json
+import threading
 from contextlib import contextmanager
 
 import pytest
@@ -27,8 +28,15 @@ from agentkernel.core.paused_run import PausedRunState
 from agentkernel.core.runtime import Runtime
 from agentkernel.core.session.in_memory import InMemorySessionStore
 from agentkernel.identity import AuthenticationError, IdentityProvider, IdentityProviderFactory, RequestAuthenticator
-from agentkernel.integration.agui import AGUIRequestHandler
+from agentkernel.integration.agui import AGUIPipelineRequestHandler
 from agentkernel.integration.agui.run_input import AGUIRunInput
+from agentkernel.pipeline.agent_runner import AgentRunner
+from agentkernel.pipeline.consumer import ConsumerLoop
+from agentkernel.pipeline.envelope import QueueName
+from agentkernel.pipeline.response_handler import ResponseHandler
+from agentkernel.pipeline.response_store.in_memory import InMemoryResponseStore
+from agentkernel.pipeline.thread_runner import ThreadRunner
+from agentkernel.pipeline.transport.in_memory import InMemoryTransport
 
 GOOD_TOKEN = "good-token"
 AUTH = {"Authorization": f"Bearer {GOOD_TOKEN}"}
@@ -95,6 +103,29 @@ class PausingAgent(Agent):
         pass
 
 
+def _start_workers() -> list[threading.Thread]:
+    """The agent runner and the response handler on daemon threads: the single-process pipeline behind the edge."""
+    transport = InMemoryTransport()
+    runner = AgentRunner(transport=transport)
+    responder = ResponseHandler(transport=transport)
+    threads = []
+    for component, queue in ((runner, QueueName.INPUT), (responder, QueueName.OUTPUT)):
+        loop = ConsumerLoop(
+            process=component.process,
+            on_permanent_failure=component.on_permanent_failure,
+            max_receive_count=3,
+            num_consumers=1,
+            batch_size=10,
+            consumer_factory=lambda queue=queue: transport.create_consumer(queue),
+            thread_name_prefix=f"agui-{queue.value}",
+            wait_seconds=0.05,
+        )
+        thread = threading.Thread(target=loop._consumer_loop, daemon=True)
+        thread.start()
+        threads.append(thread)
+    return threads
+
+
 @contextmanager
 def serving(monkeypatch, agents, agui_cfg=None):
     from agentkernel.core.config import AKConfig
@@ -108,12 +139,23 @@ def serving(monkeypatch, agents, agui_cfg=None):
         runtime.register(agent)
     provider = _TestProvider()
     monkeypatch.setattr(IdentityProviderFactory, "get", classmethod(lambda cls: provider))
+    InMemoryTransport.reset()
+    InMemoryResponseStore.reset()
+    ThreadRunner.shutdown_event.clear()
+    threads = []
     try:
         with runtime:
             app = FastAPI()
-            app.include_router(AGUIRequestHandler().get_router(), dependencies=[Depends(RequestAuthenticator(provider).dependency())])
+            app.include_router(AGUIPipelineRequestHandler().get_router(), dependencies=[Depends(RequestAuthenticator(provider).dependency())])
+            threads = _start_workers()
             yield TestClient(app), runtime
     finally:
+        ThreadRunner.shutdown_event.set()
+        for thread in threads:
+            thread.join(timeout=2)
+        ThreadRunner.shutdown_event.clear()
+        InMemoryTransport.reset()
+        InMemoryResponseStore.reset()
         Runtime._system_pre_hooks = None
         Runtime._system_post_hooks = None
 

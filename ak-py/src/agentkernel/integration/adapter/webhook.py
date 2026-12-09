@@ -19,12 +19,11 @@ class WebhookRESTRequestHandler(RESTRequestHandler):
     timeout and cause a redelivery.
 
     Joins the ``*RESTRequestHandler`` family, so it is mounted the same way as the thread and
-    schedule handlers — but only inside a pipeline topology::
+    schedule handlers::
 
         RESTGateway.run(handlers=[WebhookRESTRequestHandler(SlackInboundAdapter())])
     """
 
-    requires_pipeline = True
     # The adapter's ``verify`` is the delivery's one check, as behind the Lambda authorizer's
     # integration bypass; the sender's principal comes from the platform, not the request (#603).
     authenticates_itself = True

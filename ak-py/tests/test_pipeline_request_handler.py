@@ -1172,6 +1172,15 @@ class TestThePrecheckBeforeTheQueue:
         assert response.json() == {"detail": {"error": "Agent 'ghost' not found", "session_id": "s1"}}
         assert _queued_bodies() == []
 
+    def test_the_404_is_sent_before_an_sse_stream_opens(self, monkeypatch, edge):
+        _configure(monkeypatch, mode="rest_sync", message_type="delta")
+
+        response = _edge_client().post(CHAT, json={"prompt": "hello", "session_id": "s1", "agent": "ghost"})
+
+        assert response.status_code == 404
+        assert not response.headers["content-type"].startswith("text/event-stream")
+        assert _queued_bodies() == []
+
     def test_the_edges_own_view_of_surfaces_holds_for_a_queued_request(self, monkeypatch, edge):
         # Iteration 17b left this to the runner's descriptor. An agent the edge's registry keeps off `rest` is refused here.
         _configure(monkeypatch, mode="rest_async")

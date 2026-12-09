@@ -41,7 +41,6 @@ def test_server_hosts_the_whatsapp_webhook_through_the_pipeline(server_module, m
     handler = run.call_args.kwargs["handlers"][0]
     assert isinstance(handler, WebhookRESTRequestHandler)
     assert isinstance(handler._adapter, WhatsAppInboundAdapter)
-    assert handler.requires_pipeline
     assert {(route.path, tuple(sorted(route.methods))) for route in handler.get_router().routes} == {
         ("/whatsapp/webhook", ("GET",)),
         ("/whatsapp/webhook", ("POST",)),

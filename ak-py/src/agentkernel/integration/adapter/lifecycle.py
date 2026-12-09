@@ -125,7 +125,6 @@ class EdgeLifecycleRESTRequestHandler(RESTRequestHandler):
         RESTGateway.run(handlers=[EdgeLifecycleRESTRequestHandler(LiveKitLifecycleAdapter())])
     """
 
-    requires_pipeline = True
     # The adapter's ``parse`` verifies the platform's signature, as a messaging webhook's ``verify`` does; mounted behind
     # the identity dependency, the platform's own ``Authorization`` header would be refused before it is checked.
     authenticates_itself = True

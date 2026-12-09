@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from agentkernel.deployment.common.thread_runner import ThreadRunner
+from agentkernel.pipeline.thread_runner import ThreadRunner
 
 
 @pytest.fixture(autouse=True)
@@ -141,7 +141,7 @@ class TestRun:
             exit_code["code"] = code
             exit_called.set()
 
-        monkeypatch.setattr("agentkernel.deployment.common.thread_runner.os._exit", fake_exit)
+        monkeypatch.setattr("agentkernel.pipeline.thread_runner.os._exit", fake_exit)
 
         never_finishes = threading.Event()
 
@@ -182,7 +182,7 @@ class TestRun:
             exit_code["code"] = code
             exit_called.set()
 
-        monkeypatch.setattr("agentkernel.deployment.common.thread_runner.os._exit", fake_exit)
+        monkeypatch.setattr("agentkernel.pipeline.thread_runner.os._exit", fake_exit)
 
         never_finishes = threading.Event()
 

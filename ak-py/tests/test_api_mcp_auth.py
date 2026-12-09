@@ -62,7 +62,7 @@ class FakeClient:
 
 
 def _reply(text="hi") -> QueuedReply:
-    _status, body = ResponseBuilder.build_response(200, "s1", rest_api_mode=False, result=AgentReplyText(response=text))
+    _status, body = ResponseBuilder.build_response(200, "s1", result=AgentReplyText(response=text))
     return QueuedReply(request_id="r1", status_code=200, body=body)
 
 

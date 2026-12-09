@@ -52,7 +52,7 @@ class FakeClient:
 
 def _queued(result, status_code=200) -> QueuedReply:
     """The reply a runner really stores: the body ResponseBuilder builds from an agent reply."""
-    _status, body = ResponseBuilder.build_response(status_code, "ctx-1", rest_api_mode=False, result=result)
+    _status, body = ResponseBuilder.build_response(status_code, "ctx-1", result=result)
     return QueuedReply(request_id="r1", status_code=status_code, body=body)
 
 

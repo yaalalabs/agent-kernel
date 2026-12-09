@@ -71,7 +71,7 @@ EXPECTED_MAPPING = [
 
 DELIBERATELY_UNMAPPED: list[type] = [AudioDelta, Interrupt, AgentChanged, InputTranscript, RunPaused]
 """RunPaused has no mapping because AG-UI models a pause as a terminal outcome — the run ends with
-RunFinishedEvent(outcome=RunFinishedInterruptOutcome(...)), carried by AGUIRequestHandler._events.
+RunFinishedEvent(outcome=RunFinishedInterruptOutcome(...)), carried by AGUIPipelineRequestHandler._events_from_store.
 See docs/specs/606-human-in-the-loop/spec.md, section integration/agui. AgentChanged and InputTranscript, like AudioDelta
 and Interrupt, belong to realtime voice, which AG-UI does not carry."""
 

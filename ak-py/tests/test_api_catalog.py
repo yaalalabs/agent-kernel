@@ -13,7 +13,6 @@ import pytest
 from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 
-from agentkernel.api.handler import AgentRESTRequestHandler
 from agentkernel.core.base import Agent, Runner
 from agentkernel.core.config import AKConfig
 from agentkernel.core.model import AgentDescriptor, AgentReplyText, AgentSkillDescriptor, Principal
@@ -23,7 +22,7 @@ from agentkernel.core.util.factory import AKConfigError
 from agentkernel.core.util.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from agentkernel.pipeline.request_handler import RequestHandler
 
-AGENTS = AgentRESTRequestHandler.AGENTS_PATH
+AGENTS = RequestHandler.AGENTS_PATH
 
 
 class _Runner(Runner):
@@ -69,10 +68,10 @@ def _descriptor(id: str, **fields) -> AgentDescriptor:
     return AgentDescriptor(id=id, name=id, **fields)
 
 
-def _get(runtime: Runtime, handler=AgentRESTRequestHandler, principal: Principal | None = None, **params):
+def _get(runtime: Runtime, handler=RequestHandler, principal: Principal | None = None, **params):
     """One request to the catalog route of an app serving the given runtime.
 
-    `handler` is the handler class whose router carries the route: the direct one, or the queue pipeline's.
+    `handler` is the handler class whose router carries the route: the queue pipeline's chat handler.
     `principal` is who the identity dependency would have authenticated; with none the router is mounted bare,
     as on an app that installs no dependency.
     """
@@ -386,7 +385,7 @@ class TestTheCatalogOfACaller:
         assert _get(Runtime(InMemorySessionStore(), registry=registry), principal=BOB, cursor="not-a-cursor").status_code == 400
         assert registry.reads == 1  # the mount's, and none for the request
 
-    @pytest.mark.parametrize("handler", [AgentRESTRequestHandler, RequestHandler], ids=["direct", "pipeline"])
+    @pytest.mark.parametrize("handler", [RequestHandler], ids=["pipeline"])
     def test_without_an_authorization_block_every_agent_on_rest_is_listed_whole(self, handler):
         response = _get(_hosting(), handler=handler, principal=ANONYMOUS)
 
@@ -399,7 +398,7 @@ class TestMountingValidatesThePolicy:
     policy is checked against the hosted agents there, and against the whole registry, which a module loading
     on its own could not be (#603, spec 7). A policy that cannot be enforced stops the app from being built."""
 
-    HANDLERS = pytest.mark.parametrize("handler", [AgentRESTRequestHandler, RequestHandler], ids=["direct", "pipeline"])
+    HANDLERS = pytest.mark.parametrize("handler", [RequestHandler], ids=["pipeline"])
 
     @HANDLERS
     def test_a_tool_policy_naming_a_tool_a_hosted_agent_does_not_have_stops_the_mount(self, handler, authorization):
@@ -445,11 +444,11 @@ class TestMountingValidatesThePolicy:
         authorization(grants=GRANTS, tools=TOOLS)
 
         with _hosting(), caplog.at_level(logging.WARNING, logger="ak.identity.authz.gate"):
-            AgentRESTRequestHandler().get_router()
+            RequestHandler().get_router()
 
         # `ledger` is hosted here, so the grant naming it matches.
         assert [record for record in caplog.records if record.name == "ak.identity.authz.gate"] == []
 
     def test_without_an_authorization_block_nothing_is_checked(self):
         with _hosting():
-            assert AgentRESTRequestHandler().get_router() is not None
+            assert RequestHandler().get_router() is not None

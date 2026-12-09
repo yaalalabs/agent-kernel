@@ -44,10 +44,7 @@ def client_and_store():
     store = Mock()
     store.get_record = Mock(return_value=None)
 
-    with (
-        patch("agentkernel.pipeline.client.AKConfig.get", return_value=config),
-        patch("agentkernel.api.handler.Config.get", return_value=config),
-    ):
+    with patch("agentkernel.pipeline.client.AKConfig.get", return_value=config):
         app = FastAPI()
         app.include_router(_FakeRequestHandler(store).get_router())
         yield TestClient(app), store, config

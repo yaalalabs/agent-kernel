@@ -228,7 +228,7 @@ class TestTheResponseBodyIsJSONSafe:
         from agentkernel.core.chat_service import ResponseBuilder
 
         reply = self._bypassed({"at": datetime.datetime(2026, 9, 22, 14, 30)})
-        body = ResponseBuilder.build_response(200, "s1", rest_api_mode=True, result=reply)
+        body = ResponseBuilder.build_response(200, "s1", result=reply)[1]
 
         assert body["result"] == {"at": "2026-09-22T14:30:00"}
         assert json.dumps(body)
@@ -238,7 +238,7 @@ class TestTheResponseBodyIsJSONSafe:
         from agentkernel.core.chat_service import ResponseBuilder
 
         reply = self._bypassed({"at": datetime.datetime(2026, 9, 22, 14, 30)})
-        _status, body = ResponseBuilder.build_response(200, "s1", rest_api_mode=False, result=reply)
+        _status, body = ResponseBuilder.build_response(200, "s1", result=reply)
 
         assert json.dumps(body) == PayloadCodec.encode(body)
 
@@ -254,14 +254,14 @@ class TestTheResponseBodyIsJSONSafe:
         reply = self._bypassed({"stats": {"avg": float("nan")}})
 
         with pytest.raises(ValueError, match=r"avg.*nan"):
-            ResponseBuilder.build_response(200, "s1", rest_api_mode=False, result=reply)
+            ResponseBuilder.build_response(200, "s1", result=reply)
 
     def test_an_unlabelled_reply_is_not_touched(self):
         """The re-normalisation sits in the labelled branch only; nothing else pays for it."""
         from agentkernel.core.chat_service import ResponseBuilder
 
         content = {"city": "Colombo", "temp_c": 31}
-        body = ResponseBuilder.build_response(200, "s1", rest_api_mode=True, result=AgentReplyAny(content=content))
+        body = ResponseBuilder.build_response(200, "s1", result=AgentReplyAny(content=content))[1]
 
         assert body["result"] == json.dumps(content)
 

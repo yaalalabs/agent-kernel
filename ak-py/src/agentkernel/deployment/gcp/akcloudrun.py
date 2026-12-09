@@ -70,8 +70,8 @@ class CloudRun:
         Start the Cloud Run HTTP server through the pipeline's ``RESTGateway``.
 
         Registers any custom routes added via :meth:`register`, then starts the pipeline's IO
-        process. With no arguments on the default ``in_memory`` transport this is exactly the
-        single-process topology ``RESTAPI.run()`` started before. On a broker transport it is the
+        process. With no arguments on the default ``in_memory`` transport this is the whole
+        single-process pipeline. On a broker transport it is the
         queue-mode edge (REST API plus response handler), which needs a shared response store.
         This is the entry point equivalent of ``Lambda.handler()`` for AWS.
 

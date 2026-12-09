@@ -40,16 +40,15 @@ updates, the one changelog fragment `changelog.d/959.breaking.md`.
   (delete `queue_mode = true`, and `create_redis_cluster` on Azure and GCP);
   `docs/docs/deployment/migrate-to-queue-mode.md` (new); `docs/sidebars.js`.
 - **Steps:**
-  1. Apply the six rules of spec.md section 12 module by module, adding a `moved` block for every
-     address that loses its `[0]`. The modules already require Terraform 1.9.5 or later, and
-     `ak-aws/containerized/api_gateway.tf` already uses `moved`.
+  1. Apply the six rules of spec.md section 12 module by module. No `moved` blocks: an address that
+     loses its `[0]` is destroyed and recreated on the next apply (spec.md section 12).
   2. Delete the lines from every caller in the same PR. CI plans the examples against the local
      modules.
   3. Write the migration guide whole, covering all four iterations, since they ship in one release.
      Its contents are in design.md section 7, plus the Helm replacement and the duplicate-run
      limitation (spec.md behavioural changes 10 and 12).
 - **Verify:** `terraform validate` on each module; `terraform plan` of one existing queue-mode
-  deployment per module shows no destroy (the `moved` blocks work); `grep -rn queue_mode ak-deployment examples e2e agent use-cases` is empty; weekly run green.
+  deployment per module shows the expected destroy and recreate, and nothing else; `grep -rn queue_mode ak-deployment examples e2e agent use-cases` is empty; weekly run green.
 
 ## Iteration 3: `PipelineClient` and the `RESTGateway` rename
 
@@ -82,7 +81,7 @@ updates, the one changelog fragment `changelog.d/959.breaking.md`.
 - **Files:** `api/handler.py`, `api/http.py`, `api/__init__.py`, `pipeline/request_handler.py`,
   `integration/agui/{handler.py (deleted),queue_handler.py,__init__.py}`, `agentkernel/agui.py`,
   `integration/thread/{thread_chat.py,__init__.py}`, `agentkernel/thread.py`, `core/chat_service.py`,
-  `core/util/removed.py` (new), the Lambda routers, `websocket_api.py`,
+  the Lambda routers, `websocket_api.py`,
   `deployment/common/` (deleted), `deployment/aws/core/response_store/` (deleted), and the comments
   spec.md names.
 - **Steps:**
@@ -95,7 +94,6 @@ updates, the one changelog fragment `changelog.d/959.breaking.md`.
   6. Delete the two shim packages and move their four test files to the pipeline paths.
   7. Delete `requires_pipeline` from `RESTRequestHandler` and the four handlers that set it, and its
      early return in `LambdaWebhookGuard._check_transport` (spec.md section 5).
-  8. Add `RemovedNames` and wire it into the six packages (spec.md section 8).
 - **Verify:** `uv run pytest`; the first acceptance grep in design.md ("Done when") returns only
   `AWSWebsocketAPI.get_default_handlers`.
 
@@ -108,7 +106,7 @@ updates, the one changelog fragment `changelog.d/959.breaking.md`.
   1. Before deleting each direct chat-route test class in `test_api_http.py`, confirm its twin in
      `test_pipeline_request_handler.py`, and add any that is missing.
   2. Port every async-only `ChatService` case whose rule the sync path does not already cover.
-  3. Add `tests/test_removed_names.py` and the Lambda and ECS startup-check cases.
+  3. Add the Lambda and ECS startup-check cases.
 - **Verify:** `cd ak-py && uv run pytest`; `make lint-check-all`; the nightly and weekly integration
   runs green on AWS, Azure and GCP; `chart-test.yaml` green.
 

@@ -1,7 +1,7 @@
 import pytest
 
 from agentkernel.core.chat_service import AgentHandler, ChatService
-from agentkernel.core.model import BaseChatRequest, BaseRunRequest, StreamChunk
+from agentkernel.core.model import BaseRunRequest, StreamChunk
 
 
 class _FakeService:
@@ -23,59 +23,27 @@ class _FakeHandler:
     def initialize(self, session_id, agent, surface=None, principal=None):
         self.initialized_with = (session_id, agent)
 
-    async def run_stream_async(self, requests, principal=None):
-        async for chunk in self.service.stream_multi(requests, principal=principal):
-            yield chunk
-
     def run_stream_sync(self, requests, principal=None):
         from agentkernel.core.util.async_bridge import iterate_async_sync
 
         return iterate_async_sync(self.service.stream_multi(requests, principal=principal))
 
 
-@pytest.mark.asyncio
-async def test_process_stream_chat_async_defaults_to_json(monkeypatch):
+def test_process_stream_chat_sync_can_return_sse_frames(monkeypatch):
     chunks = [StreamChunk(delta="Hello"), StreamChunk(done=True, session_id="session-1")]
     fake_service = _FakeService(chunks)
     fake_handler = _FakeHandler(fake_service)
 
-    async def fake_from_base_request_async(req):
+    def fake_from_base_request_sync(req):
         return ["request-1"]
 
-    monkeypatch.setattr("agentkernel.core.chat_service.RequestBuilder.from_base_request_async", fake_from_base_request_async)
+    monkeypatch.setattr("agentkernel.core.chat_service.RequestBuilder.from_base_request_sync", fake_from_base_request_sync)
     monkeypatch.setattr("agentkernel.core.chat_service.AgentHandler", lambda: fake_handler)
 
     service = ChatService()
-    req = BaseChatRequest(prompt="Hi", session_id="session-1", agent="test-agent")
+    req = BaseRunRequest(prompt="Hi", session_id="session-1", agent="test-agent")
 
-    gen = await service.process_stream_chat_async(req=req)
-    payloads = [payload async for payload in gen]
-
-    assert fake_handler.initialized_with == ("session-1", "test-agent")
-    assert fake_service.received_requests == ["request-1"]
-    assert payloads == [
-        '{"delta": "Hello", "done": false, "session_id": "session-1"}',
-        '{"done": true, "session_id": "session-1"}',
-    ]
-
-
-@pytest.mark.asyncio
-async def test_process_stream_chat_async_can_return_sse_frames(monkeypatch):
-    chunks = [StreamChunk(delta="Hello"), StreamChunk(done=True, session_id="session-1")]
-    fake_service = _FakeService(chunks)
-    fake_handler = _FakeHandler(fake_service)
-
-    async def fake_from_base_request_async(req):
-        return ["request-1"]
-
-    monkeypatch.setattr("agentkernel.core.chat_service.RequestBuilder.from_base_request_async", fake_from_base_request_async)
-    monkeypatch.setattr("agentkernel.core.chat_service.AgentHandler", lambda: fake_handler)
-
-    service = ChatService()
-    req = BaseChatRequest(prompt="Hi", session_id="session-1", agent="test-agent")
-
-    gen = await service.process_stream_chat_async(req=req, sse_format=True)
-    payloads = [payload async for payload in gen]
+    payloads = list(service.process_stream_chat_sync(req=req, sse_format=True))
 
     assert payloads == [
         'data: {"delta": "Hello", "done": false, "session_id": "session-1"}\n\n',

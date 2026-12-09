@@ -33,7 +33,7 @@ class _QueueClient:
     def __init__(self, reply):
         from agentkernel.pipeline.client import QueuedReply
 
-        _status, body = ResponseBuilder.build_response(200, "s1", rest_api_mode=False, result=reply)
+        _status, body = ResponseBuilder.build_response(200, "s1", result=reply)
         self._reply = QueuedReply(request_id="r1", body=body)
 
     async def request(self, body, protocol):
@@ -96,7 +96,7 @@ def test_the_fixture_normalises_at_construction(labelled_reply):
 
 
 def test_rest_carries_the_object_and_the_label(labelled_reply):
-    response = ResponseBuilder.build_response(200, "s1", rest_api_mode=True, result=labelled_reply)
+    response = ResponseBuilder.build_response(200, "s1", result=labelled_reply)[1]
 
     assert response["result"] == EXPECTED_CONTENT
     assert response["media_type"] == MEDIA_TYPE
@@ -104,7 +104,7 @@ def test_rest_carries_the_object_and_the_label(labelled_reply):
 
 def test_websocket_and_async_carry_the_same_body(labelled_reply):
     """Both leave through the response dict the builder produced, as a JSON frame."""
-    status, body = ResponseBuilder.build_response(200, "s1", rest_api_mode=False, result=labelled_reply)
+    status, body = ResponseBuilder.build_response(200, "s1", result=labelled_reply)
 
     assert status == 200
     assert body["result"] == EXPECTED_CONTENT
@@ -115,7 +115,7 @@ def test_the_queue_gate_serialises_the_same_body(labelled_reply):
     """The body crosses a queue as bytes; before this work that call raised on a datetime."""
     from agentkernel.core.util.payload import PayloadCodec
 
-    body = ResponseBuilder.build_response(200, "s1", rest_api_mode=True, result=labelled_reply)
+    body = ResponseBuilder.build_response(200, "s1", result=labelled_reply)[1]
 
     assert json.loads(PayloadCodec.encode(body))["result"] == EXPECTED_CONTENT
 
@@ -177,7 +177,7 @@ async def test_an_array_payload_is_reshaped_only_by_mcp(monkeypatch):
     content = [{"createSurface": {"surfaceId": "s1"}}, {"updateComponents": {}}]
     reply = AgentReplyAny(content=content, media_type=MEDIA_TYPE)
 
-    rest = ResponseBuilder.build_response(200, "s1", rest_api_mode=True, result=reply)["result"]
+    rest = ResponseBuilder.build_response(200, "s1", result=reply)[1]["result"]
     stream = json.loads(ResponseBuilder.stream_chunk(StreamChunk(event=DataMessage(message_id="m1", content=content)), "s1"))
     agui = AGUIMapper.to_agui(DataMessage(message_id="m1", content=content, media_type=MEDIA_TYPE))
 
@@ -210,8 +210,8 @@ async def test_every_surface_agrees_on_the_payload(labelled_reply, monkeypatch):
     from agentkernel.integration.agui.mapping import AGUIMapper
     from agentkernel.integration.thread.recorder import ThreadRecorder
 
-    rest = ResponseBuilder.build_response(200, "s1", rest_api_mode=True, result=labelled_reply)["result"]
-    _status, async_body = ResponseBuilder.build_response(200, "s1", rest_api_mode=False, result=labelled_reply)
+    rest = ResponseBuilder.build_response(200, "s1", result=labelled_reply)[1]["result"]
+    _status, async_body = ResponseBuilder.build_response(200, "s1", result=labelled_reply)
     stream = json.loads(ResponseBuilder.stream_chunk(StreamChunk(event=DataMessage(message_id="m1", content=RAW_CONTENT)), "s1"))
     agui = AGUIMapper.to_agui(DataMessage(message_id="m1", content=RAW_CONTENT, media_type=MEDIA_TYPE))
     [[a2a]] = get_data_parts([await _a2a_part(labelled_reply, monkeypatch)])  # the binding's one-item list
@@ -224,8 +224,8 @@ def test_an_unlabelled_reply_still_leaves_as_a_string_everywhere():
     """The other half of the guarantee: without a media type nothing above applies."""
     unlabelled = AgentReplyAny(content=RAW_CONTENT)
 
-    rest = ResponseBuilder.build_response(200, "s1", rest_api_mode=True, result=unlabelled)
-    _status, async_body = ResponseBuilder.build_response(200, "s1", rest_api_mode=False, result=unlabelled)
+    rest = ResponseBuilder.build_response(200, "s1", result=unlabelled)[1]
+    _status, async_body = ResponseBuilder.build_response(200, "s1", result=unlabelled)
 
     assert rest["result"] == json.dumps(EXPECTED_CONTENT)
     assert async_body["result"] == json.dumps(EXPECTED_CONTENT)
@@ -259,7 +259,7 @@ def test_every_thread_recording_site_stores_the_same_pause(paused_reply):
     from agentkernel.pipeline.agent_runner import AgentRunner
 
     event = RunPaused(run_id=paused_reply.run_id, agent=paused_reply.agent, interruptions=paused_reply.interruptions)
-    _status, body = ResponseBuilder.build_response(202, "s1", rest_api_mode=False, result=paused_reply)
+    _status, body = ResponseBuilder.build_response(202, "s1", result=paused_reply)
     streamed_event = json.loads(ResponseBuilder.stream_chunk(StreamChunk(event=event), "s1"))["event"]
 
     direct = ThreadRecorder._as_thread_message(paused_reply)

@@ -212,17 +212,6 @@ resource "aws_iam_role_policy_attachment" "lambda_sqs_attachment" {
   policy_arn = aws_iam_policy.lambda_sqs_policy.arn
 }
 
-# These two lost their count when queue mode became the only mode (#959): keep their state.
-moved {
-  from = aws_iam_policy.lambda_sqs_policy[0]
-  to   = aws_iam_policy.lambda_sqs_policy
-}
-
-moved {
-  from = aws_iam_role_policy_attachment.lambda_sqs_attachment[0]
-  to   = aws_iam_role_policy_attachment.lambda_sqs_attachment
-}
-
 # Scheduling permissions (management routes: amend/cancel reach EventBridge Scheduler)
 resource "aws_iam_policy" "lambda_scheduler_policy" {
   count = var.enable_scheduling ? 1 : 0
