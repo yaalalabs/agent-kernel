@@ -275,6 +275,9 @@ Added in phase 1, in the AWS account that holds the zone.
   `https://registry.terraform.io/v1/modules/open-agent-kernel/ak-<name>/<provider>/versions` equals the list for
   `yaalalabs/ak-<name>/<provider>`. Then `terraform init` runs in a scratch folder against
   `source = "open-agent-kernel/ak-serverless/aws"`, `version = "0.10.2"`, and the same for every module.
+  - Exception, accepted on 2026-12-09: the three AWS modules lack 8 early beta versions (`0.1.2-b18`, `-b21` to
+    `-b25`, `0.2.0-b1`, `0.2.4-b2`) whose tags were deleted from the old repositories, so there was nothing to
+    mirror. The old namespace still serves them, since the commits it pins are on `develop`.
 - The push runs on 2026-12-09, before the release freeze, and again on 2026-12-11, once the freeze has started
   (section 7), to send any tag released since; refs already there are unchanged. From then until the cutover no
   release runs: a release would sync only to the old repositories (the owner is still `yaalalabs`), and the new
