@@ -667,9 +667,12 @@ class TestStreamRunnerRecording:
 class TestMounting:
     def test_a_web_tier_that_knows_no_agent_is_warned_at_startup(self, monkeypatch, caplog):
         """#959: the user message is recorded only for an agent the registry knows, so without them every chat is refused."""
+        from agentkernel.core.session.in_memory import InMemorySessionStore
+
         _configure(monkeypatch)
 
-        with caplog.at_level("WARNING", logger="ak.integration.thread.pipeline"):
+        # A fresh runtime: agents other tests leave in the global one would hide the warning.
+        with Runtime(InMemorySessionStore()), caplog.at_level("WARNING", logger="ak.integration.thread.pipeline"):
             ThreadRequestHandler()
 
         assert "Conversation thread support is mounted but the agent registry knows no agents" in caplog.text
