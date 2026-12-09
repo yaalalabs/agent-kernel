@@ -2,7 +2,8 @@
 
 The store settles a race before the gateway is called: a process generates a value, keeps it as pending with a
 conditional create, and only the process whose value was kept sends it to the gateway. A value reaches the gateway
-only after the store holds it, so provisioning never loses a key and never revokes one.
+only after the store holds it, and is marked active only while the store still holds it (a compare-and-swap), so
+provisioning never loses a key and never revokes a key it did not just create.
 """
 
 import asyncio
@@ -77,7 +78,11 @@ class UserKeyManager:
             self._gateway.converge_user_key(user_id, key)
         else:
             self._gateway.create_user_key(user_id, self._default_budget, key)
-            self._store.mark_active(user_id)
+            if not self._store.mark_active(user_id, key):
+                # A forget (or a forget and a new key) in another process landed during the create: the store no
+                # longer holds this key, so the gateway must not either. Only this exact value is revoked.
+                self._gateway.revoke_key_value(user_id, key)
+                raise GatewayAdminError("provision user key", None, "the user's key was forgotten while it was being created; try again")
             self._created[user_id] = time.monotonic()
         self._keys[user_id] = key
         return key
@@ -102,13 +107,17 @@ class UserKeyManager:
 
         Revoke comes first: if it fails, the stored key is kept, so calling ``forget`` again revokes it again before
         deleting. Deleting first would leave the old key at the gateway with nothing to revoke it by, and every new key
-        would clash with it. Other processes keep a key they cached until they restart. Holds the user's lock, so a
-        ``key_for`` of this process part-way through a create cannot cache the revoked key afterwards.
+        would clash with it. The key the delete removed is then revoked by value: another process may have created
+        and activated it between the two steps. A create landing after the delete fails its activation and revokes its
+        own key. Other processes keep a key they cached until they restart. Holds the user's lock, so a ``key_for`` of
+        this process part-way through a create cannot cache the revoked key afterwards.
         """
         with self._lock_for(user_id):
             try:
                 self._gateway.revoke_user_key(user_id)
-                self._store.delete(user_id)
+                removed = self._store.delete(user_id)
+                if removed is not None:
+                    self._gateway.revoke_key_value(user_id, removed.key.get_secret_value())
             finally:
                 self._keys.pop(user_id, None)
                 self._created.pop(user_id, None)

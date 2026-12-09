@@ -299,6 +299,21 @@ class TestRedisCommandSurface:
         driver.set("k", "v")
         driver._client.set.assert_called_once_with("k", "v")
 
+    def test_set_if_equal_runs_one_compare_and_swap_script(self):
+        driver = _driver(ttl=60)
+        driver._client.eval.return_value = 1
+        assert driver.set_if_equal("k", b"old", b"new") is True
+        script, numkeys, *args = driver._client.eval.call_args.args
+        assert (numkeys, args) == (1, ["k", b"old", b"new"]) and "GET" in script and "SET" in script
+        driver._client.eval.return_value = 0
+        assert driver.set_if_equal("k", b"old", b"new") is False
+
+    def test_getdel_reads_and_deletes_in_one_command(self):
+        driver = _driver()
+        driver._client.getdel.return_value = b"v"
+        assert driver.getdel("k") == b"v"
+        driver._client.getdel.assert_called_once_with("k")
+
     def test_set_nx_returns_whether_applied(self):
         driver = _driver(ttl=60)
         driver._client.set.return_value = True
@@ -524,6 +539,26 @@ class TestDynamoDBDriver:
 
         with pytest.raises(ClientError):
             driver.put_if_absent({"pk": "p"})
+
+    def test_put_if_equal_writes_on_condition_that_the_attribute_still_holds_the_value(self):
+        driver = self._driver(sort_key=None)
+
+        assert driver.put_if_equal({"pk": "p", "value": b"new"}, "value", b"old") is True
+        assert driver._table.put_item.call_args.kwargs["ConditionExpression"] == Attr("value").eq(b"old")
+
+        driver._table.put_item.side_effect = ClientError({"Error": {"Code": "ConditionalCheckFailedException"}}, "PutItem")
+        assert driver.put_if_equal({"pk": "p", "value": b"new"}, "value", b"old") is False
+
+    def test_delete_returns_the_old_item_only_when_asked(self):
+        driver = self._driver(sort_key=None)
+        driver._table.delete_item.return_value = {"Attributes": {"pk": "p", "value": b"x"}}
+
+        assert driver.delete("p") is None
+        assert "ReturnValues" not in driver._table.delete_item.call_args.kwargs
+        assert driver.delete("p", return_old=True) == {"pk": "p", "value": b"x"}
+        assert driver._table.delete_item.call_args.kwargs["ReturnValues"] == "ALL_OLD"
+        driver._table.delete_item.return_value = {}
+        assert driver.delete("p", return_old=True) is None
 
     def test_get_asks_for_a_strongly_consistent_read_only_when_told_to(self):
         driver = self._driver(sort_key=None)

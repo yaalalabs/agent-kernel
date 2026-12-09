@@ -43,6 +43,9 @@ class _FakeGateway:
     def revoke_user_key(self, user_id: str) -> None:
         self._record("revoke", user_id)
 
+    def revoke_key_value(self, user_id: str, key: str) -> None:
+        self._record("revoke_value", user_id, key)
+
     def named(self, name: str) -> list[tuple]:
         return [call for call in self.calls if call[0] == name]
 
@@ -184,7 +187,8 @@ class TestForget:
         old = manager.key_for(user)
         manager.forget(user)
 
-        assert gateway.calls[-1] == ("revoke", user) and store.get(user) is None
+        # The alias first; then, after the delete, the value it removed (another process may have just activated it).
+        assert gateway.calls[-2:] == [("revoke", user), ("revoke_value", user, old)] and store.get(user) is None
         new = manager.key_for(user)
         assert new != old and gateway.calls[-1] == ("create", user, BUDGET, new)
 
@@ -222,7 +226,7 @@ class TestForget:
         release.set()
         provisioning.join(5)
         forgetting.join(5)
-        assert [call[0] for call in gateway.calls] == ["create", "revoke"]
+        assert [call[0] for call in gateway.calls] == ["create", "revoke", "revoke_value"]
         assert user not in manager._keys and store.get(user) is None
 
 
@@ -271,3 +275,51 @@ class TestKnownKey:
         key = manager.key_for(user)
         monkeypatch.setattr(store, "get", lambda user_id: pytest.fail("the store was read"))
         assert manager.known_key(user) == key
+
+
+class TestForgetDuringACreate:
+    """Another process forgets the user after this one stored its pending key and before it creates it at the gateway
+    (CodeRabbit, #1072). This process's create then lands on a user the store no longer holds it for."""
+
+    def _before_create(self, gateway, interference) -> dict:
+        real_create, mine = gateway.create_user_key, {}
+
+        def create(user_id, budget, key):
+            if not mine:
+                mine["key"] = key
+                interference()
+            return real_create(user_id, budget, key)
+
+        gateway.create_user_key = create
+        return mine
+
+    def test_the_created_key_is_revoked_by_value_and_nothing_is_cached(self, manager, gateway, store, user):
+        mine = self._before_create(gateway, lambda: UserKeyManager(gateway, store, BUDGET).forget(user))
+
+        with pytest.raises(GatewayAdminError) as raised:
+            manager.key_for(user)
+
+        assert "forgotten while it was being created" in raised.value.detail
+        created = gateway.calls.index(("create", user, BUDGET, mine["key"]))
+        assert gateway.calls[created + 1 :] == [("revoke_value", user, mine["key"])]  # this process cleans up its own
+        assert user not in manager._keys and store.get(user) is None
+        new = manager.key_for(user)
+        assert new != mine["key"] and store.get(user).active
+
+    def test_a_key_another_process_made_meanwhile_survives(self, manager, gateway, store, user):
+        others = {}
+
+        def forget_and_provision_again():
+            UserKeyManager(gateway, store, BUDGET).forget(user)
+            others["key"] = UserKeyManager(gateway, store, BUDGET).key_for(user)
+
+        mine = self._before_create(gateway, forget_and_provision_again)
+
+        with pytest.raises(GatewayAdminError):
+            manager.key_for(user)
+
+        created = gateway.calls.index(("create", user, BUDGET, mine["key"]))
+        assert gateway.calls[created + 1 :] == [("revoke_value", user, mine["key"])]
+        assert others["key"] not in [call[2] for call in gateway.named("revoke_value")]
+        held = store.get(user)
+        assert (held.key.get_secret_value(), held.active) == (others["key"], True)
