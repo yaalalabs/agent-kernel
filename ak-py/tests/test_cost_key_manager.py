@@ -131,7 +131,7 @@ class TestProvisioning:
 
 
 class TestRaces:
-    def test_two_processes_store_one_value_and_create_it_once(self, gateway, store, user):
+    def test_two_processes_store_one_value_and_create_only_it(self, gateway, store, user):
         managers = [UserKeyManager(gateway, store, BUDGET) for _ in range(2)]
         barrier, keys = threading.Barrier(2), [None, None]
 
@@ -145,8 +145,10 @@ class TestRaces:
         for thread in threads:
             thread.join()
 
-        assert keys[0] == keys[1] == store.get(user).key.get_secret_value()
-        assert len(gateway.named("create")) == 1
+        stored = store.get(user).key.get_secret_value()
+        assert keys[0] == keys[1] == stored
+        # The loser may read the pending record and send the same value too: idempotent, and never a second value.
+        assert gateway.named("create") and {call[3] for call in gateway.named("create")} == {stored}
 
     def test_a_lost_race_uses_the_stored_value_and_is_not_cached(self, manager, gateway, store, user, monkeypatch):
         winner = KeyRecord(key="sk-ak-winner-value", alias=gateway.alias_for(user), active=False)
@@ -165,6 +167,20 @@ class TestRaces:
         # The winner died before creating it: the next call finds the record pending and sends it.
         assert manager.key_for(user) == "sk-ak-winner-value"
         assert gateway.calls == [("create", user, BUDGET, "sk-ak-winner-value")]
+
+    def test_a_lost_race_asked_for_a_created_key_sends_the_stored_value(self, manager, gateway, store, user, monkeypatch):
+        winner = KeyRecord(key="sk-ak-winner-value", alias=gateway.alias_for(user), active=False)
+        real_put = store.put_if_absent
+
+        def lose(user_id, record):
+            real_put(user_id, winner)
+            return real_put(user_id, record)
+
+        monkeypatch.setattr(store, "put_if_absent", lose)
+
+        assert manager.key_for(user, created=True) == "sk-ak-winner-value"
+        assert gateway.calls == [("create", user, BUDGET, "sk-ak-winner-value")]
+        assert store.get(user).active and manager._keys[user] == "sk-ak-winner-value"
 
     def test_one_process_creates_once_however_many_threads_ask(self, manager, gateway, user):
         barrier, keys = threading.Barrier(8), []
@@ -218,8 +234,17 @@ class TestForget:
         provisioning = threading.Thread(target=manager.key_for, args=(user,))
         provisioning.start()
         assert created.wait(5)
+        reached, lock_for = threading.Event(), manager._lock_for
+
+        def lock_for_reached(user_id):
+            lock = lock_for(user_id)
+            reached.set()  # forget is about to wait on the user's lock
+            return lock
+
+        manager._lock_for = lock_for_reached
         forgetting = threading.Thread(target=manager.forget, args=(user,))
         forgetting.start()
+        assert reached.wait(5)
         forgetting.join(0.2)
         assert forgetting.is_alive() and not gateway.named("revoke")  # held on the user's lock
 
@@ -323,3 +348,11 @@ class TestForgetDuringACreate:
         assert others["key"] not in [call[2] for call in gateway.named("revoke_value")]
         held = store.get(user)
         assert (held.key.get_secret_value(), held.active) == (others["key"], True)
+
+
+class TestErrorLog:
+    def test_a_gateway_failure_is_logged_with_its_operation_status_and_detail(self, manager, gateway, user, caplog):
+        gateway.fail.add("create")
+        with caplog.at_level(logging.ERROR, logger=manager._log.name), pytest.raises(GatewayAdminError):
+            manager.key_for(user)
+        assert f"Could not provide the gateway key of {user}: create (500): the gateway is down" in caplog.text

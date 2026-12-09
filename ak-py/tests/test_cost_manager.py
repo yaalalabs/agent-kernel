@@ -8,7 +8,7 @@ import pytest
 
 from agentkernel.core.config import AKConfig, _CostConfig
 from agentkernel.core.model import Principal
-from agentkernel.core.util.error_util import GatewayError
+from agentkernel.core.util.error_util import GatewayAdminError, GatewayError
 from agentkernel.core.util.factory import AKConfigError
 from agentkernel.core.util.pagination import MAX_PAGE_SIZE
 from agentkernel.cost import (
@@ -276,6 +276,24 @@ class TestChangeBudget:
         with caplog.at_level(logging.INFO, logger="ak.cost.manager"):
             asyncio.run(manager.change_budget(ADMIN, ALICE, NEW))
         assert f"Budget of {ALICE} changed by static|ops" in caplog.text and "max_budget=10.0" in caplog.text
+
+    def test_a_failed_update_is_logged_with_its_fields_and_raised(self, manager, gateway, caplog):
+        gateway.fail["update"] = GatewayAdminError("update budget", 502, "the gateway is down")
+        with caplog.at_level(logging.ERROR, logger="ak.cost.manager"), pytest.raises(GatewayAdminError):
+            asyncio.run(manager.change_budget(ADMIN, ALICE, NEW))
+        assert f"Changing the budget of {ALICE} failed: update budget (502): the gateway is down" in caplog.text
+
+    def test_the_key_is_asked_for_as_one_at_the_gateway(self, manager, monkeypatch):
+        asked = []
+        real = manager.keys.akey_for
+
+        async def akey_for(user_id, **kwargs):
+            asked.append(kwargs)
+            return await real(user_id, **kwargs)
+
+        monkeypatch.setattr(manager.keys, "akey_for", akey_for)
+        asyncio.run(manager.change_budget(ADMIN, ALICE, NEW))
+        assert asked == [{"created": True}]
 
     def test_the_sync_form_works_outside_a_loop(self, manager):
         assert manager.change_budget_sync(ADMIN, ALICE, NEW) == NEW
