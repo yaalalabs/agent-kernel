@@ -191,11 +191,16 @@ key directly. `client` defaults to `_AttendeeClient(url, api_key)`.
    - no host bound (`bind_host` not called) → `close(1008)`;
    - read the first message, waiting up to `EARLY_SOCKET_WAIT_SECONDS` (below Attendee's 10 s connect timeout): nothing,
      or no string `bot_id` in it → `close(1008)`;
-   - a nonce in `_ended` (a join whose stop webhook this process saw; a bounded `deque(maxlen=64)`, filled by the stop
-     branch of `_state_change`) → `close(1008)`;
-   - `self._live.setdefault(session_id, (bot_id, nonce))`, log INFO, call the bound start function (the host starts the
-     edge on its own thread, as for a webhook; `create_edge` reads `_live`), then wait up to `EARLY_SOCKET_WAIT_SECONDS`
-     for the running edge; none → `close(1008)`. The first message is kept and handed to the edge after the link attaches.
+   - a nonce in `_ended` (a join whose end this process saw; a bounded `deque(maxlen=64)`, filled by the stop branch of
+     `_state_change`, and when a socket detaches from an edge whose `meeting_over` is set: the edge closed it as the bot
+     leaves, and Attendee reconnects before its stop webhook arrives) → `close(1008)`;
+   - `self._live[session_id] = (bot_id, nonce)`. A nonce in `_issued` (each `join` adds its nonce) and not in `_built`
+     (`edge_args` adds the nonce of each edge it builds) is a new call whose socket beat the joined webhook: the edge is
+     built with `recovered=False` and opens the call. Any other nonce goes into `_recovered` (a restart, or the join's
+     edge stopped while the bot stayed): the edge takes over the call without opening it again. Log INFO, call the bound
+     start function (the host starts the edge on its own thread, as for a webhook; `create_edge` reads `_live`), then
+     wait up to `EARLY_SOCKET_WAIT_SECONDS` for the running edge; none → `close(1008)`. The first message is kept and
+     handed to the edge after the link attaches.
    The token proves AK issued the join, not that it is still live: after a restart, a holder of a logged token (Attendee's own
    worker log prints the full media URL) can start an edge for that join until it ends. Documented, not prevented.
 4. Bind to the current join: `hmac.compare_digest(nonce, edge.media_nonce)`. A different nonce (a token from an

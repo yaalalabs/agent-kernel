@@ -269,8 +269,8 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         :param bot_id: The bot Attendee created for this join, from its webhooks.
         :param media_nonce: The nonce of this join, which the media socket's token is bound to.
         :param agent_name: The agent to answer in the meeting; defaults to ``attendee.agent``, then the runner's default.
-        :param recovered: Whether the edge was started from a media socket after this process lost the call's edge (a restart): the
-            bot is already in the call, so the opening prompt is not sent again.
+        :param recovered: Whether the edge takes over a call already under way, started from a media socket after this process lost
+            the call's edge (a restart, or the join's edge stopped while the bot stayed): the opening prompt is not sent again.
         """
         super().__init__()
         config = AKConfig.get()
@@ -321,6 +321,11 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
     def ready(self) -> bool:
         """Whether ``start()`` has begun: the edge's loop exists, so a media socket can be attached."""
         return self._loop is not None and self._connected
+
+    @property
+    def meeting_over(self) -> bool:
+        """Whether the meeting is over for the bot: a stop-state webhook, ``leave()`` or the media watchdog said so."""
+        return self._meeting_over_reason is not None
 
     # -- lifecycle -------------------------------------------------------------------------------
 
@@ -947,6 +952,10 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
         self._ended: deque[str] = deque(maxlen=64)
         # Nonces of joins whose edge was started from a media socket (:meth:`_recover_edge`): their call is already under way.
         self._recovered: deque[str] = deque(maxlen=64)
+        # Nonces of the joins this process sent (``join``), and of those it built an edge for (``edge_args``): a socket for a join
+        # sent here with no edge built yet came before its joined webhook, so its call is new, not one under way.
+        self._issued: deque[str] = deque(maxlen=64)
+        self._built: deque[str] = deque(maxlen=64)
         # The host's start function, bound by ``bind_host``; None until the adapter is hosted.
         self._start_edge: Callable[[str], None] | None = None
 
@@ -1094,6 +1103,8 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
         with self._live_lock:
             bot_id, nonce = self._live.get(session_id, (None, None))
             recovered = nonce is not None and nonce in self._recovered
+            if nonce is not None and nonce not in self._built:
+                self._built.append(nonce)
         return {"client": self._client, "bot_id": bot_id, "media_nonce": nonce, "recovered": recovered}
 
     @staticmethod
@@ -1150,6 +1161,8 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
         if "/" in session:
             raise ValueError(f"session_id {session!r} cannot contain '/': it is one path segment of the media websocket URL")
         nonce = token_urlsafe(16)
+        with self._live_lock:
+            self._issued.append(nonce)  # before the bot exists: its media socket may come before its joined webhook
         media_url = f"wss://{self._public_url[len('https://'):]}{MEDIA_PATH.format(session_id=quote(session, safe=''))}"
         body = {
             "meeting_url": meeting_url,
@@ -1177,7 +1190,8 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
 
         The token is checked before anything is accepted and never logged. A socket with a valid token and no running edge starts
         the edge itself (:meth:`_recover_edge`): that is how a call survives a restart of this process, which loses its edges while the
-        bot stays in the meeting and keeps reconnecting.
+        bot stays in the meeting and keeps reconnecting, and how a call starts when Attendee opens the socket before it sends the joined
+        webhook.
         """
         if not nonce or not token or not hmac.compare_digest(token.encode("utf-8"), self.media_token(session_id, nonce).encode("utf-8")):
             _log.warning(f"Refused an Attendee media socket for session {session_id}: bad token")
@@ -1207,6 +1221,11 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
             await link.pump(edge.on_media_message)
         finally:
             edge.detach_media(link)
+            if edge.meeting_over:
+                # The edge closed the socket as the bot leaves: Attendee reconnects at once, before its stop webhook, and that socket
+                # must not start an edge for a meeting that is over.
+                with self._live_lock:
+                    self._ended.append(nonce)
             _log.info(f"Attendee media socket detached for session {session_id}")
 
     @staticmethod
@@ -1226,7 +1245,9 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
         """Start the edge for a socket that arrived with none running, from the bot id in its first audio message.
 
         The socket's token proves this process issued the join, but not that the join is still live, so a join whose end this process saw
-        (``_ended``) is not revived. The first message is returned so the edge still hears it.
+        (``_ended``) is not revived. A join this process sent and built no edge for is a new call: the socket came before the joined
+        webhook, and the edge opens the call. Any other is a call under way (a restart, or the join's edge stopped while the bot stayed),
+        which the edge takes over without opening it again. The first message is returned so the edge still hears it.
         """
         if self._start_edge is None:
             _log.info(f"Refused an Attendee media socket for session {session_id}: no live edge and no host to start one")
@@ -1247,8 +1268,13 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
                 return None, None
             # The socket just proved this join; a record of an earlier join whose stop was never seen must not win over it.
             self._live[session_id] = (bot_id, nonce)
-            self._recovered.append(nonce)
-        _log.info(f"Starting the edge of session {session_id} from its media socket: no live edge (the process restarted?)")
+            early = nonce in self._issued and nonce not in self._built
+            if not early:
+                self._recovered.append(nonce)
+        if early:
+            _log.info(f"Starting the edge of session {session_id} from its media socket, which came before the joined webhook")
+        else:
+            _log.info(f"Starting the edge of session {session_id} from its media socket: no live edge (the process restarted?)")
         self._start_edge(session_id)
         return await self._await_edge(session_id), text
 

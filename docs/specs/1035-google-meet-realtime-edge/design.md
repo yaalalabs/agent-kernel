@@ -104,8 +104,10 @@ graph LR
   - a socket with a valid token and no running edge **starts the edge itself**: it is accepted, the bot id is read from
     its first `realtime_audio.mixed` message (every one carries `bot_id`), and the host is asked to start the edge.
     This is what lets a call survive a restart of the AK process, which loses its edges while the bot stays in the
-    meeting and keeps reconnecting. It also covers a socket that arrives before the joined webhook (Attendee opens it
-    when it has its first audio). A join whose stop webhook this process saw is not revived by a late reconnect;
+    meeting and keeps reconnecting; that edge takes over a call under way and does not open it again. It also covers a
+    socket that arrives before the joined webhook (Attendee opens it when it has its first audio): for a join this
+    process sent and built no edge for, the call is new and the edge opens it. A join whose end this process saw (its
+    stop webhook, or its edge closing the socket because the meeting is over) is not revived by a late reconnect;
   - the token proves AK issued the join, not that it is still live, so after a restart anyone holding a logged token
     (Attendee's own worker log prints the full media URL) can start an edge for that join until it ends;
   - a second socket for a live call replaces and closes the first;

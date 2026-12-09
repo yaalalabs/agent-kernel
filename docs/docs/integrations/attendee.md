@@ -29,7 +29,7 @@ For the architecture behind these steps, see [Realtime Voice Internals](../archi
 - **Hook points**: your code decides when the agent speaks (for example only when called by name), from each finished sentence or each utterance with its speaker.
 - **Meeting chat**: chat to everyone is typed input to the agent; each reply's text is posted to the chat.
 - **Meeting events**: participants joining and leaving, speech starting and stopping, and the end of the meeting.
-- **Restart recovery**: a call survives a restart of the server; the bot's next media socket starts the edge again.
+- **Restart recovery**: a call survives a restart of the server; the bot's next media socket starts the edge again, without opening the call a second time. A socket that comes before the joined webhook starts the call as usual, opening included, and a socket that reconnects as the bot leaves starts nothing.
 - **Signed traffic only**: webhooks are checked against Attendee's signature, and each join's media socket against a token bound to that join.
 
 ## Configuration Steps
