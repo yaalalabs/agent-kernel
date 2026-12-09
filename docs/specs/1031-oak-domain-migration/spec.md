@@ -224,17 +224,28 @@ Added in phase 1, in the AWS account that holds the zone.
 - The 9 published versions are copied with their digests unchanged:
 
   ```bash
-  echo "$CLASSIC_PAT" | oras login ghcr.io -u amithad --password-stdin   # write:packages, read:packages
+  gh auth refresh -h github.com -s write:packages                         # once; read:packages comes with it
+  gh auth token | oras login ghcr.io -u amithad --password-stdin
   for v in 0.9.0 0.9.1 0.9.2 0.9.3 0.9.4 0.9.5 0.10.0 0.10.1 0.10.2; do
     oras cp "ghcr.io/yaalalabs/charts/agent-kernel:$v" "ghcr.io/open-agent-kernel/charts/agent-kernel:$v"
   done
   ```
 
   The tag list came from `https://ghcr.io/v2/yaalalabs/charts/agent-kernel/tags/list` (anonymous token). It is
-  listed again just before the copy, in case a release has added one. The release freeze starts before the copy
-  (section 8), so no release publishes a chart only to `yaalalabs` after it.
+  listed again just before the copy, in case a release has added one. The copy runs on 2026-12-09, without a freeze,
+  and a top-up on 2026-12-14 copies any version released since. The release freeze starts before the top-up
+  (section 8), so no release publishes a chart only to `yaalalabs` after it. A release that finished before the
+  freeze starts `publish-chart.yaml` and `sync-terraform.yaml` with `gh workflow run` (`publish.yaml:223`, `:273`),
+  so the tags are listed only once none of the three is queued or running, which this prints nothing for:
+
+  ```bash
+  for w in publish.yaml publish-chart.yaml sync-terraform.yaml; do
+    gh run list --workflow "$w" --limit 10 --json status,url --jq '.[] | select(.status != "completed") | .url'
+  done
+  ```
 - Package settings on `open-agent-kernel` (`charts/agent-kernel`):
-  - visibility public (phase 1)
+  - visibility public (phase 1). The organization allowed only private packages, as it allows members only private
+    repositories, so Settings, Packages, Package creation got Public first (2026-12-09).
   - after the transfer: "Connect repository" to `agent-kernel`, and Manage Actions access gives `agent-kernel` the
     Write role, so `publish-chart.yaml` can push with `GITHUB_TOKEN`
 - A copied manifest still carries `org.opencontainers.image.source` = `https://github.com/yaalalabs/agent-kernel`, so
@@ -262,7 +273,7 @@ Added in phase 1, in the AWS account that holds the zone.
   `https://registry.terraform.io/v1/modules/open-agent-kernel/ak-<name>/<provider>/versions` equals the list for
   `yaalalabs/ak-<name>/<provider>`. Then `terraform init` runs in a scratch folder against
   `source = "open-agent-kernel/ak-serverless/aws"`, `version = "0.10.2"`, and the same for every module.
-- Release freeze: from the chart copy (section 7), before the mirror, until the cutover, no release runs. A release in between would sync only to the
+- Release freeze: from the chart top-up (section 7), before the mirror, until the cutover, no release runs. A release in between would sync only to the
   old repositories (the owner is still `yaalalabs`), and the new namespace would miss that version.
 - `sync-terraform.yaml` reaches the new repositories through `github.repository_owner` (section 3), from the first
   release after the transfer.

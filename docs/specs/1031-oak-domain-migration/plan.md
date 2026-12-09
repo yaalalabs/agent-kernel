@@ -1,7 +1,7 @@
 # #1031: Move OAK to openagentkernel.ai and the open-agent-kernel GitHub organization: Implementation Plan
 
 Target: done by Tuesday 2026-12-22. Cutover window: Thursday 2026-12-17. Release freeze: from iteration 5
-(2026-12-14), before the chart copy, to the end of the window. Section numbers refer to `spec.md`. The dates moved one week on 2026-12-09,
+(2026-12-14), before the chart top-up, to the end of the window. Section numbers refer to `spec.md`. The dates moved one week on 2026-12-09,
 when iterations 4 to 6 had not started.
 
 Each iteration ends with a check, and the next starts only after it passes. Results (record names, App ids, test
@@ -68,14 +68,18 @@ No user-visible change.
   commit by the bot shows the id-based address. The rollover is not run: it fails on the old board, as it always
   has, until the move.
 
-## Iteration 5: Helm chart at the new registry (Monday 2026-12-14)
+## Iteration 5: Helm chart at the new registry (2026-12-09, top-up Monday 2026-12-14)
 
-- **Goal:** all 9 chart versions are public at `ghcr.io/open-agent-kernel/charts/agent-kernel`.
-- **Steps:**
-  1. Announce the release freeze on Discord and in #1031. It starts before the copy, so no release publishes a
-     chart or module only to `yaalalabs` (§7, §8).
-  2. List the tags again, `oras cp` each, set the package public (§7).
-- **Verify:** digests match for every version; anonymous `helm pull` works for every version.
+- **Goal:** every chart version is public at `ghcr.io/open-agent-kernel/charts/agent-kernel`.
+- **Steps:** the copy runs early, without a freeze, and a top-up on the freeze day adds any later version (decided
+  2026-12-09).
+  1. 2026-12-09: wait until no `publish.yaml`, `publish-chart.yaml` or `sync-terraform.yaml` run is queued or
+     running, list the tags, `oras cp` each, set the package public (§7).
+  2. Monday 2026-12-14: announce the release freeze on Discord and in #1031. It starts before the top-up, so no
+     release publishes a chart or module only to `yaalalabs` after it (§7, §8).
+  3. Monday 2026-12-14: wait for pending runs again, list the tags again, and `oras cp` each version not yet copied
+     (§7).
+- **Verify:** after each copy, digests match for every version and anonymous `helm pull` works for every version.
 
 ## Iteration 6: Terraform modules at the new namespace (Tuesday 2026-12-15)
 
