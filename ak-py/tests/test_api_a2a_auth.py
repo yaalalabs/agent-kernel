@@ -31,7 +31,7 @@ from agentkernel.core.config import AKConfig
 from agentkernel.core.model import AgentDescriptor, AgentReplyText, AgentSkillDescriptor, Principal
 from agentkernel.core.runtime import Runtime
 from agentkernel.identity import IdentityProviderFactory, RequestAuthenticator
-from agentkernel.pipeline.request_handler import QueuedReply
+from agentkernel.pipeline.client import QueuedReply
 from agentkernel.secret import SecretManager
 
 AGENT = "triage"

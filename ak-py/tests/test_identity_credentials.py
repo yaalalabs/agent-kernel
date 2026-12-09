@@ -1434,14 +1434,14 @@ class TestTheStoreAcrossProcesses:
 
         assert built == [True]
 
-    def test_the_io_handler_checks_it_too(self, monkeypatch):
-        from agentkernel.pipeline.io_handler import IOHandler
+    def test_the_rest_gateway_checks_it_too(self, monkeypatch):
+        from agentkernel.pipeline.rest_gateway import RESTGateway
 
         config = self._config({"type": "in_memory"})
         checked = []
         monkeypatch.setattr("agentkernel.pipeline.agent_runner.AgentRunner._validate_credential_store", staticmethod(lambda t, c: checked.append(t)))
         try:
-            IOHandler._validate_topology("sqs", config)
+            RESTGateway._validate_topology("sqs", config)
         except Exception:
             pass  # the stand-in configuration lacks what the other checks read; only the credential check matters here
 

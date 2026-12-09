@@ -30,7 +30,7 @@ def test_server_hosts_the_whatsapp_webhook_through_the_pipeline(server_module, m
     )
     monkeypatch.setattr(server_module["Config"], "get", lambda: config)
     run = Mock()
-    monkeypatch.setattr(server_module["IOHandler"], "run", run)
+    monkeypatch.setattr(server_module["RESTGateway"], "run", run)
     # Keep the real webhook handler, but avoid initializing a queue transport in this unit test.
     monkeypatch.setitem(
         server_module["main"].__globals__,
@@ -53,7 +53,7 @@ def test_server_requires_authenticated_sender_identities(server_module, monkeypa
         server_module["Config"], "get", lambda: SimpleNamespace(whatsapp=SimpleNamespace(app_secret=""))
     )
     run = Mock()
-    monkeypatch.setattr(server_module["IOHandler"], "run", run)
+    monkeypatch.setattr(server_module["RESTGateway"], "run", run)
     with pytest.raises(ValueError, match="AK_WHATSAPP__APP_SECRET"):
         server_module["main"]()
     run.assert_not_called()

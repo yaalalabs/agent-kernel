@@ -1,0 +1,26 @@
+{{- if and .Values.restGateway.enabled .Values.restGateway.autoscaling.enabled }}
+{{/*
+Plain HPA for the REST gateway tier: it is request-bound, so CPU is the right signal (the runner tier
+scales on queue depth via the KEDA ScaledObject instead).
+*/}}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "agent-kernel.fullname" . }}-rest-gateway
+  labels:
+    {{- include "agent-kernel.labels" (dict "root" . "component" "rest-gateway") | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "agent-kernel.fullname" . }}-rest-gateway
+  minReplicas: {{ .Values.restGateway.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.restGateway.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.restGateway.autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}

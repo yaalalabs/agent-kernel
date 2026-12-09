@@ -101,7 +101,7 @@ class ThreadRunner:
         """
         :param exit_on_shutdown: When True (default), a completed drain with shutdown_event set
             exits the process (os._exit with shutdown_exit_code). Nested runners (a ConsumerLoop
-            running inside an IOHandler task) pass False so they return after draining and only
+            running inside a RESTGateway task) pass False so they return after draining and only
             the outermost runner ends the process, once every nested loop has finished its
             in-flight work.
         """

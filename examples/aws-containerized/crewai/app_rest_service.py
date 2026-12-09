@@ -1,5 +1,5 @@
 from agentkernel.api import RESTAPI, RESTRequestHandler
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from fastapi import APIRouter
 
 # The rest service: serves the API, puts each chat request on the SQS input queue, and answers from the
@@ -33,7 +33,7 @@ class CustomHandler(RESTRequestHandler):
 
 
 def main():
-    IOHandler.run(handlers=[CustomHandler()])
+    RESTGateway.run(handlers=[CustomHandler()])
 
 
 if __name__ == "__main__":

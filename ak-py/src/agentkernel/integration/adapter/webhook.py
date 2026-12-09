@@ -21,7 +21,7 @@ class WebhookRESTRequestHandler(RESTRequestHandler):
     Joins the ``*RESTRequestHandler`` family, so it is mounted the same way as the thread and
     schedule handlers — but only inside a pipeline topology::
 
-        IOHandler.run(handlers=[WebhookRESTRequestHandler(SlackInboundAdapter())])
+        RESTGateway.run(handlers=[WebhookRESTRequestHandler(SlackInboundAdapter())])
     """
 
     requires_pipeline = True

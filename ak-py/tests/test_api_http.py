@@ -225,7 +225,7 @@ class TestRESTAPIIntegration:
 
         # Run the RESTAPI (this won't start server due to mock).
         # #495: pin a broker transport so the bare run() exercises the inline default path
-        # rather than delegating to the pipeline IOHandler (see TestPipelineDelegation).
+        # rather than delegating to the pipeline RESTGateway (see TestPipelineDelegation).
         with patch("agentkernel.pipeline.transport.base.QueueTransportFactory.resolve_type", return_value="sqs"):
             RESTAPI.run()
 
@@ -361,13 +361,13 @@ class TestResponseBuilderStructuredResult:
 class TestPipelineDelegation:
     """RESTAPI.run() boots the single-process pipeline only for plain RESTAPI + no handlers + in_memory."""
 
-    def test_run_delegates_to_io_handler_when_unconfigured(self, monkeypatch):
-        from agentkernel.pipeline.io_handler import IOHandler
+    def test_run_delegates_to_rest_gateway_when_unconfigured(self, monkeypatch):
+        from agentkernel.pipeline.rest_gateway import RESTGateway
         from agentkernel.pipeline.transport.base import QueueTransportFactory
 
         called = {}
         monkeypatch.setattr(QueueTransportFactory, "resolve_type", staticmethod(lambda: "in_memory"))
-        monkeypatch.setattr(IOHandler, "run", classmethod(lambda cls: called.setdefault("delegated", True)))
+        monkeypatch.setattr(RESTGateway, "run", classmethod(lambda cls: called.setdefault("delegated", True)))
 
         with patch("agentkernel.api.http.uvicorn.run") as mock_uvicorn:
             RESTAPI.run()
@@ -376,11 +376,11 @@ class TestPipelineDelegation:
         mock_uvicorn.assert_not_called()
 
     def test_run_with_explicit_handlers_does_not_delegate(self, monkeypatch):
-        from agentkernel.pipeline.io_handler import IOHandler
+        from agentkernel.pipeline.rest_gateway import RESTGateway
         from agentkernel.pipeline.transport.base import QueueTransportFactory
 
         monkeypatch.setattr(QueueTransportFactory, "resolve_type", staticmethod(lambda: "in_memory"))
-        monkeypatch.setattr(IOHandler, "run", classmethod(lambda cls: pytest.fail("must not delegate")))
+        monkeypatch.setattr(RESTGateway, "run", classmethod(lambda cls: pytest.fail("must not delegate")))
 
         handler = Mock()
         handler.get_router.return_value = APIRouter()
@@ -389,11 +389,11 @@ class TestPipelineDelegation:
         mock_uvicorn.assert_called_once()
 
     def test_subclass_run_does_not_delegate(self, monkeypatch):
-        from agentkernel.pipeline.io_handler import IOHandler
+        from agentkernel.pipeline.rest_gateway import RESTGateway
         from agentkernel.pipeline.transport.base import QueueTransportFactory
 
         monkeypatch.setattr(QueueTransportFactory, "resolve_type", staticmethod(lambda: "in_memory"))
-        monkeypatch.setattr(IOHandler, "run", classmethod(lambda cls: pytest.fail("must not delegate")))
+        monkeypatch.setattr(RESTGateway, "run", classmethod(lambda cls: pytest.fail("must not delegate")))
 
         handler = Mock()
         handler.get_router.return_value = APIRouter()
@@ -408,11 +408,11 @@ class TestPipelineDelegation:
         mock_uvicorn.assert_called_once()
 
     def test_run_does_not_delegate_when_transport_is_not_in_memory(self, monkeypatch):
-        from agentkernel.pipeline.io_handler import IOHandler
+        from agentkernel.pipeline.rest_gateway import RESTGateway
         from agentkernel.pipeline.transport.base import QueueTransportFactory
 
         monkeypatch.setattr(QueueTransportFactory, "resolve_type", staticmethod(lambda: "sqs"))
-        monkeypatch.setattr(IOHandler, "run", classmethod(lambda cls: pytest.fail("must not delegate")))
+        monkeypatch.setattr(RESTGateway, "run", classmethod(lambda cls: pytest.fail("must not delegate")))
 
         handler = Mock()
         handler.get_router.return_value = APIRouter()
@@ -443,7 +443,7 @@ class TestPipelineOnlyHandlerRefusal:
 
         message = str(excinfo.value)
         assert "WebhookRESTRequestHandler" in message
-        assert "IOHandler.run" in message
+        assert "RESTGateway.run" in message
 
     def test_a_subclass_run_refuses_it_too(self, monkeypatch):
         """AWSWebsocketAPI never reaches the delegation guard, only this one."""
@@ -525,7 +525,7 @@ class TestUnqueuedProtocolRefusal:
                 RESTAPI.run(handlers=[self._handler()])
 
         assert named in str(excinfo.value)
-        assert "IOHandler.run(handlers=[...])" in str(excinfo.value)
+        assert "RESTGateway.run(handlers=[...])" in str(excinfo.value)
         mock_uvicorn.assert_not_called()
 
     def test_a_broker_transport_is_refused(self, monkeypatch):
@@ -567,11 +567,11 @@ class TestUnqueuedProtocolRefusal:
         assert mock_uvicorn.call_args.kwargs["app"] == "app"
 
     def test_a_plain_run_on_in_memory_still_hands_off_to_the_pipeline(self, monkeypatch):
-        from agentkernel.pipeline.io_handler import IOHandler
+        from agentkernel.pipeline.rest_gateway import RESTGateway
 
         called = {}
         monkeypatch.setattr(QueueTransportFactory, "resolve_type", staticmethod(lambda: "in_memory"))
-        monkeypatch.setattr(IOHandler, "run", classmethod(lambda cls: called.setdefault("delegated", True)))
+        monkeypatch.setattr(RESTGateway, "run", classmethod(lambda cls: called.setdefault("delegated", True)))
 
         with patch("agentkernel.api.http.AKConfig") as config_class, patch("agentkernel.api.http.uvicorn.run") as mock_uvicorn:
             config_class.get.return_value = self._config(a2a=True, mcp=True, expose_agents=True)

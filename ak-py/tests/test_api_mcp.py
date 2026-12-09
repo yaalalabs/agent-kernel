@@ -10,7 +10,7 @@ from agentkernel.core.config import AKConfig
 from agentkernel.core.model import AgentDescriptor
 from agentkernel.core.runtime import Runtime
 from agentkernel.core.session.in_memory import InMemorySessionStore
-from agentkernel.pipeline.request_handler import QueuedReply, ReplyTimeoutError
+from agentkernel.pipeline.client import QueuedReply, ReplyTimeoutError
 
 MCP_NAME = "Agent Kernel FastMCP Instance"
 
@@ -29,7 +29,7 @@ def reset_mcp_state():
 
 
 class FakeClient:
-    """Stands in for the RestHandler queue client: records each request and answers with ``reply`` or raises ``raises``."""
+    """Stands in for the PipelineClient: records each request and answers with ``reply`` or raises ``raises``."""
 
     def __init__(self, reply=None, raises=None):
         self.reply = reply
@@ -273,7 +273,7 @@ class TestExecutorThroughTheQueue:
         assert not hasattr(module, "AgentService")
 
     def test_the_client_is_built_once_and_reused(self, monkeypatch):
-        from agentkernel.pipeline import request_handler
+        from agentkernel.pipeline import client
 
         built = []
 
@@ -281,7 +281,7 @@ class TestExecutorThroughTheQueue:
             def __init__(self):
                 built.append(self)
 
-        monkeypatch.setattr(request_handler, "RestHandler", _Client)
+        monkeypatch.setattr(client, "PipelineClient", _Client)
         MCP._client = None
 
         assert MCP.get_client() is MCP.get_client()

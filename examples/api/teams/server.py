@@ -1,6 +1,6 @@
 from agentkernel.integration.adapter import WebhookRESTRequestHandler
 from agentkernel.openai import OpenAIModule
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.teams import TeamsInboundAdapter
 from agents import Agent as OpenAIAgent
 from agents import ModelSettings
@@ -18,4 +18,4 @@ OpenAIModule([general_agent])
 
 
 if __name__ == "__main__":
-    IOHandler.run(handlers=[WebhookRESTRequestHandler(TeamsInboundAdapter())])
+    RESTGateway.run(handlers=[WebhookRESTRequestHandler(TeamsInboundAdapter())])

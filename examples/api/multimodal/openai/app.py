@@ -1,5 +1,5 @@
-from agentkernel.api import RESTAPI
 from agentkernel.openai import OpenAIModule
+from agentkernel.pipeline import RESTGateway
 from agents import Agent, ModelSettings
 
 from openai.types.shared import Reasoning
@@ -14,4 +14,4 @@ general_agent = Agent(
 OpenAIModule([general_agent])
 
 if __name__ == "__main__":
-    RESTAPI.run()
+    RESTGateway.run()

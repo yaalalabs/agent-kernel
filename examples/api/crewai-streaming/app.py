@@ -1,7 +1,7 @@
 """A CrewAI agent token-streamed over SSE through the Agent Kernel REST API."""
 
-from agentkernel.api import RESTAPI
 from agentkernel.crewai import CrewAIModule
+from agentkernel.pipeline import RESTGateway
 from crewai import Agent
 
 storyteller_agent = Agent(
@@ -14,7 +14,7 @@ storyteller_agent = Agent(
 
 CrewAIModule([storyteller_agent])
 
-runner = RESTAPI.run
+runner = RESTGateway.run
 
 if __name__ == "__main__":
     runner()

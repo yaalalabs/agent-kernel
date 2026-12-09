@@ -1,6 +1,6 @@
 """Minimal A2A and MCP client for the README's walkthrough and the chart's kind smoke.
 
-Sends one A2A message:send and one MCP tool call to the triage agent through the io handler and
+Sends one A2A message:send and one MCP tool call to the triage agent through the REST gateway and
 prints both replies. Each one is enqueued like a REST chat request, run on the agent runner, and
 read back from the response store. Exits non-zero when either reply is empty or an error.
 

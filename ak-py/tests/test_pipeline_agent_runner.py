@@ -205,7 +205,7 @@ class TestAgentRunner:
 
     def test_run_rejects_in_memory_transport(self, monkeypatch):
         monkeypatch.setattr(QueueTransportFactory, "resolve_type", staticmethod(lambda: "in_memory"))
-        with pytest.raises(AKConfigError, match="IOHandler"):
+        with pytest.raises(AKConfigError, match="RESTGateway"):
             AgentRunner.run()
 
 
@@ -220,7 +220,7 @@ class TestRunSignalHandlers:
 
     def test_run_installs_graceful_drain_handlers(self, monkeypatch):
         """A standalone runner container is PID 1: run() must install the SIGTERM/SIGINT drain
-        handlers itself (IOHandler is not there to do it in the two-process topology)."""
+        handlers itself (RESTGateway is not there to do it in the two-process topology)."""
 
         monkeypatch.setattr("agentkernel.core.config.AKConfig.get", classmethod(lambda cls: _FakeCfg))
         monkeypatch.setattr(QueueTransportFactory, "resolve_type", staticmethod(lambda: "sqs"))

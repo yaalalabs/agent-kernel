@@ -9,9 +9,10 @@ from .transport.base import QueueTransport, QueueTransportFactory
 class RequestProducer:
     """Public input-queue producer: the enqueue seam shared by every edge (spec #524 §3).
 
-    Extracted from ``RestHandler._enqueue_request``, which was private, minted its own request
-    id, and took no extra attributes: a messaging edge needs to supply the platform's own message
-    id (so a webhook retry deduplicates against it) and to stamp its routing/reply attributes.
+    Extracted from the REST handler's ``_enqueue_request`` (now ``PipelineClient._enqueue_request``),
+    which was private, minted its own request id, and took no extra attributes: a messaging edge
+    needs to supply the platform's own message id (so a webhook retry deduplicates against it) and
+    to stamp its routing/reply attributes.
     """
 
     def __init__(self, transport: QueueTransport | None = None):

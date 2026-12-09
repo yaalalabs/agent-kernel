@@ -25,7 +25,7 @@ execution:
       max_receive_count: 4
   response_store:
     # Redis, not DynamoDB: SSE needs a store that can stream chunks as they arrive, and DynamoDB
-    # cannot. IOHandler refuses to start with a non-streaming store under these settings.
+    # cannot. RESTGateway refuses to start with a non-streaming store under these settings.
     #
     # Points at the long-lived shared examples cluster in the base VPC, the same one every other
     # CI-tested example uses, rather than creating a per-deployment cluster. Hence

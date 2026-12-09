@@ -21,7 +21,7 @@ from agentkernel.core.runtime import Runtime
 from agentkernel.core.session.in_memory import InMemorySessionStore
 from agentkernel.core.util.factory import AKConfigError
 from agentkernel.core.util.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
-from agentkernel.pipeline.request_handler import RequestHandler, RestHandler
+from agentkernel.pipeline.request_handler import RequestHandler
 
 AGENTS = AgentRESTRequestHandler.AGENTS_PATH
 
@@ -394,21 +394,12 @@ class TestTheCatalogOfACaller:
         assert _entry(response, "billing")["tools"] == ["lookup_invoice", "refund"]
 
 
-class _QueuedRestHandler(RestHandler):
-    """RestHandler in queue mode, which builds a router of its own."""
-
-    def _is_queue_mode(self) -> bool:
-        return True
-
-
 class TestMountingValidatesThePolicy:
     """`get_router()` is where a process starts serving its agents over REST, with every module loaded: the
     policy is checked against the hosted agents there, and against the whole registry, which a module loading
     on its own could not be (#603, spec 7). A policy that cannot be enforced stops the app from being built."""
 
-    HANDLERS = pytest.mark.parametrize(
-        "handler", [AgentRESTRequestHandler, _QueuedRestHandler, RequestHandler], ids=["direct", "rest-queue", "pipeline"]
-    )
+    HANDLERS = pytest.mark.parametrize("handler", [AgentRESTRequestHandler, RequestHandler], ids=["direct", "pipeline"])
 
     @HANDLERS
     def test_a_tool_policy_naming_a_tool_a_hosted_agent_does_not_have_stops_the_mount(self, handler, authorization):

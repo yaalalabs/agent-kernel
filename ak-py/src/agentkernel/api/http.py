@@ -104,10 +104,10 @@ class RESTAPI:
             from ..pipeline.transport.base import QueueTransportFactory
 
             if QueueTransportFactory.resolve_type() == "in_memory":
-                from ..pipeline.io_handler import IOHandler
+                from ..pipeline.rest_gateway import RESTGateway
 
                 cls._log.info("in_memory queue transport resolved: starting the single-process pipeline topology")
-                return IOHandler.run()
+                return RESTGateway.run()
 
         handlers = handlers if handlers is not None else cls.get_default_handlers()
         cls._reject_pipeline_only_handlers(handlers)
@@ -131,7 +131,7 @@ class RESTAPI:
 
             raise AKConfigError(
                 f"{', '.join(offenders)} require the queue pipeline: serve them with "
-                "IOHandler.run(handlers=[...]) instead of RESTAPI.run([...]), which builds a bare "
+                "RESTGateway.run(handlers=[...]) instead of RESTAPI.run([...]), which builds a bare "
                 "API with no runner to drain what they enqueue"
             )
 
@@ -168,14 +168,14 @@ class RESTAPI:
 
             raise AKConfigError(
                 f"{' and '.join(surfaces)} run agents on the queue pipeline's agent runner, which this entry point does not start: "
-                "serve them with IOHandler.run(handlers=[...]), or a plain RESTAPI.run() on the in_memory transport"
+                "serve them with RESTGateway.run(handlers=[...]), or a plain RESTAPI.run() on the in_memory transport"
             )
 
     @classmethod
     def build_app(cls, handlers: list[RESTRequestHandler] = None) -> FastAPI:
         """Assemble the complete FastAPI app (handlers, A2A/MCP mounts, custom routers) without serving it.
 
-        Used by run(), and by the pipeline IOHandler, which serves the app through its own
+        Used by run(), and by the pipeline RESTGateway, which serves the app through its own
         uvicorn.Server so its main-thread signal handlers can stop it (SIGTERM/SIGINT).
 
         :param handlers: List of REST request handlers to use (default: get_default_handlers())

@@ -26,7 +26,7 @@ class LambdaWebhookHost:
             return slack.handle(event, context)
 
     Wraps the handler and copies none of it: verify, parse, acknowledge and enqueue stay in
-    WebhookRESTRequestHandler.handle, shared with the pipeline IOHandler.
+    WebhookRESTRequestHandler.handle, shared with the pipeline RESTGateway.
 
     This module imports FastAPI and Starlette at module scope, so ``agentkernel.aws`` exports it
     lazily: ``from agentkernel.aws import Lambda`` stays fastapi-free.

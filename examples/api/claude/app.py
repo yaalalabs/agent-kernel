@@ -1,7 +1,7 @@
 """Claude Agent SDK agents served through the Agent Kernel REST API."""
 
-from agentkernel.api import RESTAPI
 from agentkernel.claude import ClaudeAgentSpec, ClaudeModule, ClaudeToolBuilder
+from agentkernel.pipeline import RESTGateway
 from claude_agent_sdk import AgentDefinition, ClaudeAgentOptions
 
 MODEL = "sonnet"
@@ -77,7 +77,7 @@ triage_agent = ClaudeAgentSpec(
 ClaudeModule([triage_agent])
 
 # Entry point referenced by the Dockerfile (from app import runner; runner()).
-runner = RESTAPI.run
+runner = RESTGateway.run
 
 if __name__ == "__main__":
     runner()

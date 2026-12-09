@@ -15,20 +15,11 @@ from agentkernel.core.model import ChatRunRequest, Principal
 from agentkernel.identity import IdentityProvider, IdentityProviderFactory, RequestAuthenticator
 from agentkernel.integration.thread.manager import ConversationThreadManager
 from agentkernel.integration.thread.thread_chat import AgentThreadRequestHandler, ThreadRequestHandler
-from agentkernel.pipeline.request_handler import RequestHandler, RestHandler
+from agentkernel.pipeline.request_handler import RequestHandler
 from agentkernel.pipeline.transport.in_memory import InMemoryTransport
-
-
-class _QueuedRestHandler(RestHandler):
-    """RestHandler in queue mode, the shape the pipeline RequestHandler serves."""
-
-    def _is_queue_mode(self) -> bool:
-        return True
-
 
 HANDLERS = {
     "direct": AgentRESTRequestHandler,
-    "rest-queue": _QueuedRestHandler,
     "pipeline": RequestHandler,
     "thread-direct": AgentThreadRequestHandler,
     "thread-pipeline": ThreadRequestHandler,

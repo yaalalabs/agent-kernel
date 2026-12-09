@@ -6,9 +6,9 @@ image:
   tag: dev
   pullPolicy: Never # the images are imported into the cluster, never pulled
 
-ioHandler:
+restGateway:
   image:
-    repository: ak-sbx-io-handler
+    repository: ak-sbx-rest-gateway
 
 agentRunner:
   image:

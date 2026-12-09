@@ -3,7 +3,7 @@ import logging
 
 from agentkernel.integration.adapter import EdgeLifecycleRESTRequestHandler
 from agentkernel.integration.livekit import LiveKitLifecycleAdapter
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.secret import SecretManager
 
 logging.basicConfig(level=logging.INFO)
@@ -37,7 +37,9 @@ class LiveKitTokenHandler(RESTRequestHandler):
         if not hmac.compare_digest(request.headers.get("x-livekit-token-secret", ""), secret):
             raise HTTPException(status_code=401, detail="Unauthorized")
         allowed = {
-            name.strip() for name in SecretManager.current().get("LIVEKIT_ALLOWED_ROOMS", "call_01").split(",") if name.strip()
+            name.strip()
+            for name in SecretManager.current().get("LIVEKIT_ALLOWED_ROOMS", "call_01").split(",")
+            if name.strip()
         }
         if room not in allowed:
             raise HTTPException(status_code=403, detail=f"Room '{room}' is not in LIVEKIT_ALLOWED_ROOMS")
@@ -56,7 +58,7 @@ class LiveKitTokenHandler(RESTRequestHandler):
 
 
 if __name__ == "__main__":
-    IOHandler.run(
+    RESTGateway.run(
         handlers=[
             EdgeLifecycleRESTRequestHandler(LiveKitLifecycleAdapter()),
             LiveKitTokenHandler(),

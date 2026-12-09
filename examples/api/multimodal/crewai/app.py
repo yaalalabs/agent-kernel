@@ -1,5 +1,5 @@
-from agentkernel.api import RESTAPI
 from agentkernel.crewai import CrewAIModule
+from agentkernel.pipeline import RESTGateway
 
 from crewai import LLM, Agent
 
@@ -14,4 +14,4 @@ general_agent = Agent(
 CrewAIModule([general_agent])
 
 if __name__ == "__main__":
-    RESTAPI.run()
+    RESTGateway.run()

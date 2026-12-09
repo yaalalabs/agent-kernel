@@ -3,6 +3,7 @@ from agentkernel import PreHook, Session
 from agentkernel.api import RESTAPI
 from agentkernel.core.model import AgentReply, AgentRequest, AgentRequestAny, AgentRequestText
 from agentkernel.openai import OpenAIModule
+from agentkernel.pipeline import RESTGateway
 from agents import Agent, ModelSettings
 from fastapi import APIRouter
 
@@ -99,4 +100,4 @@ OpenAIModule([triage_agent, general_agent, customer_support_agent]).pre_hook(cus
 # queue -> response handler. The same app moves to a broker transport (SQS today; Kafka
 # and NATS upcoming) purely by configuration - no code changes.
 if __name__ == "__main__":
-    RESTAPI.run()
+    RESTGateway.run()

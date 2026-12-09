@@ -2,8 +2,8 @@
 
 import logging
 
-from agentkernel.api import RESTAPI
 from agentkernel.claude import ClaudeAgentSpec, ClaudeModule, ClaudeToolBuilder
+from agentkernel.pipeline import RESTGateway
 from claude_agent_sdk import ClaudeAgentOptions
 
 logger = logging.getLogger(__name__)
@@ -40,4 +40,4 @@ ClaudeModule([support])
 
 if __name__ == "__main__":
 
-    RESTAPI.run(handlers=RESTAPI.get_default_handlers())
+    RESTGateway.run()

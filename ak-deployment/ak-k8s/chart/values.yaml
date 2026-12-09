@@ -16,7 +16,7 @@ global:
 
 # The application image defaults, built from your app's Dockerfiles (see
 # examples/k8s/openai-queue-mode/ for the reference layout). Each component can override
-# repository and tag under its own block (ioHandler.image, agentRunner.image,
+# repository and tag under its own block (restGateway.image, agentRunner.image,
 # wsGateway.image), which is the natural fit for the example's one-Dockerfile-per-component
 # build; a single shared image with per-Deployment commands works just as well.
 image:
@@ -29,7 +29,7 @@ imagePullSecrets: []
 nameOverride: ""
 fullnameOverride: ""
 
-# Extra environment for every Agent Kernel container (io-handler, agent-runner, ws-gateway).
+# Extra environment for every Agent Kernel container (rest-gateway, agent-runner, ws-gateway).
 # Standard EnvVar entries; the natural place for model provider credentials, e.g.
 #   - name: OPENAI_API_KEY
 #     valueFrom:
@@ -46,7 +46,7 @@ extraEnvFrom: []
 # that calls `get` sees them once its `secret.cache_ttl` entry expires, while a value read once at
 # startup still needs a rollout restart. Leave the application's
 # `secret.provider.kubernetes.mount_path` at its default, or it will not see these mounts.
-# Mounted into agent-runner, or into io in the single-process profile (agentRunner.enabled false,
+# Mounted into agent-runner, or into rest-gateway in the single-process profile (agentRunner.enabled false,
 # transport.type in_memory); never into ws-gateway or sandbox-worker. Any other combination fails
 # the render. No RBAC is created.
 # Every key of every listed Secret is readable by code in that tier: list only what agents need.
@@ -69,7 +69,7 @@ logging:
   level: INFO
 
 transport:
-  # Queue transport carrying requests and replies between the io-handler and the agent-runner:
+  # Queue transport carrying requests and replies between the rest-gateway and the agent-runner:
   # nats | kafka | sqs. (in_memory cannot cross pods; see the single-process profile in
   # values-dev.yaml for the smallest installs.)
   type: nats
@@ -83,7 +83,7 @@ transport:
     noOfConsumers: 5
   output:
     maxReceiveCount: 3
-    # Consumer threads per io-handler pod delivering replies.
+    # Consumer threads per rest-gateway pod delivering replies.
     noOfConsumers: 2
   nats:
     # Empty uses the in-cluster server from the nats subchart (nats://<release>-nats:4222).
@@ -137,7 +137,7 @@ session:
   url: ""
   prefix: "ak:sessions:"
 
-ioHandler:
+restGateway:
   # Disable (together with agentRunner.enabled) for a standalone sandbox-worker install: the
   # rest of Agent Kernel runs elsewhere (Lambda, ECS) and this chart deploys only the
   # sandboxWorker tier into the cluster. See the README's sandbox worker section.
@@ -145,8 +145,8 @@ ioHandler:
   replicaCount: 2
   # Optional per-component image; repository/tag fall back to the top-level image block.
   image: {}
-  # The entry file in your image that calls IOHandler.run().
-  command: ["python", "app_io_handler.py"]
+  # The entry file in your image that calls RESTGateway.run().
+  command: ["python", "app_rest_gateway.py"]
   port: 8000
   resources: {}
   extraEnv: []
@@ -154,7 +154,7 @@ ioHandler:
   nodeSelector: {}
   tolerations: []
   affinity: {}
-  # Plain HPA: the io tier is request-bound, so CPU is the right signal here (the runner tier
+  # Plain HPA: the REST gateway tier is request-bound, so CPU is the right signal here (the runner tier
   # scales on queue depth via keda below).
   autoscaling:
     enabled: false
@@ -323,7 +323,7 @@ gateway:
     requestTimeout: 0s
 
 # Fallback entry when no Gateway API implementation is available: a plain Service
-# type=LoadBalancer in front of the io-handler (and the ws-gateway when enabled).
+# type=LoadBalancer in front of the rest-gateway (and the ws-gateway when enabled).
 serviceLB:
   enabled: false
   annotations: {}
@@ -365,7 +365,7 @@ keda:
   # Region for the aws-sqs-queue scaler (transport.type sqs).
   awsRegion: ""
 
-# Prometheus Operator ServiceMonitor for the io-handler Service. The application must expose
+# Prometheus Operator ServiceMonitor for the rest-gateway Service. The application must expose
 # the metrics path for this to return anything; see the Observability section of the README.
 serviceMonitor:
   enabled: false

@@ -1,5 +1,5 @@
-from agentkernel.api import RESTAPI
 from agentkernel.openai import OpenAIModule
+from agentkernel.pipeline import RESTGateway
 from agentkernel.smolagents import SmolagentsModule
 from agents import Agent as OpenAIAgent
 from smolagents import LiteLLMModel, ToolCallingAgent
@@ -33,4 +33,4 @@ OpenAIModule([general_agent, math_agent]).describe(
 SmolagentsModule([history_agent]).describe(history_agent, description="Answers questions about history.")
 
 if __name__ == "__main__":
-    RESTAPI.run()
+    RESTGateway.run()

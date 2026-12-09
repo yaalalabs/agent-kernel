@@ -1,5 +1,5 @@
-from agentkernel.api import RESTAPI
 from agentkernel.langgraph import LangGraphModule, LangGraphToolBuilder
+from agentkernel.pipeline import RESTGateway
 from langchain_openai import ChatOpenAI
 
 from langgraph.prebuilt import create_react_agent
@@ -16,4 +16,4 @@ general_agent = create_react_agent(
 LangGraphModule([general_agent])
 
 if __name__ == "__main__":
-    RESTAPI.run()
+    RESTGateway.run()

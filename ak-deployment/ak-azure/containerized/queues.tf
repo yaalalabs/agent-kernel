@@ -1,4 +1,4 @@
-# The Container App above is the edge (IOHandler), and an agent runner app consumes the Service Bus input
+# The Container App above is the edge (RESTGateway), and an agent runner app consumes the Service Bus input
 # queue: every request goes through the queue to the agent runner.
 
 locals {

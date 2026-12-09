@@ -1,5 +1,5 @@
-from agentkernel.api import RESTAPI
 from agentkernel.openai import OpenAIModule
+from agentkernel.pipeline import RESTGateway
 from agents import Agent, ModelSettings
 
 from openai.types.shared import Reasoning
@@ -37,4 +37,4 @@ triage_agent = Agent(
 
 OpenAIModule([triage_agent, general_agent, customer_support_agent])
 
-runner = RESTAPI.run
+runner = RESTGateway.run

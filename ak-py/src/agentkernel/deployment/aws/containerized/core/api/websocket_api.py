@@ -549,7 +549,7 @@ class AWSWebsocketAPI(RESTAPI):
     def run(cls, handlers: list[RESTRequestHandler] | None = None) -> None:
         """Start the WebSocket API server with the system handler plus the chat/custom-route application handler.
 
-        With a queue transport configured, this process is the pipeline's IO tier: ``IOHandler`` serves
+        With a queue transport configured, this process is the pipeline's IO tier: ``RESTGateway`` serves
         the same routes and runs the Response Handler beside them, pushing replies through API Gateway
         to each message's ``endpoint_url``. Without one (direct mode), the API alone is served.
 
@@ -561,7 +561,7 @@ class AWSWebsocketAPI(RESTAPI):
         if QueueTransportFactory.resolve_type() == "in_memory":
             return super().run(handlers=all_handlers)
 
-        from ......pipeline.io_handler import IOHandler  # local import, as RESTAPI.run hands off
+        from ......pipeline.rest_gateway import RESTGateway  # local import: the pipeline is reached lazily
 
         # The system handler's own push client: built over the same connection table $connect writes.
-        IOHandler.run(handlers=all_handlers, ws_handler=system_handler.get_websocket_handler())
+        RESTGateway.run(handlers=all_handlers, ws_handler=system_handler.get_websocket_handler())

@@ -5,7 +5,7 @@ Two chat surfaces, one per execution topology, both mounted instead of the
 default chat handler — mounting is what enables threads, on either:
 
     RESTAPI.run(handlers=[AgentThreadRequestHandler()])           # direct, in-process
-    IOHandler.run(request_handler=ThreadRequestHandler())         # queue pipeline
+    RESTGateway.run(request_handler=ThreadRequestHandler())         # queue pipeline
 
 AgentThreadRequestHandler runs the agent inside its own route, so it brackets
 one call: pre_run -> execute -> post_run. ThreadRequestHandler cannot, because
@@ -266,7 +266,7 @@ class ThreadRequestHandler(RequestHandler):
     counterpart of AgentThreadRequestHandler. Mount it in place of the pipeline's
     own RequestHandler, which it extends, so the chat route stays a single route:
 
-        IOHandler.run(request_handler=ThreadRequestHandler())
+        RESTGateway.run(request_handler=ThreadRequestHandler())
 
     The recording is split across the queue because the run is: the user message,
     the thread itself and the attachment offload happen here, before anything is

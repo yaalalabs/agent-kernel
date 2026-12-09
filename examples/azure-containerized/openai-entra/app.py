@@ -10,7 +10,7 @@ from typing import Any
 
 from agentkernel.api import RESTAPI
 from agentkernel.openai import OpenAIModule
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from fastapi import APIRouter, Request
 
 from app_agents import assistant
@@ -37,7 +37,7 @@ RESTAPI.add(router)
 
 
 def main():
-    IOHandler.run()
+    RESTGateway.run()
 
 
 if __name__ == "__main__":

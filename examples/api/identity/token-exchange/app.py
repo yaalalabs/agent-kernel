@@ -1,10 +1,10 @@
 import os
 
 import httpx
-from agentkernel.api import RESTAPI
 from agentkernel.core import ToolContext
 from agentkernel.identity import CredentialError
 from agentkernel.openai import OpenAIModule, OpenAIToolBuilder
+from agentkernel.pipeline import RESTGateway
 from agents import Agent, ModelSettings
 from openai.types.shared import Reasoning
 
@@ -47,4 +47,4 @@ OpenAIModule([orders])
 if __name__ == "__main__":
     # Nothing here handles a credential. config.yaml validates the caller's token, keeps it for the run, and
     # names the exchanger and the client the agent exchanges as.
-    RESTAPI.run()
+    RESTGateway.run()

@@ -10,7 +10,7 @@ import os
 import threading
 
 from agentkernel.integration.adapter import PollerRunner, WebhookRESTRequestHandler
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.slack import SlackInboundAdapter
 from agentkernel.telegram import TelegramInboundAdapter
 
@@ -98,13 +98,13 @@ def _handlers():
 def main():
     poller = _maybe_gmail()
     if poller is not None:
-        # IOHandler co-hosts pollers on the in_memory transport only; on SQS a poller is a process of its own.
+        # RESTGateway co-hosts pollers on the in_memory transport only; on SQS a poller is a process of its own.
         # The harness runs one rest service task, which is the one replica a poller allows, so the Gmail
         # poller runs here, beside the webhooks, where the Gmail token it shares with reply delivery is.
         threading.Thread(
             target=poller.start, kwargs={"exit_on_shutdown": False}, name="poller-gmail", daemon=True
         ).start()
-    IOHandler.run(handlers=_handlers())
+    RESTGateway.run(handlers=_handlers())
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ import sys
 os.environ.setdefault("PUBSUB_EMULATOR_HOST", "localhost:8085")
 
 from agentkernel.openai import OpenAIModule, OpenAIToolBuilder
-from agentkernel.pipeline import AgentRunner, IOHandler
+from agentkernel.pipeline import AgentRunner, RESTGateway
 from agents import Agent, ModelSettings
 from openai.types.shared import Reasoning
 
@@ -57,10 +57,9 @@ triage_agent = Agent(
 
 OpenAIModule([triage_agent, general_agent, customer_support_agent])
 
-# The two process entrypoints. RESTAPI.run() is deliberately not used here: it only boots the
-# whole pipeline in-process when the transport resolves to in_memory, so on a broker transport the
-# IO side is started explicitly through IOHandler.
-ENTRYPOINTS = {"io": IOHandler.run, "runner": AgentRunner.run}
+# The two process entrypoints. On a broker transport RESTGateway.run() serves the REST API and the
+# response handler only, so the agent runner is started as a process of its own.
+ENTRYPOINTS = {"io": RESTGateway.run, "runner": AgentRunner.run}
 
 
 def main(argv: list[str]) -> int:

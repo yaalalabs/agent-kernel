@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Builds the three container images the Helm chart deploys for this example (io-handler,
+# Builds the three container images the Helm chart deploys for this example (rest-gateway,
 # agent-runner, and the sandbox worker):
 #
 #   ./package.sh [local]
@@ -65,11 +65,11 @@ pushd ../
 uv export --no-hashes --no-dev > requirements.txt
 popd
 
-create_deployment_package io-handler app_io_handler.py
+create_deployment_package rest-gateway app_rest_gateway.py
 create_deployment_package agent-runner app_agent_runner.py
 create_deployment_package sandbox-worker app_sandbox_worker.py
 
 rm -f ../requirements.txt
 
 echo
-echo "Built ak-sbx-io-handler:${IMAGE_TAG}, ak-sbx-agent-runner:${IMAGE_TAG}, and ak-sbx-sandbox-worker:${IMAGE_TAG}"
+echo "Built ak-sbx-rest-gateway:${IMAGE_TAG}, ak-sbx-agent-runner:${IMAGE_TAG}, and ak-sbx-sandbox-worker:${IMAGE_TAG}"

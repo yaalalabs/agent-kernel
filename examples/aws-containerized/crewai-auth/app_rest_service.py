@@ -1,5 +1,5 @@
 from agentkernel.api import RESTAPI
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from fastapi import APIRouter
 
 # The rest service: serves the API, puts each chat request on the SQS input queue, and answers from the
@@ -25,7 +25,7 @@ def main():
     # Authentication is configuration, not code: the `identity` block in config.yaml names the
     # provider every route authenticates the bearer token with (the static provider here; swap it
     # for oidc, cognito, entra or firebase to validate real tokens).
-    IOHandler.run()
+    RESTGateway.run()
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
-from agentkernel.api import RESTAPI
 from agentkernel.core import ToolContext
 from agentkernel.openai import OpenAIModule, OpenAIToolBuilder
+from agentkernel.pipeline import RESTGateway
 from agents import Agent, ModelSettings
 from openai.types.shared import Reasoning
 
@@ -32,4 +32,4 @@ if __name__ == "__main__":
     # Nothing here names an issuer or validates a token. The `identity` block in config.yaml does:
     # the same app runs against Keycloak (config.yaml), Auth0 (config.auth0.yaml) or Okta
     # (config.okta.yaml), chosen with AK_CONFIG_PATH_OVERRIDE.
-    RESTAPI.run()
+    RESTGateway.run()

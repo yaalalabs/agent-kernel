@@ -1,7 +1,7 @@
 from agentkernel.integration.adapter import WebhookRESTRequestHandler
 from agentkernel.messenger import MessengerInboundAdapter
 from agentkernel.openai import OpenAIModule
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agents import Agent as OpenAIAgent
 from agents import ModelSettings
 from openai.types.shared import Reasoning
@@ -20,4 +20,4 @@ OpenAIModule([general_agent])
 
 
 if __name__ == "__main__":
-    IOHandler.run(handlers=[WebhookRESTRequestHandler(MessengerInboundAdapter())])
+    RESTGateway.run(handlers=[WebhookRESTRequestHandler(MessengerInboundAdapter())])

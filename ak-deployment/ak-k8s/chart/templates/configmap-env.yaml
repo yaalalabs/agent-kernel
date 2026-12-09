@@ -1,3 +1,4 @@
+{{- include "agent-kernel.renamedValuesValidate" . -}}
 {{- include "agent-kernel.secretStoreValidate" . -}}
 {{/*
 The AK_* environment contract, shared by every Agent Kernel container. The application image
@@ -19,10 +20,10 @@ data:
   AK_LOGGING__AK__LEVEL: {{ .Values.logging.level | quote }}
   {{- /*
   The chat pipeline's queues and response store are emitted only when some pipeline tier runs
-  in this release; a standalone sandbox-worker install (io/runner/gateway all disabled) must
+  in this release; a standalone sandbox-worker install (rest-gateway/agent-runner/ws-gateway all disabled) must
   not be forced to configure chat queues it never touches.
   */}}
-  {{- if or .Values.ioHandler.enabled .Values.agentRunner.enabled .Values.wsGateway.enabled }}
+  {{- if or .Values.restGateway.enabled .Values.agentRunner.enabled .Values.wsGateway.enabled }}
   AK_EXECUTION__QUEUES__TYPE: {{ .Values.transport.type | quote }}
   {{- with .Values.transport.batchSize }}
   AK_EXECUTION__QUEUES__BATCH_SIZE: {{ . | quote }}

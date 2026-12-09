@@ -1,7 +1,7 @@
 from agent_framework import Agent
 from agent_framework.openai import OpenAIChatClient
-from agentkernel.api import RESTAPI
 from agentkernel.maf import MAFModule, MAFToolBuilder
+from agentkernel.pipeline import RESTGateway
 
 
 def get_weather(location: str) -> str:
@@ -22,7 +22,7 @@ maf_agent = Agent(
 MAFModule([maf_agent])
 
 # Entry point referenced by the Dockerfile (from app import runner; runner()).
-runner = RESTAPI.run
+runner = RESTGateway.run
 
 if __name__ == "__main__":
     runner()

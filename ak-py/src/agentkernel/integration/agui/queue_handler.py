@@ -44,7 +44,7 @@ class AGUIPipelineRequestHandler(AGUIRequestHandler):
     remains supported for deployments that want no queue; mounting this class is what selects the
     queue path, and it is what ``examples/api/agui`` ships with.
 
-    Mount through ``IOHandler.run(handlers=[AGUIPipelineRequestHandler(...)])``. ``requires_pipeline``
+    Mount through ``RESTGateway.run(handlers=[AGUIPipelineRequestHandler(...)])``. ``requires_pipeline``
     refuses a bare ``RESTAPI.run`` app, where the enqueued run would reach no runner and the caller
     would wait out the response-store budget for an answer nobody was producing.
     """

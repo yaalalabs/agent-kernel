@@ -6,7 +6,7 @@ agent from the agents this process knows.
 """
 
 from agentkernel.mcp import MCP
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 
 import app_agents  # noqa: F401  (registers the agents)
 
@@ -19,7 +19,7 @@ def agent_kernel_knowledge(prompt: str, session_id: str):
     return "Agent Kernel supports both MCP and A2A"
 
 
-runner = IOHandler.run
+runner = RESTGateway.run
 
 if __name__ == "__main__":
     runner()

@@ -1,8 +1,8 @@
 from agentkernel import Agent as AKAgent
 from agentkernel import PostHook, Session
-from agentkernel.api import RESTAPI
 from agentkernel.core.model import AgentReply, AgentReplyAny, AgentRequest
 from agentkernel.openai import OpenAIModule
+from agentkernel.pipeline import RESTGateway
 from agents import Agent, ModelSettings
 from openai.types.shared import Reasoning
 from pydantic import BaseModel
@@ -53,4 +53,4 @@ class NormalizeContactPostHook(PostHook):
 OpenAIModule([contact_agent]).post_hook(contact_agent, [NormalizeContactPostHook()])
 
 if __name__ == "__main__":
-    RESTAPI.run()
+    RESTGateway.run()

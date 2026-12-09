@@ -8,7 +8,7 @@ namespace** (Pod Security Admission `restricted`, default-deny egress, a pinned 
 securityContext) under a ServiceAccount bound to nothing.
 
 ```
-app_io_handler.py         IOHandler.run()              the io image's entry point
+app_rest_gateway.py       RESTGateway.run()            the rest-gateway image's entry point
 app_agent_runner.py       agents + AgentRunner.run()   the runner image's entry point
 app_sandbox_worker.py     QueueBrokerWorker.run()      the sandbox worker image's entry point
 config.nats.yaml          baked in as config.yaml by package.sh (sandbox block included)
@@ -36,13 +36,13 @@ the agent side lives OUTSIDE the cluster, is [../broker-kafka](../broker-kafka/)
 cd deploy && ./package.sh && cd ..    # or ./package.sh local
 
 k3d cluster create ak
-k3d image import -c ak ak-sbx-io-handler:dev ak-sbx-agent-runner:dev ak-sbx-sandbox-worker:dev
-# kind instead: kind load docker-image ak-sbx-io-handler:dev ak-sbx-agent-runner:dev ak-sbx-sandbox-worker:dev
+k3d image import -c ak ak-sbx-rest-gateway:dev ak-sbx-agent-runner:dev ak-sbx-sandbox-worker:dev
+# kind instead: kind load docker-image ak-sbx-rest-gateway:dev ak-sbx-agent-runner:dev ak-sbx-sandbox-worker:dev
 
 kubectl create secret generic openai --from-literal=api-key="$OPENAI_API_KEY"
 
 deploy/deploy.sh            # or deploy/deploy.sh local to install this checkout's chart
-kubectl rollout status deployment/ak-agent-kernel-io deployment/ak-agent-kernel-agent-runner \
+kubectl rollout status deployment/ak-agent-kernel-rest-gateway deployment/ak-agent-kernel-agent-runner \
   deployment/ak-agent-kernel-sandbox-worker
 ```
 
@@ -62,7 +62,7 @@ ServiceAccount that sandbox pods run as, deliberately bound to nothing.
 Port-forward the REST API:
 
 ```bash
-kubectl port-forward service/ak-agent-kernel-io 8000:80 &
+kubectl port-forward service/ak-agent-kernel-rest-gateway 8000:80 &
 ```
 
 **1. A short execution completes inside the bounded wait** (`broker.wait_timeout: 8`): the

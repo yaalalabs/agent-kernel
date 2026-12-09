@@ -1,6 +1,6 @@
 """A smolagents agent token-streamed over SSE through the Agent Kernel REST API."""
 
-from agentkernel.api import RESTAPI
+from agentkernel.pipeline import RESTGateway
 from agentkernel.smolagents import SmolagentsModule
 from smolagents import LiteLLMModel, ToolCallingAgent
 
@@ -18,7 +18,7 @@ storyteller_agent = ToolCallingAgent(
 
 SmolagentsModule(agents=[storyteller_agent])
 
-runner = RESTAPI.run
+runner = RESTGateway.run
 
 if __name__ == "__main__":
     runner()

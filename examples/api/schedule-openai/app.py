@@ -1,5 +1,5 @@
 from agentkernel.openai import OpenAIModule
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.schedule import ScheduleRESTRequestHandler
 from agents import Agent, ModelSettings
 from openai.types.shared import Reasoning
@@ -24,4 +24,4 @@ if __name__ == "__main__":
     # block in config.yaml: a task belongs to the principal whose request created it, so the
     # handler refuses to build without the block and every route serves the caller's own tasks.
     # Deferring and the agent tools work without mounting anything.
-    IOHandler.run(handlers=[ScheduleRESTRequestHandler()])
+    RESTGateway.run(handlers=[ScheduleRESTRequestHandler()])

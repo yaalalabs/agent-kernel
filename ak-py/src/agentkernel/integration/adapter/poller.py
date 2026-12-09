@@ -36,7 +36,7 @@ class PollerRunner:
 
     @property
     def adapter(self) -> PollingInboundAdapter:
-        """The hosted adapter (IOHandler names its thread after it)."""
+        """The hosted adapter (RESTGateway names its thread after it)."""
         return self._adapter
 
     def poll_once(self) -> int:
@@ -65,7 +65,7 @@ class PollerRunner:
         """Run the blocking poll loop (the container main loop).
 
         :param exit_on_shutdown: True for a standalone container main (drain then exit the
-            process); IOHandler passes False so its outer runner coordinates the exit.
+            process); RESTGateway passes False so its outer runner coordinates the exit.
         """
         ThreadRunner.run(
             tasks=[
@@ -98,7 +98,7 @@ class PollerRunner:
         """
         if QueueTransportFactory.resolve_type() == "in_memory":
             raise AKConfigError(
-                "the in_memory transport runs in-process: start IOHandler.run(pollers=[...]) " "(single-process topology) instead of PollerRunner"
+                "the in_memory transport runs in-process: start RESTGateway.run(pollers=[...]) " "(single-process topology) instead of PollerRunner"
             )
         ThreadRunner.install_shutdown_signal_handlers(cls._log)
         cls(adapter).start()

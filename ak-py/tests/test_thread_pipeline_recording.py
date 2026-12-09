@@ -28,10 +28,10 @@ from agentkernel.integration.thread.store.in_memory import InMemoryThreadStore
 from agentkernel.pipeline.agent_runner import AgentRunner, StreamAgentRunner
 from agentkernel.pipeline.consumer import ConsumerLoop
 from agentkernel.pipeline.envelope import ATTR_THREAD, QueueMessage, QueueName
-from agentkernel.pipeline.io_handler import IOHandler
 from agentkernel.pipeline.request_handler import RequestHandler
 from agentkernel.pipeline.response_handler import ResponseHandler
 from agentkernel.pipeline.response_store.in_memory import InMemoryResponseStore
+from agentkernel.pipeline.rest_gateway import RESTGateway
 from agentkernel.pipeline.thread_runner import ThreadRunner
 from agentkernel.pipeline.transport.base import QueueTransportFactory
 from agentkernel.pipeline.transport.in_memory import InMemoryTransport
@@ -675,11 +675,11 @@ class TestMounting:
             "agentkernel.api.http.RESTAPI.build_app",
             classmethod(lambda cls, handlers=None: captured.update(handlers=handlers) or MagicMock()),
         )
-        monkeypatch.setattr("agentkernel.pipeline.io_handler.uvicorn.Server", MagicMock())
-        monkeypatch.setattr(IOHandler, "_install_signal_handlers", classmethod(lambda cls, server: None))
+        monkeypatch.setattr("agentkernel.pipeline.rest_gateway.uvicorn.Server", MagicMock())
+        monkeypatch.setattr(RESTGateway, "_install_signal_handlers", classmethod(lambda cls, server: None))
         monkeypatch.setattr(ThreadRunner, "run", staticmethod(lambda tasks, max_workers=None, exit_on_shutdown=True: None))
 
-        IOHandler.run(request_handler=ThreadRequestHandler())
+        RESTGateway.run(request_handler=ThreadRequestHandler())
 
         [handler] = captured["handlers"]
         assert isinstance(handler, ThreadRequestHandler)
@@ -691,12 +691,12 @@ class TestMounting:
         _enable_threads()
         # Stubbed so a regression fails the raises check instead of booting a server and hanging.
         monkeypatch.setattr("agentkernel.api.http.RESTAPI.build_app", classmethod(lambda cls, handlers=None: MagicMock()))
-        monkeypatch.setattr("agentkernel.pipeline.io_handler.uvicorn.Server", MagicMock())
-        monkeypatch.setattr(IOHandler, "_install_signal_handlers", classmethod(lambda cls, server: None))
+        monkeypatch.setattr("agentkernel.pipeline.rest_gateway.uvicorn.Server", MagicMock())
+        monkeypatch.setattr(RESTGateway, "_install_signal_handlers", classmethod(lambda cls, server: None))
         monkeypatch.setattr(ThreadRunner, "run", staticmethod(lambda tasks, max_workers=None, exit_on_shutdown=True: None))
 
         with pytest.raises(AKConfigError, match="not a pipeline RequestHandler"):
-            IOHandler.run(request_handler=AgentThreadRequestHandler())
+            RESTGateway.run(request_handler=AgentThreadRequestHandler())
 
     def test_it_is_pipeline_only(self):
         # A bare RESTAPI app would enqueue into a queue no runner drains.

@@ -16,8 +16,8 @@ from agentkernel.api.handler import RESTRequestHandler
 from agentkernel.core.config import AKConfig, _ExecutionConfig, _ResponseStoreConfig
 from agentkernel.core.model import ExecutionMode
 from agentkernel.core.util.factory import AKConfigError
-from agentkernel.pipeline.io_handler import IOHandler
 from agentkernel.pipeline.request_handler import RequestHandler
+from agentkernel.pipeline.rest_gateway import RESTGateway
 from agentkernel.pipeline.thread_runner import ThreadRunner
 
 
@@ -82,58 +82,58 @@ def _store(chunk_capable: bool) -> MagicMock:
 class TestTopologyValidation:
     def test_async_on_in_memory_without_an_identity_block_rejected(self):
         with pytest.raises(AKConfigError, match="identity block"):
-            IOHandler._validate_topology("in_memory", _cfg(ExecutionMode.ASYNC))
+            RESTGateway._validate_topology("in_memory", _cfg(ExecutionMode.ASYNC))
 
     def test_async_delta_on_in_memory_without_an_identity_block_rejected(self):
         with pytest.raises(AKConfigError, match="identity block"):
-            IOHandler._validate_topology("in_memory", _cfg(ExecutionMode.ASYNC, message_type="delta"))
+            RESTGateway._validate_topology("in_memory", _cfg(ExecutionMode.ASYNC, message_type="delta"))
 
     def test_async_on_in_memory_with_an_identity_block_passes(self):
-        IOHandler._validate_topology("in_memory", _cfg(ExecutionMode.ASYNC, identity=True))
+        RESTGateway._validate_topology("in_memory", _cfg(ExecutionMode.ASYNC, identity=True))
 
     def test_websocket_modes_over_broker_need_no_identity_block_here(self):
         # Broker topologies authenticate at the standalone gateway, not in this process.
-        IOHandler._validate_topology("kafka", _cfg(ExecutionMode.ASYNC, response_store_type="redis", push_auth_token="s3cret"))
-        IOHandler._validate_topology("nats", _cfg(ExecutionMode.ASYNC, response_store_type="redis", push_auth_token="s3cret", message_type="delta"))
+        RESTGateway._validate_topology("kafka", _cfg(ExecutionMode.ASYNC, response_store_type="redis", push_auth_token="s3cret"))
+        RESTGateway._validate_topology("nats", _cfg(ExecutionMode.ASYNC, response_store_type="redis", push_auth_token="s3cret", message_type="delta"))
 
     def test_websocket_modes_over_broker_without_push_token_rejected(self):
         with pytest.raises(AKConfigError, match="push_auth_token"):
-            IOHandler._validate_topology("kafka", _cfg(ExecutionMode.ASYNC, response_store_type="redis"))
+            RESTGateway._validate_topology("kafka", _cfg(ExecutionMode.ASYNC, response_store_type="redis"))
 
     def test_broker_without_shared_response_store_rejected(self):
         with pytest.raises(AKConfigError, match="shared response store"):
-            IOHandler._validate_topology("sqs", _cfg(ExecutionMode.REST_SYNC))
+            RESTGateway._validate_topology("sqs", _cfg(ExecutionMode.REST_SYNC))
 
     def test_broker_default_mode_without_shared_response_store_rejected(self):
         # An unset mode runs as REST_SYNC through the pipeline, so it needs the shared store too.
         with pytest.raises(AKConfigError, match="shared response store"):
-            IOHandler._validate_topology("sqs", _cfg())
+            RESTGateway._validate_topology("sqs", _cfg())
 
     def test_broker_with_shared_response_store_passes(self):
-        IOHandler._validate_topology("sqs", _cfg(ExecutionMode.REST_SYNC, response_store_type="redis"))
+        RESTGateway._validate_topology("sqs", _cfg(ExecutionMode.REST_SYNC, response_store_type="redis"))
 
     def test_websocket_modes_over_broker_need_no_response_store(self):
         # WebSocket modes push replies to the gateway pods; the response store is never touched.
-        IOHandler._validate_topology("kafka", _cfg(ExecutionMode.ASYNC, push_auth_token="s3cret"))
-        IOHandler._validate_topology(
+        RESTGateway._validate_topology("kafka", _cfg(ExecutionMode.ASYNC, push_auth_token="s3cret"))
+        RESTGateway._validate_topology(
             "nats", _cfg(ExecutionMode.ASYNC, response_store_type="in_memory", push_auth_token="s3cret", message_type="delta")
         )
 
     def test_in_memory_topology_passes(self):
-        IOHandler._validate_topology("in_memory", _cfg(ExecutionMode.REST_SYNC, message_type="delta"))
+        RESTGateway._validate_topology("in_memory", _cfg(ExecutionMode.REST_SYNC, message_type="delta"))
 
     def test_sse_over_broker_with_a_store_that_cannot_stream_chunks_rejected(self, monkeypatch):
-        monkeypatch.setattr("agentkernel.pipeline.io_handler.ResponseStoreFactory.create", lambda: _store(chunk_capable=False))
+        monkeypatch.setattr("agentkernel.pipeline.rest_gateway.ResponseStoreFactory.create", lambda: _store(chunk_capable=False))
         with pytest.raises(AKConfigError, match="rest_sync with message_type delta"):
-            IOHandler._validate_topology("nats", _cfg(ExecutionMode.REST_SYNC, response_store_type="redis", message_type="delta"))
+            RESTGateway._validate_topology("nats", _cfg(ExecutionMode.REST_SYNC, response_store_type="redis", message_type="delta"))
 
     def test_sse_over_broker_with_a_chunk_streaming_store_passes(self, monkeypatch):
-        monkeypatch.setattr("agentkernel.pipeline.io_handler.ResponseStoreFactory.create", lambda: _store(chunk_capable=True))
-        IOHandler._validate_topology("nats", _cfg(ExecutionMode.REST_SYNC, response_store_type="redis", message_type="delta"))
+        monkeypatch.setattr("agentkernel.pipeline.rest_gateway.ResponseStoreFactory.create", lambda: _store(chunk_capable=True))
+        RESTGateway._validate_topology("nats", _cfg(ExecutionMode.REST_SYNC, response_store_type="redis", message_type="delta"))
 
     def test_sse_over_broker_with_an_in_memory_store_keeps_the_shared_store_error(self):
         with pytest.raises(AKConfigError, match="shared response store"):
-            IOHandler._validate_topology("nats", _cfg(ExecutionMode.REST_SYNC, response_store_type="in_memory", message_type="delta"))
+            RESTGateway._validate_topology("nats", _cfg(ExecutionMode.REST_SYNC, response_store_type="in_memory", message_type="delta"))
 
 
 class TestProtocolResponseStore:
@@ -153,34 +153,34 @@ class TestProtocolResponseStore:
     @pytest.mark.parametrize("store", [None, "in_memory"])
     def test_a2a_on_a_broker_without_a_shared_store_is_refused_in_every_mode(self, mode, message_type, store):
         with pytest.raises(AKConfigError, match="shared response store"):
-            IOHandler._validate_topology(
+            RESTGateway._validate_topology(
                 "kafka", _cfg(mode, response_store_type=store, push_auth_token="s3cret", message_type=message_type, a2a=True)
             )
 
     @pytest.mark.parametrize("mode, message_type", NON_REST_MODES)
     def test_the_message_names_the_surfaces(self, mode, message_type):
         with pytest.raises(AKConfigError, match="A2A and MCP over a broker transport"):
-            IOHandler._validate_topology(
+            RESTGateway._validate_topology(
                 "nats", _cfg(mode, push_auth_token="s3cret", message_type=message_type, a2a=True, mcp=True, expose_agents=True)
             )
 
     @pytest.mark.parametrize("mode, message_type", MODES)
     def test_a_shared_store_passes_in_every_mode(self, mode, message_type):
-        IOHandler._validate_topology("sqs", _cfg(mode, response_store_type="redis", push_auth_token="s3cret", message_type=message_type, a2a=True))
+        RESTGateway._validate_topology("sqs", _cfg(mode, response_store_type="redis", push_auth_token="s3cret", message_type=message_type, a2a=True))
 
     @pytest.mark.parametrize("store", ["redis", "valkey", "dynamodb", "byo_pkg.MyStore"])
     def test_any_non_in_memory_store_counts_as_shared(self, store):
-        IOHandler._validate_topology("sqs", _cfg(ExecutionMode.ASYNC, response_store_type=store, push_auth_token="s3cret", a2a=True))
+        RESTGateway._validate_topology("sqs", _cfg(ExecutionMode.ASYNC, response_store_type=store, push_auth_token="s3cret", a2a=True))
 
     def test_the_in_memory_transport_needs_no_shared_store(self):
-        IOHandler._validate_topology("in_memory", _cfg(ExecutionMode.REST_SYNC, message_type="delta", a2a=True, mcp=True, expose_agents=True))
+        RESTGateway._validate_topology("in_memory", _cfg(ExecutionMode.REST_SYNC, message_type="delta", a2a=True, mcp=True, expose_agents=True))
 
     def test_mcp_without_agent_tools_needs_no_shared_store(self):
-        IOHandler._validate_topology("kafka", _cfg(ExecutionMode.ASYNC, push_auth_token="s3cret", mcp=True))
+        RESTGateway._validate_topology("kafka", _cfg(ExecutionMode.ASYNC, push_auth_token="s3cret", mcp=True))
 
     def test_agent_mcp_alone_is_enough_to_need_one(self):
         with pytest.raises(AKConfigError, match="MCP over a broker transport"):
-            IOHandler._validate_topology("kafka", _cfg(ExecutionMode.ASYNC, push_auth_token="s3cret", mcp=True, expose_agents=True))
+            RESTGateway._validate_topology("kafka", _cfg(ExecutionMode.ASYNC, push_auth_token="s3cret", mcp=True, expose_agents=True))
 
 
 class TestNoAgentsWarning:
@@ -204,7 +204,7 @@ class TestNoAgentsWarning:
         registry([])
 
         with caplog.at_level("WARNING"):
-            IOHandler._warn_if_no_agents(_cfg(a2a=True, mcp=True, expose_agents=True))
+            RESTGateway._warn_if_no_agents(_cfg(a2a=True, mcp=True, expose_agents=True))
 
         assert "A2A and MCP enabled but the agent registry knows no agents" in caplog.text
         assert "Import the same agent modules here as in the agent runner" in caplog.text
@@ -214,7 +214,7 @@ class TestNoAgentsWarning:
         registry(["triage"], hosted={})
 
         with caplog.at_level("WARNING"):
-            IOHandler._warn_if_no_agents(_cfg(a2a=True, mcp=True, expose_agents=True))
+            RESTGateway._warn_if_no_agents(_cfg(a2a=True, mcp=True, expose_agents=True))
 
         assert [record.getMessage() for record in caplog.records] == []
 
@@ -231,7 +231,7 @@ class TestNoAgentsWarning:
         registry(known)
 
         with caplog.at_level("WARNING"):
-            IOHandler._warn_if_no_agents(config)
+            RESTGateway._warn_if_no_agents(config)
 
         assert [record.getMessage() for record in caplog.records] == []
 
@@ -246,7 +246,7 @@ class TestNoAgentsWarning:
         monkeypatch.setattr(Runtime.current().registry, "is_empty", _unreachable)
 
         with caplog.at_level("WARNING"):
-            IOHandler._warn_if_no_agents(_cfg(a2a=True, mcp=True, expose_agents=True))
+            RESTGateway._warn_if_no_agents(_cfg(a2a=True, mcp=True, expose_agents=True))
 
         [message] = [record.getMessage() for record in caplog.records]
         assert "could not read the agent registry" in message and "the registry store is unreachable" in message
@@ -261,7 +261,7 @@ class TestNoAgentsWarning:
         monkeypatch.setattr(Runtime.current().registry, "is_empty", lambda: False)
 
         with caplog.at_level("WARNING"):
-            IOHandler._warn_if_no_agents(_cfg(a2a=True, mcp=True, expose_agents=True))
+            RESTGateway._warn_if_no_agents(_cfg(a2a=True, mcp=True, expose_agents=True))
 
         assert [record.getMessage() for record in caplog.records] == []
 
@@ -272,12 +272,12 @@ class TestNoAgentsWarning:
         monkeypatch.setenv("AK_A2A__ENABLED", "true")
         AKConfig._reset()
         monkeypatch.setattr("agentkernel.api.http.RESTAPI.build_app", classmethod(lambda cls, handlers=None: MagicMock()))
-        monkeypatch.setattr("agentkernel.pipeline.io_handler.uvicorn.Server", MagicMock())
-        monkeypatch.setattr(IOHandler, "_install_signal_handlers", classmethod(lambda cls, server: None))
+        monkeypatch.setattr("agentkernel.pipeline.rest_gateway.uvicorn.Server", MagicMock())
+        monkeypatch.setattr(RESTGateway, "_install_signal_handlers", classmethod(lambda cls, server: None))
         monkeypatch.setattr(ThreadRunner, "run", staticmethod(lambda tasks, max_workers=None, exit_on_shutdown=True: started.update(tasks=tasks)))
 
         with caplog.at_level("WARNING"):
-            IOHandler.run()
+            RESTGateway.run()
 
         assert "the agent registry knows no agents" in caplog.text
         assert "agent-runner" in [task.thread_name for task in started["tasks"]]
@@ -294,19 +294,19 @@ class TestRequestHandlerValidation:
                 return APIRouter()
 
         with pytest.raises(AKConfigError, match="DirectHandler is not a pipeline RequestHandler"):
-            IOHandler._validate_request_handler(DirectHandler())
+            RESTGateway._validate_request_handler(DirectHandler())
 
     def test_a_request_handler_and_none_are_accepted(self):
         """None keeps the pipeline's own producer; a RequestHandler subclass substitutes for it."""
-        IOHandler._validate_request_handler(None)
-        IOHandler._validate_request_handler(MagicMock(spec=RequestHandler))
+        RESTGateway._validate_request_handler(None)
+        RESTGateway._validate_request_handler(MagicMock(spec=RequestHandler))
 
 
 class TestSignalHandlers:
     def test_handlers_installed_and_trigger_graceful_shutdown(self):
         server = MagicMock()
         server.should_exit = False
-        IOHandler._install_signal_handlers(server)
+        RESTGateway._install_signal_handlers(server)
 
         handler = signal.getsignal(signal.SIGTERM)
         assert callable(handler)
@@ -319,7 +319,7 @@ class TestSignalHandlers:
 
     def test_installation_is_skipped_off_the_main_thread(self):
         before = signal.getsignal(signal.SIGTERM)
-        thread = threading.Thread(target=lambda: IOHandler._install_signal_handlers(MagicMock()))
+        thread = threading.Thread(target=lambda: RESTGateway._install_signal_handlers(MagicMock()))
         thread.start()
         thread.join()
         assert signal.getsignal(signal.SIGTERM) is before
@@ -345,7 +345,7 @@ class TestGracefulDrainExitCode:
         assert exit_codes == [0]
 
 
-_SIGTERM_SCRIPT = "from agentkernel.pipeline.io_handler import IOHandler; IOHandler.run()"
+_SIGTERM_SCRIPT = "from agentkernel.pipeline.rest_gateway import RESTGateway; RESTGateway.run()"
 
 
 class TestSigtermEndToEnd:
@@ -389,7 +389,7 @@ class TestPollerCoHosting:
 
     @staticmethod
     def _capture_tasks(monkeypatch, transport_type):
-        """Run IOHandler.run far enough to see the task list, without serving anything."""
+        """Run RESTGateway.run far enough to see the task list, without serving anything."""
         captured = {}
 
         monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
@@ -402,8 +402,8 @@ class TestPollerCoHosting:
         AKConfig._reset()
 
         monkeypatch.setattr("agentkernel.api.http.RESTAPI.build_app", classmethod(lambda cls, handlers=None: MagicMock()))
-        monkeypatch.setattr("agentkernel.pipeline.io_handler.uvicorn.Server", MagicMock())
-        monkeypatch.setattr(IOHandler, "_install_signal_handlers", classmethod(lambda cls, server: None))
+        monkeypatch.setattr("agentkernel.pipeline.rest_gateway.uvicorn.Server", MagicMock())
+        monkeypatch.setattr(RESTGateway, "_install_signal_handlers", classmethod(lambda cls, server: None))
         monkeypatch.setattr(ThreadRunner, "run", staticmethod(lambda tasks, max_workers=None, exit_on_shutdown=True: captured.update(tasks=tasks)))
         return captured
 
@@ -416,7 +416,7 @@ class TestPollerCoHosting:
         captured = self._capture_tasks(monkeypatch, "in_memory")
         poller = self._poller()
 
-        IOHandler.run(pollers=[poller])
+        RESTGateway.run(pollers=[poller])
 
         names = [task.thread_name for task in captured["tasks"]]
         assert "poller-gmail" in names
@@ -429,7 +429,7 @@ class TestPollerCoHosting:
         captured = self._capture_tasks(monkeypatch, "sqs")
 
         with caplog.at_level("WARNING"):
-            IOHandler.run(pollers=[self._poller()])
+            RESTGateway.run(pollers=[self._poller()])
 
         assert not [task for task in captured["tasks"] if task.thread_name.startswith("poller-")]
         # Poller lifetime must not track this request-bound tier's replica count.
@@ -448,12 +448,12 @@ class TestRealtimeWebSocket:
         monkeypatch.setenv("AK_EXECUTION__MODE", "realtime")
         AKConfig._reset()
         monkeypatch.setattr("agentkernel.api.http.RESTAPI.build_app", classmethod(lambda cls, handlers=None: captured.update(handlers=handlers)))
-        monkeypatch.setattr("agentkernel.pipeline.io_handler.uvicorn.Server", MagicMock())
-        monkeypatch.setattr(IOHandler, "_install_signal_handlers", classmethod(lambda cls, server: None))
+        monkeypatch.setattr("agentkernel.pipeline.rest_gateway.uvicorn.Server", MagicMock())
+        monkeypatch.setattr(RESTGateway, "_install_signal_handlers", classmethod(lambda cls, server: None))
         monkeypatch.setattr(ThreadRunner, "run", staticmethod(lambda tasks, max_workers=None, exit_on_shutdown=True: None))
 
         with caplog.at_level("WARNING"):
-            IOHandler.run()
+            RESTGateway.run()
 
         assert not [h for h in captured["handlers"] if isinstance(h, (PipelineWebSocketHandler, PushEndpointHandler))]
 
@@ -473,13 +473,13 @@ class TestMessageTypeTopology:
         AKConfig._reset()
         runners = {name: MagicMock(name=name) for name in ("AgentRunner", "StreamAgentRunner", "RealtimeAgentRunner")}
         for name, runner in runners.items():
-            monkeypatch.setattr(f"agentkernel.pipeline.io_handler.{name}", runner)
+            monkeypatch.setattr(f"agentkernel.pipeline.rest_gateway.{name}", runner)
         monkeypatch.setattr("agentkernel.api.http.RESTAPI.build_app", classmethod(lambda cls, handlers=None: captured.update(handlers=handlers)))
-        monkeypatch.setattr("agentkernel.pipeline.io_handler.uvicorn.Server", MagicMock())
-        monkeypatch.setattr(IOHandler, "_install_signal_handlers", classmethod(lambda cls, server: None))
+        monkeypatch.setattr("agentkernel.pipeline.rest_gateway.uvicorn.Server", MagicMock())
+        monkeypatch.setattr(RESTGateway, "_install_signal_handlers", classmethod(lambda cls, server: None))
         monkeypatch.setattr(ThreadRunner, "run", staticmethod(lambda tasks, max_workers=None, exit_on_shutdown=True: None))
         try:
-            IOHandler.run()
+            RESTGateway.run()
         finally:
             from agentkernel.identity import IdentityProviderFactory
 
@@ -550,18 +550,18 @@ class TestExternalWebSocketHandler:
         AKConfig._reset()
 
         monkeypatch.setattr("agentkernel.api.http.RESTAPI.build_app", classmethod(lambda cls, handlers=None: MagicMock()))
-        monkeypatch.setattr("agentkernel.pipeline.io_handler.uvicorn.Server", MagicMock())
-        monkeypatch.setattr(IOHandler, "_install_signal_handlers", classmethod(lambda cls, server: None))
+        monkeypatch.setattr("agentkernel.pipeline.rest_gateway.uvicorn.Server", MagicMock())
+        monkeypatch.setattr(RESTGateway, "_install_signal_handlers", classmethod(lambda cls, server: None))
         monkeypatch.setattr(ThreadRunner, "run", staticmethod(lambda tasks, max_workers=None, exit_on_shutdown=True: captured.update(tasks=tasks)))
         return captured
 
     def test_the_response_handler_delivers_through_the_given_handler(self, monkeypatch):
         captured = self._capture_tasks(monkeypatch)
         response_handler_class = MagicMock()
-        monkeypatch.setattr("agentkernel.pipeline.io_handler.ResponseHandler", response_handler_class)
+        monkeypatch.setattr("agentkernel.pipeline.rest_gateway.ResponseHandler", response_handler_class)
         ws_handler = MagicMock()
 
-        IOHandler.run(ws_handler=ws_handler)
+        RESTGateway.run(ws_handler=ws_handler)
 
         [task] = [task for task in captured["tasks"] if task.thread_name == "response-handler"]
         task.execution_function()
@@ -570,10 +570,10 @@ class TestExternalWebSocketHandler:
     def test_without_it_the_pod_push_prerequisites_still_apply(self, monkeypatch):
         self._capture_tasks(monkeypatch)
         with pytest.raises(AKConfigError, match="push_auth_token"):
-            IOHandler.run()
+            RESTGateway.run()
 
     def test_topology_check_skips_the_push_token_only_when_told(self):
         config = _cfg(mode=ExecutionMode.ASYNC)
-        IOHandler._validate_topology("sqs", config, pod_push=False)
+        RESTGateway._validate_topology("sqs", config, pod_push=False)
         with pytest.raises(AKConfigError, match="push_auth_token"):
-            IOHandler._validate_topology("sqs", config)
+            RESTGateway._validate_topology("sqs", config)

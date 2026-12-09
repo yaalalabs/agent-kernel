@@ -58,7 +58,7 @@ class ConsumerLoop:
         :param logger: Logger to emit on; defaults to ``ak.pipeline.consumer``. Legacy consumers
             pass their own so operator log filters keep working.
         :param exit_on_shutdown: Forwarded to ``ThreadRunner.run``. Loops nested inside an
-            IOHandler task pass False so the drain returns (letting every sibling loop finish
+            RESTGateway task pass False so the drain returns (letting every sibling loop finish
             its in-flight work) and only the outermost runner exits the process.
         """
         self._process = process

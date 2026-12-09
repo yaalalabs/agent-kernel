@@ -6,15 +6,15 @@ from dotenv import load_dotenv
 # so without this call a key kept only in .env would not be picked up.
 load_dotenv()
 
+import redaction  # noqa: E402
 from agentkernel.core import Config  # noqa: E402
 from agentkernel.integration.adapter import WebhookRESTRequestHandler  # noqa: E402
 from agentkernel.openai import OpenAIModule  # noqa: E402
-from agentkernel.pipeline import IOHandler  # noqa: E402
+from agentkernel.pipeline import RESTGateway  # noqa: E402
 from agentkernel.whatsapp import WhatsAppInboundAdapter  # noqa: E402
-
-import redaction  # noqa: E402
-from agent import AGENTS, mathru_triage_agent  # noqa: E402
 from hooks import BlockUnsafeLanguageHook  # noqa: E402
+
+from agent import AGENTS, mathru_triage_agent  # noqa: E402
 
 # Phone numbers are the session ids here, so they reach Agent Kernel's own loggers too.
 redaction.install()
@@ -30,7 +30,7 @@ def main() -> None:
     # PHM authorization trusts the channel sender, so unsigned webhooks cannot be accepted.
     if not Config.get().whatsapp.app_secret:
         raise ValueError("Set AK_WHATSAPP__APP_SECRET to authenticate WhatsApp sender identities.")
-    IOHandler.run(handlers=[WebhookRESTRequestHandler(WhatsAppInboundAdapter())])
+    RESTGateway.run(handlers=[WebhookRESTRequestHandler(WhatsAppInboundAdapter())])
 
 
 if __name__ == "__main__":

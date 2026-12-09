@@ -1,5 +1,5 @@
 from agentkernel.adk import GoogleADKModule
-from agentkernel.api import RESTAPI
+from agentkernel.pipeline import RESTGateway
 from google.adk.agents import Agent
 from google.adk.models.lite_llm import LiteLlm
 
@@ -13,4 +13,4 @@ general_agent = Agent(
 GoogleADKModule([general_agent])
 
 if __name__ == "__main__":
-    RESTAPI.run()
+    RESTGateway.run()

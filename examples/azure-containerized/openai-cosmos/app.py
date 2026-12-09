@@ -6,7 +6,7 @@ response store, and answers the waiting REST call from there. Agents run in the 
 """
 
 from agentkernel.openai import OpenAIModule
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 
 from app_agents import history_agent, math_agent, triage_agent
 
@@ -14,7 +14,7 @@ OpenAIModule([triage_agent, math_agent, history_agent])
 
 
 def main():
-    IOHandler.run()
+    RESTGateway.run()
 
 
 if __name__ == "__main__":

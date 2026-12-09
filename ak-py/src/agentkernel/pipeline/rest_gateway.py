@@ -19,14 +19,14 @@ if TYPE_CHECKING:  # pragma: no cover: typing only, so pipeline keeps importing 
     from ..integration.adapter.poller import PollerRunner
 
 
-class IOHandler:
-    """Pipeline IO entry point (spec #495 §8): REST API + Response Handler as peer threads,
+class RESTGateway:
+    """The pipeline's REST entry point (spec #495 §8): REST API + Response Handler as peer threads,
     plus the Agent Runner in-process when the transport is in_memory.
 
     Topology by transport:
 
     - ``in_memory``: single-process: all five pipeline components in one process (this is what
-      a plain ``RESTAPI.run()`` boots on a laptop), co-hosting the WebSocket gateway handlers
+      ``RESTGateway.run()`` boots on a laptop), co-hosting the WebSocket gateway handlers
       in async mode, which needs an ``identity`` block for the handshake, since a separate
       gateway process cannot share an in-process queue.
     - broker transports: this process serves the plain-REST API and delivers responses;
@@ -34,7 +34,7 @@ class IOHandler:
       containers.
     """
 
-    _log = logging.getLogger("ak.pipeline.io_handler")
+    _log = logging.getLogger("ak.pipeline.rest_gateway")
 
     @classmethod
     def run(
@@ -93,12 +93,12 @@ class IOHandler:
                 )
         ws_cohosted = single_process and execution.is_websocket
         cls._log.info(
-            f"IOHandler starting: mode={(mode or ExecutionMode.REST_SYNC).value}, message_type={execution.resolved_message_type.value}, "
+            f"RESTGateway starting: mode={(mode or ExecutionMode.REST_SYNC).value}, message_type={execution.resolved_message_type.value}, "
             f"transport={transport_type}, "
             f"topology={'single-process' if single_process else 'multi-process'}, websocket={'co-hosted' if ws_cohosted else 'off'}"
         )
 
-        from ..api.http import RESTAPI  # local import: RESTAPI.run() lazily imports this module
+        from ..api.http import RESTAPI  # local import: api.http is needed only on this path
 
         handlers = [request_handler or RequestHandler(), *(handlers or [])]
         if ws_cohosted:
@@ -107,7 +107,7 @@ class IOHandler:
 
             handlers += [PipelineWebSocketHandler(), PushEndpointHandler()]
 
-        # Serve through our own uvicorn.Server (not RESTAPI.run/uvicorn.run) so the main-thread
+        # Serve through our own uvicorn.Server (not uvicorn.run) so the main-thread
         # signal handlers below can stop it: uvicorn only installs its own handlers when it runs
         # on the main thread, and here it runs on the rest-api worker thread.
         host, port = config.api.host, config.api.port
@@ -167,7 +167,7 @@ class IOHandler:
         """Restore container-grade shutdown for the pipeline topology (spec §8).
 
         Delegates to the shared ThreadRunner handler (which covers the PID-1 rationale and the
-        exit-code-0 drain), adding the IOHandler-specific step: stopping the embedded uvicorn
+        exit-code-0 drain), adding the RESTGateway-specific step: stopping the embedded uvicorn
         server via ``should_exit``, since uvicorn installs its own handlers only when it runs on
         the main thread and here it runs on the rest-api worker thread.
         """
@@ -181,11 +181,9 @@ class IOHandler:
     def _validate_request_handler(cls, request_handler: RequestHandler | None) -> None:
         """Refuse a chat-route handler that does not enqueue.
 
-        The route this substitutes for is the pipeline's queue producer. A direct-execution
-        handler (``AgentRESTRequestHandler`` and its thread subclass) serves the same path but
-        runs the agent in-process, so it would answer every request here while the agent-runner
-        thread idles beside it — the silent bypass ``RESTAPI._reject_pipeline_only_handlers``
-        refuses from the other direction, and nothing about the response would reveal it.
+        The route this substitutes for is the pipeline's queue producer. A handler that serves the
+        same path without enqueueing would answer every request here while the agent-runner thread
+        idles beside it, and nothing about the response would reveal it.
 
         :param request_handler: The substitute handler, or None to keep the pipeline's own.
         :raises AKConfigError: If it is not a ``RequestHandler``.
@@ -243,7 +241,7 @@ class IOHandler:
                     "store, or execution.mode async with message_type delta (WebSocket)"
                 )
         if transport_type != "in_memory":
-            from ..api.http import RESTAPI  # local import: RESTAPI.run() lazily imports this module
+            from ..api.http import RESTAPI  # local import: api.http is needed only on this path
 
             # A2A and MCP callers wait for the runner's reply in the response store whatever the
             # mode is (#780), so in WebSocket and realtime modes too the store must be shared.
@@ -271,7 +269,7 @@ class IOHandler:
         the one that should stop the start, since cards and tools built from an unread registry would
         stay empty until a restart.
         """
-        from ..api.http import RESTAPI  # local import: RESTAPI.run() lazily imports this module
+        from ..api.http import RESTAPI  # local import: api.http is needed only on this path
         from ..core.runtime import Runtime
 
         surfaces = RESTAPI.agent_protocol_surfaces(config)

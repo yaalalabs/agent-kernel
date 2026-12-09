@@ -232,7 +232,7 @@ class TestPipelineRequirement:
             RESTAPI.run([WebhookRESTRequestHandler(FakeInboundAdapter())])
         message = str(excinfo.value)
         assert "WebhookRESTRequestHandler" in message
-        assert "IOHandler.run" in message
+        assert "RESTGateway.run" in message
 
 
 class _RefusingProvider(IdentityProvider):

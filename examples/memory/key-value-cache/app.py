@@ -1,6 +1,6 @@
 from agentkernel import KeyValueCache, Session
-from agentkernel.api import RESTAPI
 from agentkernel.openai import OpenAIModule
+from agentkernel.pipeline import RESTGateway
 from agents import Agent, ModelSettings, function_tool
 from openai.types.shared import Reasoning
 
@@ -57,4 +57,4 @@ junior_agent = Agent(
 OpenAIModule([senior_agent, junior_agent]).pre_hook(senior_agent, [RAGHook()])
 
 if __name__ == "__main__":
-    RESTAPI.run()
+    RESTGateway.run()
