@@ -496,9 +496,9 @@ issues (SD15).
 | Title | `[TASK] One development flow from issue to pull request, carried by the dev skills` | unchanged |
 | `Spec set` | `required` | `required` |
 | `Review stops` | the draft says `none`; the requester sets it when the draft is shown | the same |
-| Requirements | R1 to R7 | R8 to R11 |
-| Technical requirements | T1 to T3 | T4 |
-| Done items | D1, D2, D5, D6, D7, D9, D10, D11 | D3, D4, D8 |
+| Requirements | R1 to R7, R12 | R8 to R11 |
+| Technical requirements | T1 to T3, T5 | T4 |
+| Done items | D1, D2, D5, D6, D7, D9, D10, D11, D12, D13 | D3, D4, D8 |
 | Out of scope | the seven Non-goals of `design.md` | "Approving or merging PRs" |
 | References | #881, `docs/specs/881-882-sdlc-skill-flow/` | #882, the same folder |
 
@@ -523,6 +523,8 @@ is "None.". The requirement texts are:
 - **R10:** The gaps `G1` to `G11` listed in `research/review-gaps.md` are closed in the skill.
 - **R11:** A review comment is understood by a reader who has not read the spec or the rest of the review, and it
   is not made longer to get there.
+- **R12:** A decision that later changes must follow is kept as a record in `docs/adr/`, and the design and
+  review skills read the records.
 - **T1:** The skills stay short enough to automate: each new stage skill is 1,500 words at most and the shared
   skill 1,700, `ak-dev-write-spec` stays at or under 4,216 words, and every stage skill has Inputs,
   Preconditions, numbered steps, Output and Next, and ends with the handover block.
@@ -532,6 +534,11 @@ is "None.". The requirement texts are:
   review stops.
 - **T4:** `ak-dev-review-pr/SKILL.md` stays at or under 3,794 words and its reference file `review-format.md` at
   or under 600, and the skill still posts one review with `event: COMMENT`.
+- **T5:** A run reads only what its step needs: GitHub output is filtered where it is fetched, the long parts of
+  `ak-dev-architecture` and `ak-dev-testing-conventions` are reference files read by an index, and a dev skill
+  description is 450 characters at most.
+
+R12, T5, D12 and D13 were added to #882 on the requester's word on 2026-12-09 (SD35 to SD37).
 
 After both issues are updated, each Requirements area of `design.md` gains one line under its heading (SD16):
 
@@ -544,6 +551,7 @@ After both issues are updated, each Requirements area of `design.md` gains one l
 | Pull request | `Covers: R5, R6.` |
 | Review | `Covers: R8, R9, R10, R11, T4.` |
 | Surfaces that describe the flow | `Covers: R7.` |
+| Token use and decision records | `Covers: R12, T5.` |
 
 ### `ak-dev-write-spec` (updated) and its templates
 

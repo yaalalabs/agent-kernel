@@ -59,9 +59,9 @@ the two reports D9 asks for.
     prints 8 and `grep -c -E '^(Spec set|Review stops):'` prints 2.
   - `git diff origin/develop -- .github/ISSUE_TEMPLATE | grep -E '^[-+](name|about|title|labels|assignees):'` prints nothing.
   - `wc -w .agents/skills/ak-dev-create-issue/SKILL.md` prints 1,500 or fewer.
-  - `gh issue view 882 --json body --jq .body | grep -c -E '^- (\[[ x]\] )?\*\*[RTD][0-9]+:'` prints 18; the same
+  - `gh issue view 882 --json body --jq .body | grep -c -E '^- (\[[ x]\] )?\*\*[RTD][0-9]+:'` prints 22; the same
     command for 881 prints 8. Both bodies contain `<summary>Original description</summary>`.
-  - `grep -c '^Covers: ' docs/specs/881-882-sdlc-skill-flow/design.md` prints 7.
+  - `grep -c '^Covers: ' docs/specs/881-882-sdlc-skill-flow/design.md` prints 8.
 
 ## Iteration 3: Spec skill and its templates
 
@@ -83,7 +83,7 @@ the two reports D9 asks for.
     this folder's `design.md` print the same six lines.
   - `awk '/^```/{f=!f} !f && /^## /'` prints the same five lines for `$T/spec.md` and this folder's `spec.md`.
   - In this folder's `plan.md`, `grep -c '^## Progress$'` and `grep -c '^## After the pull request$'` each print
-    1, and `grep -c '^- \*\*Closes:\*\*'` and `grep -c '^## Iteration'` both print 8.
+    1, and `grep -c '^- \*\*Closes:\*\*'` and `grep -c '^## Iteration'` both print 9.
 
 ## Iteration 4: `ak-dev-implement-issue`, `ak-dev-raise-pr` and the PR template
 
