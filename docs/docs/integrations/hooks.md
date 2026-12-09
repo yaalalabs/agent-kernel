@@ -844,7 +844,7 @@ class AsyncRAGHook(PreHook):
 Here's a full example combining multiple hooks:
 
 ```python
-from agentkernel.api import RESTAPI
+from agentkernel.pipeline import RESTGateway
 from agentkernel.openai import OpenAIModule
 from agentkernel import PreHook, PostHook
 from agents import Agent
@@ -916,7 +916,7 @@ OpenAIModule([assistant]).pre_hook(assistant, [
 ])
 
 if __name__ == "__main__":
-    RESTAPI.run()
+    RESTGateway.run()
 ```
 
 ## Examples

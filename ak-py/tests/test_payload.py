@@ -173,8 +173,8 @@ class TestGatesUseTheCodec:
     callers, whose bodies never passed through a `QueueMessage` or the response builder.
 
     The thread recorder is the one place that could use the codec and deliberately does not: it
-    mirrors ``AgentReplyAny.__str__``'s own ``json.dumps(default=str)`` so the queue path and the
-    direct path hold identical bytes for the same reply, which matters more there than agreeing
+    mirrors ``AgentReplyAny.__str__``'s own ``json.dumps(default=str)`` so a reply recorded from
+    the object and from the response body holds identical bytes, which matters more there than agreeing
     with the live response.
     """
 

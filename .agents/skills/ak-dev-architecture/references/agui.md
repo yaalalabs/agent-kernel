@@ -5,38 +5,34 @@ Reference file of `ak-dev-architecture`. Its `SKILL.md` says when to read this f
 The [AG-UI protocol](https://github.com/ag-ui-protocol/ag-ui) surface for streaming an agent run to a
 compliant frontend (public alias `agentkernel.agui`, requires the `agui` extra —
 `ag-ui-protocol>=0.1.16`). Packaged as an **integration** the same way conversation threads are:
-**mounting a handler is what enables it** — `AGUIRequestHandler` (direct) or
-`AGUIPipelineRequestHandler` (queue), one per execution topology, the pair conversation threads
-already has — the `agui` config block only parameterizes it, and `core/`/`api/` contain no AG-UI code. It exists because OAK's runner streaming contract was widened
+**mounting the handler is what enables it** — `AGUIPipelineRequestHandler`, the one AG-UI handler
+since #959 deleted the direct one — the `agui` config block only parameterizes it, and `core/`/`api/` contain no AG-UI code. It exists because OAK's runner streaming contract was widened
 from plain text deltas to typed `StreamEvent`s (`core/event.py`, carried on `StreamChunk.event`,
 `core/model.py:187`) specifically so tool-call, step and reasoning information the framework adapters
 already receive survives to a frontend instead of being discarded at the text-only boundary.
 
-- **`AGUIRequestHandler`** (`handler.py`): extends `AuthorisedRESTRequestHandler`. Refuses to
-  construct without an `identity` block (the `AuthorisedRESTRequestHandler` rule: AG-UI runs agents on a caller's behalf and has
-  no anonymous mode, so a request nothing authenticated is a 401) or without the `ag_ui.core` import (raises `ValueError` naming the `agui` extra).
+- **`AGUIPipelineRequestHandler`** (`queue_handler.py`, #710, #959): extends `AuthorisedRESTRequestHandler`
+  and is mounted as `RESTGateway.run(handlers=[AGUIPipelineRequestHandler()])` — AG-UI owns
+  `agui.prefix`, so unlike `ThreadRequestHandler` it joins the pipeline's routes rather than replacing
+  one. Refuses to construct without an `identity` block (the `AuthorisedRESTRequestHandler` rule: AG-UI
+  runs agents on a caller's behalf and has no anonymous mode, so a request nothing authenticated is a
+  401) or without the `ag_ui.core` import (raises `ValueError` naming the `agui` extra), and raises
+  `ValueError` when `agui.default_agent` names an agent the registry does not know or keeps off AG-UI.
   Routes: `GET {agui.prefix}/agents` (names only — never `get_description()`, which would leak a
   system prompt), `POST {agui.prefix}/{agent_name}`, and `POST {agui.prefix}` when
-  `agui.default_agent` is set. `serves_hosted_agents_only` (a class attribute, `True` here) says the
-  handler lists, resolves and accepts as default only the agents its own process hosts, since it
-  runs them in process; the queue-mode handler clears it and serves everything the registry knows.
+  `agui.default_agent` is set. It lists, resolves and accepts as default every agent the registry
+  knows, hosted in this process or not, since the run goes to the process that hosts it.
   `_resolve_agent` returns the agent's `AgentDescriptor`, read once through `_descriptor`: the
-  hosted agent's own, else (queue-mode only) the registry's record, a store read, which is why
+  hosted agent's own, else the registry's record, a store read, which is why
   `_resolve_run_inputs` runs it through `asyncio.to_thread`. It 404s indistinguishably for an
-  unknown, unserved or unexposed agent name and 400s when the descriptor's `supports_streaming` is
-  `False`. `_run` does everything that can
-  still become an HTTP status (auth, agent resolution, body parse, `AGUIRunInput.to_requests`) before
-  the session is written, then hands off to `_events`, an `AsyncGenerator` that always yields
-  `RunStartedEvent` first and **one of three terminal shapes** last — every failure
-  after the stream starts is reported as `RunErrorEvent` since the HTTP status is already sent
-- **`AGUIPipelineRequestHandler`** (`queue_handler.py`, #710): the queue-mode counterpart, mounted as
-  `IOHandler.run(handlers=[AGUIPipelineRequestHandler(...)])` — AG-UI owns `agui.prefix`, so unlike
-  `ThreadRequestHandler` it joins the pipeline's routes rather than replacing one, and `IOHandler`
-  needs no change. It subclasses the direct handler and shares its edge half verbatim
-  (`_resolve_run_inputs`: authorise, resolve agent, parse, `to_requests`), then offloads attachments
+  unknown or unexposed agent name and 400s when the descriptor's `supports_streaming` is
+  `False`. `_run` does everything that can still become an HTTP status (auth, agent resolution, body
+  parse, `AGUIRunInput.to_requests`) first, then offloads attachments
   (`AttachmentStorageManager.offload` — bytes must not ride the queue), enqueues with the `agui`
   marker and `group_id = thread_id`, and drains `store.stream(request_id)` back onto the socket it
-  never let go of. `requires_pipeline = True`. **It creates no session**: the client's `state`,
+  never let go of (`_events_from_store`), which always yields `RunStartedEvent` first and **one of
+  three terminal shapes** last — every failure after the stream starts is reported as
+  `RunErrorEvent` since the HTTP status is already sent. **It creates no session**: the client's `state`,
   `forwardedProps` and `context` travel in a typed `AGUIRunEnvelope` on the body, because
   `forwardedProps`/`context` are volatile and no session store persists them, and a cached session
   store would hand the edge back its own copy anyway. The runner applies the envelope, owns the
@@ -49,9 +45,8 @@ already receive survives to a frontend instead of being discarded at the text-on
 - **A pause is the third terminal shape** (#606): `RunFinishedEvent(outcome=RunFinishedInterruptOutcome(interrupts=[...]))`,
   with any `StateSnapshot` emitted **before** it so a client resuming from the snapshot has it in
   hand. It is an *outcome* of the run, not an event during it — so `to_agui` still returns `None`
-  for `RunPaused` and nothing is dropped. **Both handlers carry it**, and a queue-mode handler that
-  only mapped events would finish the run silently: `_events` holds the pause back from the live
-  stream, `_events_from_store` from the chunk the runner wrote, and both end on the shared
+  for `RunPaused` and nothing is dropped. A handler that only mapped events would finish the run
+  silently: `_events_from_store` holds the pause back from the chunks the runner wrote and ends on
   `_interrupt_outcome`. `PausedInterruption.kind` passes through as `Interrupt.reason`
   **untranslated**, because `reason` is a free-form `str`; what the protocol has no field for
   (`tool_name`, `arguments`, the question payload) rides in `Interrupt.metadata` rather than being
@@ -73,8 +68,9 @@ already receive survives to a frontend instead of being discarded at the text-on
   REST surface carries both
 - **`AGUIRunInput`** (`run_input.py`): parses the `RunAgentInput` request body, maps its messages to
   `AgentRequest`s (`threadId` is OAK's `session_id`; only the final `user` message is read since history
-  is rebuilt from the session store), rejects audio/video content with 400 (no OAK request type covers
-  them), and writes `state`/`forwardedProps`/`context` onto the session
+  is rebuilt from the session store) and rejects audio/video content with 400 (no OAK request type covers
+  them); `state`/`forwardedProps`/`context` cross the queue in `AGUIRunEnvelope` and the runner writes
+  them onto the session
 - **`AGUIState`** (`state.py`): reads/snapshots/diffs the AG-UI shared state stored under a reserved
   session key in the **non-volatile** cache (survives beyond one run, unlike `forwardedProps`/`context`
   which live in the volatile cache); a `StateSnapshotEvent` is emitted only when the state actually
@@ -83,7 +79,7 @@ already receive survives to a frontend instead of being discarded at the text-on
   `agui.state.enabled`) and the read-only `get_forwarded_props`/`get_agui_context` (gated by
   `agui.client_context.enabled`) are attached per-agent via the same `agents` allow-list pattern as
   other system tools (`_agent_allowed`). When a request carries a field but its gating block is
-  disabled for that agent, `AGUIRequestHandler._warn_if_unreadable` logs a warning naming the config
+  disabled for that agent, `AGUIPipelineRequestHandler._warn_if_unreadable` logs a warning naming the config
   key to set — the value is still stored on the session, just unreachable by any tool
 
 ### Configuration (`_AGUIConfig` in `config.py`)

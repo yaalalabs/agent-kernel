@@ -27,7 +27,7 @@ bearer token, and the agent's `whoami` tool reports the same principal for each.
 (OAK): FastMCP's client takes the token as `auth=`, and the A2A client sends it as an
 `Authorization` header.
 
-`server.py` starts with a plain `RESTAPI.run()`, which runs the queue pipeline in one process on the
+`server.py` starts with a plain `RESTGateway.run()`, which runs the queue pipeline in one process on the
 in-memory queue. MCP tool calls and A2A messages go through it like REST chat requests, so expect
 each reply to take about a second.
 

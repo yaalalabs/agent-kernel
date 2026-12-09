@@ -51,7 +51,7 @@ For LLM-based thread naming with Conversation Thread Support:
 uv add "agentkernel[thread]"
 ```
 
-For the AG-UI server (`AGUIRequestHandler`):
+For the AG-UI server (`AGUIPipelineRequestHandler`):
 
 ```bash
 uv add "agentkernel[agui]"
@@ -327,9 +327,9 @@ if __name__ == "__main__":
     main()
 ```
 
-`CloudRun` is the GCP equivalent of `Lambda` (AWS) and `AzureFunctions` (Azure). It starts the queue pipeline's IO process (a FastAPI/uvicorn server): on the default `in_memory` transport the whole pipeline in one instance, and in queue mode the edge (REST API plus response handler). Custom routes are registered with `@CloudRun.register(path, method)`. Use `CloudRun.run()` instead of `RESTAPI.run()` when deploying to GCP.
+`CloudRun` is the GCP equivalent of `Lambda` (AWS) and `AzureFunctions` (Azure). It starts the queue pipeline's `RESTGateway` (a FastAPI/uvicorn server): on the default `in_memory` transport the whole pipeline in one instance, and on Pub/Sub the edge (REST API plus response handler). Custom routes are registered with `@CloudRun.register(path, method)`. Use `CloudRun.run()` instead of `RESTGateway.run()` when deploying to GCP.
 
-**Queue mode on GCP** (the Terraform modules' default) splits the deployment into two Cloud Run services from one image, connected by Google Cloud Pub/Sub (`uv add "agentkernel[pubsub]"`): the edge (`CloudRun.run()`) and a private agent-runner service that Pub/Sub pushes each request to (`CloudRunAgentRunner.run()`):
+**On GCP** the Terraform modules split the deployment into two Cloud Run services from one image, connected by Google Cloud Pub/Sub (`uv add "agentkernel[pubsub]"`): the edge (`CloudRun.run()`) and a private agent-runner service that Pub/Sub pushes each request to (`CloudRunAgentRunner.run()`):
 
 ```python
 from agentkernel.gcp import CloudRun, CloudRunAgentRunner
@@ -348,15 +348,15 @@ For full Terraform deployment configuration, see [`ak-deployment/ak-gcp/`](https
 ### On-Prem / Kubernetes Deployment
 
 Deploy the queue pipeline to any Kubernetes cluster with the official Helm chart: an
-io-handler Deployment (REST API + Response Handler), an agent-runner Deployment, and an
+rest-gateway Deployment (REST API + Response Handler), an agent-runner Deployment, and an
 optional WebSocket gateway, over Kafka or NATS JetStream (or SQS on EKS). Your image supplies
 one entry file per component:
 
 ```python
-# app_io_handler.py
-from agentkernel.pipeline import IOHandler
+# app_rest_gateway.py
+from agentkernel.pipeline import RESTGateway
 
-IOHandler.run()
+RESTGateway.run()
 
 # app_agent_runner.py
 from agentkernel.openai import OpenAIModule
@@ -584,8 +584,8 @@ available on AWS ElastiCache at a lower price point than the Redis OSS engine:
 
 #### Conversation Thread Support
 
-Mounting `AgentThreadRequestHandler` (from `agentkernel.thread`) instead of the default REST handler
-enables persistent, named conversation threads keyed by `session_id`: it serves the standard chat routes
+Passing `ThreadRequestHandler` (from `agentkernel.thread`) as the chat handler,
+`RESTGateway.run(request_handler=ThreadRequestHandler())`, enables persistent, named conversation threads keyed by `session_id`: it serves the standard chat routes
 with thread recording, plus the read routes (`GET /api/v1/threads` and
 `GET /api/v1/threads/{session_id}`). The handler requires an `identity` block: every thread belongs to the
 authenticated principal, an anonymous request is a 401, and the listing returns the caller's own threads
@@ -729,7 +729,7 @@ delivers the stored prompt into the input queue as a plain chat request, so sche
 execution pipeline. The block also injects five agent tools (`create_schedule`, `list_schedules`,
 `get_schedule`, `update_schedule`, `delete_schedule`). The management routes
 (`GET`/`PUT`/`DELETE /api/v1/schedules`) are not mounted from config: the application mounts
-`ScheduleRESTRequestHandler` itself — `IOHandler.run(handlers=[ScheduleRESTRequestHandler()])` —
+`ScheduleRESTRequestHandler` itself — `RESTGateway.run(handlers=[ScheduleRESTRequestHandler()])` —
 and the handler requires an `identity` block. Every scheduling request needs an authenticated principal:
 it is the owner the task is stored under and that later reads and changes are checked against (an
 anonymous management request is a 401, an anonymous chat request with a `schedule` block a 403; there is
@@ -890,8 +890,7 @@ Configure queue-backed and serverless execution behavior.
     reply in one message (JSON under `rest_sync`, one `CHAT_RESPONSE` under `async`); `delta` sends one
     message per chunk (SSE under `rest_sync`, one `STREAM_CHUNK` per chunk ending with `done: true`
     under `async`). `rest_async` + `delta` and `realtime` + `complete` fail at config load. AWS
-    Lambda (REST router init) and ECS queue mode (`terraform plan`) refuse `rest_sync` + `delta`;
-    use `async` + `delta` there
+    Lambda refuses `rest_sync` + `delta` at REST router init; use `async` + `delta` there
   - **Environment Variable**: `AK_EXECUTION__MESSAGE_TYPE`
 
 - **Queues**
@@ -1301,13 +1300,12 @@ registry:
 
 #### AG-UI Configuration
 
-Mounting `AGUIRequestHandler` (from `agentkernel.agui`, requires the `agentkernel[agui]` extra — `pip
-install "agentkernel[agui]"`) is what enables the [AG-UI protocol](https://github.com/ag-ui-protocol/ag-ui)
-surface; the `agui` block only parameterizes it, and it never switches the surface on by itself.
-Mount `AGUIPipelineRequestHandler` through `IOHandler.run(handlers=[...])` instead to run the agent
-on the queue pipeline rather than inside the SSE request; same routes and events, and it refuses to
+Mounting `AGUIPipelineRequestHandler` (from `agentkernel.agui`, requires the `agentkernel[agui]` extra — `pip
+install "agentkernel[agui]"`) through `RESTGateway.run(handlers=[AGUIPipelineRequestHandler()])` is what enables
+the [AG-UI protocol](https://github.com/ag-ui-protocol/ag-ui) surface; the `agui` block only parameterizes it, and
+it never switches the surface on by itself. The agent runs on the queue pipeline, and the handler refuses to
 start unless the configured stores can serve a run from the runner process.
-`AGUIRequestHandler` refuses to construct without an `identity` block and answers an anonymous request
+`AGUIPipelineRequestHandler` refuses to construct without an `identity` block and answers an anonymous request
 with a 401, since AG-UI runs agents on a caller's behalf and has no anonymous mode. Only agents whose runner declares
 `supports_streaming = True` are reachable (currently every built-in adapter: OpenAI Agents SDK, LangGraph, Google ADK,
 Pydantic AI, Microsoft Agent Framework, Claude Agent SDK, CrewAI and Smolagents). See `examples/api/agui`.
@@ -1972,7 +1970,7 @@ session:
     url: redis://localhost:6379
     ttl: 604800
     prefix: "ak:sessions:"
-thread: # optional; configures Conversation Thread Support (enabled by mounting AgentThreadRequestHandler)
+thread: # optional; configures Conversation Thread Support (enabled by mounting ThreadRequestHandler)
   type: redis
   redis:
     url: redis://localhost:6379

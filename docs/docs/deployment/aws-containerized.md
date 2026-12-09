@@ -6,54 +6,18 @@ sidebar_position: 4
 
 Deploy agents to AWS ECS Fargate for consistent, low-latency execution.
 
-Three topologies are supported:
+Every deployment runs an IO container and a separate Agent Runner service over SQS. Two topologies are supported:
 
 | Mode | Containers | Selected by | Best for |
 |------|-----------|-------------|----------|
-| **Simple REST** | One (runs `RESTAPI`) | `queue_mode = false` (default) in Terraform; app entrypoint `RESTAPI.run` | Moderate traffic, simplest setup |
-| **Scalable queue mode** | Two (IO container + Agent Runner service) | `queue_mode = true`, `execution_mode = "rest_sync"` or `"rest_async"` in Terraform; entrypoints `IOHandler.run` + `AgentRunner.run` (both `from agentkernel.pipeline`); `execution.queues.*` config | High throughput, long-running agents, backpressure control |
-| **WebSocket mode** | One (direct) or two (queue, same split as above) | `execution_mode = "async"` in Terraform (`message_type = "delta"` for chunks) | Real-time, bidirectional, connection-based interactions |
+| **Scalable queue mode** | Two (IO container + Agent Runner service) | `execution_mode = "rest_sync"` or `"rest_async"` in Terraform; entrypoints `RESTGateway.run` + `AgentRunner.run` (both `from agentkernel.pipeline`); `execution.queues.*` config | REST clients; high throughput, long-running agents, backpressure control |
+| **WebSocket mode** | Two (same split as above) | `execution_mode = "async"` in Terraform (`message_type = "delta"` for chunks) | Real-time, bidirectional, connection-based interactions |
+
+Upgrading a deployment from an earlier release? See [Migrate to Queue Mode](./migrate-to-queue-mode).
 
 :::note Protocol support
-ECS containers serve JSON REST by default. **SSE event streaming** (`execution.mode: rest_sync` with `execution.message_type: delta`) is available in the **Simple REST** topology (single container running `RESTAPI`) with streaming-capable frameworks. It is also available in **queue mode**, where the gateway is a REST API with `responseTransferMode: STREAM` rather than an HTTP API that buffers; queue-mode SSE needs a Redis or Valkey response store, because DynamoDB cannot stream chunks. **WebSocket mode** is also available on ECS via a WebSocket API Gateway (see [WebSocket Mode](#websocket-mode) below) as `execution_mode = "async"` with either `message_type = "complete"` (one `CHAT_RESPONSE` push per reply, the default) or `message_type = "delta"` (one `STREAM_CHUNK` push per stream event). `execution_mode = "stream"` was removed and fails at `terraform plan`; use `execution_mode = "async"` with `message_type = "delta"`.
+ECS containers serve JSON REST by default. **SSE event streaming** (`execution.mode: rest_sync` with `execution.message_type: delta`) is available because the gateway is a REST API with `responseTransferMode: STREAM` rather than an HTTP API that buffers; SSE needs a Redis or Valkey response store, because DynamoDB cannot stream chunks. **WebSocket mode** is also available on ECS via a WebSocket API Gateway (see [WebSocket Mode](#websocket-mode) below) as `execution_mode = "async"` with either `message_type = "complete"` (one `CHAT_RESPONSE` push per reply, the default) or `message_type = "delta"` (one `STREAM_CHUNK` push per stream event). `execution_mode = "stream"` was removed and fails at `terraform plan`; use `execution_mode = "async"` with `message_type = "delta"`.
 :::
-
-## Simple REST Architecture
-
-A single ECS service runs the built-in FastAPI server; request handling and agent execution happen in the same container.
-
-```mermaid
-graph TB
-    A[User] --> B[API Gateway]
-    B --> LB[Application Load Balancer]
-    LB --> C[ECS Service]
-    C --> D[Fargate Task 1]
-    C --> E[Fargate Task 2]
-    C --> F[Fargate Task N]
-
-    D --> G["OAK<br/>RESTAPI + ChatService + Runtime"]
-    E --> G
-    F --> G
-
-    G --> H[(Redis / Valkey<br/>ElastiCache)]
-    G --> I[(DynamoDB)]
-
-    style C fill:#FF5E32,stroke:#fff,stroke-width:2px,color:#02284F
-```
-
-**Entrypoint (`app.py`)**:
-
-```python
-from agentkernel.api import RESTAPI
-from agentkernel.openai import OpenAIModule
-
-OpenAIModule([...])
-
-runner = RESTAPI.run
-
-if __name__ == "__main__":
-    runner()
-```
 
 ## Prerequisites
 
@@ -98,14 +62,14 @@ See the [ak-aws/containerized module docs](https://github.com/yaalalabs/agent-ke
 
 ## Scalable Queue Mode
 
-For high-throughput or long-running agents, use the two-container queue architecture.
+Every deployment uses the two-container queue architecture.
 The IO container and the Agent Runner are separate ECS services sharing SQS FIFO queues, so request ingestion and agent execution scale independently.
 
 ```mermaid
 graph LR
     A[Client] --> B[API Gateway]
     B --> C[ALB]
-    C --> D["IO Container<br/>(IOHandler)"]
+    C --> D["IO Container<br/>(RESTGateway)"]
 
     D -->|"enqueue (rest-api thread)"| E[/Input Queue<br/>SQS FIFO/]
     E --> G["Agent Runner container<br/>(AgentRunner)"]
@@ -126,7 +90,7 @@ Both containers are internally multi-threaded, managed by `ThreadRunner` (one da
 
 ```mermaid
 graph TB
-    subgraph IO["Container 1 - IO container (IOHandler.run, max_workers=2)"]
+    subgraph IO["Container 1 - IO container (RESTGateway.run, max_workers=2)"]
         T1["Thread rest-api<br/>uvicorn + RequestHandler<br/>POST /api/v1/chat · GET /api/v1/chat?request_id=..."]
         subgraph OC["Thread response-handler - ResponseHandler.start()"]
             OC1[response-handler-0]
@@ -163,9 +127,9 @@ graph TB
 
 **Failure and shutdown propagation**: if any consumer thread crashes, `ThreadRunner` triggers a graceful shutdown: it sets the shared `shutdown_event`, the sibling consumer threads finish their in-flight message and exit their loops, and then `os._exit(1)` is called so ECS restarts the task cleanly. The `rest-api` thread (uvicorn) never checks `shutdown_event` and is marked `awaited_on_shutdown=False`, so the drain doesn't wait on it; it is simply terminated when `os._exit(1)` fires. Per-message processing errors do **not** kill a consumer thread; the message is left undeleted and retried after the SQS visibility timeout.
 
-### Container 1: IO container (`IOHandler`)
+### Container 1: IO container (`RESTGateway`)
 
-`IOHandler.run()` starts two peer tasks via `ThreadRunner`:
+`RESTGateway.run()` starts two peer tasks via `ThreadRunner`:
 
 - **`rest-api` thread**: FastAPI/uvicorn serving the shared pipeline `RequestHandler` (`/api/v1/agents`, `/api/v1/chat`).
   - `POST /api/v1/chat`: validates `session_id` + `prompt`, generates a `request_id` (UUID), and enqueues to the Input Queue with `MessageGroupId = session_id` and `MessageDeduplicationId = request_id`. In `rest_sync` mode it then polls the response store for that `request_id` and returns the reply on the same connection (504 if it never arrives); in `rest_async` mode it returns `{"status": "ACCEPTED", "request_id": ...}` immediately.
@@ -176,9 +140,9 @@ graph TB
 **Entrypoint (`app_rest_service.py`)** (no agent definitions):
 
 ```python
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 
-runner = IOHandler.run
+runner = RESTGateway.run
 
 if __name__ == "__main__":
     runner()
@@ -186,7 +150,7 @@ if __name__ == "__main__":
 
 The REST routes authenticate through the `identity` block in `config.yaml`: the identity
 dependency is bound onto every REST route before the `rest-api` thread starts (see
-[Authentication](#authentication)), and `IOHandler.run(handlers=[...])` only adds REST handlers
+[Authentication](#authentication)), and `RESTGateway.run(handlers=[...])` only adds REST handlers
 beside the defaults. The same block authenticates the WebSocket `$connect` handshake when
 [WebSocket Mode](#websocket-mode) is enabled, so one configuration covers both protocols; WebSocket
 mode refuses to start without it.
@@ -217,11 +181,11 @@ commands, SQS message shapes and attributes are unchanged, so rolling deploys wo
 | Removed | Use instead |
 |---------|-------------|
 | `ECSAgentRunner.run` (and `ECSStreamAgentRunner`, `ECSRealtimeAgentRunner`) | `AgentRunner.run` (`from agentkernel.pipeline import AgentRunner`) |
-| `ECSIOHandler.run` | `IOHandler.run` (`from agentkernel.pipeline import IOHandler`) in REST modes; `AWSWebsocketAPI.run` (`from agentkernel.aws import AWSWebsocketAPI`) in WebSocket mode |
-| `ECSOutputConsumer`, `AWSRestAPI`, `ECSQueueRequestHandler` | Nothing: `IOHandler.run` starts the shared `ResponseHandler` and `RequestHandler` itself |
+| `ECSIOHandler.run` | `RESTGateway.run` (`from agentkernel.pipeline import RESTGateway`) in REST modes; `AWSWebsocketAPI.run` (`from agentkernel.aws import AWSWebsocketAPI`) in WebSocket mode |
+| `ECSOutputConsumer`, `AWSRestAPI`, `ECSQueueRequestHandler` | Nothing: `RESTGateway.run` starts the shared `ResponseHandler` and `RequestHandler` itself |
 
 **REST 400 error body changes shape.** A chat request refused before it reaches the queue (missing
-`session_id` or prompt, or one the agent service would refuse) now returns the same body as direct mode.
+`session_id` or prompt, or one the agent service would refuse) now returns the standard chat error body.
 `detail` is an object, not a string. Clients that read `detail` as a string must read `detail.error` instead:
 
 | Case | Before | After |
@@ -232,10 +196,9 @@ commands, SQS message shapes and attributes are unchanged, so rolling deploys wo
 
 ### Terraform
 
-Enable queue mode in the `yaalalabs/ak-containerized/aws` module:
+Configure both services in the `yaalalabs/ak-containerized/aws` module:
 
 ```hcl
-queue_mode     = true
 execution_mode = "rest_sync"   # or "rest_async"
 
 rest_service = {
@@ -274,18 +237,16 @@ For queue mode internals see [Queue Mode Guide](../advanced/queue-mode-guide.md)
 ## Scheduling (EventBridge Scheduler)
 
 Deferred and recurring chats run on AWS EventBridge Scheduler, which delivers each occurrence as a
-trigger message to the Input Queue. **Scheduling requires `queue_mode = true`**: there is no
-non-queue path for it.
+trigger message to the Input Queue.
 
 Two Terraform variables turn on the infrastructure, both `false` by default and fully `count`-gated:
 
 | Variable | Description | Type | Default |
 |---|---|---|---|
-| `enable_scheduling` | Create the EventBridge Scheduler schedule group and the execution role Scheduler assumes to deliver triggers to the Input Queue, grant both ECS task roles `scheduler:*Schedule` + `iam:PassRole`, and inject their coordinates. Requires `queue_mode = true`. | `bool` | `false` |
+| `enable_scheduling` | Create the EventBridge Scheduler schedule group and the execution role Scheduler assumes to deliver triggers to the Input Queue, grant both ECS task roles `scheduler:*Schedule` + `iam:PassRole`, and inject their coordinates. | `bool` | `false` |
 | `create_dynamodb_schedule_table` | Create the DynamoDB schedule store table (partition `task_id`, no sort key, no GSI, TTL on `expiry_time`) and inject its generated name as `AK_SCHEDULE__STORE__DYNAMODB__TABLE_NAME` | `bool` | `false` |
 
 ```hcl
-queue_mode                     = true
 enable_scheduling              = true
 create_dynamodb_schedule_table = true
 ```
@@ -327,7 +288,7 @@ passed through Terraform as environment variables. One variable, `false` by defa
 
 | Variable | Description | Type | Default |
 |---|---|---|---|
-| `ssm_enabled` | Grant the ECS task roles that resolve framework credentials (the REST service; plus the agent runner when `queue_mode = true`) `ssm:GetParameter` (and nothing else) on `arn:aws:ssm:<region>:<account>:parameter/ak/<prefix>/*` and inject `AK_SECRET__PREFIX = <prefix>` | `bool` | `false` |
+| `ssm_enabled` | Grant the ECS task roles that resolve framework credentials (the REST service and the agent runner) `ssm:GetParameter` (and nothing else) on `arn:aws:ssm:<region>:<account>:parameter/ak/<prefix>/*` and inject `AK_SECRET__PREFIX = <prefix>` | `bool` | `false` |
 
 ```hcl
 ssm_enabled = true
@@ -366,16 +327,12 @@ instead of (or alongside) the REST API. Since WebSocket API Gateway only support
 `rest-service` module adds an internal NLB in front of the existing ALB whenever WebSocket
 mode is enabled: the same ECS service serves both REST and WebSocket ingress.
 
-Both queue topologies from above are supported:
-
-- **Direct** (`queue_mode = false`): the single container authenticates `$connect`, runs the
-  agent inline via `ChatService`, and pushes the reply back over the same connection.
-- **Queue** (`queue_mode = true`): the same two-container split as [Scalable Queue
-  Mode](#scalable-queue-mode): the IO container enqueues chat frames and its Response
-  Handler pushes replies over the socket instead of writing to a response store; the Agent
-  Runner is unchanged. The IO entrypoint is `AWSWebsocketAPI.run()`: with a queue configured it
-  hands off to `IOHandler.run`, which pushes each reply through the API Gateway Management API
-  to the message's `endpoint_url`, using the connection table `$connect` writes.
+It uses the same two-container split as [Scalable Queue Mode](#scalable-queue-mode): the IO
+container enqueues chat frames and its Response Handler pushes replies over the socket instead of
+writing to a response store; the Agent Runner is unchanged. The IO entrypoint is
+`AWSWebsocketAPI.run()`: it hands off to `RESTGateway.run`, which pushes each reply through the API
+Gateway Management API to the message's `endpoint_url`, using the connection table `$connect`
+writes. It refuses any `execution.queues.type` but `sqs`.
 
 ```mermaid
 graph TB
@@ -385,8 +342,7 @@ graph TB
     LB --> C["ECS Service<br/>(AWSWebsocketAPI)"]
 
     C -->|"$connect / $disconnect"| D[(DynamoDB<br/>Connections Table)]
-    C -->|"queue_mode=false: run inline"| E["ChatService"]
-    C -->|"queue_mode=true: enqueue"| F[/Input Queue/]
+    C -->|"enqueue"| F[/Input Queue/]
     F --> G["Agent Runner<br/>(AgentRunner)"]
     G --> H[/Output Queue/]
     H -->|"push via PostToConnection"| C
@@ -446,14 +402,19 @@ module "containerized_agents" {
   # ... prefix / region / vpc_id / private_subnet_ids ...
 
   rest_service = {
-    package_path   = "../dist"
+    package_path   = "../dist-rest-service"
+    command        = ["python", "app_rest_service.py"]
     container_port = 8000
+  }
+
+  agent_runner = {
+    package_path = "../dist-agent-runner"
+    command      = ["python", "app_agent_runner.py"]
     environment_variables = {
       OPENAI_API_KEY = var.openai_api_key
     }
   }
 
-  queue_mode     = false          # or true for the two-container queue variant
   execution_mode = "async"
   message_type   = "complete"     # "delta" delivers the reply as STREAM_CHUNK messages instead
   ws_chat_route  = "chat"         # optional, defaults to "chat"
@@ -475,8 +436,8 @@ instead of stored. `gateway_endpoints` specifically has a Terraform validation r
 it in `async` mode.
 
 For the full examples see [examples/aws-containerized/openai-websocket-scalable](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-websocket-scalable)
-(queue mode, async) and [examples/aws-containerized/openai-stream-queue-mode](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-stream-queue-mode)
-(queue mode, async + delta).
+(async) and [examples/aws-containerized/openai-stream-queue-mode](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-stream-queue-mode)
+(async + delta).
 
 ## Advantages
 
@@ -544,12 +505,12 @@ Application Load Balancer performs continuous health monitoring:
 
 ECS Service auto-scaling maintains capacity during failures and load spikes.
 
-In queue mode, the Agent Runner scales automatically based on queue depth using a custom CloudWatch metric (`Custom/ECS/BacklogPerTask`). A Lambda function runs every minute, computes `BacklogPerTask = QueueDepth / max(RunningTasks, 1)`, and a Target Tracking policy adjusts the task count to keep this metric at or below `backlog_target`.
+The Agent Runner scales automatically based on queue depth using a custom CloudWatch metric (`Custom/ECS/BacklogPerTask`). A Lambda function runs every minute, computes `BacklogPerTask = QueueDepth / max(RunningTasks, 1)`, and a Target Tracking policy adjusts the task count to keep this metric at or below `backlog_target`.
 
 Enable this in the `scaling_config` block; see [Scalable Queue Mode](#scalable-queue-mode) for configuration details.
 
 **Auto-scaling triggers:**
-- Queue backlog per task (queue mode, recommended)
+- Queue backlog per task (recommended)
 - CPU utilization
 - Memory utilization
 - Custom CloudWatch metrics

@@ -151,7 +151,7 @@ Timing traps that only live brokers catch (both found on real servers, invisible
 
 ## Step 5: Example
 
-Add `examples/transport/<name>/`: a two-process app (`IOHandler.run()` / `AgentRunner.run()`
+Add `examples/transport/<name>/`: a two-process app (`RESTGateway.run()` / `AgentRunner.run()`
 behind one `app.py`), a `config.yaml` with commented tuning values, a docker compose stack
 with a healthcheck (the CI job relies on `up -d --wait <service>`), a `<name>_tester.py`
 harness (bring the stack up, provision what OAK deliberately does not, inspect

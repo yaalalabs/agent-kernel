@@ -290,7 +290,7 @@ class TestThreadContentEncoding:
         assert "None" not in content
 
     def test_both_paths_record_the_same_pair(self):
-        """The queue path and the direct path hold different types for the same reply."""
+        """A reply object, and its body content with the label held beside it (as the runner has it), record one pair."""
         content = {"version": "v1.0", "createSurface": {"surfaceId": "s1"}}
         reply = AgentReplyAny(content=content, media_type=MEDIA_TYPE)
 

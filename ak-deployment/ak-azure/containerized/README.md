@@ -1,6 +1,6 @@
 # Open Agent Kernel - Azure Containerized Module
 
-A comprehensive Terraform module for deploying containerized applications on Azure using Container Apps, with API Management (APIM), and optional Redis or Cosmos DB integration.
+A comprehensive Terraform module for deploying containerized applications on Azure using Container Apps, with API Management (APIM), a KEDA-scaled agent runner over Azure Service Bus, Redis as the response store, and optional Cosmos DB integration.
 
 ## 📋 Overview
 
@@ -9,10 +9,10 @@ This module provides a complete containerized deployment solution on Azure:
 - 🐳 **Azure Container Apps**: Serverless container orchestration with auto-scaling in a single environment
 - 🌐 **API Management (APIM)**: Developer SKU API gateway with routing, policies, and monitoring
 - 🔒 **VNet Integration**: Private networking with specialized subnets for functions and infrastructure
-- 💾 **State Management**: Optional Azure Managed Redis or Cosmos DB Table API for session/state persistence
+- 💾 **State Management**: Azure Managed Redis (always created, as the response store) or Cosmos DB Table API for session persistence
 - 📊 **Application Insights**: Container logs, metrics, and distributed tracing
 - 🏗️ **Automated Build**: Docker image building and ACR management with private endpoints
-- 📨 **Queue Mode (optional)**: Azure Service Bus input/output queues with a KEDA-scaled agent runner app
+- 📨 **Queue Pipeline**: Azure Service Bus input/output queues with a KEDA-scaled agent runner app
 
 Perfect for microservices, web applications, APIs requiring persistent connections, and applications needing API management capabilities.
 
@@ -142,9 +142,7 @@ module "container_app_redis" {
   public_subnet_cidrs   = ["10.1.1.0/24", "10.1.2.0/24"]
   private_subnet_cidrs  = ["10.1.10.0/23", "10.1.12.0/23"]
   
-  # Enable Redis Enterprise
-  create_redis_cluster = true
-  is_production       = true  # Uses Balanced_B5 SKU
+  is_production = true  # Redis uses the Balanced_B5 SKU
   
   # Container Configuration
   container_min_replicas = 2
@@ -240,11 +238,13 @@ module "container_app_cosmosdb" {
 #### Redis Configuration
 | Name | Description | Type | Default | Required |
 |------|-------------|------|---------|:--------:|
-| `create_redis_cluster` | Enable Azure Managed Redis Enterprise | `bool` | `false` | no |
 | `is_production` | Production environment flag (affects Redis SKU) | `bool` | `false` | no |
 
-**Redis Environment Variables (Auto-injected when enabled)**:
-- `AK_SESSION__REDIS__URL`: Complete Redis connection URL with authentication
+The module always creates Azure Managed Redis: it holds the replies the edge waits on, and the sessions when
+`config.yaml` selects `session.type: redis`.
+
+**Redis Environment Variables (always injected)**:
+- `AK_SESSION__REDIS__URL` and `AK_EXECUTION__RESPONSE_STORE__REDIS__URL`: Complete Redis connection URL with authentication
 
 #### Cosmos DB Configuration
 | Name | Description | Type | Default | Required |
@@ -261,14 +261,16 @@ module "container_app_cosmosdb" {
 - `AK_SESSION__COSMOSDB__TABLE_ENDPOINT`: Table API endpoint URL
 - `AK_SESSION__COSMOSDB__CONNECTION_STRING`: Connection string (stored as secret)
 
-### Queue Mode Configuration
+### Queue Configuration
+
+Every deployment runs an edge app and a KEDA-scaled agent runner app over Azure Service Bus. Moving from a
+single Container App? See [Migrate to queue mode](https://kernel.yaala.ai/docs/deployment/migrate-to-queue-mode).
 
 | Name | Description | Type | Default | Required |
 |------|-------------|------|---------|:--------:|
-| `queue_mode` | Split into an edge app and a KEDA-scaled agent runner app over Azure Service Bus (requires `create_redis_cluster = true`) | `bool` | `false` | no |
 | `agent_runner_command` | Command the agent runner app starts in the shared image | `list(string)` | `["python", "app_agent_runner.py"]` | no |
 
-With `queue_mode = true` the module adds:
+The module creates:
 - A Standard Service Bus namespace (`<prefix>-queues`, local auth off) with session-enabled, duplicate-detecting
   `input` and `output` queues (lock 1 minute, max delivery count 4: one above Open Agent Kernel's default
   `max_receive_count` of 3).
@@ -285,10 +287,10 @@ the module injects only coordinates, into both apps:
   a `max_receive_count` set there is ignored: it is pinned to stay one below the queues' max delivery count.
 - `AK_EXECUTION__RESPONSE_STORE__REDIS__URL` and `AK_SESSION__REDIS__URL`, both from the `redis-url` secret
 
-The image's default command is the edge (`IOHandler.run()`); the runner overrides it with `agent_runner_command`
-(`AgentRunner.run()`). WebSocket is not supported in Azure queue mode.
+The image's default command is the edge (`RESTGateway.run()`); the runner overrides it with `agent_runner_command`
+(`AgentRunner.run()`). WebSocket is not supported on Azure.
 
-**File uploads in queue mode.** The `-multipart` route works in queue mode. The edge saves each uploaded
+**File uploads.** The `-multipart` route works: the edge saves each uploaded
 file to the multimodal attachment store and queues only its ID, so both apps need `multimodal.enabled: true`
 and the same shared store (`storage_type: redis` with the same `multimodal.redis.url`, or `dynamodb`).
 Without one, requests that carry files get a 400; text chats still work, and the edge logs a warning at
@@ -306,21 +308,21 @@ startup. Check your API Management tier's request size limit against `api.max_fi
 | `application_insights_connection_string` | Application Insights connection string (sensitive) | `InstrumentationKey=...` |
 | `container_registry_login_server` | ACR login server | `myappprodreg123abc.azurecr.io` |
 | `vnet_id` | VNet ID (created or used) | `/subscriptions/.../virtualNetworks/myapp-prod-vnet` |
-| `redis_url` | Redis connection URL (if enabled, sensitive) | `rediss://:password@hostname:10000` |
+| `redis_url` | Redis connection URL (sensitive) | `rediss://:password@hostname:10000` |
 | `cosmosdb_table_name` | Cosmos DB table name (if enabled) | `myapp-prod-api-session_store` |
 | `cosmosdb_endpoint` | Cosmos DB endpoint (if enabled, sensitive) | `https://myapp-prod-api-cosmos.table.cosmos.azure.com` |
-| `servicebus_namespace` | Service Bus namespace FQDN (queue mode only) | `myapp-prod-api-queues.servicebus.windows.net` |
-| `servicebus_namespace_id` | Service Bus namespace resource ID (queue mode only) | `/subscriptions/.../namespaces/myapp-prod-api-queues` |
-| `servicebus_input_queue` | Service Bus input queue name (queue mode only) | `input` |
-| `servicebus_output_queue` | Service Bus output queue name (queue mode only) | `output` |
-| `agent_runner_name` | Agent runner Container App name (queue mode only) | `myapp-prod-api-runner` |
+| `servicebus_namespace` | Service Bus namespace FQDN | `myapp-prod-api-queues.servicebus.windows.net` |
+| `servicebus_namespace_id` | Service Bus namespace resource ID | `/subscriptions/.../namespaces/myapp-prod-api-queues` |
+| `servicebus_input_queue` | Service Bus input queue name | `input` |
+| `servicebus_output_queue` | Service Bus output queue name | `output` |
+| `agent_runner_name` | Agent runner Container App name | `myapp-prod-api-runner` |
 
 ## ✨ Features
 
 ### 🐳 Azure Container Apps Configuration
 
 **Single Container App Environment**:
-- One Container App Environment hosts one Container App
+- One Container App Environment hosts the edge app and the agent runner app
 - Serverless container orchestration with auto-scaling
 - Internal load balancer enabled for secure access via APIM
 - Automatic CPU/Memory allocation based on `is_production` flag:
@@ -426,7 +428,7 @@ https://{apim-name}.azure-api.net/{api_base_path}/{version}/{endpoint}
 ```
 
 **Key Architecture Points**:
-- **Single Container App Environment**: One environment hosts one Container App (not multiple apps)
+- **Single Container App Environment**: One environment hosts the edge app and the agent runner app
 - **APIM Developer SKU**: Cost-effective tier suitable for development and testing
 - **Internal Load Balancer**: Container App uses internal LB, accessed via APIM
 - **Function Subnet**: Container App Environment deployed in the function subnet (subnet 2)
@@ -443,7 +445,7 @@ environment_variables = {
   DATABASE_URL  = "postgresql://..."
   REDIS_ENABLED = "true"
   # Auto-injected variables:
-  # AK_SESSION__REDIS__URL (if Redis enabled)
+  # AK_SESSION__REDIS__URL (always injected)
   # AK_SESSION__COSMOSDB__TABLE_NAME (if Cosmos DB enabled)
   # AK_SESSION__COSMOSDB__TABLE_ENDPOINT (if Cosmos DB enabled)
   # APPLICATIONINSIGHTS_CONNECTION_STRING (always injected)
@@ -545,7 +547,7 @@ async def health_check():
 
 ---
 
-**Note**: This module creates a single Container App Environment hosting one Container App. The APIM Developer SKU provides cost-effective API management suitable for development and testing scenarios. For production workloads requiring SLA guarantees, consider upgrading to higher APIM tiers.
+**Note**: This module creates a single Container App Environment hosting the edge and agent runner Container Apps. The APIM Developer SKU provides cost-effective API management suitable for development and testing scenarios. For production workloads requiring SLA guarantees, consider upgrading to higher APIM tiers.
 
 ## License
 

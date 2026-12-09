@@ -1,7 +1,7 @@
 """CloudRun.run (spec #886 §6): the Cloud Run entry point always starts the pipeline's RESTGateway.
 
-On the default in_memory transport that is the single-process topology RESTAPI.run() booted
-before; on a broker transport it is the queue-mode edge. Modes whose replies are pushed to a
+On the default in_memory transport that is the single-process pipeline; on a broker transport it
+is the web tier only. Modes whose replies are pushed to a
 specific instance are refused on a broker transport, because Cloud Run instances are not
 individually addressable.
 """
@@ -43,7 +43,6 @@ def _configure(monkeypatch, transport: str, mode: ExecutionMode | None = None) -
 
 
 def test_in_memory_with_no_arguments_starts_the_single_process_pipeline(monkeypatch, calls):
-    """Exactly what RESTAPI.run() did before: it handed this case to RESTGateway.run()."""
     _configure(monkeypatch, "in_memory")
 
     CloudRun.run()
@@ -52,7 +51,7 @@ def test_in_memory_with_no_arguments_starts_the_single_process_pipeline(monkeypa
 
 
 @pytest.mark.parametrize("mode", [None, ExecutionMode.REST_SYNC, ExecutionMode.REST_ASYNC])
-def test_a_broker_transport_starts_the_queue_mode_edge(monkeypatch, calls, mode):
+def test_a_broker_transport_starts_the_web_tier_only(monkeypatch, calls, mode):
     _configure(monkeypatch, "pubsub", mode)
 
     CloudRun.run()

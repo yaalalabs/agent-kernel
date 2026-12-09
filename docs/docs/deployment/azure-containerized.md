@@ -7,7 +7,7 @@ sidebar_position: 6
 Deploy agents to Azure Container Apps for consistent, low-latency execution.
 
 :::note Supported execution modes
-Container Apps runs Open Agent Kernel's built-in REST server (`RESTAPI.run`), so it supports synchronous JSON REST **and SSE event streaming** (`execution.mode: rest_sync` with `execution.message_type: delta`) with any built-in framework adapter (OpenAI Agents SDK, CrewAI, LangGraph, Google ADK, Smolagents, Pydantic AI, Microsoft Agent Framework, Claude Agent SDK). Queue-based execution and WebSocket delivery are currently AWS-only; see the [Deployment Overview](./overview#execution-modes).
+Container Apps runs Open Agent Kernel's REST gateway (`RESTGateway.run`) in front of an agent runner over Service Bus (see [Queue Mode](#queue-mode-service-bus)), so it supports synchronous JSON REST **and SSE event streaming** (`execution.mode: rest_sync` with `execution.message_type: delta`) with any built-in framework adapter (OpenAI Agents SDK, CrewAI, LangGraph, Google ADK, Smolagents, Pydantic AI, Microsoft Agent Framework, Claude Agent SDK). WebSocket delivery is currently AWS-only; see the [Deployment Overview](./overview#execution-modes). Upgrading a deployment from an earlier release? See [Migrate to Queue Mode](./migrate-to-queue-mode).
 :::
 
 ## Architecture
@@ -290,24 +290,16 @@ export AK_SESSION__COSMOSDB__TABLE_NAME=sessions
 
 ## Queue Mode (Service Bus)
 
-Set `queue_mode = true` on the `ak-containerized/azurerm` module to split the deployment in two: the
-existing Container App becomes the edge (REST behind APIM, `IOHandler.run()`), and a second, ingress-less
-agent runner app (`AgentRunner.run()`) works the queue. The module adds:
+The `ak-containerized/azurerm` module always splits the deployment in two: the Container App is the
+edge (REST behind APIM, `RESTGateway.run()`), and a second, ingress-less agent runner app
+(`AgentRunner.run()`) works the queue. The module creates:
 
 - A Standard Service Bus namespace (`<prefix>-queues`, key-based access off) with session-enabled `input` and
   `output` queues
 - The agent runner app, started with `agent_runner_command` (default `["python", "app_agent_runner.py"]`) in
   the same image, and scaled by KEDA on the input queue's length
 - Managed-identity roles for both apps at queue scope
-
-```hcl
-module "agent" {
-  source               = "yaalalabs/ak-containerized/azurerm"
-  # ...
-  queue_mode           = true
-  create_redis_cluster = true   # required: the response store the edge reads replies from
-}
-```
+- An Azure Cache for Redis, the response store the edge reads replies from
 
 Your `config.yaml` declares `execution.queues.type: servicebus` and `execution.response_store.type: redis`; the
 module injects the queue URLs and the Redis URL. Supported modes are `rest_sync` and `rest_async`. WebSocket

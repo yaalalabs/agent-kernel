@@ -52,7 +52,7 @@ Please read the [following](https://github.com/yaalalabs/agent-kernel/tree/devel
 ```
 from agents import Agent as OpenAIAgent
 from agentkernel.integration.adapter import WebhookRESTRequestHandler
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.openai import OpenAIModule
 from agentkernel.slack import SlackInboundAdapter
 
@@ -67,6 +67,6 @@ OpenAIModule([general_agent])
 
 if __name__ == "__main__":
     handler = SlackInboundAdapter()
-    IOHandler.run(handlers=[WebhookRESTRequestHandler(SlackInboundAdapter())])
+    RESTGateway.run(handlers=[WebhookRESTRequestHandler(SlackInboundAdapter())])
 ```
 

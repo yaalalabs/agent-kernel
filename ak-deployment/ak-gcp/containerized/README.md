@@ -155,8 +155,7 @@ module "container_app_redis" {
   
   package_path = "${path.module}/dist"
   
-  # Enable Memorystore Redis for session storage
-  create_redis_cluster = true
+  # Memorystore is always created; select it for sessions with session.type: redis in config.yaml
   
   cpu                = "1"
   memory             = "512Mi"
@@ -222,8 +221,6 @@ module "container_app_vpc" {
   # Specify connector CIDR that doesn't overlap with existing subnets
   connector_cidr = "10.9.1.0/28"
   
-  create_redis_cluster = true
-  
   cpu                = "2"
   memory             = "2Gi"
   min_instance_count = 2
@@ -257,8 +254,7 @@ module "production_app" {
   memory  = "8Gi"
   timeout = 300
 
-  # Enable both Redis and Firestore
-  create_redis_cluster      = true
+  # Firestore for sessions (Memorystore is always created, as the response store)
   create_firestore_database = true
 
   # API throttling
@@ -283,9 +279,9 @@ module "production_app" {
 }
 ```
 
-### Queue Mode (Pub/Sub + Agent-Runner Service)
+### Queue Pipeline (Pub/Sub + Agent-Runner Service)
 
-Queue mode is the default (`queue_mode = true`). It splits the deployment in two: this service becomes the **edge** (REST API plus
+Every deployment runs in two parts: this service becomes the **edge** (REST API plus
 the response handler, started by `CloudRun.run()`), and a private Cloud Run **agent-runner service**
 runs the agents (`agentkernel.gcp.CloudRunAgentRunner.run()`): Pub/Sub pushes each request to it, and
 it publishes the reply, which the edge pulls. Replies are handed back through the Memorystore
@@ -305,7 +301,7 @@ module "queued_agents" {
   prefix       = "myapp-prod-api"
   package_path = "${path.module}/dist"
 
-  # queue_mode = true is the default; Memorystore is created as the response store
+  # Memorystore is always created as the response store
   execution_mode = "rest_sync" # or rest_async (POST, then poll GET on the chat endpoint)
 
   agent_runner = {
@@ -333,7 +329,7 @@ execution:
 instance, and Cloud Run instances are not individually addressable. Enable the
 `pubsub.googleapis.com` API first.
 
-**File uploads in queue mode.** The `-multipart` route is exposed. The edge saves each uploaded file
+**File uploads.** The `-multipart` route is exposed. The edge saves each uploaded file
 to the multimodal attachment store and queues only its ID, so the edge and the agent-runner service must
 read the same store, with identical settings in both:
 
@@ -346,8 +342,8 @@ multimodal:
 Without a shared store, requests that carry files get a 400; text chats still work, and the edge logs a
 warning at startup. API Gateway accepts request bodies up to 32 MB, above the default 10 MB `api.max_file_size`.
 
-Set `queue_mode = false` for the single-service deployment, where the agents run inside the
-service and nothing here (Pub/Sub, the agent-runner service, the automatic Memorystore) is created.
+The single-service deployment, where the agents ran inside this service, is gone. To move one, see
+[Migrate to queue mode](https://kernel.yaala.ai/docs/deployment/migrate-to-queue-mode).
 
 ## 📥 Inputs
 
@@ -416,7 +412,6 @@ gateway_endpoints = [
 
 | Name | Description | Type | Default | Required |
 |------|-------------|------|---------|:--------:|
-| `create_redis_cluster` | Create Memorystore Redis instance for agent memory. Queue mode always creates it, as its response store | `bool` | `false` | no |
 | `create_firestore_database` | Create Firestore database for agent session storage | `bool` | `false` | no |
 | `create_firestore_thread_collection` | Wire the Firestore-backed conversation thread store. Requires `create_firestore_database`; it reuses that database and writes to its own collection (created implicitly), provisioning no new resource. Injects the `AK_THREAD__FIRESTORE__*` connection vars. Thread support is enabled by the application declaring `thread.type: firestore` in `config.yaml`; setting this flag alone leaves threads on the in-memory backend. Note that enabling threads requires an authenticated caller: an `identity` block in `config.yaml` and a bearer token on every chat request. Behind API Gateway the caller's token reaches Cloud Run as `X-Forwarded-Authorization`, which only an identity provider of your own reads (see the Open Agent Kernel GCP deployment guide). | `bool` | `false` | no |
 
@@ -475,11 +470,10 @@ When `authorizer` is set, API Gateway validates JWT tokens in every request befo
 |------|-------------|------|---------|:--------:|
 | `log_retention_days` | Log retention in days for Cloud Logging. If set, updates project default log bucket retention | `number` | `null` | no |
 
-### Queue Mode Configuration
+### Queue Configuration
 
 | Name | Description | Type | Default | Required |
 |------|-------------|------|---------|:--------:|
-| `queue_mode` | Split into an edge service and an agent-runner service that Pub/Sub pushes requests to, creating Memorystore as the response store. `false` deploys the single service | `bool` | `true` | no |
 | `execution_mode` | `rest_sync` or `rest_async` (adds `GET` on the chat endpoint for polling). Injected as `AK_EXECUTION__MODE` | `string` | `"rest_sync"` | no |
 | `message_type` | `complete`, or `delta` for SSE under `rest_sync`. Injected as `AK_EXECUTION__MESSAGE_TYPE` when set | `string` | `null` | no |
 | `queue_config` | `input_queue_max_receive_count` / `output_queue_max_receive_count` (deliveries before a message is permanently failed and copied to its dead-letter topic) and `batch_size` (messages per pull) | `object` | `{ 5, 5, 1 }` | no |
@@ -496,9 +490,9 @@ When `authorizer` is set, API Gateway validates JWT tokens in every request befo
 | `api_gateway_id` | API Gateway ID | `myapp-prod-api-12345678-api` |
 | `agent_invoke_url` | Full agent invocation URL via API Gateway | `https://myapp-prod-api-12345678-gw-abc123.uc.gateway.dev/api/v1/chat` |
 | `authorizer_status` | JWT authorizer configuration status | `"JWT Authorizer configured (issuer: ...)"` or `"No authorizer configured: endpoints are publicly accessible"` |
-| `input_topic` | Pub/Sub topic carrying chat requests (queue mode only) | `myapp-prod-api-agent-input` |
-| `output_topic` | Pub/Sub topic carrying agent replies (queue mode only) | `myapp-prod-api-agent-output` |
-| `agent_runner_service` | Agent-runner Cloud Run service name (queue mode only) | `myapp-prod-api-runner` |
+| `input_topic` | Pub/Sub topic carrying chat requests | `myapp-prod-api-agent-input` |
+| `output_topic` | Pub/Sub topic carrying agent replies | `myapp-prod-api-agent-output` |
+| `agent_runner_service` | Agent-runner Cloud Run service name | `myapp-prod-api-runner` |
 
 ## ✨ Features
 
@@ -571,7 +565,7 @@ https://{gateway-id}.{region}.gateway.dev/{api_base_path}/{version}/{endpoint}
 ### 💾 State Management Options
 
 #### Memorystore Redis Integration
-**When `create_redis_cluster = true`**:
+**Always created** (the response store, and the session store when `config.yaml` selects `session.type: redis`):
 - Memorystore for Redis (managed Redis service)
 - Basic tier (1GB) for development
 - Standard tier (5GB+) for production with HA
@@ -741,7 +735,6 @@ locals {
       memory             = "512Mi"
       min_instance_count = 1  # Always-on for dev convenience
       max_instance_count = 5
-      create_redis       = false
       create_firestore   = true
     }
     prod = {
@@ -749,7 +742,6 @@ locals {
       memory             = "8Gi"
       min_instance_count = 3  # Multiple instances for HA
       max_instance_count = 50
-      create_redis       = true
       create_firestore   = true
     }
   }
@@ -764,7 +756,6 @@ module "api" {
   memory                    = local.env_config.memory
   min_instance_count        = local.env_config.min_instance_count
   max_instance_count        = local.env_config.max_instance_count
-  create_redis_cluster      = local.env_config.create_redis
   create_firestore_database = local.env_config.create_firestore
 }
 ```

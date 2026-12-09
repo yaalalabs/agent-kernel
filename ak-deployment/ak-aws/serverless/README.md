@@ -12,7 +12,7 @@ This module provides a complete serverless deployment solution:
 - 📦 **Flexible Deployment**: Support for ZIP packages, S3 storage, and container images
 - 🔒 **Security**: Code signing, IAM roles, and CloudWatch logging
 - 🔒 **Authorization**: Lambda-based API Gateway authorizer support; the framework's `APIGatewayAuthorizer` authenticates through the application's `identity` block
-- 📦 **Queue Mode**: SQS-driven async processing with agent runner and response handler functions
+- 📦 **Queue Pipeline**: every request goes through SQS to an agent runner Lambda, and a response handler Lambda stores the reply
 - 🏷️ **Best Practices**: Automatic runtime selection and resource tagging
 - 📊 **Monitoring**: CloudWatch logs with configurable retention
 
@@ -58,6 +58,10 @@ module "python_api" {
 
 ## 🚀 Usage
 
+Every deployment runs three Lambdas over SQS: the request handler (API Gateway's target), the agent runner
+(your agents) and the response handler (which stores each reply). Moving from a single-Lambda deployment? See
+[Migrate to queue mode](https://kernel.yaala.ai/docs/deployment/migrate-to-queue-mode).
+
 ### Basic Python API
 
 ```hcl
@@ -84,6 +88,20 @@ module "python_api" {
       LOG_LEVEL   = "info"
     }
   }
+
+  agent_runner = {
+    handler_path = "lambda_agent_runner.handler"
+    package_path = "${path.module}/dist/agent-runner.zip"
+    timeout      = 60
+  }
+
+  response_handler = {
+    handler_path = "lambda_response_handler.handler"
+    package_path = "${path.module}/dist/response-handler.zip"
+  }
+
+  # REST modes wait for the reply in a response store
+  create_dynamodb_response_store = true
 
   # API Gateway
   api_version    = "v1"
@@ -145,6 +163,8 @@ module "nodejs_api" {
     }
   }
 
+  # agent_runner, response_handler and a response store as in "Basic Python API"
+
   api_version    = "v2"
   agent_endpoint = "chat"
 }
@@ -171,7 +191,6 @@ module "websocket_api" {
   # WebSocket configuration
   execution_mode = "async"
   message_type   = "delta" # one STREAM_CHUNK per chunk; omit for one CHAT_RESPONSE per reply
-  queue_mode     = true
   
   # Customize WebSocket routes
   ws_chat_route = "conversation"  # Rename default chat route
@@ -188,7 +207,7 @@ module "websocket_api" {
     memory_size  = 256
   }
   
-  # Required for queue mode
+  # The agent runner and response handler Lambdas
   response_handler = {
     package_path = "${path.module}/dist/response-handler.zip"
   }
@@ -248,14 +267,16 @@ module "container_api" {
     }
   }
 
+  # agent_runner, response_handler and a response store as in "Basic Python API"
+
   api_version    = "v1"
   agent_endpoint = "process"
 }
 ```
 
-### Scalable Queue Mode with External S3 and ECR Artifacts
+### Scalable Deployment with External S3 and ECR Artifacts
 
-Use pre-built artifacts (S3 ZIPs for handlers, ECR image for agent runner) in queue mode:
+Use pre-built artifacts (S3 ZIPs for handlers, ECR image for agent runner):
 
 ```hcl
 module "scalable_agents" {
@@ -265,7 +286,6 @@ module "scalable_agents" {
   prefix               = "myapp-prod-scalable"
   product_display_name = "Scalable Agent API"
 
-  queue_mode     = true
   execution_mode = "rest_sync"
 
   create_dynamodb_memory_table   = true
@@ -460,9 +480,8 @@ downstream calls](https://kernel.yaala.ai/docs/next/advanced/identity-and-access
 | `product_display_name` | Human-readable product name for tagging | `string` | `"An Agent Kernel deployment"` | no |
 | `module_type` | Runtime type: `python` or `nodejs` | `string` | `"python"` | no |
 | `is_production` | Enable production features (code signing) | `bool` | `false` | no |
-| `enable_api_gateway` | Enable API Gateway and request handler Lambda (can only be false when queue_mode is true) | `bool` | `true` | no |
-| `queue_mode` | Enable SQS-driven processing with agent runner and response handler Lambdas | `bool` | `false` | no |
-| `execution_mode` | Execution mode: `rest_sync` (default), `rest_async` (queue mode only), or `async` (WebSocket). `async` creates a WebSocket API and requires `ws_connection_handler.package_path`. Cannot be `rest_async` when `queue_mode = false`. `stream` was removed and fails at `terraform plan`: use `async` with `message_type = "delta"`. | `string` | `"rest_sync"` | no |
+| `enable_api_gateway` | Enable API Gateway and request handler Lambda. When false, requests reach the agent runner only through the input queue (from EventBridge Scheduler, for example) | `bool` | `true` | no |
+| `execution_mode` | Execution mode: `rest_sync` (default), `rest_async`, or `async` (WebSocket). `async` creates a WebSocket API and requires `ws_connection_handler.package_path`. `stream` was removed and fails at `terraform plan`: use `async` with `message_type = "delta"`. | `string` | `"rest_sync"` | no |
 | `message_type` | Reply delivery, injected as `AK_EXECUTION__MESSAGE_TYPE`: `complete` (whole reply in one message) or `delta` (one message per chunk). `null` leaves Open Agent Kernel's default (`complete`). With `async`, `complete` pushes one `CHAT_RESPONSE` and `delta` pushes one `STREAM_CHUNK` per chunk, ending with `done: true`. On Lambda, use `delta` only with `async`: `rest_sync` + `delta` is refused at REST router init (the Lambda REST router does not stream), `rest_async` + `delta` fails at config load, and `LambdaWebhookHost` refuses `delta`. Terraform validates the value only; OAK checks the combination at startup. | `string` | `null` | no |
 | `event_source_mapping` | Event source mapping configuration for triggers | `any` | `[]` | no |
 | `environment_variables` | Environment variables for Lambda function | `map(string)` | `{}` | no |
@@ -483,13 +502,13 @@ downstream calls](https://kernel.yaala.ai/docs/next/advanced/identity-and-access
 | `create_valkey_cluster` | Create a Valkey (ElastiCache) cluster for Agent session memory | `bool` | `false` | no |
 | `create_dynamodb_memory_table` | Enable DynamoDB table for session storage | `bool` | `false` | no |
 | `create_dynamodb_thread_table` | Create a DynamoDB table for conversation thread storage and inject its generated name as `AK_THREAD__DYNAMODB__TABLE_NAME` into both Lambdas. Thread support is enabled by the application declaring `thread.type: dynamodb` in `config.yaml`; setting this flag alone leaves threads on the in-memory backend. Note that enabling threads requires an authenticated caller: an `identity` block in `config.yaml` and a bearer token on every chat request. | `bool` | `false` | no |
-| `enable_scheduling` | Create the EventBridge Scheduler schedule group and the execution role Scheduler assumes to deliver triggers to the Input Queue, grant both Lambda roles `scheduler:*Schedule` + `iam:PassRole` on them, and inject `AK_SCHEDULE__PROVIDER__EVENTBRIDGE__GROUP_NAME` / `__ROLE_ARN` / `__QUEUE_ARN`. **Requires `queue_mode = true`**, and flips the Input Queue to content-based deduplication (Scheduler cannot set a `MessageDeduplicationId`). The capability is enabled by the application declaring `schedule.provider.type: eventbridge` in `config.yaml`; setting this flag alone leaves scheduling on the in-process `local` provider. | `bool` | `false` | no |
-| `ssm_enabled` | Grant the Lambdas that resolve framework credentials (the request handler, which runs the agent when `queue_mode = false` and verifies messaging-integration webhooks, and, when `queue_mode = true`, the agent runner and the response handler, which delivers integration replies; plus the authorizer, whose identity provider resolves its credentials; never the WebSocket connection handler) `ssm:GetParameter` on `arn:aws:ssm:<region>:<account>:parameter/ak/<prefix>/*` and inject `AK_SECRET__PREFIX = <prefix>`. The capability is enabled by the application declaring `secret.provider.type: aws_ssm` in `config.yaml`, which then resolves a key such as `OPENAI_API_KEY` from `/ak/<prefix>/openai_api_key` whenever the environment variable of that name is unset or empty. **Terraform does not create the parameters**: create them yourself as `SecureString` (AWS-managed `alias/aws/ssm` key). | `bool` | `false` | no |
+| `enable_scheduling` | Create the EventBridge Scheduler schedule group and the execution role Scheduler assumes to deliver triggers to the Input Queue, grant both Lambda roles `scheduler:*Schedule` + `iam:PassRole` on them, and inject `AK_SCHEDULE__PROVIDER__EVENTBRIDGE__GROUP_NAME` / `__ROLE_ARN` / `__QUEUE_ARN`. Flips the Input Queue to content-based deduplication (Scheduler cannot set a `MessageDeduplicationId`). The capability is enabled by the application declaring `schedule.provider.type: eventbridge` in `config.yaml`; setting this flag alone leaves scheduling on the in-process `local` provider. | `bool` | `false` | no |
+| `ssm_enabled` | Grant the Lambdas that resolve framework credentials (the request handler, which verifies messaging-integration webhooks, the agent runner, and the response handler, which delivers integration replies; plus the authorizer, whose identity provider resolves its credentials; never the WebSocket connection handler) `ssm:GetParameter` on `arn:aws:ssm:<region>:<account>:parameter/ak/<prefix>/*` and inject `AK_SECRET__PREFIX = <prefix>`. The capability is enabled by the application declaring `secret.provider.type: aws_ssm` in `config.yaml`, which then resolves a key such as `OPENAI_API_KEY` from `/ak/<prefix>/openai_api_key` whenever the environment variable of that name is unset or empty. **Terraform does not create the parameters**: create them yourself as `SecureString` (AWS-managed `alias/aws/ssm` key). | `bool` | `false` | no |
 | `create_dynamodb_schedule_table` | Create a DynamoDB table for scheduled-task storage (partition `task_id`, no sort key, no GSI, TTL on `expiry_time`) and inject its generated name as `AK_SCHEDULE__STORE__DYNAMODB__TABLE_NAME` into both Lambdas. Requires the application to declare `schedule.store.type: dynamodb` in `config.yaml`. | `bool` | `false` | no |
 | `create_redis_response_store` | Create or reuse Redis for response storage. Must be `false` when `execution_mode = "async"` (Terraform validation enforces this). | `bool` | `false` | no |
 | `create_valkey_response_store` | Create or reuse Valkey for response storage. Must be `false` when `execution_mode = "async"` (Terraform validation enforces this). | `bool` | `false` | no |
 | `create_dynamodb_response_store` | Create a DynamoDB table for response storage. Must be `false` when `execution_mode = "async"` (Terraform validation enforces this). | `bool` | `false` | no |
-| `create_dynamodb_multimodal_memory_table` | Create a DynamoDB table for multimodal memory. The request handler gets the table in every mode, `queue_mode` included, because messaging integrations download and store attachments at the edge. | `bool` | `false` | no |
+| `create_dynamodb_multimodal_memory_table` | Create a DynamoDB table for multimodal memory. The request handler gets the table too, because messaging integrations download and store attachments at the edge. | `bool` | `false` | no |
 | `authorizer` | Authorizer configuration object (see table below). **Cannot be set** in WebSocket mode (`async`): authentication is handled by the connection handler Lambda. | `object` | `null` | no |
 | `request_handler` | Request handler configuration object (see table below) | `object` | `{}` | no |
 | `ws_connection_handler` | WebSocket connection handler configuration object (see table below). `package_path` is required when `execution_mode` is `async`. | `object` | `{}` | no |
@@ -604,7 +623,7 @@ This configuration creates WebSocket routes accessible via:
 | `layers` | List of Lambda layer ARNs to attach | `list(string)` | `[]` | no |
 | `cloudwatch_logs_retention_in_days` | CloudWatch log retention period in days | `number` | `90` | no |
 | `environment_variables` | Environment variables for the response handler | `map(string)` | `{}` | no |
-| `security_group_id` | Response handler security group ID (queue mode only). If not provided, a new one will be created | `string` | `null` | no |
+| `security_group_id` | Response handler security group ID. If not provided, a new one will be created | `string` | `null` | no |
 
 ### Agent Runner Object Structure
 
@@ -622,11 +641,11 @@ This configuration creates WebSocket routes accessible via:
 | `layers` | List of Lambda layer ARNs to attach | `list(string)` | `[]` | no |
 | `cloudwatch_logs_retention_in_days` | CloudWatch log retention period in days | `number` | `90` | no |
 | `environment_variables` | Environment variables for the agent runner | `map(string)` | `{}` | no |
-| `security_group_id` | Agent runner security group ID (queue mode only). If not provided, a new one will be created | `string` | `null` | no |
+| `security_group_id` | Agent runner security group ID. If not provided, a new one will be created | `string` | `null` | no |
 
 ### Queue Configuration
 
-The root `queue_config` object drives the SQS queues created for queue mode. All fields are optional and the defaults below match the module behavior.
+The root `queue_config` object drives the SQS queues the module creates. All fields are optional and the defaults below match the module behavior.
 
 | Field | Description | Type | Default | Required |
 |-------|-------------|------|---------|----------|
@@ -662,7 +681,7 @@ The root `queue_config` object drives the SQS queues created for queue mode. All
 | `batch_size` | Lambda batch size for queue event source mappings | `number` | `10` | no |
 | `maximum_batching_window_in_seconds` | Maximum time (in seconds) Lambda will wait to gather messages into a batch before triggering the Lambda function | `number` | `0` | no |
 
-**Note**: When `queue_mode = true`, the response handler and agent runner package paths must be provided. The queue configuration defaults can be used as-is, or you can override only the queue names and sizing values you need.
+**Note**: The response handler and agent runner packages must be provided. The queue configuration defaults can be used as-is, or you can override only the queue names and sizing values you need.
 
 ### Security Groups
 
@@ -674,8 +693,8 @@ module's per-service SG split.
 | Field | Object | Description | Type | Default | Required |
 |---|---|---|---|---|---|
 | `security_group_id` | `request_handler` | Request handler security group ID, also shared by the authorizer and WebSocket connection handler Lambdas. If not provided, a new one will be created | `string` | `null` | no |
-| `security_group_id` | `agent_runner` | Agent runner security group ID (queue mode only). If not provided, a new one will be created | `string` | `null` | no |
-| `security_group_id` | `response_handler` | Response handler security group ID (queue mode only). If not provided, a new one will be created | `string` | `null` | no |
+| `security_group_id` | `agent_runner` | Agent runner security group ID. If not provided, a new one will be created | `string` | `null` | no |
+| `security_group_id` | `response_handler` | Response handler security group ID. If not provided, a new one will be created | `string` | `null` | no |
 
 ```hcl
 request_handler = {
@@ -698,8 +717,7 @@ Each of the three is independent: you may provide any subset of them and let the
 rest. Useful when the deploying pipeline can't create security groups (no `ec2:CreateSecurityGroup`),
 when org policy disallows the default `0.0.0.0/0` egress these modules create, or when a downstream
 resource (e.g. RDS, ElastiCache) already has ingress rules referencing a specific, pre-approved
-security group. `agent_runner.security_group_id` and `response_handler.security_group_id` only have an
-effect when `queue_mode = true`.
+security group.
 
 A provided security group must permit the egress its Lambda needs (ElastiCache/Redis, DynamoDB, SQS,
 model APIs), since traffic fails at runtime (not at plan/apply) if it doesn't; the module-created SGs
@@ -717,8 +735,8 @@ are egress-all:
 | `agent_invoke_url` | Invoke URL for the agent chat endpoint |
 | `authorizer_status` | Status message indicating whether the authorizer Lambda will be created |
 | `request_handler_security_group_id` | Security group ID used for the request handler Lambda (also used by the authorizer and WebSocket connection handler Lambdas; created or provided) |
-| `agent_runner_security_group_id` | Security group ID used for the agent runner Lambda (created or provided; returns null when `queue_mode = false`) |
-| `response_handler_security_group_id` | Security group ID used for the response handler Lambda (created or provided; returns null when `queue_mode = false`) |
+| `agent_runner_security_group_id` | Security group ID used for the agent runner Lambda (created or provided) |
+| `response_handler_security_group_id` | Security group ID used for the response handler Lambda (created or provided) |
 | `request_handler_lambda_function_arn` | ARN of the request-handler Lambda function |
 | `request_handler_lambda_function_name` | Name of the request-handler Lambda function |
 | `request_handler_lambda_function_invoke_arn` | Invoke ARN for API Gateway integration |
@@ -729,31 +747,31 @@ are egress-all:
 | `api_gateway_execution_arn` | Execution ARN of the API Gateway REST API |
 | `api_gateway_cloudwatch_log_group_arn` | ARN of the CloudWatch log group for API Gateway |
 | `api_gateway_cloudwatch_log_group_name` | Name of the CloudWatch log group for API Gateway |
-| `response_handler_lambda_function_arn` | ARN of the response handler Lambda function (returns null when `queue_mode = false`) |
-| `response_handler_lambda_function_name` | Name of the response handler Lambda function (returns null when `queue_mode = false`) |
-| `response_handler_lambda_function_invoke_arn` | Invoke ARN of the response handler Lambda function (returns null when `queue_mode = false`) |
-| `response_handler_lambda_role_arn` | ARN of the response handler Lambda execution role (returns null when `queue_mode = false`) |
-| `response_handler_lambda_role_name` | Name of the response handler Lambda execution role (returns null when `queue_mode = false`) |
-| `agent_runner_lambda_function_arn` | ARN of the agent runner Lambda function (returns null when `queue_mode = false`) |
-| `agent_runner_lambda_function_name` | Name of the agent runner Lambda function (returns null when `queue_mode = false`) |
-| `agent_runner_lambda_function_invoke_arn` | Invoke ARN of the agent runner Lambda function (returns null when `queue_mode = false`) |
+| `response_handler_lambda_function_arn` | ARN of the response handler Lambda function |
+| `response_handler_lambda_function_name` | Name of the response handler Lambda function |
+| `response_handler_lambda_function_invoke_arn` | Invoke ARN of the response handler Lambda function |
+| `response_handler_lambda_role_arn` | ARN of the response handler Lambda execution role |
+| `response_handler_lambda_role_name` | Name of the response handler Lambda execution role |
+| `agent_runner_lambda_function_arn` | ARN of the agent runner Lambda function |
+| `agent_runner_lambda_function_name` | Name of the agent runner Lambda function |
+| `agent_runner_lambda_function_invoke_arn` | Invoke ARN of the agent runner Lambda function |
 | `schedule_group_name` | EventBridge Scheduler schedule-group name (null unless `enable_scheduling`) |
 | `schedule_group_arn` | EventBridge Scheduler schedule-group ARN (null unless `enable_scheduling`) |
 | `scheduler_execution_role_arn` | ARN of the role Scheduler assumes to deliver triggers to the Input Queue (null unless `enable_scheduling`) |
 | `schedule_table_name` | DynamoDB schedule store table name (null unless `create_dynamodb_schedule_table`) |
 | `schedule_table_arn` | DynamoDB schedule store table ARN (null unless `create_dynamodb_schedule_table`) |
-| `agent_runner_lambda_role_arn` | ARN of the agent runner Lambda execution role (returns null when `queue_mode = false`) |
-| `agent_runner_lambda_role_name` | Name of the agent runner Lambda execution role (returns null when `queue_mode = false`) |
-| `input_queue_arn` | ARN of the input SQS queue (returns null when `queue_mode = false`) |
-| `input_queue_url` | URL of the input SQS queue (returns null when `queue_mode = false`) |
-| `input_queue_name` | Name of the input SQS queue (returns null when `queue_mode = false`) |
-| `input_dlq_arn` | ARN of the input SQS dead-letter queue (returns null when `queue_mode = false`) |
-| `input_dlq_url` | URL of the input SQS dead-letter queue (returns null when `queue_mode = false`) |
-| `output_queue_arn` | ARN of the output SQS queue (returns null when `queue_mode = false`) |
-| `output_queue_url` | URL of the output SQS queue (returns null when `queue_mode = false`) |
-| `output_queue_name` | Name of the output SQS queue (returns null when `queue_mode = false`) |
-| `output_dlq_arn` | ARN of the output SQS dead-letter queue (returns null when `queue_mode = false`) |
-| `output_dlq_url` | URL of the output SQS dead-letter queue (returns null when `queue_mode = false`) |
+| `agent_runner_lambda_role_arn` | ARN of the agent runner Lambda execution role |
+| `agent_runner_lambda_role_name` | Name of the agent runner Lambda execution role |
+| `input_queue_arn` | ARN of the input SQS queue |
+| `input_queue_url` | URL of the input SQS queue |
+| `input_queue_name` | Name of the input SQS queue |
+| `input_dlq_arn` | ARN of the input SQS dead-letter queue |
+| `input_dlq_url` | URL of the input SQS dead-letter queue |
+| `output_queue_arn` | ARN of the output SQS queue |
+| `output_queue_url` | URL of the output SQS queue |
+| `output_queue_name` | Name of the output SQS queue |
+| `output_dlq_arn` | ARN of the output SQS dead-letter queue |
+| `output_dlq_url` | URL of the output SQS dead-letter queue |
 | `websocket_api_endpoint_url` | WebSocket API endpoint URL (returns null when `execution_mode` is not `async`) |
 | `websocket_api_id` | WebSocket API ID (returns null when `execution_mode` is not `async`) |
 | `websocket_api_execution_arn` | WebSocket API execution ARN (returns null when `execution_mode` is not `async`) |
@@ -804,9 +822,9 @@ https://{api-id}.execute-api.{region}.amazonaws.com/{stage}/api/{version}/{endpo
 - Custom domain support compatible
 - **Custom Authorizer**: Lambda-based request authorization with configurable TTL
 
-### 📦 Queue Mode Architecture
+### 📦 Queue Architecture
 
-When `queue_mode = true`, the module adds an asynchronous queue-driven path alongside the API Gateway entrypoint.
+The module always runs requests through SQS: API Gateway invokes the request handler, which puts each request on the input queue.
 
 **What gets created**:
 - Input and output SQS queues
@@ -1068,7 +1086,7 @@ module "api_v2" {
 }
 ```
 
-### Async Processing with Queue Mode
+### Async Processing (`rest_async`)
 
 ```hcl
 module "async_api" {
@@ -1091,7 +1109,6 @@ module "async_api" {
     }
   }
 
-  queue_mode = true
   execution_mode = "rest_async"
 
   response_handler = {

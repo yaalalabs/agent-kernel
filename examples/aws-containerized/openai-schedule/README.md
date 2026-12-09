@@ -91,17 +91,17 @@ takes precedence over content-based dedup.
 
 ## Where the management routes are served
 
-Nothing is mounted from config, so `app_rest_service.py` hands the handler to `IOHandler.run()`,
+Nothing is mounted from config, so `app_rest_service.py` hands the handler to `RESTGateway.run()`,
 which serves it alongside the pipeline's own queue-producing chat route:
 
 ```python
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.schedule import ScheduleRESTRequestHandler
 
-IOHandler.run(handlers=[ScheduleRESTRequestHandler()])
+RESTGateway.run(handlers=[ScheduleRESTRequestHandler()])
 ```
 
-That is the whole entrypoint: `IOHandler` still starts both peer threads (the REST API and the
+That is the whole entrypoint: `RESTGateway` still starts both peer threads (the REST API and the
 Response Handler, which consumes the Output Queue). The routes run **in the REST service**, not through the queues — they read
 the shared DynamoDB task store and call Scheduler directly, so a listing or cancellation needs no
 round trip.

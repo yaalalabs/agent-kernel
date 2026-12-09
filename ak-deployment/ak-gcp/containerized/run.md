@@ -27,7 +27,7 @@ gcloud services enable servicemanagement.googleapis.com
 gcloud services enable vpcaccess.googleapis.com
 gcloud services enable redis.googleapis.com
 gcloud services enable firestore.googleapis.com
-gcloud services enable pubsub.googleapis.com            # queue_mode
+gcloud services enable pubsub.googleapis.com            # queues
 
 # Make sure Docker is running
 docker info
@@ -77,11 +77,7 @@ terraform apply -var-file="dev.tfvars"
 ## Deploy with Optional Features
 
 ```bash
-# With Redis
-terraform apply -var-file="dev.tfvars" \
-  -var="create_redis_cluster=true"
-
-# With Firestore
+# With Firestore (Memorystore Redis is always created)
 terraform apply -var-file="dev.tfvars" \
   -var="create_firestore_database=true"
 
@@ -95,7 +91,6 @@ terraform apply -var-file="dev.tfvars" \
   -var='memory=2Gi' \
   -var="min_instance_count=2" \
   -var="max_instance_count=50" \
-  -var="create_redis_cluster=true" \
   -var="create_firestore_database=true"
 
 # With existing VPC (skip VPC creation)

@@ -4,6 +4,12 @@ sidebar_position: 2
 
 # Local Deployment
 
+:::warning Direct mode is removed in a later release
+A later release of Agent Kernel runs every agent behind a queue: direct mode, the `queue_mode`
+Terraform variable, `RESTAPI.run()` and `IOHandler` are removed. See
+[Migrate to queue mode](https://kernel.yaala.ai/docs/deployment/migrate-to-queue-mode).
+:::
+
 Run Open Agent Kernel locally for development and testing.
 
 ## CLI Mode

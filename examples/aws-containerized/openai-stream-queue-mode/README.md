@@ -24,7 +24,7 @@ and `app_agent_runner.py` are identical apart from the custom echo route (`opena
 
 ## Architecture Overview
 
-- **REST/IO Service ECS Task** (`app_rest_service.py`, started via `AWSWebsocketAPI.run()`, which hands off to `IOHandler.run()`):
+- **REST/IO Service ECS Task** (`app_rest_service.py`, started via `AWSWebsocketAPI.run()`, which hands off to `RESTGateway.run()`):
   - Thread 1: authenticates `$connect`, and on the `chat` route enqueues the request to the Input
     Queue (never runs the agent itself)
   - Thread 2 (`ResponseHandler`): polls the Output Queue and pushes each streamed chunk back

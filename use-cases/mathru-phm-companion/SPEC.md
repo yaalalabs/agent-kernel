@@ -174,7 +174,7 @@ Escalation delivery itself is an internal function in `escalation.py`, called by
   WhatsApp, seeded with a sample mother after the operator explicitly approves the sample
   PHM in the local registry. The CLI impersonates senders for local development only.
 - Provide `server.py`, the WhatsApp entry point using `WhatsAppInboundAdapter`,
-  `WebhookRESTRequestHandler`, and `IOHandler.run(handlers=[...])` with the in-memory pipeline.
+  `WebhookRESTRequestHandler`, and `RESTGateway.run(handlers=[...])` with the in-memory pipeline.
   Require the WhatsApp app secret so inbound sender identities are signature-authenticated.
 - Use `uv` for dependency management. Target Python 3.12.
 - Configure logging and session settings in `config.yaml`.

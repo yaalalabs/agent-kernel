@@ -169,14 +169,14 @@ class TestRestSyncParity:
         assert response.status_code == 200
         assert response.json() == {"result": "ok:hello", "session_id": "s1"}
 
-    def test_agent_error_maps_to_http_500_with_direct_mode_shape(self, monkeypatch, dummy_agent, workers):
+    def test_agent_error_maps_to_http_500_with_the_session_id(self, monkeypatch, dummy_agent, workers):
         _configure(monkeypatch, mode="rest_sync")
         workers()
         response = _client().post(CHAT, json={"prompt": "boom", "session_id": "s1", "agent": AGENT_NAME})
         assert response.status_code == 500
         assert response.json()["detail"] == {"error": "agent exploded", "session_id": "s1"}
 
-    def test_missing_session_id_maps_to_direct_mode_400(self, monkeypatch, dummy_agent):
+    def test_missing_session_id_maps_to_400(self, monkeypatch, dummy_agent):
         _configure(monkeypatch, mode="rest_sync")
         response = _client().post(CHAT, json={"prompt": "hello"})
         assert response.status_code == 400
@@ -206,7 +206,7 @@ class TestRestAsync:
         assert client.get(CHAT, params={"request_id": request_id}).status_code == 404
 
     def test_resume_without_prompt_is_enqueued(self, monkeypatch, dummy_agent):
-        """A human-in-the-loop decision carries no prompt; direct mode accepts it, so the pipeline must too."""
+        """A human-in-the-loop decision carries no prompt, so the pipeline accepts a body without one."""
         _configure(monkeypatch, mode="rest_async")
         resume = {"decisions": [{"id": "call_1", "status": "approved"}]}
 
@@ -218,7 +218,7 @@ class TestRestAsync:
         assert json.loads(message.body)["resume"]["decisions"][0] == {"id": "call_1", "status": "approved"}
 
     def test_a_user_id_in_the_body_is_refused_before_the_queue(self, monkeypatch, dummy_agent):
-        """Direct-mode parity: ChatService refuses it with a 400 before anything runs, so the edge does too."""
+        """ChatService refuses it with a 400 before anything runs, so the edge does too, before the queue."""
         _configure(monkeypatch, mode="rest_async")
 
         response = _client().post(CHAT, json={"prompt": "hello", "session_id": "s1", "agent": AGENT_NAME, "user_id": "u-1"})
@@ -376,7 +376,7 @@ class TestStreamSSE:
             assert response.headers["content-type"].startswith("text/event-stream")
             frames = [json.loads(line[len("data: ") :]) for line in response.iter_lines() if line.startswith("data: ")]
 
-        # Exact direct-mode wire shape (ResponseBuilder.stream_chunk with exclude_none):
+        # Exact wire shape (ResponseBuilder.stream_chunk with exclude_none):
         # delta frames carry done=False, the terminal frame done=True. Each also carries the event
         # it was projected from, and the assistant message is bracketed by boundary frames that
         # carry no delta at all. Here Runtime.stream synthesises the boundaries because DummyRunner
@@ -1190,17 +1190,27 @@ class TestThePrecheckBeforeTheQueue:
         assert (response.status_code, response.json()["detail"]["error"]) == (404, "Agent 'internal' not found")
         assert _queued_bodies() == []
 
-    def test_with_authorization_a_hidden_agent_and_an_unknown_one_are_one_answer(self, monkeypatch, edge, authorization):
-        _configure(monkeypatch, mode="rest_async")
+    @pytest.mark.parametrize("route", ["sse", "multipart", "json"])
+    def test_with_authorization_a_hidden_agent_and_an_unknown_one_are_one_answer(self, monkeypatch, edge, authorization, route):
+        if route == "sse":
+            _configure(monkeypatch, mode="rest_sync", message_type="delta")
+        else:
+            _configure(monkeypatch, mode="rest_async")
         authorization(grants=GRANTS)
         client = _edge_client(principal=BOB)
 
-        hidden = client.post(CHAT, json={"prompt": "hello", "session_id": "s1", "agent": "assistant"})
-        unknown = client.post(CHAT, json={"prompt": "hello", "session_id": "s1", "agent": "ghost"})
+        def post(agent: str):
+            fields = {"prompt": "hello", "session_id": "s1", "agent": agent}
+            return client.post(RequestHandler.CHAT_MULTIPART_PATH, data=fields) if route == "multipart" else client.post(CHAT, json=fields)
+
+        hidden, unknown = post("assistant"), post("ghost")
 
         assert hidden.status_code == unknown.status_code == 404
         assert hidden.json() == {"detail": {"error": "Agent 'assistant' not found", "session_id": "s1"}}
         assert unknown.json() == {"detail": {"error": "Agent 'ghost' not found", "session_id": "s1"}}
+        # The two answers differ in nothing but the name the caller itself sent.
+        assert hidden.text.replace("assistant", "ghost") == unknown.text
+        assert dict(hidden.headers) == {**dict(unknown.headers), "content-length": hidden.headers["content-length"]}
         assert _queued_bodies() == []
 
     def test_with_authorization_an_agent_the_caller_sees_and_may_not_use_is_a_403(self, monkeypatch, edge, authorization):
@@ -1261,15 +1271,27 @@ class TestThePrecheckBeforeTheQueue:
         assert response.status_code == 404
         assert _queued_bodies() == []
 
-    def test_it_is_refused_on_the_sse_path_before_the_stream_opens(self, monkeypatch, edge):
+    @pytest.mark.parametrize("agent", ["ghost", "internal"], ids=["unknown", "kept-off-rest"])
+    def test_it_is_refused_on_the_sse_path_before_the_stream_opens(self, monkeypatch, edge, agent):
         _configure(monkeypatch, mode="rest_sync", message_type="delta")
 
-        response = _edge_client().post(CHAT, json={"prompt": "hello", "session_id": "s1", "agent": "ghost"})
+        response = _edge_client().post(CHAT, json={"prompt": "hello", "session_id": "s1", "agent": agent})
 
         assert response.status_code == 404
-        assert response.json() == {"detail": {"error": "Agent 'ghost' not found", "session_id": "s1"}}
+        assert response.json() == {"detail": {"error": f"Agent '{agent}' not found", "session_id": "s1"}}
         assert not response.headers["content-type"].startswith("text/event-stream")
         assert _queued_bodies() == []
+
+    @pytest.mark.parametrize("message_type", [None, "delta"], ids=["json", "sse"])
+    def test_a_body_carrying_user_id_is_a_400_before_the_agent_is_looked_up(self, monkeypatch, edge, message_type):
+        _configure(monkeypatch, mode="rest_sync", message_type=message_type)
+
+        response = _edge_client().post(CHAT, json={"prompt": "hello", "session_id": "s1", "agent": "ghost", "user_id": "u-1"})
+
+        assert response.status_code == 400
+        assert "user_id is not a request field" in response.text
+        assert not response.headers["content-type"].startswith("text/event-stream")
+        assert (edge.reads, _queued_bodies()) == ([], [])
 
     def test_the_multipart_route_refuses_it_too(self, monkeypatch, edge):
         _configure(monkeypatch, mode="rest_async")
@@ -1277,6 +1299,16 @@ class TestThePrecheckBeforeTheQueue:
         response = _edge_client().post(RequestHandler.CHAT_MULTIPART_PATH, data={"prompt": "hello", "session_id": "s1", "agent": "ghost"})
 
         assert (response.status_code, response.json()["detail"]["error"]) == (404, "Agent 'ghost' not found")
+        assert _queued_bodies() == []
+
+    def test_a_surface_form_field_changes_nothing(self, monkeypatch, edge):
+        # FastAPI drops a form field the route does not declare; the route's own `rest` stands.
+        _configure(monkeypatch, mode="rest_async")
+        fields = {"prompt": "hello", "session_id": "s1", "agent": "internal", "surface": "a2a"}
+
+        response = _edge_client().post(RequestHandler.CHAT_MULTIPART_PATH, data=fields)
+
+        assert (response.status_code, response.json()["detail"]["error"]) == (404, "Agent 'internal' not found")
         assert _queued_bodies() == []
 
     def test_no_file_is_saved_for_a_request_that_is_refused(self, monkeypatch, edge):

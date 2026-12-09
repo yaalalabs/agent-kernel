@@ -147,9 +147,8 @@ module "docker_image" {
   resource_group_name = var.resource_group_name
 }
 
-# Create Redis for caching
+# Create Redis: the response store, and the session store when config.yaml selects redis
 module "redis" {
-  count = var.create_redis_cluster ? 1 : 0
   source = "../common/modules/redis"
   
   prefix              = var.prefix

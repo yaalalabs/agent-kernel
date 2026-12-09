@@ -525,12 +525,12 @@ Run your agent as a REST API server:
 # Install API dependencies
 uv add "agentkernel[api]"
 ```
-Use the RESTAPI module run the agents
+Use `RESTGateway` to run the agents
 
 ```python
 from agents import Agent as OpenAIAgent
-from agentkernel.api import RESTAPI
 from agentkernel.openai import OpenAIModule
+from agentkernel.pipeline import RESTGateway
 
 # Define your agent
 general_agent = OpenAIAgent(
@@ -549,7 +549,7 @@ math_agent = OpenAIAgent(
 OpenAIModule([general_agent, math_agent])
 
 if __name__ == "__main__":
-    RESTAPI.run()
+    RESTGateway.run()
 ```
 
 Run the agents

@@ -31,7 +31,7 @@ Request Handler → Input Queue → Agent Runner → Output Queue → Response H
 ```
 
 - On ECS, the shared pipeline `AgentRunner` polls an input SQS queue and writes results to an
-  output queue, while `IOHandler` runs the REST/WebSocket API and the `ResponseHandler` as two
+  output queue, while `RESTGateway` runs the REST/WebSocket API and the `ResponseHandler` as two
   peer threads via `ThreadRunner`.
 - On Lambda, `LambdaSQSConsumer` is push-triggered by an SQS Event Source Mapping and returns
   `{"batchItemFailures": ...}` for partial-batch retry.
@@ -61,8 +61,8 @@ differs per mode:
 :::note As implemented
 On AWS, token streaming is delivered over a **WebSocket** connection (`execution_mode = "async"` with
 `message_type = "delta"`, one `STREAM_CHUNK` push per token), not as chunked HTTP/SSE — API Gateway's Lambda and ALB
-integrations can't stream SSE the way a long-lived process can. Plain SSE-over-HTTP is only
-available outside queue mode, in the single-container "Simple REST" topology. The queue *contract*
+integrations can't stream SSE the way a long-lived process can. Plain SSE-over-HTTP needs a
+long-lived REST service and a response store that streams chunks (Redis or Valkey); see [AWS Containerized](./aws-containerized). The queue *contract*
 for streaming is unchanged: the Agent Runner still emits one output-queue message per chunk.
 :::
 
@@ -214,7 +214,7 @@ graph TB
 ### Request Flow
 
 Same four modes as SQS + Lambda, with the roles of Request Handler / Response Handler collapsed
-into two threads of one **IO container** (`IOHandler`, via `ThreadRunner`):
+into two threads of one **IO container** (`RESTGateway`, via `ThreadRunner`):
 
 - **Thread 1** runs the REST or WebSocket API: enqueues requests and, for REST Sync/Async, reads
   the response store or returns a `request_id` immediately.

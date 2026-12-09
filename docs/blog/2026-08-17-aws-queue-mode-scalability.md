@@ -35,6 +35,11 @@ None of this requires touching your agent's logic. It's a deployment setting, no
 
 Agent Kernel's own deployment docs are direct about the tradeoff: the simplest AWS setup — one ECS service, or one Lambda function, handling both the REST API and the full agent turn — is scoped for "moderate traffic, simplest setup." Getting to "high throughput, long-running agents, backpressure control" means putting a queue between the two.
 
+:::note Editor's note
+A later release removed the `queue_mode` switch and the single-service setup: queue mode is now the only
+mode, on every deployment target. See [Migrate to queue mode](/docs/next/deployment/migrate-to-queue-mode).
+:::
+
 When request intake and agent execution share a container or a Lambda invocation, there's also nothing standing between the caller and the model provider. Without a queue to absorb a burst, request volume maps straight onto provider call volume: a spike in traffic *is* a spike in simultaneous provider calls, with nothing capping how hard the provider gets hit or smoothing the burst into a manageable rate. That's a fine trade at steady, moderate traffic. It stops being fine the moment concurrent long-running turns arrive in bursts — which is exactly when scaling matters most.
 
 ## Putting a Queue in the Middle

@@ -3,7 +3,7 @@
 This demo runs Open Agent Kernel's `REALTIME` execution pipeline for voice over WebRTC, using LiveKit as the frontend gateway and a Kafka broker to connect the pipeline.
 
 ```
-LiveKit WebRTC → IOHandler → agent-input → Agent Runner → agent-output → IOHandler → LiveKit WebRTC
+LiveKit WebRTC → RESTGateway → agent-input → Agent Runner → agent-output → RESTGateway → LiveKit WebRTC
 ```
 
 Because Kafka is a high-performance broker transport, the pipeline is split across **two separate processes** that share the queues. This demonstrates true microservice scalability for Realtime voice.
@@ -40,7 +40,7 @@ python app.py runner
 ```
 
 ### 3. Start the LiveKit Edge (Terminal 3)
-In a third terminal window, start the "Front Door". The `IOHandler` connects to LiveKit, catches user audio via WebRTC, and throws it onto the Kafka bullet train.
+In a third terminal window, start the "Front Door". The `RESTGateway` connects to LiveKit, catches user audio via WebRTC, and throws it onto the Kafka bullet train.
 ```bash
 export AK_LIVEKIT__URL="wss://your-project.livekit.cloud"
 export AK_LIVEKIT__API_KEY="..."

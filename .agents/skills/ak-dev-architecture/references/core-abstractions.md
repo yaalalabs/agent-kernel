@@ -86,11 +86,11 @@ High-level utility encapsulating a conversation:
 
 - Combines a `Runtime`, a selected `Agent`, and a `Session`
 - **`select(name, session_id)`**: Selects an agent and loads/creates a session
-- **`ensure_agent_available(name, principal=None, *, hosted=False, surface=None)`**: the shared availability precheck, a `@staticmethod` asking `Runtime.current().registry` (the agents this process hosts first, then `descriptor(name)`, so a process over a shared registry answers for agents hosted elsewhere), since it interrogates the registry and touches neither the held agent nor the session, so off-conversation callers use `AgentService.ensure_agent_available(...)` instead of constructing a throwaway service. Kept next to `select()`, whose rule it mirrors against the registry (a named agent must be known to the registry; an unnamed request needs the registry to know at least one), while `select()` itself still needs the agent hosted in this process. Its two failures are different errors: a request naming an agent it cannot have raises `AgentNotFoundError` (`core/registry.py`, exported from `agentkernel.core`; a `LookupError` whose text is `Agent '<name>' not found`, the error the access gate will raise for an agent the caller may not see, so a 404 never says whether a name exists), in the `hosted` form as well, and a request naming none while there is none to default to raises `ValueError("No agent available")` (a 400). Used by surfaces that commit state *before* the agent runs (a thread write, a scheduled task), so an unanswerable request fails while the caller is still listening, and by `AgentHandler.initialize`, which calls it before selecting so no session is created for a request that cannot be served. A caller that runs the agent in its own process passes `hosted=True`: `AgentHandler.initialize` (the execution point of every surface), `AgentThreadRequestHandler`, and `ScheduleManager.create` on the in-memory transport, where this process fires the occurrences. Only the agents hosted here count and the store is never read, so an agent a shared registry knows from another process is refused before a user message is recorded, a stream is opened or a task is armed for it. An unnamed request asks `registry.is_empty()`, never a listing. For an agent hosted elsewhere the check reads the registry's store, so an `async` caller over a shared registry offloads it (`ThreadRequestHandler` uses `asyncio.to_thread`). Unlike `select()`, which only warns and leaves the agent unselected, this raises. **The request's surface** (#603, iteration 17b): a chat request carries the agent surface it entered by (`BaseChatRequest.surface`: `rest`, `a2a`, `mcp`, `agui`, or `None`), and the check and `select(session_id, name, surface=)` serve it only the agents whose descriptor is on that surface (`descriptor.exposed_on`): a named agent kept off it raises the unknown agent's `AgentNotFoundError`, an unnamed request defaults to the first hosted agent that is on it, and `ValueError("No agent available")` when none is. A hosted agent is judged by the descriptor it carries (no store read). With no surface the descriptor's `surfaces` are not consulted, and an unnamed request in the registry-wide form still asks only `is_empty()`, whatever the surface: the default is the running process's to pick. So an agent kept off `rest` is not served over the REST API by a caller who knows its name, and the surfaces that are not one of the four (messaging, the CLI, a scheduled occurrence) are served as before. **The access gate** (#603, iteration 18): with an `authorization` block the check asks the gate last, for `principal`, with the descriptor it already resolved: an agent the principal may see and not use is a `PermissionError` (403), one it may not see is the unknown agent's `AgentNotFoundError`. A caller that passes no principal is asked about as the anonymous one (what `Runtime` would run it as), so a new caller that forgets it refuses instead of letting through: pass the request's principal. For a request naming no agent the gate is asked only in the `hosted` form, for the default agent (`_default_agent`, which `select` uses too): a default the principal may not see is `ValueError("No agent available")`, never a 404 naming an agent the request did not
+- **`ensure_agent_available(name, principal=None, *, hosted=False, surface=None)`**: the shared availability precheck, a `@staticmethod` asking `Runtime.current().registry` (the agents this process hosts first, then `descriptor(name)`, so a process over a shared registry answers for agents hosted elsewhere), since it interrogates the registry and touches neither the held agent nor the session, so off-conversation callers use `AgentService.ensure_agent_available(...)` instead of constructing a throwaway service. Kept next to `select()`, whose rule it mirrors against the registry (a named agent must be known to the registry; an unnamed request needs the registry to know at least one), while `select()` itself still needs the agent hosted in this process. Its two failures are different errors: a request naming an agent it cannot have raises `AgentNotFoundError` (`core/registry.py`, exported from `agentkernel.core`; a `LookupError` whose text is `Agent '<name>' not found`, the error the access gate will raise for an agent the caller may not see, so a 404 never says whether a name exists), in the `hosted` form as well, and a request naming none while there is none to default to raises `ValueError("No agent available")` (a 400). Used by surfaces that commit state *before* the agent runs (a thread write, a scheduled task), so an unanswerable request fails while the caller is still listening, and by `AgentHandler.initialize`, which calls it before selecting so no session is created for a request that cannot be served. A caller that runs the agent in its own process passes `hosted=True`: `AgentHandler.initialize` (the execution point of every surface) and `ScheduleManager.create` on the in-memory transport, where this process fires the occurrences. Only the agents hosted here count and the store is never read, so an agent a shared registry knows from another process is refused before a user message is recorded, a stream is opened or a task is armed for it. An unnamed request asks `registry.is_empty()`, never a listing. For an agent hosted elsewhere the check reads the registry's store, so an `async` caller over a shared registry offloads it (`ThreadRequestHandler` uses `asyncio.to_thread`). Unlike `select()`, which only warns and leaves the agent unselected, this raises. **The request's surface** (#603, iteration 17b): a chat request carries the agent surface it entered by (`BaseChatRequest.surface`: `rest`, `a2a`, `mcp`, `agui`, or `None`), and the check and `select(session_id, name, surface=)` serve it only the agents whose descriptor is on that surface (`descriptor.exposed_on`): a named agent kept off it raises the unknown agent's `AgentNotFoundError`, an unnamed request defaults to the first hosted agent that is on it, and `ValueError("No agent available")` when none is. A hosted agent is judged by the descriptor it carries (no store read). With no surface the descriptor's `surfaces` are not consulted, and an unnamed request in the registry-wide form still asks only `is_empty()`, whatever the surface: the default is the running process's to pick. So an agent kept off `rest` is not served over the REST API by a caller who knows its name, and the surfaces that are not one of the four (messaging, the CLI, a scheduled occurrence) are served as before. **The access gate** (#603, iteration 18): with an `authorization` block the check asks the gate last, for `principal`, with the descriptor it already resolved: an agent the principal may see and not use is a `PermissionError` (403), one it may not see is the unknown agent's `AgentNotFoundError`. A caller that passes no principal is asked about as the anonymous one (what `Runtime` would run it as), so a new caller that forgets it refuses instead of letting through: pass the request's principal. For a request naming no agent the gate is asked only in the `hosted` form, for the default agent (`_default_agent`, which `select` uses too): a default the principal may not see is `ValueError("No agent available")`, never a 404 naming an agent the request did not
 - **`run(prompt) -> str`**: Wraps prompt in `AgentRequestText`, calls `runtime.run()`, returns text
 - **`run_multi(requests, principal=None) -> AgentReply`**: For multi-modal requests; forwards `principal` to `runtime.run()` (see Runtime and Session's Identity publication)
 - **`stream_multi(requests, principal=None) -> AsyncGenerator[StreamChunk, None]`**: Calls `runtime.stream()`, yielding `StreamChunk` objects for event-level streaming; forwards `principal` the same way
-- Used directly by stateful clients that own agent/session lifecycle: the CLI. Chat surfaces go through `ChatService`, which sits on top of it. A2A and MCP no longer use it (#780): their executors enqueue through `RestHandler.request` and the agent runs on the pipeline's Agent Runner
+- Used directly by stateful clients that own agent/session lifecycle: the CLI. Chat surfaces go through `ChatService`, which sits on top of it. A2A and MCP no longer use it (#780): their executors enqueue through `PipelineClient.request` and the agent runs on the pipeline's Agent Runner
 
 ### ChatService (`ak-py/src/agentkernel/core/chat_service.py`)
 
@@ -98,15 +98,16 @@ The chat request layer on top of `AgentService`, split into two sub-layers. `Cha
 knowledge of conversation threads (that lives in `integration/thread/`).
 
 - **Execution core**: transport-neutral, typed results, exceptions propagate:
-  - `execute(req, requests=None) -> tuple[AgentReply, session_id]` (async) and `execute_sync(...)`; both pass `req.principal` (set by the surface's identity dependency, never honoured from a client body) to `AgentHandler.run_async`/`run_sync` as `principal=` (see Runtime and Session's Identity publication)
-  - `execute_stream(req, requests=None) -> AsyncGenerator[StreamChunk, None]` (raw chunks, no framing) and `execute_stream_sync(...)`
+  - `execute_sync(req, requests=None) -> tuple[AgentReply, session_id]`; passes `req.principal` (set by the surface's identity dependency, never honoured from a client body) to `AgentHandler.run_sync` as `principal=` (see Runtime and Session's Identity publication)
+  - `execute_stream_sync(req, requests=None) -> Generator[StreamChunk, None, None]` (raw chunks, no framing; validates and selects the agent eagerly, so a refusal raises at call time)
+  - #959 deleted the async twins (`execute`, `execute_stream`, `AgentHandler.run_async`/`run_stream_async`): every caller left is a runner on a consumer thread or a Lambda, and both are sync
   - **The sync streaming path is incremental** (#741): `AgentHandler.run_stream_sync` returns an *iterator*, not a
     list, built by `iterate_async_sync` (`core/util/async_bridge.py`) — it pumps the async generator one `__anext__`
     per item on the calling thread, holding one event loop for the whole run (reusing this thread's open loop, else
     owning one via `asyncio.Runner`). A coroutine hands the loop exactly one value, which is why the old
     `_collect()` wrapper could only ever deliver the whole run at once. Two behavioural consequences: a chunk
     reaches a sync consumer as the run produces it, and a mid-run exception arrives as an error chunk **after** the
-    chunks already yielded — the same shape the async path always had. All four sync consumers
+    chunks already yielded. All four sync consumers
     (`pipeline/agent_runner.py`'s `StreamAgentRunner`, the serverless `akagentrunner.py`,
     `serverless/core/router/ws_lambda.py`) already iterate, so none needed changing. **The pump pins one
     `contextvars.copy_context()` across every step, and that is load-bearing, not tidiness**: each step is its own
@@ -114,7 +115,7 @@ knowledge of conversation threads (that lives in `integration/thread/`).
     would be reset from a context they never belonged to and every sync stream would end on a spurious
     `"Token ... was created in a different Context"` error chunk after the real terminal one. `run_async_sync`
     (the coroutine half) is untouched — still a fresh `asyncio.run` loop per call on a consumer thread
-  - `requests=None`: `RequestBuilder` builds the list from the pydantic request (prompt **or** a `resume` block — since #606 `BaseChatRequest.prompt` is `str = ""`, so a decision can stand alone; `_add_resume` runs in **both** the sync and async builders, and the async one is what every REST, streaming and thread request uses).
+  - `requests=None`: `RequestBuilder` builds the list from the pydantic request (prompt **or** a `resume` block — since #606 `BaseChatRequest.prompt` is `str = ""`, so a decision can stand alone; `_add_resume` runs in **both** the sync and async builders; the async one, `from_base_request_async(req: BaseRunRequest)`, is what the REST and thread edges use before they offload attachments).
     `requests` supplied: the caller-built list is used as-is (prompt optional, list must be non-empty): this
     is how messaging integrations pass platform-downloaded attachments and extra `AgentRequestAny` context.
     A supplied list that omits the request's `resume` block is rejected by `_validate` rather than run with the decision dropped (#884)
@@ -123,15 +124,14 @@ knowledge of conversation threads (that lives in `integration/thread/`).
     agent this process does not host, one kept off the request's surface or one the access gate hides from the principal,
     `PermissionError` for one the principal sees and holds no level on, `ValueError` for a request naming none while
     none is hosted on it, *before* selecting or loading a session, so a request that could never be answered fails before
-    any state commits) followed by `AgentService.select(session_id, agent, surface=surface)`. `execute`/`execute_stream` call it
-    internally with `req.surface` and `req.principal`; surfaces that need the session object *between* load and run (AG-UI writes state and
-    client context onto it before the runner starts) call `ChatService.prepare_agent_handler` directly
-    instead, since `execute_stream` hides the handler, and pass the surface and the principal themselves (AG-UI passes `"agui"`
-    and the caller, the queue runner's AG-UI branch and the realtime pool the queued body's)
+    any state commits) followed by `AgentService.select(session_id, agent, surface=surface)`. `execute_sync`/`execute_stream_sync` call it
+    internally with `req.surface` and `req.principal`; runners that need the session object *between* load and run (the queue
+    runner's AG-UI branch writes state and client context onto it before the run starts) call `ChatService.prepare_agent_handler`
+    directly instead, since `execute_stream_sync` hides the handler, and pass the surface and the principal themselves (the queue
+    runner's AG-UI branch and the realtime pool pass the queued body's)
   - **Who names the surface** (#603, iteration 17b): the entry point, on the line where it assigns `principal`. `rest`:
-    the chat and multipart routes, the queue-mode chat routes (`RestHandler.enqueue_and_wait`, `RequestHandler.run_chat`),
-    both thread handlers, the WebSocket gateway's chat frames, the REST Lambda router's `_parse_body`, the Lambda WebSocket
-    frames and the ECS WebSocket API. `a2a` / `mcp` / `agui`: the A2A and MCP executors and the AG-UI handlers, whose routes
+    the chat and multipart routes (`RequestHandler.run_chat`, which the multipart route calls), the thread handler, the WebSocket gateway's chat frames, the REST Lambda router's `_parse_body`, the Lambda WebSocket
+    frames and the ECS WebSocket API. `a2a` / `mcp` / `agui`: the A2A and MCP executors and the AG-UI handler, whose routes
     already serve only their own agents. None: `IntegrationProducer`, the CLI, a scheduled occurrence's trigger body and the
     schedule tools. A new entry point that assigns a principal to a chat body assigns the surface beside it, or its requests
     are not governed by `surfaces`. `surface` is one of `ChatRunRequest.INTERNAL_FIELDS`, so a client that sends one is
@@ -145,19 +145,18 @@ knowledge of conversation threads (that lives in `integration/thread/`).
     run's own question first (`ensure_agent_available(req.agent, req.principal, hosted=True,
     surface=req.surface)`), records the occurrence with the reason when the named agent is refused
     (`PermissionError` or `AgentNotFoundError`, with or without an `authorization` block), and returns
-    a `SkippedOccurrenceReply`, which each `execute*` returns as it returns an acknowledgement: the
+    a `SkippedOccurrenceReply`, which each `execute*_sync` returns as it returns an acknowledgement: the
     run never starts, `success_status` answers 403 for that reply type (a reply body, not an error
     body), and the streaming paths yield one error chunk and never raise, since the queue's streaming
     runner would have the refusal redelivered and recorded each time. A task naming no agent with
     none to default to is not a skip: the reason is recorded and the run raises its `ValueError` (400)
     as before
-- **Presentation wrappers**: `process_chat_request`, `process_async_chat_request`,
-  `process_stream_chat_async`, `process_stream_chat_sync`: thin shells over the core adding the HTTP shapes
-  (`ResponseBuilder` JSON dicts / `HTTPException` per `rest_api_mode`, SSE frames). Used by the REST handler
-  and every deployment adapter. The two non-streaming ones map the core's errors to a status: `ValueError`
-  400, `PermissionError` 403, `AgentNotFoundError` 404, anything else 500. The streaming ones raise those
-  eagerly, before the stream opens, and the route maps them the same way (the SSE branches of the REST and
-  thread chat routes). **Map `AgentNotFoundError` by its own class, never `LookupError`**: these handlers
+- **Presentation wrappers**: `process_chat_request` and `process_stream_chat_sync`: thin shells over the core
+  adding the wire shapes (`ResponseBuilder.build_response` returns `(status_code, response_dict)`, SSE or JSON
+  frames). Used by the pipeline runners and the Lambda runners. `process_chat_request` maps the core's errors
+  to a status: `ValueError` 400, `PermissionError` 403, `AgentNotFoundError` 404, anything else 500.
+  `process_stream_chat_sync` raises those eagerly, before the stream opens. #959 deleted the async wrappers
+  and `rest_api_mode`: no route runs an agent, so nothing raises `HTTPException` from here. **Map `AgentNotFoundError` by its own class, never `LookupError`**: these handlers
   catch around the whole run, and a `KeyError` or `IndexError` from a session store, a thread store or a hook
   is a `LookupError` too and has to stay a 500. A surface that calls `execute*` itself adds the same branch
 - Companion classes in the same module: `RequestBuilder` (pydantic request → `AgentRequest` list, extra
@@ -170,15 +169,15 @@ knowledge of conversation threads (that lives in `integration/thread/`).
 graph TD
     subgraph Entry["Entry surfaces"]
         REST["REST API handler +<br/>deployment adapters<br/>(Lambda, ECS, Azure)"]
-        TH["Thread handlers<br/>(AgentThreadRequestHandler direct;<br/>ThreadRequestHandler via the queue)"]
+        TH["Thread handler<br/>(ThreadRequestHandler, via the queue)"]
         MSG["Messaging integrations<br/>(Slack, WhatsApp, Messenger,<br/>Instagram, Telegram, Teams, Gmail)<br/>via the pipeline queue"]
         CLI["CLI"]
-        PROTO["A2A / MCP executors<br/>(RestHandler.request, #780)"]
+        PROTO["A2A / MCP executors<br/>(PipelineClient.request, #780)"]
     end
 
     subgraph CS["ChatService"]
         PRES["Presentation wrappers<br/>process_*: JSON, SSE, HTTPException"]
-        CORE["Execution core<br/>execute / execute_stream:<br/>typed AgentReply, raw StreamChunks"]
+        CORE["Execution core<br/>execute_sync / execute_stream_sync:<br/>typed AgentReply, raw StreamChunks"]
     end
 
     REC["ThreadRecorder"]
@@ -186,9 +185,10 @@ graph TD
     AS["AgentService<br/>(agent selection, session)"]
     RT["Runtime<br/>pre-hooks, Runner,<br/>post-hooks, session store"]
 
-    REST --> PRES --> CORE
+    REST -->|"input queue -> AgentRunner"| PRES
+    PRES --> CORE
     TH --> REC --> CTM
-    TH --> CORE
+    TH -->|"input queue -> AgentRunner"| PRES
     MSG -->|"InboundAdapter -> input queue<br/>-> AgentRunner"| PRES
     PROTO -->|"input queue (protocol tag)<br/>-> AgentRunner"| PRES
     CORE --> AS
@@ -201,12 +201,14 @@ Rubric for new code:
 - A new HTTP-shaped surface that returns JSON/SSE with the standard error shapes calls the presentation
   wrappers (`process_*`).
 - A new channel or integration that owns its own transport, reply formatting, and error UX calls the core
-  (`execute`/`execute_stream`), passing a prebuilt request list when it builds its own attachments.
+  (`execute_sync`/`execute_stream_sync`) from the process that runs the agent, passing a prebuilt request list when it
+  builds its own attachments. A web-facing surface never calls either: it enqueues (`RequestProducer`, or
+  `PipelineClient` to wait for the reply).
 - An interactive or stateful client that manages agent and session lifecycle itself (REPL-like) uses
   `AgentService`.
 - A server-side protocol surface whose caller waits for one whole reply (A2A, MCP) enqueues through
-  `pipeline.request_handler.RestHandler.request` with its own `protocol` value, so the agent runs on the
-  Agent Runner like every other server surface; it never runs the agent in the IO process.
+  `pipeline.client.PipelineClient.request` with its own `protocol` value, so the agent runs on the
+  Agent Runner like every other server surface; it never runs the agent in the web process.
   MCP is served by FastMCP 4, which agrees MCP 2026-07-28 or 2025-11-25 per connection; conversation
   state follows the tools' `session_id` argument, never `Mcp-Session-Id`.
 - Cross-cutting behavior that must apply to every run regardless of surface goes in a `Runtime` pre/post

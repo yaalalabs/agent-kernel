@@ -138,7 +138,7 @@ Here's a complete example to get your Messenger bot running:
 ```python
 from agents import Agent as OpenAIAgent
 from agentkernel.integration.adapter import WebhookRESTRequestHandler
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.openai import OpenAIModule
 from agentkernel.messenger import MessengerInboundAdapter
 
@@ -158,15 +158,15 @@ OpenAIModule([customer_service_agent])
 
 # Start the server with Messenger integration
 if __name__ == "__main__":
-    IOHandler.run(handlers=[WebhookRESTRequestHandler(MessengerInboundAdapter())])
+    RESTGateway.run(handlers=[WebhookRESTRequestHandler(MessengerInboundAdapter())])
 ```
 
 > **Note:** When `AK_MULTIMODAL__ENABLED=true`, the `analyze_attachments` tool is automatically attached to all agents by OAK at startup. You do not need to add it manually.
 
 #
 :::note Mounting
-Integrations run on the queue execution pipeline, so they are mounted with `IOHandler.run(...)`
-rather than `RESTAPI.run(...)`. The webhook answers as soon as the message is queued; the agent
+Integrations run on the queue execution pipeline, so they are mounted with `RESTGateway.run(...)`.
+The webhook answers as soon as the message is queued; the agent
 runs behind it, so a slow model call can no longer become a platform delivery timeout.
 :::
 
@@ -227,7 +227,7 @@ normalisation. Nothing here runs the agent — that happens on the far side of t
 from agentkernel.messenger import MessengerInboundAdapter
 from agentkernel.integration.adapter import WebhookRESTRequestHandler
 from agentkernel.integration.adapter.base import InboundRequest
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 
 COMMANDS = {
     "/help": "🤖 Available Commands:\n\n/help - Show this help message\n/start - Start a new conversation\n\nJust send any message to chat with me!",
@@ -258,7 +258,7 @@ class CustomMessengerInboundAdapter(MessengerInboundAdapter):
 
 # Use your custom adapter
 if __name__ == "__main__":
-    IOHandler.run(handlers=[WebhookRESTRequestHandler(CustomMessengerInboundAdapter())])
+    RESTGateway.run(handlers=[WebhookRESTRequestHandler(CustomMessengerInboundAdapter())])
 ```
 
 ### Multi-Agent Setup

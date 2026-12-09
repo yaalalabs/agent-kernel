@@ -32,16 +32,15 @@ the normal execution path runs it.
   frozen into the task so each occurrence runs as that caller. A `user_id` in the body is a 400.
 - **The occurrence is a plain chat request.** The fired trigger carries no `schedule` key — otherwise
   firing a schedule would register another one.
-- **Deferred requests create no thread.** `AgentThreadRequestHandler` checks for the `schedule` block
+- **Deferred requests create no thread.** `ThreadRequestHandler` checks for the `schedule` block
   before recording, so a deferral neither creates a thread nor records messages. The occurrences that
   later fire do.
 - **The provider and store are validated as a pair at startup**, not at first use — see
   [Topology Constraints](#topology-constraints).
 
-:::caution Scheduling needs the queue pipeline
-Occurrences are delivered *into the input queue*, so scheduling requires the queue-mode execution
-pipeline. On a laptop the `in_memory` transport satisfies this inside one process; on AWS it means
-`queue_mode = true`.
+:::note Occurrences ride the queue pipeline
+Occurrences are delivered *into the input queue*. On a laptop the `in_memory` transport carries them
+inside one process; on AWS, the SQS input queue every deployment creates.
 :::
 
 ## Enabling Scheduling
@@ -69,13 +68,13 @@ also what resolves the provider/store pairing, so an unusable combination fails 
 than the first request:
 
 ```python
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.schedule import ScheduleRESTRequestHandler
 
 if __name__ == "__main__":
     # config.yaml selects the in_memory transport, so this boots the whole single-process pipeline;
     # the passed handlers are mounted alongside the pipeline's own chat route.
-    IOHandler.run(handlers=[ScheduleRESTRequestHandler()])
+    RESTGateway.run(handlers=[ScheduleRESTRequestHandler()])
 ```
 
 An app that mounts nothing still defers and still gets the agent tools — it just serves no
@@ -129,7 +128,7 @@ content-type: application/json
 {"result":"{\"status\": \"SCHEDULED\", \"scheduled_task_id\": \"74ca19a5-...\", \"session_id\": \"ses-1\"}","session_id":"ses-1"}
 ```
 
-The 202 surfaces on every REST surface: direct mode, through the pipeline waiter/poller, and on both
+The 202 surfaces on every REST surface: through the pipeline waiter/poller, and on both
 AWS deployments — ECS and Lambda — where the queue runners forward it as a `status_code` attribute.
 Streaming surfaces yield the
 acknowledgement as a single terminal chunk — deliberately not an error chunk, since deferring was the
@@ -292,12 +291,12 @@ The management routes serve authenticated callers only, and authentication is co
 <credential>` header, and `ScheduleRESTRequestHandler()` refuses to start without that block.
 
 ```python
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.schedule import ScheduleRESTRequestHandler
 
 
 if __name__ == "__main__":
-    IOHandler.run(handlers=[ScheduleRESTRequestHandler()])
+    RESTGateway.run(handlers=[ScheduleRESTRequestHandler()])
 ```
 
 ```yaml
@@ -408,7 +407,6 @@ application declares *which* backends, Terraform provisions them and supplies *w
 | AWS serverless + containerized | `create_dynamodb_schedule_table` | A DynamoDB table (partition `task_id`, no sort key, no GSI, TTL on `expiry_time`) | `AK_SCHEDULE__STORE__DYNAMODB__TABLE_NAME` |
 
 ```hcl
-queue_mode                     = true
 enable_scheduling              = true
 create_dynamodb_schedule_table = true
 ```
@@ -460,7 +458,7 @@ task at create/amend time and the provider substitutes the occurrence placeholde
   body-fallback path for `request_id` and the routing `user_id` (read from `principal.subject`).
 - `schedule`, `scheduled_task_id` and `scheduled_time` never reach the agent as unknown context.
 - Only a provider sets `scheduled_task_id` and `scheduled_time`: every public chat route rejects a
-  client request carrying a value for either — a 422 on the FastAPI chat routes (direct, queue pipeline
+  client request carrying a value for either — a 422 on the FastAPI chat routes (queue pipeline
   and ECS REST), a 400 on Azure Functions, an invalid-request message on the pipeline WebSocket, and a
   generic HTTP 500 on the AWS Lambda REST router. The AWS WebSocket backends (Lambda and ECS) also return
   that 500 to API Gateway, but the default deployment configures no route response, so the client gets

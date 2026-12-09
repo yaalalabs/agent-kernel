@@ -52,7 +52,7 @@ Telegram doesn't require webhook verification like Meta platforms. The webhook U
 ```python
 from agents import Agent as OpenAIAgent
 from agentkernel.integration.adapter import WebhookRESTRequestHandler
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.openai import OpenAIModule
 from agentkernel.telegram import TelegramInboundAdapter
 
@@ -67,7 +67,7 @@ general_agent = OpenAIAgent(
 OpenAIModule([general_agent])
 
 if __name__ == "__main__":
-    IOHandler.run(handlers=[WebhookRESTRequestHandler(TelegramInboundAdapter())])
+    RESTGateway.run(handlers=[WebhookRESTRequestHandler(TelegramInboundAdapter())])
 ```
 
 > **Note:** When `AK_MULTIMODAL__ENABLED=true`, the `analyze_attachments` tool is automatically attached to your agent by Agent Kernel at startup. 

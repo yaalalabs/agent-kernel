@@ -70,20 +70,17 @@ WebSocket chunks.
 
 :::note
 [Conversation-thread](./threads) recording works in queue mode through `ThreadRequestHandler`,
-which replaces the pipeline's chat route: `IOHandler.run(request_handler=ThreadRequestHandler())`.
+which replaces the pipeline's chat route: `RESTGateway.run(request_handler=ThreadRequestHandler())`.
 Recording is split across the queue — the user message is recorded before the request is enqueued
 and the Agent Runner appends the reply — so both processes need the same `thread` configuration.
-`AgentThreadRequestHandler` remains the direct-execution handler and does not belong in a pipeline
-topology.
 :::
 
 :::note
 [AG-UI](../integrations/agui.md#running-the-agent-off-the-web-tier) runs on the pipeline through
 `AGUIPipelineRequestHandler`, which joins the handler list rather than replacing the chat route:
-`IOHandler.run(handlers=[AGUIPipelineRequestHandler()])`. The edge keeps the caller's
+`RESTGateway.run(handlers=[AGUIPipelineRequestHandler()])`. The edge keeps the caller's
 SSE connection and drains the reply from the response store, so it needs a store that can stream
-chunks (the table below) whatever the transport. `AGUIRequestHandler` remains the direct-execution
-handler.
+chunks (the table below) whatever the transport.
 :::
 
 :::note
@@ -98,8 +95,8 @@ shape, and sandbox executions travel a separate input/output queue pair to a
 
 ## Running Queue Mode Locally (`in_memory`)
 
-A bare `RESTAPI.run()` (no explicit handlers) boots the whole pipeline in one process: that is
-the default for every REST example. The `in_memory` transport reproduces the full queue
+`RESTGateway.run()` boots the whole pipeline in one process when the transport is `in_memory`:
+that is the default for every REST example. The `in_memory` transport reproduces the full queue
 semantics (per-session FIFO, bounded retry with the permanent-failure path, deduplication,
 batch fetch) without any backing service; what it does not provide is durability, so broker
 transports remain the production choice for multi-process deployments.
@@ -137,25 +134,19 @@ knobs matter for slow, LLM-bound agent turns:
 On startup:
 
 ```
-ak.api.http - INFO - in_memory queue transport resolved: starting the single-process pipeline topology
-ak.pipeline.io_handler - INFO - IOHandler starting: mode=rest_sync, message_type=complete, transport=in_memory, topology=single-process, websocket=off
+ak.pipeline.rest_gateway - INFO - RESTGateway starting: mode=rest_sync, message_type=complete, transport=in_memory, topology=single-process, websocket=off
 ```
 
 All three REST delivery options work locally: `rest_sync`, `rest_async` accept-then-poll, and
 `rest_sync` with `message_type: delta` over SSE: switchable per run with `AK_EXECUTION__MODE` and
 `AK_EXECUTION__MESSAGE_TYPE`. The WebSocket mode (`async`, either message type) works
-locally too: boot with `IOHandler.run()` instead of `RESTAPI.run()` (the gateway
-handlers are co-hosted in the single process; the mode needs an `identity` block in `config.yaml`,
-since the handshake authenticates through it) and see
+locally too: `RESTGateway.run()` co-hosts the gateway
+handlers in the single process (the mode needs an `identity` block in `config.yaml`,
+since the handshake authenticates through it); see
 [WebSocket Delivery on the Pipeline](#websocket-delivery-on-the-pipeline-async). See
 [`examples/api/openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/openai)
 for curl walkthroughs of each, and [Local Deployment](../deployment/local) for the local flow
 diagram.
-
-**Activation rule**: only a bare `RESTAPI.run()` on the base class runs the pipeline. Surfaces
-constructed with explicit handlers (`RESTAPI.run([MyHandler()])`, the thread handler, messaging
-integrations) and subclasses (`AWSWebsocketAPI`) keep their existing execution
-paths unchanged.
 
 ---
 
@@ -167,10 +158,7 @@ pipeline: the executor puts the request on the input queue with a `protocol` mes
 reply. The `protocol` attribute makes the runners produce one whole reply and the Response Handler
 store it, whatever `execution.mode` is, because these callers wait for one whole reply.
 
-- **Entry points**: a bare `RESTAPI.run()` (in-memory queue) and `IOHandler.run(handlers=[...])`
-  serve them. With `a2a.enabled`, or `mcp.enabled` plus `mcp.expose_agents`, every entry point
-  that starts no agent runner (`RESTAPI.run(handlers=[...])`, `RESTAPI.run()` on a broker,
-  `AWSWebsocketAPI` with no queue) raises `AKConfigError` at startup.
+- **Entry point**: `RESTGateway.run()` serves them, on every transport.
 - **Broker transports**: the response store must be shared (`redis`, `valkey` or `dynamodb`) in
   every execution mode, not only the REST ones. Cards and agent tools are built from the
   [agent registry](../core-concepts/configuration.md#agent-registry), so the IO process has to know
@@ -225,10 +213,9 @@ execution:
       url: "valkey://valkey:6379"
 ```
 
-The IO process runs `IOHandler.run()` (REST API + Response Handler) and the runner process runs
-`AgentRunner.run()`, exactly as on SQS. (`RESTAPI.run()` boots the whole pipeline in one process
-only when the transport resolves to `in_memory`, so on a broker transport the IO side is started
-explicitly.)
+The IO process runs `RESTGateway.run()` (REST API + Response Handler) and the runner process runs
+`AgentRunner.run()`, exactly as on SQS. (`RESTGateway.run()` also starts the agent runner only when
+the transport resolves to `in_memory`.)
 
 A runnable version of all of this, including a single-broker Docker stack and a small harness that
 provisions topics and lets you inspect the queues and dead-letter topics, is in
@@ -292,7 +279,7 @@ execution:
       url: "valkey://valkey:6379"
 ```
 
-Process layout is identical to the other broker transports: `IOHandler.run()` in one process,
+Process layout is identical to the other broker transports: `RESTGateway.run()` in one process,
 `AgentRunner.run()` in the other.
 
 A runnable version, including a single-server JetStream stack and a harness that inspects the
@@ -349,10 +336,9 @@ execution:
 
 The transport signs in with `DefaultAzureCredential` (the Container App's managed identity on Azure);
 `servicebus.connection_string` is for the local emulator only. Process layout is the same as the other
-brokers: `IOHandler.run()` in one process, `AgentRunner.run()` in the other.
+brokers: `RESTGateway.run()` in one process, `AgentRunner.run()` in the other.
 
-The [`ak-containerized/azurerm` module](../deployment/azure-containerized) deploys this with
-`queue_mode = true`: the namespace, both queues, an agent runner Container App scaled by KEDA on the input
+The [`ak-containerized/azurerm` module](../deployment/azure-containerized) deploys this: the namespace, both queues, an agent runner Container App scaled by KEDA on the input
 queue, and the managed-identity roles. It injects the queue URLs, so `config.yaml` only declares the types.
 [`examples/azure-containerized/openai-queue-mode`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/azure-containerized/openai-queue-mode)
 runs it end to end.
@@ -399,7 +385,7 @@ The client libraries read `PUBSUB_EMULATOR_HOST` themselves, so the local
 [Pub/Sub emulator](https://cloud.google.com/pubsub/docs/emulator) needs no extra setting.
 
 **Process layout.** Locally (and off GCP) it is the same as the other broker transports:
-`IOHandler.run()` in one process, `AgentRunner.run()` in the other, both pulling. On Cloud Run the
+`RESTGateway.run()` in one process, `AgentRunner.run()` in the other, both pulling. On Cloud Run the
 [GCP modules](../deployment/gcp-serverless#queue-mode) deploy queue mode by default: the edge runs
 `CloudRun.run()` and pulls replies, and the agent runner is a second, private service that Pub/Sub
 **pushes** each request to, started with `CloudRunAgentRunner.run()`. Cloud Run scales it on those
@@ -457,9 +443,9 @@ process cannot share the in-process queue, so it fails fast. For local testing, 
 single-process topology instead, which co-hosts the same gateway handlers:
 
 ```python
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 
-IOHandler.run()  # REST + /ws + runner + responder in one process
+RESTGateway.run()  # REST + /ws + runner + responder in one process
 ```
 
 The flow:
@@ -518,7 +504,7 @@ execution:
   mode: async
   message_type: delta                # or complete (the default): one CHAT_RESPONSE per reply
   queues:
-    type: nats                       # any broker transport; in_memory co-hosts in IOHandler instead
+    type: nats                       # any broker transport; in_memory co-hosts in RESTGateway instead
 ```
 
 Custom routes use the same decorator surface as the ECS WebSocket API, keyed by the frame's
@@ -539,7 +525,7 @@ and is then dropped with an error log: bounded, never a crash loop.
 
 No single process serves SSE and WebSocket together: `rest_sync` with `message_type: delta`
 serves SSE only, and `async` (either message type) serves `/ws` only, its REST chat route
-answering `400`. On the `in_memory` transport `async` needs `IOHandler.run()` with an `identity` block.
+answering `400`. On the `in_memory` transport `async` needs `RESTGateway.run()` with an `identity` block.
 `async` with `delta` on a broker requires the authenticated principal's subject on the queue message
 (the `USER_ID` routing attribute); a message without it is retried, then fails permanently.
 
@@ -554,7 +540,7 @@ wrote:
 | `dynamodb` | no — no blocking read | yes | no |
 
 `redis` and `valkey` gained chunk streaming in #710. A store that cannot stream chunks fails
-`IOHandler` at startup on a broker. A process-local store is refused per request with a `400`: it
+`RESTGateway` at startup on a broker. A process-local store is refused per request with a `400`: it
 reports that it can stream chunks, but the edge and the agent runner would hold separate copies and
 the request would hang until it timed out.
 
@@ -696,7 +682,7 @@ Located under `ak-deployment/ak-aws/serverless/modules/`:
 
 The ECS deployment uses the same pipeline as Lambda, **except Lambda functions are
 replaced by long-running ECS services** running the shared pipeline classes. The IO container
-runs `IOHandler.run()`, which starts two threads via `ThreadRunner`; the Agent Runner is a
+runs `RESTGateway.run()`, which starts two threads via `ThreadRunner`; the Agent Runner is a
 separate ECS service running `AgentRunner.run()`.
 
 Both the `ResponseHandler` and the `AgentRunner` are
@@ -716,7 +702,7 @@ threads in that same pool to finish their current poll/message and return, then 
 
 ```mermaid
 graph TB
-    subgraph IO["IO container - IOHandler.run()"]
+    subgraph IO["IO container - RESTGateway.run()"]
         T1["rest-api thread<br/>FastAPI/uvicorn + RequestHandler"]
         subgraph OCP["response-handler thread pool"]
             OC1["response-handler-0 .. N<br/>(output.no_of_consumers, default 2)"]
@@ -750,7 +736,7 @@ mode**, because the ECS gateway is a REST API that streams rather than an HTTP A
 
 | Class | Container | Role |
 |-------|-----------|------|
-| `IOHandler` | IO container | Entrypoint (`IOHandler.run()` in REST modes; `AWSWebsocketAPI.run()` hands off to it in `async` mode): starts Thread 1 (REST/WebSocket API) + Thread 2 (`ResponseHandler`) via `ThreadRunner` |
+| `RESTGateway` | IO container | Entrypoint (`RESTGateway.run()` in REST modes; `AWSWebsocketAPI.run()` hands off to it in `async` mode): starts Thread 1 (REST/WebSocket API) + Thread 2 (`ResponseHandler`) via `ThreadRunner` |
 | `RequestHandler` | IO container / Thread 1 (REST modes) | Shared pipeline handler. FastAPI: `POST /api/v1/chat` enqueues; `GET /api/v1/chat?request_id=...&session_id=...` polls (query params only, no path segment) |
 | `ECSWebSocketRequestHandler` / `ECSWebSocketSystemRequestHandler` | IO container / Thread 1 (WebSocket mode) | Chat + custom routes, and `$connect`/`$disconnect`/`$default` respectively: see [WebSocket (Async) Mode in ECS](#websocket-async-mode-in-ecs) |
 | `ResponseHandler` | IO container / Thread 2 | Shared pipeline class; runs `output.no_of_consumers` (default 2) threads polling Output Queue → response store, or a WebSocket push in `async` mode |
@@ -799,16 +785,16 @@ Identical infrastructure to REST Sync. The difference is purely in `RequestHandl
 
 ### WebSocket (Async) Mode in ECS
 
-Set `execution_mode = "async"` (with `queue_mode = true`, and `message_type = "delta"` for
+Set `execution_mode = "async"` (with `message_type = "delta"` for
 chunk-by-chunk delivery) to combine the queue
 pipeline above with a WebSocket API Gateway instead of the REST API gateway:
 
 1. Client connects to `wss://<endpoint>/<stage>?token=<credential>`. The entrypoint is
-   `AWSWebsocketAPI.run()`, which hands off to `IOHandler.run`; `$connect` authenticates the token through the identity provider (an
+   `AWSWebsocketAPI.run()`, which hands off to `RESTGateway.run`; `$connect` authenticates the token through the identity provider (an
    `identity` block is mandatory in this mode) and stores the principal, keyed `user_id` (its
    subject) ↔ `connection_id`, in a DynamoDB connections table.
 2. A `chat` frame (`{"route": "chat", "body": {...}}`) is enqueued to the Input Queue exactly
-   like REST Async: the framework never runs the agent inline in this mode.
+   like REST Async: the framework never runs the agent inline.
 3. `AgentRunner` processes it with `message_type: complete` exactly as in REST modes, then forwards the
    connection's `endpoint_url` as a custom SQS attribute to the Output Queue. With `message_type: delta`,
    `AgentRunner.run()` dispatches to `StreamAgentRunner` instead: it runs the agent via
@@ -822,14 +808,7 @@ pipeline above with a WebSocket API Gateway instead of the REST API gateway:
    `"done": true`. Neither message type falls back to the response store: that path only runs for
    `rest_sync`/`rest_async`.
 5. Custom routes (registered with `AWSWebsocketAPI.register`) bypass the queue entirely: they
-   are answered directly by Thread 1, the same as chat frames in direct (non-queue) WebSocket
-   mode.
-
-Direct (non-queue) WebSocket mode works the same way minus the queue hop: `chat` runs the agent
-inline via `ChatService` and the reply is pushed immediately, no `AgentRunner` or Output Queue
-involved. With `message_type: delta`, direct-mode chat runs
-`ChatService.process_stream_chat_async()` and broadcasts each chunk as it's produced instead of
-waiting for the full reply.
+   are answered directly by Thread 1.
 
 See the [AWS Containerized WebSocket
 Mode](../deployment/aws-containerized.md#websocket-mode) docs for the full Terraform
@@ -843,9 +822,9 @@ for a full queue-mode streaming example.
 `AWSWebsocketAPI.run()` from `agentkernel.aws` instead):
 
 ```python
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 
-runner = IOHandler.run
+runner = RESTGateway.run
 
 if __name__ == "__main__":
     runner()
@@ -873,7 +852,7 @@ if __name__ == "__main__":
 - IAM for IO container task role: `sqs:SendMessage` on Input Queue; `sqs:ReceiveMessage / DeleteMessage / ChangeMessageVisibility` on Output Queue; `dynamodb:PutItem / GetItem / Query / DeleteItem` on Response Store
 - IAM for Agent Runner task role: `sqs:ReceiveMessage / DeleteMessage / ChangeMessageVisibility` on Input Queue; `sqs:SendMessage` on Output Queue
 
-All of these are provisioned automatically by the `yaalalabs/ak-containerized/aws` Terraform module when `queue_mode = true`.
+All of these are provisioned automatically by the `yaalalabs/ak-containerized/aws` Terraform module.
 
 ### Required Environment Variables
 
@@ -941,8 +920,8 @@ this automatically. See the [AWS Containerized deployment docs](../deployment/aw
 | `nats` (recommended on-prem) | ✅ | JetStream work-queue streams, partitioned per-session ordering, server-side delivery counts and dedup. Needs the `nats` extra and an `execution.queues.nats` block |
 | `pubsub` | ✅ | Google Cloud Pub/Sub: ordering keys for per-session order, delivery counts and dedup in a key store, dead-letter topics, pull consumer plus a push receiver for Cloud Run. Needs the `pubsub` extra and an `execution.queues.pubsub` block; see [Running Queue Mode on Google Cloud Pub/Sub](#running-queue-mode-on-google-cloud-pubsub) |
 | `servicebus` | ✅ | Azure Service Bus session queues: per-session ordering, server-side delivery counts and dedup, managed identity. Needs the `azure` extra; see [Running Queue Mode on Azure Service Bus](#running-queue-mode-on-azure-service-bus) |
-| WebSocket delivery (`async`, `complete` or `delta`) | ✅ | Gateway tier (`WebSocketGateway.run()`, authenticating the handshake through the `identity` block; co-hosted by `IOHandler` on `in_memory`) + session-backed shared connection store; see [WebSocket Delivery on the Pipeline](#websocket-delivery-on-the-pipeline-async) |
-| Kubernetes Helm chart (baremetal + EKS) | ✅ | Two-Deployment topology (io-handler + agent-runner, optional ws-gateway), KEDA queue-depth autoscaling, NACK/Strimzi-provisioned brokers; see [On-Prem / Kubernetes](../deployment/onprem-kubernetes) |
+| WebSocket delivery (`async`, `complete` or `delta`) | ✅ | Gateway tier (`WebSocketGateway.run()`, authenticating the handshake through the `identity` block; co-hosted by `RESTGateway` on `in_memory`) + session-backed shared connection store; see [WebSocket Delivery on the Pipeline](#websocket-delivery-on-the-pipeline-async) |
+| Kubernetes Helm chart (baremetal + EKS) | ✅ | Two-Deployment topology (rest-gateway + agent-runner, optional ws-gateway), KEDA queue-depth autoscaling, NACK/Strimzi-provisioned brokers; see [On-Prem / Kubernetes](../deployment/onprem-kubernetes) |
 
 **AWS deployment components:**
 
@@ -950,9 +929,9 @@ this automatically. See the [AWS Containerized deployment docs](../deployment/aw
 |-----------|--------|-----|
 | Input/Output SQS Queues | ✅ `modules/queues/` | ✅ `modules/queues/` (same TF module) |
 | Agent Runner | ✅ `modules/agent-runner/` | ✅ `AgentRunner` (`pipeline/agent_runner.py`) |
-| IO Handler / REST Service | ✅ `modules/request-handler/` | ✅ `IOHandler` (`pipeline/io_handler.py`) |
+| REST Gateway / REST Service | ✅ `modules/request-handler/` | ✅ `RESTGateway` (`pipeline/rest_gateway.py`) |
 | Output Queue Consumer | ✅ `modules/response-handler/` (separate Lambda) | ✅ `ResponseHandler` (Thread 2 in IO container) |
 | DynamoDB Response Store | ✅ serverless stack | ✅ containerized stack |
-| Thread management | N/A | ✅ `ThreadRunner` (`deployment/common/thread_runner.py`) |
-| WebSocket Mode (`async`) | ✅ `modules/websocket-api-gateway/` + `modules/ws-connection-handler/` | ✅ WebSocket API Gateway + VPC Link V1/NLB + DynamoDB connections table (`api_gateway_ws.tf`); direct and queue variants both supported |
-| Streaming (`async` + `message_type: delta`) | ✅ `ServerlessStreamAgentRunner` → one SQS message per chunk → WebSocket `STREAM_CHUNK` | ✅ `StreamAgentRunner` → one SQS message per chunk → WebSocket `STREAM_CHUNK` (queue mode); `ChatService.process_stream_chat_async` inline (direct mode) |
+| Thread management | N/A | ✅ `ThreadRunner` (`pipeline/thread_runner.py`) |
+| WebSocket Mode (`async`) | ✅ `modules/websocket-api-gateway/` + `modules/ws-connection-handler/` | ✅ WebSocket API Gateway + VPC Link V1/NLB + DynamoDB connections table (`api_gateway_ws.tf`) |
+| Streaming (`async` + `message_type: delta`) | ✅ `ServerlessStreamAgentRunner` → one SQS message per chunk → WebSocket `STREAM_CHUNK` | ✅ `StreamAgentRunner` → one SQS message per chunk → WebSocket `STREAM_CHUNK` |

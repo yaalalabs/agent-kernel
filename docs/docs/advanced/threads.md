@@ -13,18 +13,15 @@ restarts and devices.
 ```mermaid
 sequenceDiagram
     participant Client
-    participant TH as AgentThreadRequestHandler
-    participant CS as ChatService core
+    participant TH as ThreadRequestHandler
     participant ThreadStore as Thread Store
-    participant Agent
+    participant AR as Agent Runner
 
     Client->>TH: POST /api/v1/chat (prompt, session_id, bearer credential)
     TH->>ThreadStore: get_or_create_thread + append user message
-    TH->>CS: execute(request, prebuilt requests)
-    CS->>Agent: run
-    Agent-->>CS: reply
-    CS-->>TH: typed reply
-    TH->>ThreadStore: append assistant message
+    TH->>AR: enqueue (input queue)
+    AR->>ThreadStore: append assistant message
+    AR-->>TH: reply (output queue, response store)
     TH-->>Client: response
     Client->>TH: GET /api/v1/threads/{session_id}
     TH-->>Client: thread metadata + message history
@@ -32,9 +29,9 @@ sequenceDiagram
 
 ### Key Design Decisions
 
-- **Threads are an integration.** Mounting `AgentThreadRequestHandler` is what enables the feature: it
-  serves the standard chat routes with thread recording wrapped around the ChatService execution core,
-  plus the thread read routes. The `thread` block in `config.yaml` only selects the store backend and
+- **Threads are an integration.** Mounting `ThreadRequestHandler` is what enables the feature: it
+  serves the standard chat routes with thread recording around the queued run, plus the thread read
+  routes. The `thread` block in `config.yaml` only selects the store backend and
   naming model.
 - **A thread is keyed by `session_id`**, with no separate thread id. The thread is auto-created on a session's
   first chat request; every later request with the same `session_id` appends to it.
@@ -59,27 +56,15 @@ their own conversation history, and OAK threads alongside them would create dupl
 
 ## Enabling Thread Support
 
-Mount a thread chat handler instead of the default one — mounting is what enables threads. Which
-one depends on how chat executes; both serve `/api/v1/chat`, `/api/v1/chat-multipart`, and the
-thread read routes.
-
-**Direct execution** (the agent runs inside the request):
+Mount `ThreadRequestHandler` instead of the default chat handler — mounting is what enables threads.
+It serves `/api/v1/chat`, `/api/v1/chat-multipart`, and the thread read routes, and replaces the
+[pipeline's](./queue-mode-guide) own chat route rather than joining it, since both own `/api/v1/chat`:
 
 ```python
-from agentkernel.api import RESTAPI
-from agentkernel.thread import AgentThreadRequestHandler
-
-RESTAPI.run(handlers=[AgentThreadRequestHandler()])
-```
-
-**[Queue mode](./queue-mode-guide)** (the agent runs behind the input queue) — `ThreadRequestHandler`
-replaces the pipeline's own chat route rather than joining it, since both own `/api/v1/chat`:
-
-```python
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.thread import ThreadRequestHandler
 
-IOHandler.run(request_handler=ThreadRequestHandler())
+RESTGateway.run(request_handler=ThreadRequestHandler())
 ```
 
 Recording is split across the queue there, because the run is: the user message, the thread and
@@ -88,7 +73,7 @@ reply — it is the only process holding it. Give the agent-runner process the s
 configuration as the API process; without it the reply cannot be recorded and the runner logs a
 warning naming the missing block.
 
-Then select the store backend in `config.yaml` (constructing either handler without a `thread` block,
+Then select the store backend in `config.yaml` (constructing the handler without a `thread` block,
 or without an `identity` block, fails fast at startup):
 
 ```yaml
@@ -295,7 +280,7 @@ thread:
 Deploying threads takes **two** steps, and they split the same way session does — your application
 declares *which* backend, Terraform provisions it and supplies *where* it lives:
 
-1. Mount `AgentThreadRequestHandler` in your application (this is what enables the feature) and declare
+1. Mount `ThreadRequestHandler` in your application (this is what enables the feature) and declare
    the backend in `config.yaml`, e.g. `thread: {type: dynamodb}`.
 2. Set the matching Terraform flag, which provisions the backend and injects its connection detail:
 
@@ -309,7 +294,7 @@ You do not need to set the table or collection name yourself — Terraform gener
 :::warning Setting the flag without declaring `thread.type` runs threads in-memory
 `AKConfig.thread` is absent until something populates it, and any `AK_THREAD__*` variable is enough to
 populate it — but `thread.type` then falls back to its `in_memory` default. So a mounted
-`AgentThreadRequestHandler` combined with the Terraform flag but *without* a `thread:` block in
+`ThreadRequestHandler` combined with the Terraform flag but *without* a `thread:` block in
 `config.yaml` runs against the **in-memory** backend: the provisioned table sits unused and history is
 lost on every cold start, with no error. Declare `thread.type` and this cannot happen.
 
@@ -318,8 +303,9 @@ startup — `ValueError: AKConfig.thread.dynamodb.table_name must be set` — be
 was injected.
 :::
 
-Redis and Valkey have no Terraform flag — they reuse whatever cluster `create_redis_cluster` /
-`create_valkey_cluster` already provisions. Declare `thread: {type: redis}` (or `valkey`) with the
+Redis and Valkey have no Terraform flag — they reuse whatever cluster the module already provisions
+(`create_redis_cluster` / `create_valkey_cluster` on AWS; the Azure Container Apps and GCP modules
+always create Redis). Declare `thread: {type: redis}` (or `valkey`) with the
 cluster URL in `config.yaml`, or pass `AK_THREAD__REDIS__URL` through the generic
 `environment_variables` passthrough.
 

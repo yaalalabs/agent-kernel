@@ -82,7 +82,7 @@ To run the agent side in AWS Lambda (or ECS) against this same worker:
 - Set `sandbox.broker.worker_timeout_ceiling` on the agent side to the Lambda runtime limit
   so an over-long `policy.timeout` is rejected at submit instead of dying mid-wait.
 - Deploy the worker itself with the ak-k8s Helm chart's standalone install
-  (`sandboxWorker.enabled: true`, `ioHandler.enabled: false`, `agentRunner.enabled: false`);
+  (`sandboxWorker.enabled: true`, `restGateway.enabled: false`, `agentRunner.enabled: false`);
   see the chart README's sandbox worker section.
 
 ## Files

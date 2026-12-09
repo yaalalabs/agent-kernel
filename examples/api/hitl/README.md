@@ -25,7 +25,7 @@ export DEMO_TOKEN=demo-token
 uv run app.py
 ```
 
-`app.py` starts with `IOHandler.run(handlers=[AGUIPipelineRequestHandler()])`: the REST chat route
+`app.py` starts with `RESTGateway.run(handlers=[AGUIPipelineRequestHandler()])`: the REST chat route
 is always served, AG-UI is mounted alongside it, and both run the agent on the queue pipeline. A
 `resume` request needs no `prompt`.
 

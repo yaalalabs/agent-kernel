@@ -452,7 +452,7 @@ class TestEndToEnd:
         from agentkernel.integration.adapter.webhook import WebhookRESTRequestHandler
         from agentkernel.integration.slack.adapter import SlackInboundAdapter
 
-        # The environment the ak-serverless module gives the request handler (queue_mode, rest_async).
+        # The environment the ak-serverless module gives the request handler (rest_async).
         for key, value in {
             "SLACK_BOT_TOKEN": "xoxb-test-token",
             "SLACK_SIGNING_SECRET": self.SIGNING_SECRET,

@@ -12,7 +12,7 @@ protocol for talking to a user-facing frontend (chat UI, CopilotKit, or a custom
 AG-UI is a streaming, event-based wire format between an agent backend and a frontend: a run is a
 `RunAgentInput` in, and a stream of typed events out (`TextMessage*`, `ToolCall*`,
 `ReasoningMessage*`, `StateSnapshot`, `RunStarted`/`RunFinished`/`RunError`). Open Agent Kernel serves it
-the same way it serves conversation threads and messaging integrations: `AGUIRequestHandler` is a
+the same way it serves conversation threads and messaging integrations: `AGUIPipelineRequestHandler` is a
 handler you mount, alongside REST / WebSocket / MCP / A2A: mounting it is what turns the surface
 on, and the `agui` config block only parameterizes it.
 
@@ -28,17 +28,17 @@ Mount the handler explicitly: there is no config flag that turns AG-UI on by its
 executes an agent on the caller's behalf and therefore always requires an authenticated caller:
 
 ```python
-from agentkernel.agui import AGUIRequestHandler
-from agentkernel.api import RESTAPI
+from agentkernel.agui import AGUIPipelineRequestHandler
+from agentkernel.pipeline import RESTGateway
 
-RESTAPI.run(handlers=[AGUIRequestHandler()])
+RESTGateway.run(handlers=[AGUIPipelineRequestHandler()])
 ```
 
 Who the caller is comes from the `identity` block in the configuration, not from the handler: the
 identity provider it names (`static` for a demo, `oidc` for Auth0, Keycloak, Okta or any other OpenID
 Connect issuer, `cognito`, `entra`, `firebase`, or your own by dotted path) turns each request's
 Bearer token into the run's principal; see [Identity and access](../advanced/identity-and-access.md).
-Constructing `AGUIRequestHandler` without an `identity` block raises `AKConfigError`, and a request
+Constructing `AGUIPipelineRequestHandler` without an `identity` block raises `AKConfigError`, and a request
 nothing authenticated is a 401: AG-UI has no anonymous mode.
 
 > **Endpoint**: Routes are mounted under `agui.prefix` (default `/agui`) on the main API server:
@@ -47,17 +47,8 @@ nothing authenticated is a 401: AG-UI has no anonymous mode.
 
 ### Running the agent off the web tier
 
-`AGUIRequestHandler` runs the agent **inside** the SSE request, so a slow model holds a web
-connection for the whole run and a failed run cannot be retried. Mount `AGUIPipelineRequestHandler`
-instead to run it on the [queue pipeline](../advanced/queue-mode-guide.md). The routes, the events
-and their order are identical, so the frontend does not change:
-
-```python
-from agentkernel.agui import AGUIPipelineRequestHandler
-from agentkernel.pipeline import IOHandler
-
-IOHandler.run(handlers=[AGUIPipelineRequestHandler()])
-```
+The handler runs each agent on the [queue pipeline](../advanced/queue-mode-guide.md), never inside the
+SSE request: it enqueues the run and streams the events back as the agent runner produces them.
 
 It requires a response store that can carry a chunk stream, and on a broker transport a session
 store and an attachment store the agent runner can read; the handler checks these at startup and
@@ -86,14 +77,11 @@ agui:
   `registry.agents.<id>.surfaces` or `Module.describe(agent, surfaces=[...])`. The `agui.agents` list no
   longer exists, and a configuration that still sets it stops the application at startup with a message
   pointing at the new setting. `GET {prefix}/agents` lists agent ids in id order.
-- **Which agents a handler serves** depends on where it runs them. `AGUIRequestHandler` runs agents in its own
-  process, so it lists and serves only the agents loaded there: one that a shared
-  [agent registry](../core-concepts/configuration.md#agent-registry) knows from another process is a 404, as any
-  name it does not serve. `AGUIPipelineRequestHandler` puts the run on the queue, so it lists and serves every
-  agent the registry knows, including those another process hosts.
+- **Which agents the handler serves**: it puts the run on the queue, so it lists and serves every agent the
+  [agent registry](../core-concepts/configuration.md#agent-registry) knows, including those another process
+  hosts.
 - **`default_agent`** must name an agent the handler serves and that is exposed on `agui` when the handler is
-  built: loaded in this process for `AGUIRequestHandler`, loaded or known through a shared registry for
-  `AGUIPipelineRequestHandler`. Otherwise construction fails, rather than leaving a route that always answers 404.
+  built: loaded in this process or known through a shared registry. Otherwise construction fails, rather than leaving a route that always answers 404.
 - **Who may run and see an agent** is decided by an optional
   [`authorization`](../advanced/identity-and-access.md#authorization) block. With one, `GET {prefix}/agents`
   lists the agents the caller may see, a run for an agent it may not see is the `404` an unknown agent gets, and

@@ -10,20 +10,20 @@ reply, an AG-UI run streams the whole shape of the work: the answer as it arrive
 reasoning, each tool call with its arguments and result, and a shared state object both sides read and
 write.
 
-Mounting `AGUIRequestHandler` is what turns the surface on. The `agui` config block only parameterizes
+Mounting `AGUIPipelineRequestHandler` is what turns the surface on. The `agui` config block only parameterizes
 it; there is deliberately no `enabled` flag.
 
 ```python
-from agentkernel.agui import AGUIRequestHandler
-from agentkernel.api import RESTAPI
+from agentkernel.agui import AGUIPipelineRequestHandler
 from agentkernel.openai import OpenAIModule
+from agentkernel.pipeline import RESTGateway
 from agents import Agent
 
 agent = Agent(name="planner", instructions="You are a helpful assistant.")
 OpenAIModule([agent])
 
 if __name__ == "__main__":
-    RESTAPI.run(handlers=[AGUIRequestHandler()])
+    RESTGateway.run(handlers=[AGUIPipelineRequestHandler()])
 ```
 
 Who may run an agent is configuration: the `identity` block in `config.yaml` names the identity
@@ -58,21 +58,10 @@ events, then exactly one of `RunFinished` or `RunError`.
 
 ## Running the agent off the web tier
 
-`AGUIRequestHandler` executes the agent **inside** the SSE request, so a slow model holds a web
-connection for the whole run, and a run that fails cannot be retried. That is fine for a demo and for
-modest traffic, and it stays supported for deployments that want no queue.
-
-Mount `AGUIPipelineRequestHandler` instead to run the agent on the
-[queue pipeline](../advanced/queue-mode-guide.md). The handler keeps the caller's connection,
-enqueues the run, and streams the reply back as a separate process produces it. **Your frontend does
-not change**: same routes, same events, same order:
-
-```python
-from agentkernel.agui import AGUIPipelineRequestHandler
-from agentkernel.pipeline import IOHandler
-
-IOHandler.run(handlers=[AGUIPipelineRequestHandler()])
-```
+The agent runs on the [queue pipeline](../advanced/queue-mode-guide.md), never inside the web
+process. The handler keeps the caller's connection, enqueues the run, and streams the reply back as
+the agent runner produces it, so a slow model does not hold a web worker and a failed run can be
+retried from the queue.
 
 It needs a response store that can carry a chunk stream, everywhere, not only on a broker, and on
 a broker transport a session store and an attachment store the agent runner can read:
@@ -90,7 +79,7 @@ budget it cannot check, because only the run knows how long it will be quiet: it
 token's wait as well as the gap between a tool call and its result, so raise it when a turn can go
 quiet for longer than the product of the two values.
 
-Mounting, authorization and the `agui` config block are the same either way, see
+Mounting, authorization and the `agui` config block are covered in
 [AG-UI Server](../api/agui-server.md).
 
 Discovery publishes **names only**, deliberately not each agent's description, because several
@@ -99,7 +88,7 @@ your system prompt to every authorised caller.
 
 ## Authorization
 
-**AG-UI has no open mode.** `AGUIRequestHandler` refuses to construct without an `identity` block
+**AG-UI has no open mode.** `AGUIPipelineRequestHandler` refuses to construct without an `identity` block
 (`AKConfigError`), because its routes run agents on a caller's behalf. The identity provider the block
 names (`static` for a demo; `oidc` for Auth0, Keycloak, Okta or any OpenID Connect issuer; `cognito`,
 `entra` or `firebase`; or your own `IdentityProvider` by dotted path) validates the Bearer token and
@@ -115,9 +104,9 @@ and a run for an agent it sees and holds no level on is a 403.
 
 An agent that is not exposed on AG-UI is treated exactly as an unknown agent, a 404, so the
 surface never confirms that a name exists but is hidden. So is an agent the handler does not serve:
-`AGUIRequestHandler` runs agents in its own process and lists and serves only the ones loaded there,
-while `AGUIPipelineRequestHandler` puts the run on the queue and also serves agents that a shared
-[agent registry](../core-concepts/configuration.md#agent-registry) knows from another process.
+`AGUIPipelineRequestHandler` puts the run on the queue and serves the agents loaded in its process or
+known from another process through a shared
+[agent registry](../core-concepts/configuration.md#agent-registry).
 
 ### Choosing which agents are reachable
 

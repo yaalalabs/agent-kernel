@@ -3,14 +3,14 @@
 This package demonstrates Open Agent Kernel's scalable, containerized architecture running in **`REALTIME` execution mode** for voice over WebRTC. It uses LiveKit as the frontend voice gateway and AWS SQS as the backend message broker.
 
 ```
-LiveKit WebRTC → IOHandler → Input SQS Queue → AgentRunner → Output SQS Queue → IOHandler → LiveKit WebRTC
+LiveKit WebRTC → RESTGateway → Input SQS Queue → AgentRunner → Output SQS Queue → RESTGateway → LiveKit WebRTC
 ```
 
 Because this is designed for production AWS deployments (AWS ECS), the pipeline is strictly separated into two physical files (`app_livekit_io.py` and `app_agent_runner.py`). Each file is meant to be built into its own Docker image and run as a completely independent Cloud Server (ECS Task) with its own security groups and scaling rules.
 
 ## Architecture Overview
 
-- **REST/IO Service ECS Task** (`app_livekit_io.py`, started via `IOHandler.run()`):
+- **REST/IO Service ECS Task** (`app_livekit_io.py`, started via `RESTGateway.run()`):
   - Acts as the "Front Door".
   - Connects to LiveKit, catches user audio via WebRTC, and throws the audio chunks onto the Input SQS Queue. 
   - Never runs the AI Agent itself.

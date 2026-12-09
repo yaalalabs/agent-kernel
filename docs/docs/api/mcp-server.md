@@ -30,10 +30,10 @@ mcp:
 ## Starting MCP Server
 
 ```python
-from agentkernel.api import RESTAPI
+from agentkernel.pipeline import RESTGateway
 
 if __name__ == "__main__":
-    RESTAPI.run()
+    RESTGateway.run()
 ```
 
 ## Agent as MCP Tool
@@ -88,17 +88,17 @@ back from the response store. The tool's `session_id` argument is the Open Agent
 
 | How the app starts | MCP with `expose_agents: true` |
 |---|---|
-| `RESTAPI.run()` with no `execution.queues` block (the laptop default) | ✅ one process, in-memory queue |
-| `IOHandler.run(handlers=[...])`, any transport | ✅ through the queue |
-| `CloudRun.run()` on GCP, any transport | ✅ through the queue (it starts `IOHandler`) |
-| `RESTAPI.run(handlers=[...])`, `RESTAPI.run()` on SQS/Kafka/NATS/Pub/Sub/Service Bus, `AWSWebsocketAPI` with no queue (with one it starts `IOHandler`) | ❌ refuses to start (`AKConfigError`): these start no agent runner |
+| `RESTGateway.run()` with no `execution.queues` block (the laptop default) | ✅ one process, in-memory queue |
+| `RESTGateway.run()` on SQS, Kafka, NATS, Pub/Sub or Service Bus | ✅ through the queue, to an agent runner in its own process |
+| `CloudRun.run()` on GCP, any transport | ✅ through the queue (it starts `RESTGateway`) |
+| `AWSWebsocketAPI.run()` on SQS | ✅ through the queue (it starts `RESTGateway`) |
 
 - **Split deployments** (SQS, Kafka, NATS, Pub/Sub or Service Bus, with the agent runner in its own process): agent
-  tools are built from the [agent registry](../core-concepts/configuration.md#agent-registry), so the IO process has
-  to know the agents. Either import the same agent modules in the IO process as in the runner, or share the registry
-  (`registry.type: redis`, `valkey` or `dynamodb`) so the IO process reads the descriptors the runner registered. Tools
-  are registered once, when the IO process starts: start the runner first and let it finish loading its agents, and
-  restart the IO process after adding an agent or when it started before the runner had registered. An IO process
+  tools are built from the [agent registry](../core-concepts/configuration.md#agent-registry), so the web process has
+  to know the agents. Either import the same agent modules in the web process as in the runner, or share the registry
+  (`registry.type: redis`, `valkey` or `dynamodb`) so the web process reads the descriptors the runner registered. Tools
+  are registered once, when the web process starts: start the runner first and let it finish loading its agents, and
+  restart the web process after adding an agent or when it started before the runner had registered. A web process
   whose registry knows no agent logs a warning and lists no agent tools. A call goes to whichever agent runner takes
   it from the input queue, so every runner on that queue has to host every agent exposed here. The
   response store must be shared (`redis`, `valkey` or `dynamodb`) in every execution mode. With more
@@ -119,7 +119,7 @@ Expose custom tools via MCP:
 
 ```python
 from agentkernel.mcp import MCP
-from agentkernel.api import RESTAPI
+from agentkernel.pipeline import RESTGateway
 
 mcp = MCP.get()
 
@@ -127,7 +127,7 @@ mcp = MCP.get()
 def custom_tool(param: str) -> str:
     return f"Processed: {param}"
 
-RESTAPI.run()
+RESTGateway.run()
 ```
 
 Custom tools are your application's own code: they run in the web-server process, not through the

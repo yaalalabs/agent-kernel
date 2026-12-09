@@ -10,22 +10,22 @@ The containerized deployment runs on ECS Fargate and uses a two-container archit
 |---|---|---|
 | `RawQueueConsumer` | `deployment/aws/core/raw_queue_consumer.py` | Internal abstract base shared by `ECSSQSConsumer` and `LambdaSQSConsumer`: declares `poll`, `process_message`, `on_permanent_failure`, `delete_message` |
 | `ECSSQSConsumer` | `containerized/core/sqs_consumer.py` | Extends `RawQueueConsumer`: SQS long-poll loop, retry/DLQ logic. Since #495 the machinery is the pipeline's `ConsumerLoop` bound to the SQS classmethod surface: public classmethods, raw-record subclass contract, log messages, and patch targets (`…sqs_consumer.time.sleep`) unchanged |
-| `ThreadRunner` | `pipeline/thread_runner.py` (shim at `deployment/common/thread_runner.py`) | Runs N callables as peer threads (one `threading.Thread` per `Task`, gated by a `Semaphore`) |
+| `ThreadRunner` | `pipeline/thread_runner.py` | Runs N callables as peer threads (one `threading.Thread` per `Task`, gated by a `Semaphore`) |
 | `ServerlessAgentRunner` | `serverless/akagentrunner.py` | Extends `LambdaSQSConsumer`: runs `ChatService.process_chat_request` and sends the reply to the Output Queue, forwarding its status as the `ATTR_STATUS_CODE` custom attribute (`on_permanent_failure` sends 500). `ResponseHandler._construct_message_for_store` stores it on the record (absent/unparseable → 200), and `rest_lambda.DefaultEndpointsHandler` replays it: `_get_record` polls `get_record_with_retry`, `_record_response` maps the record to `(statusCode, body)`, and every `_handle_request` operation returns its own status instead of a hardcoded 200 (a missing record keeps its 200 + `NOT_FOUND` body). Since #760 it passes the body's prebuilt `requests` list to the chat service and copies the integration return address (`routing_attributes`: `integration` + `reply_*`) onto the output message, including the permanent-failure 500; `ServerlessStreamAgentRunner` hands an integration record (and its permanent failure) to `ServerlessAgentRunner`, since a platform has no streaming consumer. The serverless `ResponseHandler` delivers integration records through `IntegrationDelivery` before its mode branch, and reads the permanent-failure session id from the `MessageGroupId` system attribute |
 | `AgentRunner` | `pipeline/agent_runner.py` | The Agent Runner container's entrypoint (`AgentRunner.run`) since #870, which deleted the ECS-only runners with no aliases. `run()` dispatches `REALTIME` to `RealtimeAgentRunner` and `delta` to `StreamAgentRunner`; SQS message shapes and attributes are unchanged, so rolling deploys work both ways |
-| `IOHandler` | `pipeline/io_handler.py` | Entrypoint for the IO container since #870 (which deleted the ECS-only IO handler, output consumer and REST API classes): REST modes call `IOHandler.run(handlers=[...])`, which serves the pipeline `RequestHandler` and runs `ResponseHandler` as a peer thread. WebSocket (`async`) mode calls `AWSWebsocketAPI.run(handlers=...)`, which hands off to `IOHandler.run(handlers=..., ws_handler=<AWSWebSocketHandler>)` so replies are pushed through the API Gateway Management API to each message's `endpoint_url`. `rest_sync` + `delta` (SSE) is served in ECS queue mode since #978, where the gateway is a REST API with `responseTransferMode: STREAM`; it needs a chunk-streaming response store, which gate 4 enforces at startup |
-| `RestHandler` | `pipeline/request_handler.py` (shim at `deployment/common/rest_handler.py`) | Queue-aware `AgentRESTRequestHandler` subclass, the base of the pipeline `RequestHandler` that `IOHandler` mounts on ECS (Lambda's poll path is the separate `rest_lambda.py` router, which uses a JSON body, not query params): `enqueue_and_wait` (`POST /api/v1/chat`, `REST_SYNC` waits on the response store / `REST_ASYNC` returns a `request_id`) and `poll_response` (`GET /api/v1/chat?request_id=...&session_id=...`, query params only: `session_id` is for logging, not validated against the stored reply) |
+| `RESTGateway` | `pipeline/rest_gateway.py` | Entrypoint for the REST service container since #870 (which deleted the ECS-only handler, output consumer and REST API classes): REST modes call `RESTGateway.run(handlers=[...])`, which serves the pipeline `RequestHandler` and runs `ResponseHandler` as a peer thread. WebSocket (`async`) mode calls `AWSWebsocketAPI.run(handlers=...)`, which hands off to `RESTGateway.run(handlers=..., ws_handler=<AWSWebSocketHandler>)` so replies are pushed through the API Gateway Management API to each message's `endpoint_url`. `rest_sync` + `delta` (SSE) is served on ECS since #978, where the gateway is a REST API with `responseTransferMode: STREAM`; it needs a chunk-streaming response store, which gate 4 enforces at startup |
+| `RequestHandler` | `pipeline/request_handler.py` | The pipeline chat handler `RESTGateway` mounts on ECS, extending `PipelineClient` (Lambda's poll path is the separate `rest_lambda.py` router, which uses a JSON body, not query params): `run_chat` (`POST /api/v1/chat`, `REST_SYNC` waits on the response store / `REST_ASYNC` returns a `request_id`) and `poll_response` (`GET /api/v1/chat?request_id=...&session_id=...`, query params only: `session_id` is for logging, not validated against the stored reply) |
 | `ECSWebSocketHandlerBase` | `containerized/core/api/websocket_api.py` | Abstract shared base for the two WS handlers: connection store, push-endpoint construction, response envelope, `x-ws-*` headers |
 | `ECSWebSocketSystemRequestHandler` | `containerized/core/api/websocket_api.py` | Framework-managed protocol routes `$connect`/`$disconnect`/`$default`; builds `RequestAuthenticator.from_config()` and refuses to construct without an `identity` block; only `$connect` authenticates (the `?token=` query parameter: 401 `Authentication token is required` when missing, `Authentication failed` when refused), storing the whole principal beside the connection. Not an extension point |
 | `ECSWebSocketRequestHandler` | `containerized/core/api/websocket_api.py` | Application routes: built-in chat route + custom routes. Framework-managed (not a subclassing extension point) and **not publicly exported**: `AWSWebsocketAPI` constructs it; custom routes are added via `AWSWebsocketAPI.register(route)` and passed in as `custom_routes`. Authenticates nothing itself: the connection's principal is read back from the connection store (`get_principal`), the chat route puts it on the body, and custom routes receive `{"message", "principal"}` |
-| `AWSWebsocketAPI` | `containerized/core/api/websocket_api.py` | Extends `RESTAPI`; `run(handlers=None)` **always builds** its own two handlers: the system handler (built lazily over the configured identity provider) plus one `ECSWebSocketRequestHandler` carrying every route registered via the `register(route)` decorator. Any `handlers` passed are appended to those two, never substituted for them. With no queue it serves them directly (direct mode); with a queue it hands off to `IOHandler.run(handlers=..., ws_handler=system_handler.get_websocket_handler())`, so the `ResponseHandler` pushes replies over the DynamoDB connection table `$connect` writes (`AWSWebSocketHandler.broadcast` raises `ValueError` without an `endpoint_url`). Lazy build keeps importing the module safe when WebSocket mode isn't configured |
+| `AWSWebsocketAPI` | `containerized/core/api/websocket_api.py` | Extends `RESTAPI`; `run(handlers=None)` **always builds** its own two handlers: the system handler (built lazily over the configured identity provider) plus one `ECSWebSocketRequestHandler` carrying every route registered via the `register(route)` decorator. Any `handlers` passed are appended to those two, never substituted for them. It refuses any transport but `sqs` (`AKConfigError` before anything starts, #959: the chat route sends each frame with `SQSHandler`), then hands off to `RESTGateway.run(handlers=..., ws_handler=system_handler.get_websocket_handler())`, so the `ResponseHandler` pushes replies over the DynamoDB connection table `$connect` writes (`AWSWebSocketHandler.broadcast` raises `ValueError` without an `endpoint_url`). Lazy build keeps importing the module safe when WebSocket mode isn't configured |
 
 ### Shared WebSocket Transport (Serverless + Containerized)
 
 Containerized (ECS) and serverless (Lambda) WebSocket modes share the same AWS transport class,
 not just a similar shape:
 
-- `WebSocketHandlerABC` / `WebSocketConnectionStoreABC` (`deployment/common/websocket_service.py`)
+- `WebSocketHandlerABC` / `WebSocketConnectionStoreABC` (`pipeline/ws/base.py`)
   declare the cloud-agnostic contract: `MessageType` enum (`CHAT_RESPONSE`, `CHAT_QUEUED`,
   `SYSTEM_RESPONSE`, `STREAM_CHUNK`), `on_connect`/`on_disconnect`/`on_default`, `broadcast()`.
 - `AWSWebSocketHandler` (`deployment/aws/core/websocket_service.py`, renamed from `WebSocketHandler`)
@@ -37,12 +37,11 @@ not just a similar shape:
   `AWSWebSocketHandler`: the serverless side adds only Lambda-event parsing on top. This is a
   pure reuse refactor: serverless WebSocket runtime behavior is unchanged.
 
-`api/handler.py`'s `AgentRESTRequestHandler` was refactored to expose path constants
-(`AGENTS_PATH`, `CHAT_PATH`, `CHAT_MULTIPART_PATH`) and named methods (`list_agents`, `run`,
-`run_multipart`) instead of inline route closures, and `RESTAPI.get_default_handlers()`
-(`api/http.py`) is a new overridable classmethod `run()` calls when no handlers are passed:
-this is what lets `RestHandler`/`AWSWebsocketAPI` reuse the base routes/paths instead of
-redefining them.
+The pipeline `RequestHandler` owns the path constants (`AGENTS_PATH`, `CHAT_PATH`,
+`CHAT_MULTIPART_PATH`, `CHAT_POLL_PATH`) and the named route methods (`list_agents`, `run_chat`,
+`run_multipart_chat`, `poll_response`). `AWSWebsocketAPI.get_default_handlers()` builds its own
+WebSocket handlers; it is not an override of anything on `RESTAPI`, which since #959 only builds
+the app (`build_app(handlers)`) and has no `run`.
 
 `agentkernel.api` exports lazily (PEP 562 `_LAZY_EXPORTS`, #760), so importing `api.handler` no
 longer imports `api.http` and its module-scope `uvicorn`: the Lambda webhook host imports
@@ -52,9 +51,9 @@ RESTAPI` and every `agentkernel.api.http.uvicorn` patch target keep working.
 ### Two-Container Layout
 
 ```
-Container 1: IOHandler.run(handlers=[...])
+Container 1: RESTGateway.run(handlers=[...])
                             (or AWSWebsocketAPI.run() in async mode, which hands off to
-                            IOHandler.run with the API Gateway ws_handler)
+                            RESTGateway.run with the API Gateway ws_handler)
   Thread 1 (ThreadRunner):  rest-api: FastAPI/uvicorn + pipeline RequestHandler,
                             handles /agents, POST /chat and GET /chat?request_id=...
   Thread 2 (ThreadRunner):  response-handler: ResponseHandler(ws_handler=...).start()
@@ -72,7 +71,7 @@ Container 2: AgentRunner.run()
 - **`process_message(cls, record)`** *(abstract, from `RawQueueConsumer`)*: handle one message; called on every successful receive.
 - **`on_permanent_failure(cls, record)`** *(abstract, from `RawQueueConsumer`)*: called when `ApproximateReceiveCount > max_receive_count`; **must catch its own exceptions**: if it raises, the message is not deleted and loops back.
 - **`delete_message(cls, msg: dict)`** *(public)*: subclasses may call this directly when manual deletion is needed.
-- **`run(cls)`**: blocking poll loop: a custom consumer container's entry-point (the built-in ECS containers run the pipeline `AgentRunner`/`IOHandler` instead).
+- **`run(cls)`**: blocking poll loop: a custom consumer container's entry-point (the built-in ECS containers run the pipeline `AgentRunner`/`RESTGateway` instead).
 
 ### ThreadRunner Contract
 
@@ -100,7 +99,7 @@ uniform failure handling (as opposed to a raw `threading.Thread`, which gives yo
 crash/result/shutdown plumbing below for free).
 
 ```python
-from agentkernel.deployment.common import ThreadRunner
+from agentkernel.pipeline import ThreadRunner
 
 def poll_forever():
     while not ThreadRunner.shutdown_event.is_set():
@@ -133,12 +132,12 @@ Guidance:
   `graceful=True` always requires `stop_all_on_failure=True`: both raise `ValueError` in
   `Task.__post_init__` if violated.
 - Only set `graceful=True` on tasks in a `run()` call where every *other* task in that same call is
-  either similarly cooperative, or marked `awaited_on_shutdown=False`: e.g. `IOHandler`
+  either similarly cooperative, or marked `awaited_on_shutdown=False`: e.g. `RESTGateway`
   deliberately marks its `rest-api` task (uvicorn's `server.run`, which never checks `shutdown_event` and
   can only be stopped by an OS signal) as `awaited_on_shutdown=False`, so the drain loop doesn't
   wait on it and it's simply cut off whenever `os._exit(1)` eventually fires.
 - The drain-complete exit uses `ThreadRunner.shutdown_exit_code` (default 1). The pipeline
-  IOHandler's SIGTERM/SIGINT handler sets it to 0 before setting `shutdown_event`, so an
+  RESTGateway's SIGTERM/SIGINT handler sets it to 0 before setting `shutdown_event`, so an
   orchestrated stop exits cleanly while failure-initiated drains keep exiting 1. Tests that
   touch it must reset it (like the event itself).
 - `ThreadRunner.shutdown_event` is a **process-wide singleton**, not scoped to one `run()` call:
@@ -157,9 +156,9 @@ Guidance:
 
 ```python
 # Container 1: app_rest_service.py
-from agentkernel.pipeline import IOHandler  # WebSocket mode: from agentkernel.aws import AWSWebsocketAPI
+from agentkernel.pipeline import RESTGateway  # WebSocket mode: from agentkernel.aws import AWSWebsocketAPI
 
-runner = IOHandler.run
+runner = RESTGateway.run
 
 if __name__ == "__main__":
     runner()
@@ -179,12 +178,11 @@ if __name__ == "__main__":
 ```python
 # agentkernel.deployment.aws
 from agentkernel.deployment.aws import (
-    AWSWebsocketAPI,          # RESTAPI subclass; builds system + custom-route handlers; register(route) decorator; queue mode hands off to IOHandler
+    AWSWebsocketAPI,          # RESTAPI subclass; builds system + custom-route handlers; register(route) decorator; needs sqs and hands off to RESTGateway
     ECSWebSocketSystemRequestHandler, # Framework $connect/$disconnect/$default handler (injected automatically)
 )
 from agentkernel.deployment.aws.containerized.core import ECSSQSConsumer
-from agentkernel.deployment.common import ThreadRunner
-from agentkernel.pipeline import AgentRunner, IOHandler  # the ECS container entry-points
+from agentkernel.pipeline import AgentRunner, RESTGateway, ThreadRunner  # the ECS container entry-points
 ```
 
 `deployment/aws/__init__.py` (and the thin `agentkernel/aws.py` re-export shim above it) resolves

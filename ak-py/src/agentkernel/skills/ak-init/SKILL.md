@@ -66,7 +66,7 @@ Based on the answers, generate the following project structure:
 ├── pyproject.toml         # Dependencies and project metadata
 ├── build.sh               # Build script
 ├── config.yaml            # Agent Kernel configuration
-├── <main-file>.py         # Agent definition (demo.py, app.py, or lambda.py)
+├── <main-file>.py         # Agent definition (demo.py or app.py; AWS Lambda splits it into three lambda_*.py files)
 ├── tool.py                # Custom tool functions (if needed)
 ├── <main-file>_test.py    # Test file
 ├── README.md              # Project documentation
@@ -162,8 +162,8 @@ if __name__ == "__main__":
 **For OpenAI framework (API mode)**:
 
 ```python
-from agentkernel.api import RESTAPI
 from agentkernel.openai import OpenAIModule
+from agentkernel.pipeline import RESTGateway
 from agents import Agent
 
 <agent_name> = Agent(
@@ -174,13 +174,22 @@ from agents import Agent
 OpenAIModule([<agent_name>])
 
 if __name__ == "__main__":
-    RESTAPI.run()
+    # No execution.queues block: the whole pipeline runs in this one process on the in-memory queue
+    RESTGateway.run()
 ```
 
-**For OpenAI framework (AWS Lambda)**:
+**For OpenAI framework (AWS Lambda)**: three Lambdas behind SQS. Only the agent runner loads the agents.
 
 ```python
+# lambda_request_handler.py: accepts the request and puts it on the input queue
 from agentkernel.aws import Lambda
+
+handler = Lambda.handler
+```
+
+```python
+# lambda_agent_runner.py: runs the agent for each queued request
+from agentkernel.aws import ServerlessAgentRunner
 from agentkernel.openai import OpenAIModule
 from agents import Agent
 
@@ -191,13 +200,31 @@ from agents import Agent
 
 OpenAIModule([<agent_name>])
 
-handler = Lambda.handler
+handler = ServerlessAgentRunner.handle
+```
+
+```python
+# lambda_response_handler.py: stores each reply for the request handler to return
+from agentkernel.aws import ResponseHandler
+
+handler = ResponseHandler.handle
+```
+
+Add the queue and the response store to `config.yaml` (Terraform injects the queue URLs; see `ak-cloud-deploy`):
+
+```yaml
+execution:
+  mode: rest_sync
+  queues:
+    type: sqs
+  response_store:
+    type: dynamodb   # or redis / valkey
 ```
 
 **For LangGraph framework**:
 
 ```python
-from agentkernel.cli import CLI  # or RESTAPI, Lambda
+from agentkernel.cli import CLI  # or RESTGateway (agentkernel.pipeline)
 from agentkernel.langgraph import LangGraphModule
 from langchain_openai import ChatOpenAI
 from langgraph.prebuilt import create_react_agent
@@ -220,7 +247,7 @@ if __name__ == "__main__":
 **For CrewAI framework**:
 
 ```python
-from agentkernel.cli import CLI  # or RESTAPI, Lambda
+from agentkernel.cli import CLI  # or RESTGateway (agentkernel.pipeline)
 from agentkernel.crewai import CrewAIModule
 from crewai import Agent
 
@@ -241,7 +268,7 @@ if __name__ == "__main__":
 **For Google ADK framework**:
 
 ```python
-from agentkernel.cli import CLI  # or RESTAPI, Lambda
+from agentkernel.cli import CLI  # or RESTGateway (agentkernel.pipeline)
 from agentkernel.adk import GoogleADKModule
 from google.adk.agents import Agent
 
@@ -260,7 +287,7 @@ if __name__ == "__main__":
 **For Smolagents framework**:
 
 ```python
-from agentkernel.cli import CLI  # or RESTAPI, Lambda
+from agentkernel.cli import CLI  # or RESTGateway (agentkernel.pipeline)
 from agentkernel.smolagents import SmolagentsModule, SmolagentsToolBuilder
 from smolagents import LiteLLMModel, ToolCallingAgent
 
@@ -282,7 +309,7 @@ if __name__ == "__main__":
 **For Pydantic AI framework**:
 
 ```python
-from agentkernel.cli import CLI  # or RESTAPI, Lambda
+from agentkernel.cli import CLI  # or RESTGateway (agentkernel.pipeline)
 from agentkernel.pydanticai import PydanticAIModule, PydanticAIToolBuilder
 from pydantic_ai import Agent
 
@@ -307,7 +334,7 @@ if __name__ == "__main__":
 ```python
 from agent_framework import Agent
 from agent_framework.openai import OpenAIChatClient
-from agentkernel.cli import CLI  # or RESTAPI, Lambda
+from agentkernel.cli import CLI  # or RESTGateway (agentkernel.pipeline)
 from agentkernel.maf import MAFModule, MAFToolBuilder
 
 # Swap the client for any other MAF provider (install its package, e.g. agent-framework-anthropic).
@@ -328,7 +355,7 @@ if __name__ == "__main__":
 **For Claude Agent SDK framework**:
 
 ```python
-from agentkernel.cli import CLI  # or RESTAPI, Lambda
+from agentkernel.cli import CLI  # or RESTGateway (agentkernel.pipeline)
 from agentkernel.claude import ClaudeAgentSpec, ClaudeModule, ClaudeToolBuilder
 from claude_agent_sdk import ClaudeAgentOptions
 

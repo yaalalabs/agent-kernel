@@ -80,7 +80,7 @@ from agents import Agent as OpenAIAgent
 from agentkernel.gmail import GmailInboundAdapter
 from agentkernel.integration.adapter import PollerRunner
 from agentkernel.openai import OpenAIModule
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 
 # Create your agent
 general_agent = OpenAIAgent(
@@ -96,7 +96,7 @@ if __name__ == "__main__":
     adapter = GmailInboundAdapter()
     # Fail at startup rather than on the first poll if the OAuth token is unusable.
     adapter.authenticate()
-    IOHandler.run(pollers=[PollerRunner(adapter)])
+    RESTGateway.run(pollers=[PollerRunner(adapter)])
 ```
 
 ## Configuration Options

@@ -97,7 +97,7 @@ from agents import Agent as OpenAIAgent
 from agentkernel.gmail import GmailInboundAdapter
 from agentkernel.integration.adapter import PollerRunner
 from agentkernel.openai import OpenAIModule
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 
 general_agent = OpenAIAgent(
     name="general",
@@ -119,7 +119,7 @@ if __name__ == "__main__":
 
     # Single-process topology: the poller runs alongside the agent runner.
     # On a broker transport it is its own container instead: PollerRunner.run(adapter).
-    IOHandler.run(pollers=[PollerRunner(adapter)])
+    RESTGateway.run(pollers=[PollerRunner(adapter)])
 ```
 
 
@@ -170,7 +170,7 @@ class ImportantMailAdapter(GmailInboundAdapter):
         return [message["id"] for message in results.get("messages", []) if message["id"] not in self._handled]
 ```
 
-Mount it exactly like the built-in one: `IOHandler.run(pollers=[PollerRunner(ImportantMailAdapter())])`.
+Mount it exactly like the built-in one: `RESTGateway.run(pollers=[PollerRunner(ImportantMailAdapter())])`.
 
 ### Email Filtering by Sender & Subject
 

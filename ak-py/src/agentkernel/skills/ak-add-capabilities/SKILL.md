@@ -581,18 +581,17 @@ registry:
 
 4. Know how agent tools run: through the queue pipeline, never on the HTTP request thread. Each call
    is enqueued, the agent runner executes it, and the reply is read back from the response store.
-   - Start the app with `RESTAPI.run()` (no handlers: one process on the in-memory queue) or
-     `IOHandler.run(handlers=[...])`. With `expose_agents: true`, `RESTAPI.run(handlers=[...])`,
-     `RESTAPI.run()` on SQS/Kafka/NATS/Pub/Sub/Service Bus, and `AWSWebsocketAPI` with no queue refuse to start.
-   - Split deployment (SQS/Kafka/NATS/Pub/Sub/Service Bus): the IO process must know the agents, since tools are
-     built from the agent registry when it starts. Import the same agent modules in the IO process as in the
+   - Start the app with `RESTGateway.run()` (`from agentkernel.pipeline import RESTGateway`). With no
+     `execution.queues` block it runs the whole pipeline in one process on the in-memory queue.
+   - Split deployment (SQS/Kafka/NATS/Pub/Sub/Service Bus): the gateway process must know the agents, since tools are
+     built from the agent registry when it starts. Import the same agent modules in the gateway process as in the
      agent runner, or share the registry (`registry.type: redis`, `valkey` or `dynamodb`) and start the runner
      first. Configure a shared `execution.response_store` (redis, valkey or dynamodb) in every execution mode,
-     and set `mcp.stateless_http: true` when more than one IO replica serves `/mcp` to older (2025-11-25)
+     and set `mcp.stateless_http: true` when more than one gateway replica serves `/mcp` to older (2025-11-25)
      clients; 2026-07-28 clients are always stateless.
    - A reply takes at least one `execution.response_store.delay` (1 s without a `response_store`
      block); failures reach the client as a fixed message, with details in the logs only.
-   - Tools you add yourself to `MCP.get()` are your own code and still run in the IO process.
+   - Tools you add yourself to `MCP.get()` are your own code and still run in the gateway process.
    - With an `identity` block (see Identity), FastMCP enforces the bearer token: a call without an
      accepted token is a 401, and the tool runs as the token's principal. Without the block the
      server stays open and every call runs anonymous. With an OpenID-family provider (`oidc`,
@@ -640,11 +639,10 @@ registry:
 4. Know how A2A calls run: through the queue pipeline, never on the HTTP request thread. Each
    `message:send` is enqueued (the A2A `context_id` is the session), the agent runner executes it,
    and the reply is read back from the response store.
-   - Start the app with `RESTAPI.run()` (no handlers: one process on the in-memory queue) or
-     `IOHandler.run(handlers=[...])`. `RESTAPI.run(handlers=[...])`, `RESTAPI.run()` on
-     SQS/Kafka/NATS/Pub/Sub/Service Bus, and `AWSWebsocketAPI` with no queue refuse to start with `a2a.enabled`.
-   - Split deployment (SQS/Kafka/NATS/Pub/Sub/Service Bus): the IO process must know the agents, since cards are
-     built from the agent registry when it starts. Import the same agent modules in the IO process as in the
+   - Start the app with `RESTGateway.run()` (`from agentkernel.pipeline import RESTGateway`). With no
+     `execution.queues` block it runs the whole pipeline in one process on the in-memory queue.
+   - Split deployment (SQS/Kafka/NATS/Pub/Sub/Service Bus): the gateway process must know the agents, since cards are
+     built from the agent registry when it starts. Import the same agent modules in the gateway process as in the
      agent runner, or share the registry (`registry.type: redis`, `valkey` or `dynamodb`) and start the runner
      first. Configure a shared `execution.response_store` (redis, valkey or dynamodb) in every execution mode.
    - A reply takes at least one `execution.response_store.delay` (1 s without a `response_store`
@@ -681,7 +679,7 @@ agui:
    on under `registry.agents.<id>.surfaces` (for example `[rest]`); the `agui.agents` list no longer
    exists, and setting it stops the application at startup.
 
-3. Mount `AGUIRequestHandler`. AG-UI has no anonymous mode, because a run executes an agent on the
+3. Mount `AGUIPipelineRequestHandler`. AG-UI has no anonymous mode, because a run executes an agent on the
    caller's behalf: the handler requires an `identity` block in `config.yaml` (it refuses to build
    without one) and answers 401 to a request without an accepted bearer token (see Identity):
 ```yaml
@@ -694,31 +692,22 @@ identity:
           subject: demo-user
 ```
 ```python
-from agentkernel.agui import AGUIRequestHandler
-from agentkernel.api import RESTAPI
+from agentkernel.agui import AGUIPipelineRequestHandler
+from agentkernel.pipeline import RESTGateway
 
 import my_agents  # noqa: F401  (builds OpenAIModule([general, ...]), which registers the agents)
 
 # Built after the agents are loaded: `default_agent` must already be registered and exposed on agui,
 # or the handler refuses to construct. Leave `default_agent` out if you only use POST /agui/{agent}.
-RESTAPI.run(handlers=[AGUIRequestHandler()])
+RESTGateway.run(handlers=[AGUIPipelineRequestHandler()])
 ```
 
 4. Routes are served under `agui.prefix`: `GET {prefix}/agents`, `POST {prefix}/{agent_name}`, and
    `POST {prefix}` when `default_agent` is set. See `examples/api/agui` for a full demo including a
    React/Vite frontend.
 
-5. **Optional — run the agent off the web tier.** `AGUIRequestHandler` runs the agent inside the
-   SSE request, so a slow model holds a web connection and the run cannot be retried. Mount
-   `AGUIPipelineRequestHandler` instead to put the run on the queue pipeline; the frontend does not
-   change, because the routes and the events are identical:
-```python
-from agentkernel.agui import AGUIPipelineRequestHandler
-from agentkernel.pipeline import IOHandler
-
-IOHandler.run(handlers=[AGUIPipelineRequestHandler()])
-```
-   It needs a response store that can stream chunks — `in_memory` locally, `redis` or `valkey` on a
+5. The run goes through the queue pipeline: the edge keeps the SSE connection and the agent runner
+   executes the agent. It needs a response store that can stream chunks — `in_memory` locally, `redis` or `valkey` on a
    broker transport — and refuses to start otherwise, naming the setting to change. On a broker it
    also needs a shared session store (`redis`, `valkey`, `dynamodb`, `cosmosdb` or `firestore`),
    since the runner reads the conversation in another process, and — when `multimodal.enabled` — a
@@ -1091,10 +1080,10 @@ dependencies = [
 2. Mount the thread handler in the app; this is what enables the feature (it serves the standard chat
    routes with thread recording, plus the thread read routes):
 ```python
-from agentkernel.api import RESTAPI
-from agentkernel.thread import AgentThreadRequestHandler
+from agentkernel.pipeline import RESTGateway
+from agentkernel.thread import ThreadRequestHandler
 
-RESTAPI.run(handlers=[AgentThreadRequestHandler()])
+RESTGateway.run(request_handler=ThreadRequestHandler())
 ```
 
 3. Update `config.yaml` (selects the store backend; constructing the handler without this block fails
@@ -1212,10 +1201,10 @@ identity:
 ```
 
 ```python
-from agentkernel.api import RESTAPI
-from agentkernel.thread import AgentThreadRequestHandler
+from agentkernel.pipeline import RESTGateway
+from agentkernel.thread import ThreadRequestHandler
 
-RESTAPI.run(handlers=[AgentThreadRequestHandler()])
+RESTGateway.run(request_handler=ThreadRequestHandler())
 ```
 
 Thread listings are scoped to the authenticated principal, reading another user's thread is refused,
@@ -1286,13 +1275,13 @@ execution:
    step still defers requests and still gets the agent tools — it just serves no `/api/v1/schedules`
    routes:
 ```python
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.schedule import ScheduleRESTRequestHandler
 
 if __name__ == "__main__":
     # config.yaml selects the in_memory queue transport, so this boots the whole single-process
     # pipeline. The passed handlers are mounted alongside the pipeline's own chat route.
-    IOHandler.run(handlers=[ScheduleRESTRequestHandler()])
+    RESTGateway.run(handlers=[ScheduleRESTRequestHandler()])
 ```
 
 4. When enabled:
@@ -1402,11 +1391,11 @@ identity:
 ```
 
 ```python
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.schedule import ScheduleRESTRequestHandler
 
 if __name__ == "__main__":
-    IOHandler.run(handlers=[ScheduleRESTRequestHandler()])
+    RESTGateway.run(handlers=[ScheduleRESTRequestHandler()])
 ```
 
 Listings are scoped to the authenticated principal, reading or changing another user's task is
@@ -1974,7 +1963,7 @@ registry:
 3. Read the catalog: `GET /api/v1/agents?limit=50&tags=support` returns
    `{"agents": [<descriptor>...], "next_cursor": ...}`, ordered by id.
 
-4. **Split deployments only**: share the registry so the IO process lists and serves agents the
+4. **Split deployments only**: share the registry so the gateway process lists and serves agents the
    agent runner hosts, without importing the agent modules there:
 ```yaml
 registry:
@@ -1982,13 +1971,13 @@ registry:
   redis:
     url: redis://localhost:6379
 ```
-   - Start the runner first: A2A cards and MCP tools are built when the IO process starts.
-   - Every agent runner on the input queue must host every agent the IO process serves.
+   - Start the runner first: A2A cards and MCP tools are built when the gateway process starts.
+   - Every agent runner on the input queue must host every agent the gateway process serves.
    - Each process applies its own `registry.agents` block to what it reads, so put `surfaces`
      restrictions in one file both processes read (or declare them in code with
-     `Module.describe`). The IO process decides what it lists and mounts, and answers the 404
+     `Module.describe`). The gateway process decides what it lists and mounts, and answers the 404
      itself for a chat request naming an agent its registry does not know or keeps off `rest`;
-     the agent runner checks again from its own copy of the descriptor. An IO process whose
+     the agent runner checks again from its own copy of the descriptor. An gateway process whose
      registry knows no agent at all queues every request and leaves the answer to the runner.
    - Descriptors do not expire and a `ttl` is refused at startup. After a deployment that renames
      or removes an agent, delete its record from the store.

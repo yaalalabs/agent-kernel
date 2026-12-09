@@ -32,7 +32,7 @@ The application also exposes a custom endpoint:
 
 ## Queue Mode
 
-This example runs in queue mode, the Terraform module's default. One image runs as two Cloud Run
+This example runs in queue mode, as every Agent Kernel deployment does. One image runs as two Cloud Run
 services, connected by Pub/Sub:
 
 ```

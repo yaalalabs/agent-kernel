@@ -3,7 +3,7 @@
 This demo runs Open Agent Kernel's `REALTIME` execution pipeline for voice over WebRTC using LiveKit as the frontend gateway, powered by **NATS JetStream** as the backend message broker.
 
 ```
-LiveKit WebRTC → IOHandler → AGENT_REQUESTS → Agent Runner → AGENT_REPLIES → IOHandler → LiveKit WebRTC
+LiveKit WebRTC → RESTGateway → AGENT_REQUESTS → Agent Runner → AGENT_REPLIES → RESTGateway → LiveKit WebRTC
 ```
 
 Because NATS is a heavy-duty broker transport, this example splits your application into **two separate processes** that share the streams. 
@@ -47,7 +47,7 @@ python app.py runner
 ```
 
 ### 3. Start the LiveKit Edge (Terminal 3)
-In a third terminal window, start the "Front Door". The `IOHandler` connects to LiveKit, catches user audio, and throws it onto the NATS stream.
+In a third terminal window, start the "Front Door". The `RESTGateway` connects to LiveKit, catches user audio, and throws it onto the NATS stream.
 ```bash
 export AK_LIVEKIT__URL="wss://your-project.livekit.cloud"
 export AK_LIVEKIT__API_KEY="..."

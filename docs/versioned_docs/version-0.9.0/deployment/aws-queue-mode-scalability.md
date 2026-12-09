@@ -4,6 +4,12 @@ sidebar_position: 5
 
 # AWS Queue Mode: Scalability Design
 
+:::warning Direct mode is removed in a later release
+A later release of Agent Kernel runs every agent behind a queue: direct mode, the `queue_mode`
+Terraform variable, `RESTAPI.run()` and `IOHandler` are removed. See
+[Migrate to queue mode](https://kernel.yaala.ai/docs/deployment/migrate-to-queue-mode).
+:::
+
 This page is the architecture and design reference behind Agent Kernel's AWS **queue mode**: the
 SQS-backed pipeline that decouples request handling from agent execution so the two can scale
 independently. It explains the *why* and the *shared contract* across the two processing methods

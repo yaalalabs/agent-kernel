@@ -17,7 +17,7 @@ A broker transport puts the management routes in a different process from the sc
 cancellation would report success while the timer kept firing.
 
 The management routes (`GET`/`PUT`/`DELETE /api/v1/schedules`) are mounted by the app, exactly like
-a Slack handler: `app.py` passes `ScheduleRESTRequestHandler()` to `IOHandler.run()`. Deferring a
+a Slack handler: `app.py` passes `ScheduleRESTRequestHandler()` to `RESTGateway.run()`. Deferring a
 chat and the agent's own scheduling tools need no handler at all; only the management routes do.
 
 Who is calling comes from the `identity` block in `config.yaml`, which names the provider that turns

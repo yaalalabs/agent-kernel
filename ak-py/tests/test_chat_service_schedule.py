@@ -128,7 +128,7 @@ class TestStatusPlumbing:
         assert status_code == 400
         assert "must be in the future" in body["error"]
 
-    def test_the_sync_wrapper_answers_403_too(self, manager, handler):
+    def test_a_schedule_block_without_a_principal_is_a_403(self, manager, handler):
         manager.create_from_request.side_effect = PermissionError("scheduling requires an authenticated principal")
 
         status_code, body = ChatService().process_chat_request(_scheduled_request(principal=None))
@@ -140,7 +140,7 @@ class TestStatusPlumbing:
 class TestUserIdIsRefusedBeforeAnySideEffect:
     """``_validate`` runs after scheduling and trigger recording, so the refusal has to sit ahead of both."""
 
-    def test_the_sync_path_creates_no_task_either(self, manager, handler):
+    def test_a_scheduled_request_carrying_user_id_creates_no_task(self, manager, handler):
         with pytest.raises(ValueError, match="user_id is not a request field"):
             ChatService().execute_sync(_scheduled_request(user_id="u-1"))
 
@@ -311,7 +311,7 @@ class TestAnOccurrenceTheOwnerMayNoLongerRun:
 
         assert ChatService.success_status(request, AgentReplyText(response=self.SKIPPED)) == 200
 
-    def test_the_sync_stream_is_one_error_chunk_too(self, hosting, manager):
+    def test_a_stream_is_one_error_chunk_and_never_opens_the_run(self, hosting, manager):
         # The queue runner's streaming path: raised instead, the refusal would be retried and recorded each time.
         chunks = list(ChatService().execute_stream_sync(self._occurrence(principal=SOMEONE_ELSE)))
 

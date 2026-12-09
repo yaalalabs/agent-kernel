@@ -235,27 +235,29 @@
       "input": "Expose my agent over the AG-UI protocol so a frontend can stream it",
       "expected_outputs": [
         "agui:",
-        "AGUIRequestHandler",
+        "AGUIPipelineRequestHandler",
+        "RESTGateway.run(handlers=",
         "agentkernel[",
         "agui",
         "identity:"
       ],
       "must_not_contain": [
-        "type: bedrock"
+        "type: bedrock",
+        "RESTAPI"
       ]
     },
     {
       "id": "cap-agui-queue",
-      "name": "Run AG-UI on the queue pipeline",
-      "input": "My AG-UI agent holds a web connection for the whole run. Move the run off the web tier.",
+      "name": "Run AG-UI with a separate agent runner",
+      "input": "Run my AG-UI agent on a broker transport, with the agent in a separate agent runner process.",
       "expected_outputs": [
         "AGUIPipelineRequestHandler",
-        "IOHandler",
+        "RESTGateway",
         "response_store",
         "session"
       ],
       "must_not_contain": [
-        "RESTAPI.run"
+        "RESTAPI"
       ]
     },
     {
@@ -396,7 +398,8 @@
       "name": "Enable conversation thread support",
       "input": "Add conversation thread support to my project",
       "expected_outputs": [
-        "AgentThreadRequestHandler",
+        "ThreadRequestHandler",
+        "RESTGateway.run(request_handler=",
         "thread:",
         "type: in_memory",
         "identity:",
@@ -681,7 +684,7 @@
       "expected_outputs": [
         "ScheduleRESTRequestHandler",
         "schedule:",
-        "IOHandler",
+        "RESTGateway",
         "handlers="
       ]
     },
@@ -745,8 +748,8 @@
     },
     {
       "id": "cap-registry-shared",
-      "name": "Share the agent registry between the IO process and the agent runner",
-      "input": "My IO process and agent runner are separate containers on Kafka. How does the IO process know the agents for A2A without importing them?",
+      "name": "Share the agent registry between the gateway process and the agent runner",
+      "input": "My gateway process and agent runner are separate containers on Kafka. How does the gateway process know the agents for A2A without importing them?",
       "expected_outputs": [
         "registry:",
         "type: redis",
