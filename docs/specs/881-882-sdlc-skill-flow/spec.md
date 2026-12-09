@@ -538,7 +538,7 @@ The skill keeps its file and its three stages. The changes, by section of today'
 | `## Stage 1` (`:82-135`) | Rewrite as specified below. |
 | `## Stage 2` (`:139-255`) | Step 3 (`:167-177`) moves to Stage 1. The template (`:183-229`) moves to `templates/spec.md`. The rest as specified below. |
 | `## Stage 3` (`:259-294`) | The template (`:263-291`) moves to `templates/plan.md`. The rest as specified below. |
-| (new) `## After plan.md` | Add: commit the documents, because the sync needs a clean tree; run `ak-dev-sdlc`, *Develop Sync*; then edit the issue once: add the spec folder under References, and apply any item change the requester agreed to. The step gives the two commands of SD30. |
+| (new) `## After plan.md` | Add: commit the documents, because the sync needs a clean tree; run `ak-dev-sdlc`, *Develop Sync*; then edit each issue of the spec set once: add the spec folder under References, and apply any item change the requester agreed to in the issue that holds the item. The step gives the two commands of SD30. |
 | `## PR Guidance` (`:298-308`) | Delete. Its rules move to `ak-dev-raise-pr`. |
 | `## Output Expectations` (`:310-320`) | Rename to `## Output`. Keep items 1 to 4. Replace item 5 and `:320` with: the line `Writes: files under docs/specs/; commits of them; one merge commit; one issue edit.`; the report ends with the handover block; `Stage` is `design`, `spec` or `plan`. |
 | (new) `## Next` | With review stops on: the same skill for the next document, after the requester's word. After `plan.md`: `ak-dev-implement-issue`. |
@@ -877,15 +877,17 @@ is missing or its `Progress` list has an unticked line.
    requester's word (`ak-dev-sdlc`, *Review Stops and Questions*): create a follow-up issue with
    `ak-dev-create-issue`, and mark the item in the issue as `(deferred to #<m>)`.
 4. Run the consistency pass (`ak-dev-sdlc`, *Consistency*) and fix each stale artifact, a missing changelog
-   fragment included (`ak-dev-sync-changelog-from-branch`). In the issue, tick the done items that passed:
+   fragment included (`ak-dev-sync-changelog-from-branch`). In each issue of the branch, tick its done items that
+   passed:
    fetch the body with `gh issue view <n> --json body --jq .body > <file>`, edit the file, and send it with
-   `gh issue edit <n> --body-file <file>`. Steps 3 and 11 edit the issue the same way.
+   `gh issue edit <n> --body-file <file>`. Steps 3 and 11 edit an issue the same way.
 5. Commit the changes of steps 1 to 4.
 6. Write the title: Conventional Commits, `type(scope): description`, with `!` for a breaking change. A
    spec-only PR is titled `docs: add <documents> for #<n> <short title>`, where `<documents>` names what it adds:
    `design spec`, `implementation spec`, `plan`.
 7. Write the body to a file from `mktemp`, by filling `.github/pull_request_template.md`, read at run time:
-   - `Related Issues`: `Fixes #<n>` only when this PR completes every `D`; otherwise `Relates to #<n>`. The
+   - `Related Issues`: one line per issue of the branch, `Fixes #<n>` only when this PR completes every `D` of
+     that issue; otherwise `Relates to #<n>`. The
      unused line is removed.
    - `Definition of Done`: each done item, ticked when verified and followed by "Evidence:" and its evidence.
      In a `partial` PR the items not checked stay unticked and say "not in this pull request".
@@ -903,7 +905,7 @@ is missing or its `Progress` list has an unticked line.
 10. When `gh pr list --head <branch> --state open --json number` returns a PR, refresh it with
     `gh pr edit <number> --title "<title>" --body-file <file>`. Otherwise create it with
     `gh pr create --base develop --head <branch> --title "<title>" --body-file <file>`.
-11. Add the PR URL under References in the issue.
+11. Add the PR URL under References in each issue of the branch.
 
 After the steps the skill says that it can be run again after review fixes: it syncs again and refreshes the
 done list and the body.
@@ -1590,6 +1592,14 @@ still accepts `+<slug>` fragments; the bundled skills under `ak-py/src/agentkern
   - `DEVELOPER_GUIDE.md` and `CONTRIBUTING.md`: the branch examples are runnable (`feature/123-your-feature-name`).
   - `changelog.d/README.md` and the Changelog Check message: the form without an issue number is for an
     automation PR that has no issue.
+- **SD32: A step that edits "the issue" edits each issue of the branch** (three findings of the automated review
+  of commit `d00139a0b`, 2026-12-09; each holds).
+  - `ak-dev-raise-pr` ticks the done items in the issue that holds them, writes one `Fixes` or `Relates to` line
+    per issue, by the done items of that issue, and adds the PR URL to each issue.
+  - `ak-dev-write-spec` adds the spec folder to each issue of the spec set, and an agreed item change goes into
+    the issue that holds the item.
+  - Why here and not in `ak-dev-sdlc`, *Issue Gate*, which says that every issue of the branch is read: that
+    file is 6 words under its cap.
 
 ## Error handling
 

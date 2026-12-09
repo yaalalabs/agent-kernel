@@ -33,11 +33,11 @@ Take a finished Open Agent Kernel (OAK) branch to an open pull request whose des
 1. Run `ak-dev-sdlc`, *Develop Sync*, and keep its report.
 2. **Verify the definition of done.** For each `D`, run or read its check and record the evidence: a test name and its result, a command and its exit status, or a file path. A `partial` pull request checks only the `D` items that its ticked plan iterations name under `Closes`. A spec-only pull request has none. A `D` listed under After the pull request in `plan.md` is checked once the pull request is open: the first run leaves it unticked and says "checked once the pull request is open", and a later run verifies it.
 3. A `D` that step 2 checked and that has no evidence stops the skill with `Next: ak-dev-implement-issue`. The exception is a `D` listed under After the pull request: it stays unticked, the description says what is still open, and the run goes on. A `D` is deferred only on the requester's word (`ak-dev-sdlc`, *Review Stops and Questions*): create a follow-up issue with `ak-dev-create-issue`, and mark the item in the issue as `(deferred to #<m>)`.
-4. Run the consistency pass (`ak-dev-sdlc`, *Consistency*) and fix each stale artifact, a missing changelog fragment included (`ak-dev-sync-changelog-from-branch`). In the issue, tick the done items that passed: fetch the body with `gh issue view <n> --json body --jq .body > <file>`, edit the file, and send it with `gh issue edit <n> --body-file <file>`. Steps 3 and 11 edit the issue the same way.
+4. Run the consistency pass (`ak-dev-sdlc`, *Consistency*) and fix each stale artifact, a missing changelog fragment included (`ak-dev-sync-changelog-from-branch`). In each issue of the branch, tick its done items that passed: fetch the body with `gh issue view <n> --json body --jq .body > <file>`, edit the file, and send it with `gh issue edit <n> --body-file <file>`. Steps 3 and 11 edit an issue the same way.
 5. Commit the changes of steps 1 to 4.
 6. **Write the title** in Conventional Commits form, `type(scope): description`, with `!` for a breaking change. A spec-only pull request is titled `docs: add <documents> for #<n> <short title>`, where `<documents>` names what it adds: `design spec`, `implementation spec`, `plan`.
 7. **Write the body** to a file from `mktemp`, by filling `.github/pull_request_template.md`, read at run time:
-   - `Related Issues`: `Fixes #<n>` only when this pull request completes every `D`, otherwise `Relates to #<n>`. Remove the line that is not used.
+   - `Related Issues`: one line per issue of the branch, `Fixes #<n>` only when this pull request completes every `D` of that issue, otherwise `Relates to #<n>`. Remove a template line that is not used.
    - `Definition of Done`: each done item, ticked when verified and followed by "Evidence:" and its evidence. In a `partial` pull request the items not checked stay unticked and say "not in this pull request".
    - `Deviations from the Issue or Spec`: each deviation and each decision marked `(assumed)`, or "None".
    - `Additional Notes`: the develop sync report.
@@ -46,7 +46,7 @@ Take a finished Open Agent Kernel (OAK) branch to an open pull request whose des
 8. **Changelog label.** When the branch adds or changes no fragment under `changelog.d/` and the title type is `feat`, `fix`, `perf`, `refactor`, `build` or `chore`, the Changelog Check fails until a maintainer adds the `no-changelog` label: ask for it under `Needs human`. When the pull request exists, `gh pr view <number> --json labels --jq '.labels[].name'` shows whether the label is already set. When it is, nothing is asked.
 9. Push with `git push -u origin <branch>`. A rejected push stops the skill with `State: blocked`. It never forces.
 10. When `gh pr list --head <branch> --state open --json number` returns a pull request, refresh it with `gh pr edit <number> --title "<title>" --body-file <file>`. Otherwise create it with `gh pr create --base develop --head <branch> --title "<title>" --body-file <file>`.
-11. Add the pull request URL under References in the issue.
+11. Add the pull request URL under References in each issue of the branch.
 
 The skill can be run again after review fixes: it syncs again and refreshes the done list and the body.
 
