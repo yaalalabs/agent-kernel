@@ -2,8 +2,9 @@
 
 ``LLMGatewayContract`` is a reusable pytest suite asserting what every ``LLMGateway`` must honour, read against the
 gateway's own declared capabilities, so the same suite runs over a fake, a mocked admin API and a live gateway.
-``UserKeyStoreContract`` does the same for a ``UserKeyStore`` backend. Subclass one in a test module and override its
-fixtures; neither is named ``Test*``, so pytest does not collect it on its own.
+``UserKeyStoreContract`` does the same for a ``UserKeyStore`` backend, and ``BudgetChangeAuthorizerContract`` for a
+``BudgetChangeAuthorizer``. Subclass one in a test module and override its fixtures; none is named ``Test*``, so
+pytest does not collect it on its own.
 
 This module imports ``pytest``, so it is only meant to be imported from test code and is left out of
 ``agentkernel.cost``'s exports.
@@ -17,13 +18,16 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from ..core.model import Principal
 from ..core.util.error_util import GatewayError
+from ..identity.authz.base import Decision
 from ..identity.credential.store import CredentialCipher
 from ..identity.errors import CredentialError
+from .budget import BudgetChangeAuthorizer
 from .errors import UnsupportedCapabilityError, UsageRetrievalError
 from .gateway.base import LLMGateway
 from .keys.store import UserKeyStore
-from .model import Attribution, Budget, KeyRecord, UsageCursor, UsageQuery
+from .model import Attribution, Budget, BudgetChange, KeyRecord, UsageCursor, UsageQuery
 
 _MAX_PAGES = 50
 
@@ -264,3 +268,61 @@ class UserKeyStoreContract:
         store.delete(user)
         store.delete(self._user())
         assert store.get(user) is None
+
+
+class BudgetChangeAuthorizerContract:
+    """Reusable contract suite for ``BudgetChangeAuthorizer`` implementations.
+
+    Subclass in a test module and override ``authorizer``, plus ``allowed_change`` and ``refused_change``: a change
+    the rule allows for ``principal``, and one it refuses. An authorizer that allows nothing returns None from
+    ``allowed_change``, and the check that needs it is skipped.
+    """
+
+    @pytest.fixture
+    def authorizer(self) -> BudgetChangeAuthorizer:
+        raise NotImplementedError("override the `authorizer` fixture")
+
+    @pytest.fixture
+    def principal(self) -> Principal:
+        return Principal(subject="alice", provider="static", namespace="static")
+
+    @pytest.fixture
+    def allowed_change(self) -> BudgetChange | None:
+        raise NotImplementedError("override the `allowed_change` fixture, or return None if the rule allows nothing")
+
+    @pytest.fixture
+    def refused_change(self) -> BudgetChange:
+        raise NotImplementedError("override the `refused_change` fixture")
+
+    @pytest.mark.asyncio
+    async def test_contract_every_change_gets_a_decision(
+        self,
+        authorizer: BudgetChangeAuthorizer,
+        principal: Principal,
+        allowed_change: BudgetChange | None,
+        refused_change: BudgetChange,
+    ) -> None:
+        changes = [change for change in (allowed_change, refused_change) if change is not None]
+        for change in changes + [change.model_copy(update={"current": None}) for change in changes]:
+            assert isinstance(await authorizer.authorize(principal, change), Decision)
+
+    @pytest.mark.asyncio
+    async def test_contract_the_allowed_change_is_allowed(
+        self, authorizer: BudgetChangeAuthorizer, principal: Principal, allowed_change: BudgetChange | None
+    ) -> None:
+        if allowed_change is None:
+            pytest.skip("the authorizer allows no change")
+        assert (await authorizer.authorize(principal, allowed_change)).allowed
+
+    @pytest.mark.asyncio
+    async def test_contract_a_refusal_says_why(self, authorizer: BudgetChangeAuthorizer, principal: Principal, refused_change: BudgetChange) -> None:
+        decision = await authorizer.authorize(principal, refused_change)
+        assert not decision.allowed and decision.reason
+
+    @pytest.mark.asyncio
+    async def test_contract_the_change_is_left_as_it_was(
+        self, authorizer: BudgetChangeAuthorizer, principal: Principal, refused_change: BudgetChange
+    ) -> None:
+        before = refused_change.model_dump()
+        await authorizer.authorize(principal, refused_change)
+        assert refused_change.model_dump() == before
