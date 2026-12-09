@@ -19,6 +19,7 @@ _LAZY_EXPORTS = {
     "LiteLLMGateway": ".gateway.litellm",
     "DynamoDBUserKeyStore": ".keys.dynamodb",
     "InMemoryUserKeyStore": ".keys.in_memory",
+    "UserKeyManager": ".keys.manager",
     "RedisUserKeyStore": ".keys.redis",
     "UserKeyStore": ".keys.store",
     "UserKeyStoreFactory": ".keys.store",
@@ -44,6 +45,7 @@ if TYPE_CHECKING:  # pragma: no cover: static resolution only, preserves lazines
     from .gateway.litellm import LiteLLMGateway
     from .keys.dynamodb import DynamoDBUserKeyStore
     from .keys.in_memory import InMemoryUserKeyStore
+    from .keys.manager import UserKeyManager
     from .keys.redis import RedisUserKeyStore
     from .keys.store import UserKeyStore, UserKeyStoreFactory
     from .keys.valkey import ValkeyUserKeyStore
