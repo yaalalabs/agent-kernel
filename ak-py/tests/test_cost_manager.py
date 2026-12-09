@@ -24,6 +24,7 @@ from agentkernel.cost import (
 )
 from agentkernel.cost.model import UsageReport, UserKey
 from agentkernel.identity.authz.base import Decision
+from agentkernel.identity.errors import CredentialError
 
 ADMIN = Principal(subject="ops", provider="static", namespace="static", roles=["cost-admin"])
 ALICE = "https://issuer.example|alice"
@@ -278,6 +279,22 @@ class TestChangeBudget:
 
     def test_the_sync_form_works_outside_a_loop(self, manager):
         assert manager.change_budget_sync(ADMIN, ALICE, NEW) == NEW
+
+    def test_a_gateway_without_budgets_is_refused_before_the_authorizer(self, manager, gateway, monkeypatch):
+        monkeypatch.setattr(gateway, "_instance_capabilities", gateway.instance_capabilities.derive(user_budgets=False))
+        with pytest.raises(UnsupportedCapabilityError, match="cannot set per-user budgets"):
+            asyncio.run(manager.change_budget(ADMIN, ALICE, NEW))
+        assert not _Ceiling.seen and not gateway.named("create")
+
+    def test_a_stored_key_that_does_not_decrypt_is_no_current_budget(self, manager, monkeypatch):
+        manager.keys.key_for(ALICE)
+
+        def unreadable(user_id):
+            raise CredentialError("the stored key does not decrypt")
+
+        monkeypatch.setattr(manager.keys, "known_key", unreadable)
+        assert asyncio.run(manager.change_budget(ADMIN, ALICE, NEW)) == NEW
+        assert _Ceiling.seen[0].current is None
 
 
 class TestKeysInsideARunningLoop:

@@ -157,10 +157,13 @@ class CostManager:
         """
         Sets a user's budget if the authorizer allows it, provisioning the user's key first when they have none.
 
+        :raises UnsupportedCapabilityError: If the gateway cannot set per-user budgets; nothing is authorized or created.
         :raises ValueError: If the gateway does not take the budget's duration.
         :raises PermissionError: If no authorizer is configured, it refuses, or it fails; the message is the caller's.
         :raises GatewayAdminError: If the gateway fails.
         """
+        if not self._gateway.instance_capabilities.user_budgets:
+            raise UnsupportedCapabilityError(f"{type(self._gateway).__name__} cannot set per-user budgets")
         self._gateway.validate_duration(budget.duration)
         current = await self._current_budget(user_id)
         await self._authorize(principal, user_id, budget, current)
@@ -175,10 +178,11 @@ class CostManager:
 
     async def _current_budget(self, user_id: str) -> Budget | None:
         """What the gateway holds for the user, best effort; None for a user never provisioned, who has none."""
-        key = await asyncio.to_thread(self._keys.known_key, user_id)
-        if key is None:
-            return None
         try:
+            # A stored key that does not decrypt is None here; it fails at provisioning, after the authorizer.
+            key = await asyncio.to_thread(self._keys.known_key, user_id)
+            if key is None:
+                return None
             return await asyncio.to_thread(self._gateway.current_budget, user_id, key)
         except Exception as e:
             self._log.warning(f"Could not read the current budget of {user_id}: {type(e).__name__}: {e}")
