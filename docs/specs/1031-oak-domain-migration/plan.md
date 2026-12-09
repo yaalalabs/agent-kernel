@@ -15,8 +15,9 @@ No user-visible change.
 
 - **Goal:** the design, spec and plan are on `develop` for reference during the work.
 - **Files:** `docs/specs/1031-oak-domain-migration/{design,spec,plan}.md`
-- **Steps:** a `docs: add migration spec for #1031` pull request.
-- **Verify:** merged.
+- **Steps:** shipped in the PR A pull request (iteration 4) instead of a pull request of its own, decided on
+  2026-12-09.
+- **Verify:** merged with PR A.
 
 ## Iteration 1: Organization and Apps (2026-12-01 to 2026-12-02)
 
@@ -57,9 +58,11 @@ No user-visible change.
 - **Files:** 8 workflows with App token steps, `publish-chart.yaml`, `sync-terraform.yaml`, `test-github-app.yaml`,
   `start-new-iteration.yaml`, `copilot-review-request.yaml`, `.github/release.yml`, `.github/SPRINT_ROLLOVER.md`,
   `.github/actions/bot-identity/action.yml` (new), `scripts/redirect_site.py` and `scripts/test_redirect_site.py`
-  (new), `.github/workflows/test-reusable.yaml`.
+  (new), `.github/workflows/test-reusable.yaml`, `.agents/skills/ak-dev-testing-conventions/ci-workflows.md`, and
+  the spec set (iteration 0).
 - **Steps:** §3, §4 (the PR A part of `start-new-iteration.yaml`), §9 (generator only). Pull request title
-  `ci: prepare workflows for the move to open-agent-kernel (#1031)`; no changelog fragment (`ci:`).
+  `ci: prepare workflows for the move to open-agent-kernel (#1031)`; no changelog fragment (`ci:`). The branch is
+  `docs/1031-oak-domain-migration-spec`, which already holds the spec set.
 - **Verify:** the iteration 12 test commands for PR A pass; after merge, `test-github-app.yaml` passes, and one
   commit by the bot shows the id-based address. The rollover is not run: it fails on the old board, as it always
   has, until the move.
@@ -174,8 +177,8 @@ Done inside PR B, and confirmed with `ak-dev-sync-docs-from-branch`, `ak-dev-syn
   `docs/static/CNAME`, `docs/README.md:133`, `docs/SETUP.md`, `scripts/README.md`, `CONTRIBUTING.md`, the legal pages
   and the deployment READMEs.
 - Dev skills: `.agents/skills/ak-dev-code-quality/SKILL.md:219` (clone URL), `.agents/skills/ak-dev-review-pr/SKILL.md:11`
-  (example URL), and `.agents/skills/ak-dev-testing-conventions/SKILL.md:586` (the `COPILOT_REVIEW_PAT` resource
-  owner `yaalalabs` becomes the repository's organization, in PR A with the workflow text). `AGENTS.md:160-161`
+  (example URL), and `.agents/skills/ak-dev-testing-conventions/ci-workflows.md:15` (the `COPILOT_REVIEW_PAT`
+  resource owner `yaalalabs` becomes the repository's organization, in PR A with the workflow text). `AGENTS.md:160-161`
   (naming and locations rule).
 - Bundled skills: `ak-cloud-deploy` (Terraform sources, chart reference, example links) and its `evals/evals.json`,
   `ak-add-capabilities` (docs and example links). The `author: yaalalabs` metadata stays.

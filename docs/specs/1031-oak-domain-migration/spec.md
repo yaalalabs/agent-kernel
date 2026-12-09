@@ -3,8 +3,8 @@
 How the move in `design.md` is carried out: the settings to make, the commands to run, and the changes to the
 repository. Three kinds of work are involved. Settings in GitHub, AWS Route 53, Google Workspace, PyPI and the cloud
 accounts are made by hand in the order of `plan.md`. Repository changes ship in two pull requests: PR A in phase 1
-(workflows that no longer name the owner, plus two new scripts) and PR B in the cutover window (every reference
-rewritten). A third, small pull request in phase 3 announces the move on the blog.
+(this spec set, workflows that no longer name the owner, a bot identity action, and the redirect site generator
+with its tests) and PR B in the cutover window (every reference rewritten). A third, small pull request in phase 3 announces the move on the blog.
 
 Evidence below was checked on 2026-12-01 against `develop` at `d54e8ba36`. The site file layout comes from the
 `github-pages` artifact of the last successful `deploy-docs.yml` run: 234 MB, 1,269 HTML files.
@@ -100,6 +100,9 @@ hard-coded today, so nothing changes until the repository moves.
   - the registry link is built as `https://registry.terraform.io/modules/${OWNER}/ak-${MODULE_NAME}/${PROVIDER}/latest`
   - the commit message, tag message, step name (`:83`), release body `source` (`:177`) and "Synced from" line
     (`:186`) use the owner and `${{ github.repository }}`
+  - the release body `source` was `yaalalabs/<module>/<provider>`, an address the registry does not have (it names
+    each module `ak-<module>`). It becomes `${OWNER}/ak-${MODULE_NAME}/${PROVIDER}`, the address of the registry
+    link. Found while implementing.
 - Bot identity: a composite action `.github/actions/bot-identity/action.yml` replaces the 16 hard-coded
   `agent-kernel-ci[bot]` lines in 7 workflows.
   - inputs: `app-slug` (the token step's `app-slug` output), `token`
@@ -107,19 +110,24 @@ hard-coded today, so nothing changes until the repository moves.
     `gh api /users/<slug>%5Bbot%5D --jq .id`)
   - input `git-config` (`none`, `local` or `global`; default `none`): unless `none`, it also runs `git config` with
     that scope for `user.name` and `user.email`
-  - used after the job's checkout in `auto-sync-skills-docs.yaml`, `lint-fix.yml`, `publish-docs-version.yml`,
-    `publish.yaml`, `test.yaml` (`local`), `sync-terraform.yaml` (`global`, as today), and for the
-    `author`/`committer` inputs of `peter-evans/create-pull-request` in `deploy-docs.yml:175-176` (and the commented
-    copy at `:284-285`)
+  - used after the job's checkout in `auto-sync-skills-docs.yaml`, `publish-docs-version.yml`, `publish.yaml` and
+    `test.yaml` (`local`), and for the `author`/`committer` inputs of `peter-evans/create-pull-request` in
+    `deploy-docs.yml:175-176` (and the commented copy at `:284-285`)
+  - `lint-fix.yml` and `sync-terraform.yaml` check out another ref (the branch to lint, the tag to sync), which may
+    predate the action. Before that checkout they take the action from a sparse checkout of the workflow's own
+    commit (`sparse-checkout: .github/actions`, `path: ci-actions`) and use `global`, which the later checkout keeps.
+    `lint-fix.yml` set the identity with local scope before; `sync-terraform.yaml` already used global.
   - commits get the id-based noreply address, which links them to the bot account on GitHub
 - `.github/release.yml`: `open-agent-kernel-ci[bot]` and `open-agent-kernel-ci` are added next to the two
   `agent-kernel-ci` entries.
 - `copilot-review-request.yaml`: the comment at `:23` and the error message at `:57` say "resource owner: the
   repository's organization" instead of `yaalalabs`. The same text in
-  `.agents/skills/ak-dev-testing-conventions/SKILL.md:586` follows.
-- `.github/SPRINT_ROLLOVER.md`: names the repository as "this repository" instead of `yaalalabs/agent-kernel`. The
-  board link (`:4`), the `PROJECT_OWNER` and `PROJECT_NUMBER` rows (`:396-397`) and the local-run example (`:432`)
-  change in PR B (section 4).
+  `.agents/skills/ak-dev-testing-conventions/ci-workflows.md:15` follows (it was at `SKILL.md:586` when this spec
+  was written).
+- `.github/SPRINT_ROLLOVER.md`: names the repository as "this repository" instead of `yaalalabs/agent-kernel`, and
+  the variables table shows the workflow's new `PROJECT_OWNER` and `PROJECT_REPOSITORY` values (`:396`, `:398`).
+  The board link (`:4`), the not-found error (`:287`), the `PROJECT_NUMBER` row (`:397`), the App name (`:408`,
+  `:421`) and the local-run example (`:432`) change in PR B (section 4).
 
 ### 4. Project board in the new organization
 
@@ -262,9 +270,13 @@ Added in phase 1, in the AWS account that holds the zone.
   custom domain is set only in the cutover window, because GitHub refuses a domain that another site still holds.
 - Generator `scripts/redirect_site.py` (PR A), class `RedirectSiteBuilder`:
   - constructor: `build_dir: Path`, `out_dir: Path`, `new_origin: str = "https://openagentkernel.ai"`,
-    `old_host: str = "kernel.yaala.ai"`
-  - `build() -> RedirectSiteSummary` (a dataclass with the counts of pages, copied files and skipped files)
-  - CLI: `python scripts/redirect_site.py --build <dir> --out <dir>`
+    `old_host: str = "kernel.yaala.ai"`, `moved_at: datetime | None = None` (the date of the feed entry; the time
+    of the run when not given, a fixed date in the tests)
+  - `build() -> RedirectSiteSummary` (a dataclass with the counts of stub pages, files copied unchanged, files
+    rewritten or written fresh, and files left out)
+  - CLI: `python scripts/redirect_site.py --build <dir> --out <dir>`, with `--new-origin` and `--old-host` for the
+    constructor defaults. It exits with 1 and writes nothing when the build has no `index.html`, when the output
+    directory holds anything but `.git`, or when one directory contains the other.
 - Page mapping. The site is built with `trailingSlash: false` (`docs/docusaurus.config.js:20`), so routes are flat
   files: `docs/quick-start.html` serves `/docs/quick-start`, `docs.html` serves `/docs`, and `index.html` serves `/`.
   - Every `*.html` file except `404.html` becomes a stub at the same path. A file `p/q.html` maps to
@@ -279,9 +291,9 @@ Added in phase 1, in the AWS account that holds the zone.
   - copied unchanged, so images hotlinked from DEV articles, social cards and other sites keep loading:
     `img/`, `video/`, `assets/images/`, the docs images, `sitemap.xml` (old URLs, so crawlers revisit them and find
     the redirects), `blog/*.xsl`, `blog/*.css`
-  - not copied: `assets/js/`, `assets/css/`, every `search-index.json`, the build's `CNAME`
+  - not copied: `assets/js/`, `assets/css/`, every `search-index.json`, the build's `CNAME` and `robots.txt`
   - `blog/rss.xml` and `blog/atom.xml`: copied with one entry added at the top that announces the move and links the
-    new feed `NEW_ORIGIN/blog/rss.xml`, so feed readers see it
+    new feed of the same format (`NEW_ORIGIN/blog/rss.xml` or `NEW_ORIGIN/blog/atom.xml`), so feed readers see it
   - `llms.txt` and `llms-full.txt`: replaced by a short notice with the new URLs of both files
   - written fresh: `CNAME` (`kernel.yaala.ai`), `.nojekyll` (Pages must not run Jekyll over the files),
     `robots.txt` (allow all, `Sitemap: https://kernel.yaala.ai/sitemap.xml`)
@@ -289,8 +301,9 @@ Added in phase 1, in the AWS account that holds the zone.
   `gh run download <run id> -n github-pages`, then `tar -xf artifact.tar`. The artifact expires after one day, so it
   is downloaded on 2026-12-16, after a manual `deploy-docs.yml` run if nothing deployed that day. Routes do not
   change in this work, so the page list is final.
-- Output, at most the 234 MB of the build less the 32 MB of scripts, is committed to the redirect repository in
-  phase 1 by hand. It is not a workflow.
+- Output is committed to the redirect repository in phase 1 by hand. It is not a workflow. From the artifact of run
+  48267377023 (235 MB) it is 28 MB: 1,269 stubs, 107 files copied, 7 written, and 1,431 scripts, styles and search
+  indexes left out.
 
 ### 10. Repository transfer (cutover window)
 
@@ -396,8 +409,9 @@ Mechanical replacements, applied to every tracked file outside the exclusions:
   - `ak-deployment/ak-k8s/chart/Chart.yaml`: `description` install lines and guide URL, `home`, `sources`
   - `ak-py/pyproject.toml`: author email `hello@openagentkernel.ai`, URLs at `:23-27`
   - `towncrier.toml:13-14`: the release and issue link templates
-  - `.github/workflows/start-new-iteration.yaml:40`: `PROJECT_NUMBER: "1"`; `.github/SPRINT_ROLLOVER.md:4,396-397,432`:
-    the new board's link, owner and number
+  - `.github/workflows/start-new-iteration.yaml:40`: `PROJECT_NUMBER: "1"`;
+    `.github/SPRINT_ROLLOVER.md:4,287,397,408,421,432`: the new board's link and number, the App name
+    `open-agent-kernel-ci`, and the local-run example (the owner row changed in PR A)
   - `AGENTS.md:160-161`: "Repository paths are unchanged." stays; the sentence about the URL and the domain is
     replaced by a bullet giving today's locations (site, repository, chart, Terraform namespace) and saying that the
     old ones are rejected by `scripts/legacy_references.py`, without writing them out
@@ -466,8 +480,10 @@ Mechanical replacements, applied to every tracked file outside the exclusions:
 | `start-new-iteration.yaml` | A, B | owner and repository from context (A); project number 1 (B) |
 | `publish-chart.yaml`, `sync-terraform.yaml`, `test-github-app.yaml` | A | owner from context |
 | `copilot-review-request.yaml`, `.github/release.yml` | A | text, new bot |
-| `.github/SPRINT_ROLLOVER.md` | A, B | repository text (A); new board (B) |
-| `scripts/redirect_site.py` (new) | A | redirect site generator |
+| `.agents/skills/ak-dev-testing-conventions/ci-workflows.md` | A | `COPILOT_REVIEW_PAT` resource owner text |
+| `.github/SPRINT_ROLLOVER.md` | A, B | repository text and owner row (A); new board and App (B) |
+| `.github/actions/bot-identity/action.yml` (new) | A | bot identity |
+| `scripts/redirect_site.py`, `scripts/test_redirect_site.py` (new) | A | redirect site generator and its tests |
 | `.github/workflows/test-reusable.yaml` | A, B | runs the new script tests |
 | Every file with an old reference (section 13) | B | rewritten |
 | `scripts/legacy_references.py` (new), `code-quality.yml` | B | guard |
@@ -551,6 +567,9 @@ New and changed tests, in the style of the existing script tests (plain `test_*`
   - images and `sitemap.xml` are copied byte for byte; `assets/js`, `assets/css` and `search-index.json` are not
   - `rss.xml` and `atom.xml` keep their entries and gain one at the top that links the new feed
   - `CNAME`, `.nojekyll` and `robots.txt` are written; `llms.txt` is the notice
+  - also: a path a URL cannot hold raw is percent-encoded and HTML-escaped; a feed without entries gets the
+    announcement before its closing tag, and one with neither is refused; the summary counts each kind of file; an
+    output directory with files in it, or inside the build, is refused
 - `scripts/test_legacy_references.py` (new): each pattern is found in a sample line; excluded paths and
   `www.yaalalabs.com` are not reported; the exit code is 1 with hits and 0 without.
 - `scripts/test_update_terraform_versions.py`: fixtures use `open-agent-kernel/ak-*`;
