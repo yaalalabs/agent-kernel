@@ -233,7 +233,7 @@ Added in phase 1, in the AWS account that holds the zone.
 
   The tag list came from `https://ghcr.io/v2/yaalalabs/charts/agent-kernel/tags/list` (anonymous token). It is
   listed again just before the copy, in case a release has added one. The copy runs on 2026-12-09, without a freeze,
-  and a top-up on 2026-12-14 copies any version released since. The release freeze starts before the top-up
+  and a top-up on 2026-12-11 copies any version released since. The release freeze starts before the top-up
   (section 8), so no release publishes a chart only to `yaalalabs` after it. A release that finished before the
   freeze starts `publish-chart.yaml` and `sync-terraform.yaml` with `gh workflow run` (`publish.yaml:223`, `:273`),
   so the tags are listed only once none of the three is queued or running, which this prints nothing for:
@@ -265,16 +265,20 @@ Added in phase 1, in the AWS account that holds the zone.
   ```
 
   `--all` and `--tags` are used, not `--mirror`: a mirror push would also send `refs/pull/*`, which GitHub rejects.
-  Each new repository gets the old one's description and default branch, `maintainers` as admin, and
-  `open-agent-kernel-ci`.
+  Each new repository gets the old one's description, homepage, topics, issues, projects and wiki settings, and
+  default branch, `maintainers` as admin, and `open-agent-kernel-ci`. The homepage stays `https://kernel.yaala.ai`,
+  which redirects after the cutover, and changes to `https://openagentkernel.ai` in the window, with the
+  repository's (section 10).
 - Each module is published on registry.terraform.io (sign in with GitHub, Publish, Module, choose the repository).
   The namespace is the organization name. The registry imports every version tag.
 - Check: for each of the 9 modules, the version list at
   `https://registry.terraform.io/v1/modules/open-agent-kernel/ak-<name>/<provider>/versions` equals the list for
   `yaalalabs/ak-<name>/<provider>`. Then `terraform init` runs in a scratch folder against
   `source = "open-agent-kernel/ak-serverless/aws"`, `version = "0.10.2"`, and the same for every module.
-- Release freeze: from the chart top-up (section 7), before the mirror, until the cutover, no release runs. A release in between would sync only to the
-  old repositories (the owner is still `yaalalabs`), and the new namespace would miss that version.
+- The push runs on 2026-12-09, before the release freeze, and again on 2026-12-11, once the freeze has started
+  (section 7), to send any tag released since; refs already there are unchanged. From then until the cutover no
+  release runs: a release would sync only to the old repositories (the owner is still `yaalalabs`), and the new
+  namespace would miss that version.
 - `sync-terraform.yaml` reaches the new repositories through `github.repository_owner` (section 3), from the first
   release after the transfer.
 
@@ -334,7 +338,8 @@ Added in phase 1, in the AWS account that holds the zone.
   (the call grants a default role).
 - The same export is run against `open-agent-kernel/agent-kernel` and compared with `diff`. Anything missing is
   re-created from the export. Expected differences: team ids and the App bypass actor (section 2).
-- Repository settings: homepage `https://openagentkernel.ai`. Description and topics unchanged.
+- Repository settings: homepage `https://openagentkernel.ai`, for `agent-kernel` and the nine module repositories
+  (section 8). Description and topics unchanged.
 - Rollback: before the Pages domains move, the transfer can be reversed with a transfer back to `yaalalabs`. After
   that, failures are fixed forward.
 

@@ -112,8 +112,8 @@ Made by Amitha on 2026-12-01.
 - Contact addresses: `security@`, `conduct@`, `privacy@` and `hello@openagentkernel.ai`.
 - Entity naming: Yaala Labs stays the data controller in the legal pages, the copyright holder in `NOTICE`, and
   `author: yaalalabs` in the bundled skills. Only locations change.
-- Cutover window: Thursday 2026-12-17 (moved from 2026-12-10 on 2026-12-09). Releases freeze from the chart top-up
-  (2026-12-14), before the module mirroring, until then.
+- Cutover window: Thursday 2026-12-17 (moved from 2026-12-10 on 2026-12-09). Releases freeze from Friday 2026-12-11,
+  before the chart and module top-ups, until then.
 - Target: the migration is complete by 2026-12-22.
 
 ## Requirements

@@ -1,7 +1,7 @@
 # #1031: Move OAK to openagentkernel.ai and the open-agent-kernel GitHub organization: Implementation Plan
 
-Target: done by Tuesday 2026-12-22. Cutover window: Thursday 2026-12-17. Release freeze: from iteration 5
-(2026-12-14), before the chart top-up, to the end of the window. Section numbers refer to `spec.md`. The dates moved one week on 2026-12-09,
+Target: done by Tuesday 2026-12-22. Cutover window: Thursday 2026-12-17. Release freeze: from Friday
+2026-12-11 (iteration 5), before the chart and module top-ups, to the end of the window. Section numbers refer to `spec.md`. The dates moved one week on 2026-12-09,
 when iterations 4 to 6 had not started.
 
 Each iteration ends with a check, and the next starts only after it passes. Results (record names, App ids, test
@@ -68,26 +68,30 @@ No user-visible change.
   commit by the bot shows the id-based address. The rollover is not run: it fails on the old board, as it always
   has, until the move.
 
-## Iteration 5: Helm chart at the new registry (2026-12-09, top-up Monday 2026-12-14)
+## Iteration 5: Helm chart at the new registry (2026-12-09, top-up Friday 2026-12-11)
 
 - **Goal:** every chart version is public at `ghcr.io/open-agent-kernel/charts/agent-kernel`.
 - **Steps:** the copy runs early, without a freeze, and a top-up on the freeze day adds any later version (decided
   2026-12-09).
   1. 2026-12-09: wait until no `publish.yaml`, `publish-chart.yaml` or `sync-terraform.yaml` run is queued or
      running, list the tags, `oras cp` each, set the package public (§7).
-  2. Monday 2026-12-14: announce the release freeze on Discord and in #1031. It starts before the top-up, so no
-     release publishes a chart or module only to `yaalalabs` after it (§7, §8).
-  3. Monday 2026-12-14: wait for pending runs again, list the tags again, and `oras cp` each version not yet copied
+  2. Friday 2026-12-11: announce the release freeze on Discord and in #1031; it starts then (moved from Monday
+     2026-12-14 on 2026-12-09). It starts before the top-ups, so no release publishes a chart or module only to
+     `yaalalabs` after them (§7, §8).
+  3. Friday 2026-12-11: wait for pending runs again, list the tags again, and `oras cp` each version not yet copied
      (§7).
 - **Verify:** after each copy, digests match for every version and anonymous `helm pull` works for every version.
 
-## Iteration 6: Terraform modules at the new namespace (Tuesday 2026-12-15)
+## Iteration 6: Terraform modules at the new namespace (2026-12-09, top-up Friday 2026-12-11)
 
 - **Goal:** every module version is published under `open-agent-kernel`.
-- **Steps:**
-  1. Create the nine repositories, push branches and tags from the mirrors, set descriptions, `maintainers` access,
-     and install `open-agent-kernel-ci` on them (§2, §8).
-  2. Publish each module on the registry, approving the HashiCorp app for the organization when asked (§1, §8).
+- **Steps:** run early, like iteration 5, with a top-up once the freeze starts (decided 2026-12-09).
+  1. 2026-12-09: create the nine repositories, push branches and tags from the old ones, set descriptions,
+     `maintainers` access, and install `open-agent-kernel-ci` on them (§2, §8).
+  2. 2026-12-09: publish each module on the registry, approving the HashiCorp app for the organization when asked
+     (§1, §8).
+  3. Friday 2026-12-11, after the freeze starts: run the push again, which sends any tag released since; the
+     registry imports new tags on its own (§8).
 - **Verify:** for each module the two version lists match, and `terraform init` at `0.10.2` succeeds (§8).
 
 ## Iteration 7: Cutover preparation (Wednesday 2026-12-16)
@@ -114,8 +118,9 @@ No user-visible change.
 - **Steps**, in order, each checked before the next:
   1. Confirm no workflow is running and the freeze holds.
   2. Export settings; transfer with the team ids; set team roles; export again and diff; re-create anything
-     missing (§10). Check that `sub_claim_prefix` is `repo:open-agent-kernel@318102028/agent-kernel@1022054597`, and
-     turn on "Use immutable subject claim" if it is not (§11).
+     missing; set the homepage of `agent-kernel` and the nine module repositories (§8, §10). Check that
+     `sub_claim_prefix` is `repo:open-agent-kernel@318102028/agent-kernel@1022054597`, and turn on "Use immutable
+     subject claim" if it is not (§11).
   3. Add `agent-kernel` to `open-agent-kernel-ci`; replace `APP_ID` and `APP_PRIVATE_KEY`; change the ruleset bypass
      actors (§2).
   4. Re-issue the PATs that are scoped to `yaalalabs` (§11).
