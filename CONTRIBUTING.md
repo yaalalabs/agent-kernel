@@ -34,26 +34,30 @@ See the [Developer Guide](DEVELOPER_GUIDE.md) for detailed setup instructions.
 
 ### Before Submitting
 
-1. **Ensure code quality**:
+1. **Start from an issue**: every pull request needs a GitHub issue that states the requirements and a
+   definition of done. Open one from the [issue templates](.github/ISSUE_TEMPLATE/), or let your coding
+   assistant create it with the `ak-dev-create-issue` skill. Only pull requests opened by automation are exempt.
+
+2. **Ensure code quality**:
    - Run formatting checks: `make lint-check-all`
    - Fix any issues: `make lint-all`
    - See the [Developer Guide](DEVELOPER_GUIDE.md) for details
 
-2. **Run tests**:
+3. **Run tests**:
    ```bash
    cd ak-py
    uv run pytest
    ```
 
-3. **Update documentation** if your changes affect:
+4. **Update documentation** if your changes affect:
    - Public APIs
    - Configuration options
    - User-facing behavior
 
-4. **Add a changelog fragment** if users of OAK would notice the change. See
+5. **Add a changelog fragment** if users of OAK would notice the change. See
    [Changelog entries](#changelog-entries) below.
 
-5. **Write clear commit messages** following conventional commit format:
+6. **Write clear commit messages** following conventional commit format:
    ```
    type: brief description
    
@@ -103,8 +107,8 @@ Tests, CI, internal refactors with no behaviour change, docs-only changes and bl
 
 **File name.** `changelog.d/<issue>.<type>.md`, where `<issue>` is the GitHub issue the PR fixes,
 for example `changelog.d/664.added.md`. A second entry for the same issue and type adds a counter
-(`664.added.1.md`); in a stack of PRs for one issue, each PR uses its own counter. A PR with no
-issue uses `+<short-slug>.<type>.md`, which is rendered without a link.
+(`664.added.1.md`); in a stack of PRs for one issue, each PR uses its own counter. A PR opened by
+automation with no issue uses `+<short-slug>.<type>.md`, which is rendered without a link.
 
 | Type | Use it for |
 | --- | --- |
@@ -147,7 +151,7 @@ If you have followed the guidelines in [Developer Guide](DEVELOPER_GUIDE.md) to 
 
 1. **Push to your fork**:
    ```bash
-   git push origin feature/your-feature-name
+   git push origin feature/123-your-feature-name
    ```
 
 2. **Create a Pull Request** on GitHub with:
@@ -156,7 +160,11 @@ If you have followed the guidelines in [Developer Guide](DEVELOPER_GUIDE.md) to 
      `feat: add telegram messaging integration`). The **PR Title Check** workflow fails the PR
      otherwise. `develop` only accepts squash merges, so the title becomes the commit subject.
    - **Description**: Explain what, why, and how
-   - **Related issues**: Reference using `Fixes #123` or `Related to #456`
+   - **Related issues**: `Fixes #123` when the PR completes the issue's definition of done, otherwise
+     `Relates to #123`
+   - **Definition of done**: copy the issue's done items into the PR description and tick each verified
+     one with its evidence (a test, a command or a file). In a PR that says `Relates to`, an item it does
+     not cover stays unticked and says so
    - **Screenshots**: If UI changes are involved
    - **Testing notes**: How reviewers can test your changes
 
