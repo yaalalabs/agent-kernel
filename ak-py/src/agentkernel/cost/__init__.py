@@ -29,6 +29,7 @@ _LAZY_EXPORTS = {
     "Attribution": ".model",
     "Budget": ".model",
     "BudgetChange": ".model",
+    "CostManager": ".manager",
     "KeyRecord": ".model",
     "ModelUsage": ".model",
     "UsageCursor": ".model",
@@ -52,6 +53,7 @@ if TYPE_CHECKING:  # pragma: no cover: static resolution only, preserves lazines
     from .keys.redis import RedisUserKeyStore
     from .keys.store import UserKeyStore, UserKeyStoreFactory
     from .keys.valkey import ValkeyUserKeyStore
+    from .manager import CostManager
     from .model import Attribution, Budget, BudgetChange, KeyRecord, ModelUsage, UsageCursor, UsageQuery, UsageReport, UserKey
 
 

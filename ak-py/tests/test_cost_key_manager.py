@@ -225,3 +225,17 @@ class TestAsync:
         key = asyncio.run(manager.akey_for(user))
 
         assert key.startswith("sk-ak-") and seen and seen[0] != loop_thread
+
+
+class TestKnownKey:
+    def test_an_unknown_user_has_none(self, manager, gateway, user):
+        assert manager.known_key(user) is None and not gateway.calls
+
+    def test_a_stored_key_is_read_without_provisioning(self, manager, gateway, store, user):
+        store.put_if_absent(user, KeyRecord(key="sk-ak-stored-value", alias=gateway.alias_for(user), active=False))
+        assert manager.known_key(user) == "sk-ak-stored-value" and not gateway.calls
+
+    def test_a_cached_key_is_returned(self, manager, store, user, monkeypatch):
+        key = manager.key_for(user)
+        monkeypatch.setattr(store, "get", lambda user_id: pytest.fail("the store was read"))
+        assert manager.known_key(user) == key
