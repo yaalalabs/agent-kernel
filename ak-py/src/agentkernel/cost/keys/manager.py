@@ -41,9 +41,13 @@ class UserKeyManager:
         self._guard = threading.Lock()
         self._locks: weakref.WeakValueDictionary[str, threading.Lock] = weakref.WeakValueDictionary()
 
-    def key_for(self, user_id: str) -> str:
+    def key_for(self, user_id: str, *, created: bool = False) -> str:
         """
         The user's gateway key, created at the gateway on their first call. May make store and admin calls.
+
+        :param created: Return only a key that is at the gateway. By default, a key another process stored a moment
+            ago is returned while that process may still be creating it (a model call retries a first-call 401); with
+            this set, this process sends it too, which is idempotent for the same value, before returning it.
 
         :raises GatewayAdminError: If the gateway refuses the key; the record stays pending and is sent again next time.
         :raises CredentialError: If the stored record does not decrypt.
@@ -56,18 +60,22 @@ class UserKeyManager:
             if key is not None:
                 return key
             try:
-                return self._provision(user_id)
-            except (GatewayAdminError, CredentialError) as e:
+                return self._provision(user_id, created)
+            except GatewayAdminError as e:
+                # str(e) is only GatewayAdminError.MESSAGE; the gateway's own detail is in the fields.
+                self._log.error(f"Could not provide the gateway key of {user_id}: {e.operation} ({e.status_code}): {e.detail}")
+                raise
+            except CredentialError as e:
                 self._log.error(f"Could not provide the gateway key of {user_id}: {type(e).__name__}: {e}")
                 raise
 
-    def _provision(self, user_id: str) -> str:
+    def _provision(self, user_id: str, created: bool) -> str:
         """``key_for``'s miss, under the user's lock."""
         record = self._store.get(user_id)
         if record is None:
             value = self._PREFIX + secrets.token_urlsafe(32)
             record = self._store.put_if_absent(user_id, KeyRecord(key=value, alias=self._gateway.alias_for(user_id), active=False))
-            if record.key.get_secret_value() != value:
+            if record.key.get_secret_value() != value and not created:
                 # Another process owns the create. Not cached: if it died, the next call finds the record pending.
                 # Timed as a create: the key may not be at the gateway yet, so the first-call 401 retry applies here too.
                 self._created[user_id] = time.monotonic()
@@ -95,10 +103,10 @@ class UserKeyManager:
         record = self._store.get(user_id)
         return None if record is None else record.key.get_secret_value()
 
-    async def akey_for(self, user_id: str) -> str:
-        """``key_for`` for async callers: a cache hit inline, a miss on a worker thread."""
+    async def akey_for(self, user_id: str, *, created: bool = False) -> str:
+        """``key_for`` for async callers: a cache hit inline (a cached key is at the gateway), a miss on a worker thread."""
         key = self._keys.get(user_id)
-        return key if key is not None else await asyncio.to_thread(self.key_for, user_id)
+        return key if key is not None else await asyncio.to_thread(self.key_for, user_id, created=created)
 
     def forget(self, user_id: str) -> None:
         """

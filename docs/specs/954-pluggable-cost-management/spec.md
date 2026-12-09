@@ -271,6 +271,7 @@ class LLMGateway(ABC):
     def update_budget(self, user_id: str, budget: Budget, key: str) -> Budget: raise UnsupportedCapabilityError
     def current_budget(self, user_id: str, key: str) -> Budget | None: return None
     def revoke_user_key(self, user_id: str) -> None: raise UnsupportedCapabilityError
+    def revoke_key_value(self, user_id: str, key: str) -> None: raise UnsupportedCapabilityError   # only that key; another under the alias stays
     def fetch_usage(self, query: UsageQuery) -> UsageReport: raise UnsupportedCapabilityError
     def close(self) -> None: ...
 ```
@@ -322,6 +323,7 @@ capabilities = GatewayCapabilities(user_keys=True, user_budgets=True,
 | `update_budget` | `POST /user/update` `{user_id, max_budget, budget_duration}` | `internal_user_endpoints.py:1667`; `proxy/_types.py:2007` |
 | `current_budget` | `GET /user/info?user_id=` → `user_info.max_budget`, `budget_duration` | `internal_user_endpoints.py:928` |
 | `revoke_user_key` | `POST /key/delete` `{key_aliases: [alias]}` | `proxy/_types.py:1514` |
+| `revoke_key_value` | `POST /key/delete` `{keys: [sha256(key)]}`: `keys` takes a key or its hash, so the value is in no request; 404 accepted | `key_management_endpoints.py` `delete_key_fn` |
 | `fetch_usage` | `GET /spend/logs/v2?user_id=&session_id=&start_date=&end_date=&page=&page_size=<limit>&sort_by=startTime&sort_order=asc`. Dates `YYYY-MM-DD HH:MM:SS` UTC. One page per call: `page` is `int(position)`, 1 when `None`; the next position is `str(page + 1)` while `page < total_pages`, else `None`. LiteLLM's bounds are inclusive and whole seconds, so rows outside `[start, end)` are dropped (a `startTime` without an offset is UTC); `data` and `total_pages` are required. Offset paging over batched spend-log writes, so page sums are best effort (design.md) | `spend_management_endpoints.py:2459`, `:2514`, `:2548-2556`, `:2661-2668`, `:3059` |
 | `attribution_headers` | `x-litellm-session-id: <session>`, `x-litellm-spend-logs-metadata: {"ak_agent_id","ak_request_id"}` (JSON) | `litellm_pre_call_utils.py:84`, `:1322-1330` |
 | `attribution_body` | not overridden (`{}`). The `x-litellm-session-id` header alone sets the session under both `missing_session_id` values. The SDK's `metadata=` kwarg never reaches the proxy ([research/gateway-verification.md](research/gateway-verification.md) 1–3) | |
@@ -355,9 +357,10 @@ capabilities = GatewayCapabilities(user_keys=True, user_budgets=True,
 | `route(model)` | `("openai/" + model, base_url.rstrip("/") + "/v1")` | OpenAI-compatible LLM listener |
 | `create_user_key` | `PUT /api/config/resources/llm.apiKey` `{"resources":[{"value":{"key", "metadata":{"name": alias, "user": user_id}, "budgets":[...]?}}]}` Made idempotent here, because the collection `PUT` matches on nothing: every call creates a new record, even with the same key, the same `metadata.name` or a sent `id`, and duplicate records split the budget counter. 1) `GET` the collection; if a record with `metadata.name == alias` exists, skip the create. 2) Else `PUT` the collection. 3) Always (also when step 1 skipped the create), `converge_user_key`. `budgets` in `value` is accepted and enforced ([research/gateway-verification.md](research/gateway-verification.md) 7–8) | `ui.rs:106-116`; `research/agentgateway-runtime-keys.md` |
 | `converge_user_key` | `GET` the collection and `DELETE .../{id}` every record for the alias except the oldest (`createdAt`, then `id`), so concurrent senders converge on one. A `DELETE` answered 404 is success: two senders may delete the same duplicate. If the kept record's key differs from `key`, raise `GatewayAdminError`. Deleting a duplicate of the same value is not a revoke: the key stays live | `ui.rs:108-116` |
-| `update_budget` | find the id by listing `GET /api/config/resources/llm.apiKey` and matching `metadata.name == alias`, then `PUT .../llm.apiKey/{id}` with the whole record (key value, metadata, one budget named `ak-budget`) | `ui.rs:108-116` |
+| `update_budget` | find the id by listing `GET /api/config/resources/llm.apiKey` and matching `metadata.name == alias`, then `PUT .../llm.apiKey/{id}` with the whole record (key value, metadata, one budget named `ak-budget`). If the kept record holds another key than `key`, raise `GatewayAdminError` ("holds a different key") instead: the key was rotated since the caller read it, and the `PUT` would write the old key over the new one. A rotation after the `GET` deletes the id, so the `PUT` gets a 404 | `ui.rs:108-116` |
 | `current_budget` | the kept record's `ak-budget` from the list: `limit.amount` and `window.rolling`, exactly as set. Not `/api/budgets/status`, which gives the window in milliseconds, amounts as strings, and one entry per duplicate record (verified) | `ui.rs:108-116` |
 | `revoke_user_key` | list, match by alias, `DELETE .../llm.apiKey/{id}` | `ui.rs:112` |
+| `revoke_key_value` | list, match by alias and `value.key == key`, `DELETE .../llm.apiKey/{id}`; 404 accepted | `ui.rs:112` |
 | `fetch_usage` | `POST /api/logs/search` `{"timeRange":{"from","to"}` (RFC 3339 strings), "filters":{"attributes":{...}}, "includeAttributes": true, "limit": <limit>, "cursor": <position>}`. One page per call; the gateway's `nextCursor` is the next position | `ui.rs:118`; `telemetry/log_store.rs:442-505`, `:617-622` |
 | `attribution_headers` | `x-ak-session-id`, `x-ak-agent-id`, `x-ak-request-id` (each only when set) | operator mapping, design.md |
 | `error_from` | as LiteLLM: `error.body["message"]`, no body → `None` (the same SDK path, verified for `openai/`, [research/gateway-verification.md](research/gateway-verification.md) 14); the status from `error.status_code`. A budget refusal is `429 {"error":{"message":"budget exceeded","type":"rate_limit_error","code":"budget_exceeded"}}`, the OpenAI envelope (verified) | |
@@ -399,15 +402,21 @@ class UserKeyStore(ABC):
     def __init__(self, cipher: CredentialCipher | None): ...   # shared store without a cipher -> AKConfigError
     def get(self, user_id: str) -> KeyRecord | None: ...         # decrypts; CredentialError on a tampered value
     def put_if_absent(self, user_id: str, record: KeyRecord) -> KeyRecord: ...   # returns what is stored; CredentialError if the winner is gone when read back
-    def mark_active(self, user_id: str) -> None: ...
-    def delete(self, user_id: str) -> None: ...
-    # backends implement _read(key) -> bytes | None, _write_if_absent(key, bytes) -> bool, _overwrite(key, bytes), _remove(key)
+    def mark_active(self, user_id: str, key: str) -> bool: ...  # compare-and-swap; True when the store holds `key` active
+    def delete(self, user_id: str) -> KeyRecord | None: ...     # read and removed in one step; returns what it removed
+    # backends implement _read(key) -> bytes | None, _write_if_absent(key, bytes) -> bool,
+    # _replace_if(key, expected, bytes) -> bool, _remove(key) -> bytes | None
 ```
 
 - **Storage format:** the store key is `sha256(user_id)`. The value is `KeyRecord.to_plaintext()` encrypted with
   `CredentialCipher.encrypt(value, store_key)` (`identity/credential/store.py:85`). The store key is the associated
   data, so a value copied under another user does not decrypt. `to_plaintext` exists because Pydantic writes a
   `SecretStr` out as `**********`, so `model_dump_json()` would store the mask in place of the key.
+- **Activation is a compare-and-swap.** `mark_active(user_id, key)` reads the stored bytes, checks the record holds
+  `key`, and writes it back active only if the store still holds exactly those bytes (`_replace_if`); every seal takes a
+  fresh nonce, so equal bytes are the same record. A `forget` or a new key written by another process between the read
+  and the write is never undone. It returns True when the record is already active with the same key (another sender
+  activated it), False when the record is gone or holds another key.
 - **Cipher:** `CredentialCipher.from_config` (`:50`) reads `config.encryption_key` and names
   `identity.credentials.encryption_key` in its errors. It gains a sibling,
   `CredentialCipher.from_secret(name: str | None, field: str)`, which holds the body; `from_config` calls it with its
@@ -416,20 +425,26 @@ class UserKeyStore(ABC):
   - `InMemoryUserKeyStore` (`shared = False`): a class-level dict under a lock. Keyless it warns once.
   - `RedisUserKeyStore` and `ValkeyUserKeyStore` over `_RedisLikeUserKeyStore`:
     - `_write_if_absent` is `driver.set(key, value, nx=True)` (`core/util/driver/redis_like.py:139`)
-    - `_overwrite` is `driver.set(key, value)`
+    - `_replace_if` is a new `_RedisLikeDriver.set_if_equal(key, expected, value)`: one Lua script, `GET`, compare, `SET`
+    - `_remove` is a new `_RedisLikeDriver.getdel(key)` (`GETDEL`, Redis 6.2 or later; the deployment modules ship
+      Redis 7 and Valkey 8)
     - no TTL
   - `DynamoDBUserKeyStore`: partition key `user_key` (S), attribute `value` (B). `_write_if_absent` is a new
     `DynamoDBDriver.put_if_absent(item) -> bool`: `put_item` with `ConditionExpression=attribute_not_exists(<partition key>)`,
     returning `False` on `ConditionalCheckFailedException`. It goes beside `put` (`core/util/driver/dynamodb.py:137`).
-    Reads use `get(..., consistent=True)`.
+    Reads use `get(..., consistent=True)`. `_replace_if` is a new `DynamoDBDriver.put_if_equal(item, "value", expected)`
+    (`ConditionExpression=Attr("value").eq(expected)`), and `_remove` is `delete(key, return_old=True)`
+    (`ReturnValues="ALL_OLD"`).
 - **`UserKeyStoreFactory.create(key_store_config)`:** the `core/util/factory.py` shape, `in_memory` by default, dotted
   path for a bring-your-own store, a missing backend block an `AKConfigError`.
 
 ```python
 class UserKeyManager:
     def __init__(self, gateway: LLMGateway, store: UserKeyStore, default_budget: Budget | None): ...
-    def key_for(self, user_id: str) -> str: ...            # sync; may make admin and store calls
-    async def akey_for(self, user_id: str) -> str: ...     # cache hit inline, else asyncio.to_thread(key_for)
+    def key_for(self, user_id: str, *, created: bool = False) -> str: ...   # sync; may make admin and store calls
+    async def akey_for(self, user_id: str, *, created: bool = False) -> str: ...   # cache hit inline, else to_thread(key_for)
+    # created=True returns only a key at the gateway: a lost race sends the stored value too (idempotent) instead of
+    # returning a key another process may still be creating. CostManager.change_budget uses it.
     def forget(self, user_id: str) -> None: ...
     def created_within(self, user_id: str, seconds: float) -> bool: ...
     def known_key(self, user_id: str) -> str | None: ...   # cached, else stored; never provisions or calls the gateway
@@ -445,7 +460,10 @@ class UserKeyManager:
   3. If the stored value differs, use it and stop: another process owns the create. It is not cached, so the next
      call reads the store again and sends the record if its creator died leaving it pending. The time is kept for
      `created_within`, so this process's first call gets the first-call 401 retry too.
-  4. Else `create_user_key(..., key=value)`, then `mark_active`.
+  4. Else `create_user_key(..., key=value)`, then `mark_active(user_id, value)`. If that returns False, a `forget` in
+     another process landed during the create: `revoke_key_value(user_id, value)`, cache nothing, and raise
+     `GatewayAdminError` ("forgotten while it was being created"). Only this exact value is revoked, so a key another
+     process created meanwhile stays.
   - A record read back with `active=False` is sent again (`create_user_key` with its value), then marked active,
     before use. `create_user_key` is idempotent for the same value on LiteLLM, so this never adds a second key there.
     On Agentgateway, the adapter lists by alias, creates only when there is none, and converges on the oldest
@@ -457,9 +475,16 @@ class UserKeyManager:
     without the key cached serves that user. The cost is one admin `GET` per user per process, on Agentgateway only;
     LiteLLM keeps the no-op, because its key insert never duplicates. **Remaining gap:** a process that already cached
     the key does not look again, so the duplicate lasts until a process without the cache serves that user.
-  - Provisioning never revokes. A value reaches the gateway only after the store holds it.
-- **`forget`:** under the user's lock, `gateway.revoke_user_key`, then `store.delete`; the cache entry is dropped
-  whatever happens. The lock keeps a `key_for` of this process part-way through a create from caching the revoked key.
+  - Provisioning never revokes a key it did not just create. A value reaches the gateway only after the store holds
+    it, and is activated only while the store still holds it.
+- **`forget`:** under the user's lock, `gateway.revoke_user_key`, then `removed = store.delete`, then
+  `gateway.revoke_key_value(user_id, removed.key)` when it removed a record; the cache entry is dropped whatever happens.
+  The lock keeps a `key_for` of this process part-way through a create from caching the revoked key.
+  - The revoke by value removes a key another process created and activated between the first revoke and the delete.
+    A create that lands after the delete fails its activation and revokes its own key (provisioning step 4), so no
+    interleaving leaves a key at the gateway the store has lost, without a lock across processes.
+  - **Remaining gap:** if that compensating `revoke_key_value` itself fails, the key stays at the gateway until an
+    operator runs `forget` again, which clears it by alias. Logged through `key_for`'s error path.
   - Revoke comes first so a failed `forget` can be run again until it completes: the stored key is kept until the
     revoke succeeds, and a revoke of keys already gone is a no-op (404 on both gateways). Deleting first would leave
     the old key at the gateway with nothing to revoke it by; every new key would then clash with it (a different key
@@ -611,8 +636,8 @@ class CostManager:
      since a user never provisioned has no budget at the gateway. `current_budget` takes the key, and authorizing
      comes before provisioning, so a refused change creates no key.
   4. The authorizer (`PermissionError` with the reason).
-  5. `key_for(user_id)`.
-  6. `update_budget`.
+  5. `akey_for(user_id, created=True)`: the update needs a key that is at the gateway.
+  6. `update_budget`. A `GatewayAdminError` is logged here (operation, status, detail) and re-raised.
   7. Log the principal's id, the user id, and the old and new budget at INFO.
 - **The two routes reach the gateway through `CostManager`**, so the business logic stays out of the FastAPI module.
 
@@ -665,7 +690,8 @@ class CostRESTRequestHandler(AuthorisedRESTRequestHandler):
 | `api/http.py` | `RESTAPI.build_app()` builds `CostManager` when a `cost` block exists | everything else |
 | `core/config.py` | `_CostConfig` and its models; `SECTION` / `TTL_REASON` on `_CredentialStoreBackendConfig` | the credential store's own error text |
 | `identity/credential/store.py` | `CredentialCipher.from_secret`; `from_config` delegates | its errors' text |
-| `core/util/driver/dynamodb.py` | `DynamoDBDriver.put_if_absent` | `put` |
+| `core/util/driver/dynamodb.py` | `DynamoDBDriver.put_if_absent`, `put_if_equal`; `delete(..., return_old=False)` | `put` |
+| `core/util/driver/redis_like.py` | `_RedisLikeDriver.set_if_equal` (Lua compare-and-swap), `getdel` | `set` |
 | `framework/<fw>/__init__.py` | lazy export of the binding | the adapters |
 
 - **Messaging integrations:** `IntegrationDelivery.deliver` keeps sending the adapter's generic `ERROR_MESSAGE` for

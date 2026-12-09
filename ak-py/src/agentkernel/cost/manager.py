@@ -167,8 +167,13 @@ class CostManager:
         self._gateway.validate_duration(budget.duration)
         current = await self._current_budget(user_id)
         await self._authorize(principal, user_id, budget, current)
-        key = await self._keys.akey_for(user_id)
-        updated = await asyncio.to_thread(self._gateway.update_budget, user_id, budget, key)
+        # A key at the gateway: another process's key still being created there would fail the update.
+        key = await self._keys.akey_for(user_id, created=True)
+        try:
+            updated = await asyncio.to_thread(self._gateway.update_budget, user_id, budget, key)
+        except GatewayAdminError as e:
+            self._log.error(f"Changing the budget of {user_id} failed: {e.operation} ({e.status_code}): {e.detail}")
+            raise
         self._log.info(f"Budget of {user_id} changed by {AttributionResolver.user_id_of(principal)}: {current} -> {updated}")
         return updated
 

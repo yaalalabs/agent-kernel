@@ -63,7 +63,7 @@ Answers to the design's open questions, over three review rounds. Each is applie
 | 6 | Where the budget lives | On the LiteLLM user, not the key |
 | 7 | Default budget | Optional. Without one, users get unlimited keys |
 | 8 | How Agent Kernel reads Agentgateway usage | Through its logs API (`/api/logs/search`), not its database |
-| 9 | Who generates a user's key value | Agent Kernel, on every gateway. The key store settles a race before any gateway call, so provisioning never orphans or revokes a key |
+| 9 | Who generates a user's key value | Agent Kernel, on every gateway. The key store settles a race before any gateway call, and activation is a compare-and-swap, so provisioning never orphans a key and never revokes one it did not just create |
 | 10 | Gateway admin-API failures | Internal: logged with the gateway's status and text; every surface answers 500 `Internal server error` |
 | 11 | Usage report size | Paged: at most one gateway page per call, with a cursor for the next |
 
@@ -150,6 +150,8 @@ cost:
     Agentgateway rewrites the key's whole record, so it needs the value, which Agent Kernel holds.
   - `revoke_user_key(user_id)`: deletes the user's key by its alias. Used only by the operator's recovery (see User
     keys).
+  - `revoke_key_value(user_id, key)`: deletes the user's key only if it is `key`, leaving another under the alias.
+    Used by `forget` and by a provisioning whose key was forgotten while it was being created.
   - `fetch_usage(query) -> UsageReport`, needs the filters in `query`. Reads one gateway page of at most
     `query.limit` rows from the query's position, normalises the rows to `ModelUsage`, and returns the next page's cursor
     (decision 11). A failure raises `UsageRetrievalError`. A failure never comes back as an empty or partial result.
@@ -263,14 +265,16 @@ cost:
        deletes every record for that alias except the oldest, so concurrent senders all end on the same one.
        A sender that dies after another already marked the key active can still leave a duplicate, so each process
        also runs that cleanup once per user, the first time it reads the active key. Verified in iteration 1.1 ([research/gateway-verification.md](research/gateway-verification.md)).
-  - A value reaches the gateway only after the store holds it, so no process can lose a key it created. Provisioning
-    never orphans a key and never revokes one.
-- `UserKeyManager.forget(user_id)` calls `revoke_user_key(user_id)` and then deletes the stored key, so the next call
-  creates a fresh key. Revoking first keeps a failed `forget` repeatable: the stored key stays until the revoke
+  - A value reaches the gateway only after the store holds it, and is marked active only while the store still holds
+    it (a compare-and-swap). A process whose key was forgotten during its create revokes that exact value. So no
+    process can lose a key it created, and provisioning never revokes a key it did not just create.
+- `UserKeyManager.forget(user_id)` calls `revoke_user_key(user_id)`, deletes the stored key, then revokes the deleted
+  value (another process may have activated it in between), so the next call creates a fresh key. Revoking first keeps a failed `forget` repeatable: the stored key stays until the revoke
   succeeds. This is the operator's recovery for a key the gateway rejects. On LiteLLM the user, their budget
   and their spend are kept.
 - `UserKeyStore` ABC (`cost/keys/store.py`, backends beside it): `get(user_id)`,
-  `put_if_absent(user_id, record) -> stored_record`, `mark_active(user_id)`, `delete(user_id)`.
+  `put_if_absent(user_id, record) -> stored_record`, `mark_active(user_id, key) -> bool` (a compare-and-swap),
+  `delete(user_id) -> removed_record`.
   - A record is the key value plus an `active` flag. It is pending until the gateway has accepted the key.
   - Values are encrypted at rest with the existing `CredentialCipher` (`identity/credential/store.py:26`). A shared
     backend without a cipher is an `AKConfigError`, the `CredentialStore` rule.
