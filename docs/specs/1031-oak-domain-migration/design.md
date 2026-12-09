@@ -105,15 +105,15 @@ Made by Amitha on 2026-12-01.
   GitHub, 2026-12-02). `agent-kernel-ci` is retired after the cutover.
 - Helm chart: every published version is copied to the new registry.
 - Contact addresses: new addresses on `openagentkernel.ai`.
-- Teams: `maintainers` (admin; amithad, tharindud) and `core` (write; 10 of the 12 members of `ai`, without
-  hamparawa and NagithaAbeywickrema, decided 2026-12-09).
+- Teams: `maintainers` (admin; amithad, tharindud) and `core` (write; 10 of the 12 members of `ai`, decided
+  2026-12-09).
 - Docs location: the same site, at `openagentkernel.ai/docs`.
 - Redirect repository: `yaalalabs/kernel-yaala-ai-redirect`.
 - Contact addresses: `security@`, `conduct@`, `privacy@` and `hello@openagentkernel.ai`.
 - Entity naming: Yaala Labs stays the data controller in the legal pages, the copyright holder in `NOTICE`, and
   `author: yaalalabs` in the bundled skills. Only locations change.
-- Cutover window: Thursday 2026-12-17 (moved from 2026-12-10 on 2026-12-09). Releases freeze from the module
-  mirroring (about 2026-12-15) until then.
+- Cutover window: Thursday 2026-12-17 (moved from 2026-12-10 on 2026-12-09). Releases freeze from the chart copy
+  (2026-12-14), before the module mirroring, until then.
 - Target: the migration is complete by 2026-12-22.
 
 ## Requirements
@@ -134,7 +134,7 @@ Made by Amitha on 2026-12-01.
 ### Sequence
 
 - Three phases, in this order. Each ends with a check, and the next starts only after the check passes:
-  1. Prepare, with no user-visible change:
+  1. Prepare, with no user-visible change apart from three small CI ones of PR A (spec section 3):
      - organization settings, teams, issue type, the new App
      - identities for the new owner, Route 53 records, contact addresses
      - the Helm chart versions and the Terraform modules published at the new coordinates

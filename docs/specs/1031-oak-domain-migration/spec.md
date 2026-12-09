@@ -44,7 +44,7 @@ Done by an owner in phase 1. Where an API exists, the call is given; the rest ar
   | Team | Repository role | Members |
   |---|---|---|
   | `maintainers` | admin on `agent-kernel` and the nine module repositories | `amithad`, `tharindud` |
-  | `core` | write on `agent-kernel` | 10 of the 12 members of `yaalalabs/ai` (not `hamparawa` and `NagithaAbeywickrema`, decided 2026-12-09): `amithad`, `tharindud`, `manoj-bandara`, `SandunYL`, `yl-nuwan`, `induwara-yaala`, `lakindu-yl`, `malithaYL`, `pulindu-yl`, `anusan-yl` |
+  | `core` | write on `agent-kernel` | 10 of the 12 members of `yaalalabs/ai` (decided 2026-12-09): `amithad`, `tharindud`, `manoj-bandara`, `SandunYL`, `yl-nuwan`, `induwara-yaala`, `lakindu-yl`, `malithaYL`, `pulindu-yl`, `anusan-yl` |
 
   The 9 people who are not yet members are invited with `POST orgs/open-agent-kernel/invitations`
   (`invitee_id`, `team_ids`). Team grants on `agent-kernel` are passed in the transfer call (section 10).
@@ -86,7 +86,8 @@ Done by an owner in phase 1. Where an API exists, the call is given; the rest ar
 ### 3. Owner-agnostic workflows (PR A, phase 1)
 
 Merged before the transfer. While the owner is still `yaalalabs`, every expression below evaluates to what is
-hard-coded today, so nothing changes until the repository moves.
+hard-coded today. Three things change at merge: CI commits carry the id-based noreply address, the next Terraform
+sync writes the module's real registry source, and `lint-fix.yml` sets the identity with global scope.
 
 - `owner: yaalalabs` becomes `owner: ${{ github.repository_owner }}` in the App token step of 8 workflows:
   `auto-sync-skills-docs.yaml:141`, `deploy-docs.yml:103` (and the commented Hashnode job at `:212`),
@@ -154,9 +155,10 @@ the issues, and the rollover needs no code change.
      `addProjectV2ItemById` (it returns the existing item when the issue is already there), draft issues with
      `addProjectV2DraftIssue` (skipped when a draft with the same title exists).
   4. Set each non-empty value with `updateProjectV2ItemFieldValue`, single-select options and sprints matched by
-     name, only where the new item's value differs.
+     name, only where the new item's value differs. Clear each value that is empty on the old item but set on the
+     new one with `clearProjectV2ItemFieldValue`, so a value an automation set does not remain.
   5. Wait a minute for the new board's automations ("Item added to project" sets a Status), then run steps 3 and 4
-     again, which restores any value an automation changed.
+     again, which restores or clears any value an automation changed.
   6. Check: read both boards again and compare, per item (issue number or draft title), position and every value.
      Print each difference; exit 1 if there is any.
 - After the check passes, in the window:
@@ -229,7 +231,8 @@ Added in phase 1, in the AWS account that holds the zone.
   ```
 
   The tag list came from `https://ghcr.io/v2/yaalalabs/charts/agent-kernel/tags/list` (anonymous token). It is
-  listed again just before the copy, in case a release has added one.
+  listed again just before the copy, in case a release has added one. The release freeze starts before the copy
+  (section 8), so no release publishes a chart only to `yaalalabs` after it.
 - Package settings on `open-agent-kernel` (`charts/agent-kernel`):
   - visibility public (phase 1)
   - after the transfer: "Connect repository" to `agent-kernel`, and Manage Actions access gives `agent-kernel` the
@@ -259,7 +262,7 @@ Added in phase 1, in the AWS account that holds the zone.
   `https://registry.terraform.io/v1/modules/open-agent-kernel/ak-<name>/<provider>/versions` equals the list for
   `yaalalabs/ak-<name>/<provider>`. Then `terraform init` runs in a scratch folder against
   `source = "open-agent-kernel/ak-serverless/aws"`, `version = "0.10.2"`, and the same for every module.
-- Release freeze: from the mirror until the cutover, no release runs. A release in between would sync only to the
+- Release freeze: from the chart copy (section 7), before the mirror, until the cutover, no release runs. A release in between would sync only to the
   old repositories (the owner is still `yaalalabs`), and the new namespace would miss that version.
 - `sync-terraform.yaml` reaches the new repositories through `github.repository_owner` (section 3), from the first
   release after the transfer.
@@ -301,6 +304,10 @@ Added in phase 1, in the AWS account that holds the zone.
   `gh run download <run id> -n github-pages`, then `tar -xf artifact.tar`. The artifact expires after one day, so it
   is downloaded on 2026-12-16, after a manual `deploy-docs.yml` run if nothing deployed that day. Routes do not
   change in this work, so the page list is final.
+- A merge between the download and the window deploys pages and files the redirect site lacks. Merges stop in the
+  window, so in it, before the domains move (section 12), the last `deploy-docs.yml` run on `develop` is compared
+  with the one used. If a later run deployed, its artifact is downloaded, and the site regenerated and committed
+  again.
 - Output is committed to the redirect repository in phase 1 by hand. It is not a workflow. From the artifact of run
   48267377023 (235 MB) it is 28 MB: 1,269 stubs, 107 files copied, 7 written, and 1,431 scripts, styles and search
   indexes left out.
@@ -359,12 +366,15 @@ not (decided 2026-12-09).
 
 In this order, each step checked before the next:
 
-1. `gh api -X PUT repos/open-agent-kernel/agent-kernel/pages -f cname=openagentkernel.ai`. The DNS check passes and
-   the certificate is issued, then `-F https_enforced=true`.
-2. `gh api -X PUT repos/yaalalabs/kernel-yaala-ai-redirect/pages -f cname=kernel.yaala.ai`, then `https_enforced`
-   once the certificate is issued. The minutes in which `https://kernel.yaala.ai` has no valid certificate are
+1. `gh api -X PUT repos/open-agent-kernel/agent-kernel/pages -f cname=openagentkernel.ai`. A Pages site holds one
+   domain, so this also frees `kernel.yaala.ai`, which stops serving the site at once.
+2. Right after step 1, without waiting for its certificate:
+   `gh api -X PUT repos/yaalalabs/kernel-yaala-ai-redirect/pages -f cname=kernel.yaala.ai`.
+3. Wait for both certificates, then set `-F https_enforced=true` on each site. From step 1 until then,
+   `kernel.yaala.ai` shows GitHub's "site not found" page or a certificate error, and the stubs may send HTTPS
+   visitors to `openagentkernel.ai` before its certificate is issued. This outage is expected, and its minutes are
    recorded.
-3. PR B merges, and `deploy-docs.yml` deploys the site with its new URLs. Its `sync-devto` job then updates each of
+4. PR B merges, and `deploy-docs.yml` deploys the site with its new URLs. Its `sync-devto` job then updates each of
    the 18 DEV articles once. 429 responses are already retried (`scripts/sync_blogs/devto.py:141-144`).
 
 Rollback before PR B merges: the domain is removed from the redirect repository and set back on `agent-kernel`.
@@ -412,8 +422,9 @@ Mechanical replacements, applied to every tracked file outside the exclusions:
   - `.github/workflows/start-new-iteration.yaml:40`: `PROJECT_NUMBER: "1"`;
     `.github/SPRINT_ROLLOVER.md:4,287,397,408,421,432`: the new board's link and number, the App name
     `open-agent-kernel-ci`, and the local-run example (the owner row changed in PR A)
-  - `AGENTS.md:160-161`: "Repository paths are unchanged." stays; the sentence about the URL and the domain is
-    replaced by a bullet giving today's locations (site, repository, chart, Terraform namespace) and saying that the
+  - `AGENTS.md:174-175`: of "Repository paths, the `yaalalabs/agent-kernel` URL and `kernel.yaala.ai` are
+    unchanged.", only "Repository paths are unchanged." stays; the URL and the domain are replaced by a bullet giving
+    today's locations (site, repository, chart, Terraform namespace) and saying that the
     old ones are rejected by `scripts/legacy_references.py`, without writing them out
   - `README.md`: one sentence under the existing note about the former name, saying OAK moved to its own GitHub
     organization and domain in December 2026 and that old links redirect
@@ -484,7 +495,7 @@ Mechanical replacements, applied to every tracked file outside the exclusions:
 | `.github/SPRINT_ROLLOVER.md` | A, B | repository text and owner row (A); new board and App (B) |
 | `.github/actions/bot-identity/action.yml` (new) | A | bot identity |
 | `scripts/redirect_site.py`, `scripts/test_redirect_site.py` (new) | A | redirect site generator and its tests |
-| `.github/workflows/test-reusable.yaml` | A, B | runs the new script tests |
+| `.github/workflows/code-quality.yml` | A, B | runs the new script tests |
 | Every file with an old reference (section 13) | B | rewritten |
 | `scripts/legacy_references.py` (new), `code-quality.yml` | B | guard |
 | `scripts/update_terraform_versions.py`, `scripts/update_chart_versions.py`, `scripts/sync_blogs/*` | B | new coordinates |
@@ -535,8 +546,10 @@ invite, the old chart versions and old module versions, and the old mail address
 
 - Transfer or post-transfer checks fail before the domain move: transfer back to `yaalalabs`, restore the exported
   settings, and reschedule. The Pages domains have not moved, so the site is unaffected.
-- `openagentkernel.ai` certificate is slow: wait. `kernel.yaala.ai` still serves the site from `agent-kernel` until
-  step 2 of section 12, so step 2 waits for step 1.
+- `openagentkernel.ai` certificate is slow: wait; plain HTTP serves the site meanwhile. The stubs send visitors to
+  `https://openagentkernel.ai`, which fails until the certificate is issued, so the outage of section 12, step 3
+  lasts as long. If it takes more than two hours, the domains go back as in the rollback of section 12, and the
+  step is retried later.
 - `kernel.yaala.ai` certificate is slow on the redirect site: plain HTTP redirects work. HTTPS fails until the
   certificate is issued. If it takes more than two hours, the domain goes back to `agent-kernel` and the step is
   retried later.
@@ -580,16 +593,23 @@ New and changed tests, in the style of the existing script tests (plain `test_*`
   `copyProjectV2` of the old board, the script run into it, its check passing, then the rehearsal board deleted.
   An organization project can hold issues from another organization's repositories, so the rehearsal works before
   the transfer.
-- `.github/workflows/test-reusable.yaml`: steps for `test_redirect_site.py` (PR A) and `test_legacy_references.py`
-  (PR B), next to the existing script tests.
+- `.github/workflows/code-quality.yml`: steps in the `lint` job for `test_redirect_site.py` (PR A) and
+  `test_legacy_references.py` (PR B), not in `test-reusable.yaml`'s `script-tests` job. That job also runs from
+  privileged triggers on a `checkout_ref`, which CodeQL flags as cache poisoning
+  (`actions/cache-poisoning/poisonable-step`); `code-quality.yml` runs only on `pull_request`, with a read-only
+  token.
 
 Commands:
 
 ```bash
-cd scripts && for t in test_redirect_site.py test_legacy_references.py test_update_terraform_versions.py \
-  test_update_chart_versions.py; do python "$t" || exit 1; done
-python scripts/legacy_references.py        # PR B: no output, exit 0
-cd docs && NODE_ENV=production NODE_OPTIONS=--max-old-space-size=6144 npm run build   # PR B: onBrokenLinks throws
+# PR A, from the repository root
+(cd scripts && python test_redirect_site.py)
+
+# PR B, from the repository root
+(cd scripts && for t in test_redirect_site.py test_legacy_references.py test_update_terraform_versions.py \
+  test_update_chart_versions.py; do python "$t" || exit 1; done)
+python scripts/legacy_references.py        # no output, exit 0
+(cd docs && NODE_ENV=production NODE_OPTIONS=--max-old-space-size=6144 npm run build)   # onBrokenLinks throws
 ```
 
 Live checks, recorded in the cutover checklist:

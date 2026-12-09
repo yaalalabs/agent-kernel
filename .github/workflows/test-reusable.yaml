@@ -125,10 +125,6 @@ jobs:
         working-directory: scripts
         run: python test_update_chart_versions.py
 
-      - name: Test redirect_site script
-        working-directory: scripts
-        run: python test_redirect_site.py
-
   unit-tests:
     needs: [build-ak-py]
     runs-on: ubuntu-latest

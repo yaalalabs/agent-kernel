@@ -1,7 +1,7 @@
 # #1031: Move OAK to openagentkernel.ai and the open-agent-kernel GitHub organization: Implementation Plan
 
-Target: done by Tuesday 2026-12-22. Cutover window: Thursday 2026-12-17. Release freeze: from iteration 6
-(2026-12-15) to the end of the window. Section numbers refer to `spec.md`. The dates moved one week on 2026-12-09,
+Target: done by Tuesday 2026-12-22. Cutover window: Thursday 2026-12-17. Release freeze: from iteration 5
+(2026-12-14), before the chart copy, to the end of the window. Section numbers refer to `spec.md`. The dates moved one week on 2026-12-09,
 when iterations 4 to 6 had not started.
 
 Each iteration ends with a check, and the next starts only after it passes. Results (record names, App ids, test
@@ -53,12 +53,13 @@ No user-visible change.
 
 ## Iteration 4: PR A, owner-agnostic workflows and the redirect generator (2026-12-09 to 2026-12-11)
 
-- **Goal:** workflows no longer name the owner, and the redirect generator exists. Nothing changes while the owner
-  is still `yaalalabs`.
+- **Goal:** workflows no longer name the owner, and the redirect generator exists. While the owner is still
+  `yaalalabs`, only the three changes in §3 show: the bot's commit address, the Terraform release source, and the
+  identity scope in `lint-fix.yml`.
 - **Files:** 8 workflows with App token steps, `publish-chart.yaml`, `sync-terraform.yaml`, `test-github-app.yaml`,
   `start-new-iteration.yaml`, `copilot-review-request.yaml`, `.github/release.yml`, `.github/SPRINT_ROLLOVER.md`,
   `.github/actions/bot-identity/action.yml` (new), `scripts/redirect_site.py` and `scripts/test_redirect_site.py`
-  (new), `.github/workflows/test-reusable.yaml`, `.agents/skills/ak-dev-testing-conventions/ci-workflows.md`, and
+  (new), `.github/workflows/code-quality.yml`, `.agents/skills/ak-dev-testing-conventions/ci-workflows.md`, and
   the spec set (iteration 0).
 - **Steps:** §3, §4 (the PR A part of `start-new-iteration.yaml`), §9 (generator only). Pull request title
   `ci: prepare workflows for the move to open-agent-kernel (#1031)`; no changelog fragment (`ci:`). The branch is
@@ -70,17 +71,19 @@ No user-visible change.
 ## Iteration 5: Helm chart at the new registry (Monday 2026-12-14)
 
 - **Goal:** all 9 chart versions are public at `ghcr.io/open-agent-kernel/charts/agent-kernel`.
-- **Steps:** list the tags again, `oras cp` each, set the package public (§7).
+- **Steps:**
+  1. Announce the release freeze on Discord and in #1031. It starts before the copy, so no release publishes a
+     chart or module only to `yaalalabs` (§7, §8).
+  2. List the tags again, `oras cp` each, set the package public (§7).
 - **Verify:** digests match for every version; anonymous `helm pull` works for every version.
 
 ## Iteration 6: Terraform modules at the new namespace (Tuesday 2026-12-15)
 
 - **Goal:** every module version is published under `open-agent-kernel`.
 - **Steps:**
-  1. Announce the release freeze on Discord and in #1031.
-  2. Create the nine repositories, push branches and tags from the mirrors, set descriptions, `maintainers` access,
+  1. Create the nine repositories, push branches and tags from the mirrors, set descriptions, `maintainers` access,
      and install `open-agent-kernel-ci` on them (§2, §8).
-  3. Publish each module on the registry, approving the HashiCorp app for the organization when asked (§1, §8).
+  2. Publish each module on the registry, approving the HashiCorp app for the organization when asked (§1, §8).
 - **Verify:** for each module the two version lists match, and `terraform init` at `0.10.2` succeeds (§8).
 
 ## Iteration 7: Cutover preparation (Wednesday 2026-12-16)
@@ -114,15 +117,16 @@ No user-visible change.
   4. Re-issue the PATs that are scoped to `yaalalabs` (§11).
   5. Run `test-github-app.yaml` (§11).
   6. Connect the chart package to the repository and give it Write access (§7).
-  7. Move the Pages domains: `openagentkernel.ai` on `agent-kernel`, then `kernel.yaala.ai` on the redirect
-     repository (§12, steps 1 and 2).
-  8. Merge PR B; wait for `deploy-docs.yml` and its DEV sync (§12, step 3).
+  7. If `deploy-docs.yml` deployed after the redirect site was built, rebuild it from that run (§9). Move the Pages
+     domains back to back: `openagentkernel.ai` on `agent-kernel`, then `kernel.yaala.ai` on the redirect
+     repository; wait for both certificates (§12, steps 1 to 3).
+  8. Merge PR B; wait for `deploy-docs.yml` and its DEV sync (§12, step 4).
   9. Move the board: the item script and its check, "Auto-add to project", the repository link, then close the old
      board (§4).
   10. Run the live checks (spec, Testing); dispatch `integration-test-weekly.yaml`.
   11. End the freeze and announce it on Discord.
-- **Verify:** every live check passes, including the rollover `dry_run` on the new board; the HTTPS gap on
-  `kernel.yaala.ai` is recorded.
+- **Verify:** every live check passes, including the rollover `dry_run` on the new board; the outage on
+  `kernel.yaala.ai`, from step 7 until both certificates are issued, is recorded.
 - **Rollback:** before step 7, transfer back (§10); between steps 7 and 8, put `kernel.yaala.ai` back on
   `agent-kernel` (§12).
 
@@ -162,7 +166,8 @@ No user-visible change.
 
 Run in iteration 4 (PR A) and iteration 7 (PR B), from spec, Testing.
 
-- PR A: `scripts/test_redirect_site.py`; `test-reusable.yaml` runs the new script test.
+- PR A: `scripts/test_redirect_site.py`; the `lint` job of `code-quality.yml` runs it (not `test-reusable.yaml`,
+  which CodeQL flags for cache poisoning).
 - Board item move: the rehearsal in iteration 7.
 - PR B: `scripts/test_legacy_references.py`; `scripts/test_update_terraform_versions.py` and
   `scripts/test_update_chart_versions.py` with the new coordinates; `python scripts/legacy_references.py` returns
@@ -176,9 +181,9 @@ Done inside PR B, and confirmed with `ak-dev-sync-docs-from-branch`, `ak-dev-syn
 - Docs: every surface in spec §13, including all 21 versioned snapshots, `docs/src`, `docs/static/robots.txt`,
   `docs/static/CNAME`, `docs/README.md:133`, `docs/SETUP.md`, `scripts/README.md`, `CONTRIBUTING.md`, the legal pages
   and the deployment READMEs.
-- Dev skills: `.agents/skills/ak-dev-code-quality/SKILL.md:219` (clone URL), `.agents/skills/ak-dev-review-pr/SKILL.md:11`
+- Dev skills: `.agents/skills/ak-dev-code-quality/SKILL.md:221` (clone URL), `.agents/skills/ak-dev-review-pr/SKILL.md:7`
   (example URL), and `.agents/skills/ak-dev-testing-conventions/ci-workflows.md:15` (the `COPILOT_REVIEW_PAT`
-  resource owner `yaalalabs` becomes the repository's organization, in PR A with the workflow text). `AGENTS.md:160-161`
+  resource owner `yaalalabs` becomes the repository's organization, in PR A with the workflow text). `AGENTS.md:174-175`
   (naming and locations rule).
 - Bundled skills: `ak-cloud-deploy` (Terraform sources, chart reference, example links) and its `evals/evals.json`,
   `ak-add-capabilities` (docs and example links). The `author: yaalalabs` metadata stays.
