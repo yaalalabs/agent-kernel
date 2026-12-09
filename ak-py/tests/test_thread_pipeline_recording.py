@@ -665,6 +665,23 @@ class TestStreamRunnerRecording:
 
 
 class TestMounting:
+    def test_a_web_tier_that_knows_no_agent_is_warned_at_startup(self, monkeypatch, caplog):
+        """#959: the user message is recorded only for an agent the registry knows, so without them every chat is refused."""
+        _configure(monkeypatch)
+
+        with caplog.at_level("WARNING", logger="ak.integration.thread.pipeline"):
+            ThreadRequestHandler()
+
+        assert "Conversation thread support is mounted but the agent registry knows no agents" in caplog.text
+
+    def test_a_web_tier_that_knows_its_agents_is_not_warned(self, monkeypatch, caplog, dummy_agent):
+        _configure(monkeypatch)
+
+        with caplog.at_level("WARNING", logger="ak.integration.thread.pipeline"):
+            ThreadRequestHandler()
+
+        assert "knows no agents" not in caplog.text
+
     def test_the_thread_handler_replaces_the_pipeline_chat_route(self, monkeypatch):
         """One chat route, not two: a second registration of POST /api/v1/chat would be shadowed."""
         captured = {}

@@ -320,6 +320,25 @@ class TestConstructorGuards:
             with pytest.raises(ValueError, match="agui.default_agent is 'nobody'"):
                 AGUIPipelineRequestHandler()
 
+    def test_a_web_tier_that_knows_no_agent_is_warned_at_startup(self, monkeypatch, caplog):
+        """#959: every route resolves the agent from the registry, so without the agents every run is a 404."""
+        _install_cfg(monkeypatch, _AGUIConfig())
+        _with_provider(monkeypatch, _TestProvider())
+        with Runtime(InMemorySessionStore()), caplog.at_level(logging.WARNING, logger="ak.integration.agui.queue_handler"):
+            AGUIPipelineRequestHandler()
+
+        assert "AG-UI is mounted but the agent registry knows no agents" in caplog.text
+
+    def test_a_web_tier_that_knows_its_agents_is_not_warned(self, monkeypatch, caplog):
+        _install_cfg(monkeypatch, _AGUIConfig())
+        _with_provider(monkeypatch, _TestProvider())
+        runtime = Runtime(InMemorySessionStore())
+        runtime.register(ScriptedAgent())
+        with runtime, caplog.at_level(logging.WARNING, logger="ak.integration.agui.queue_handler"):
+            AGUIPipelineRequestHandler()
+
+        assert "knows no agents" not in caplog.text
+
 
 class TestAgentResolution:
 
