@@ -1,0 +1,227 @@
+"""The user-key manager (#954, spec.md "User keys"): get-or-create with the store settling races, and forget."""
+
+import asyncio
+import os
+import threading
+import uuid
+
+import pytest
+
+from agentkernel.core.util.error_util import GatewayAdminError
+from agentkernel.cost import Budget, InMemoryUserKeyStore, KeyRecord, UserKey, UserKeyManager
+from agentkernel.cost.keys import manager as manager_module
+from agentkernel.identity.credential.store import CredentialCipher
+
+BUDGET = Budget(max_budget=10, duration="30d")
+
+
+class _FakeGateway:
+    """Records the admin calls the manager makes; each can be made to fail."""
+
+    def __init__(self):
+        self.calls: list[tuple] = []
+        self.fail: set[str] = set()
+        self._calls_lock = threading.Lock()
+
+    def alias_for(self, user_id: str) -> str:
+        return f"ak-{uuid.uuid5(uuid.NAMESPACE_URL, user_id).hex}"
+
+    def _record(self, name: str, *args) -> None:
+        with self._calls_lock:
+            self.calls.append((name, *args))
+        if name in self.fail:
+            raise GatewayAdminError(name, 500, "the gateway is down")
+
+    def create_user_key(self, user_id: str, budget: Budget | None, key: str) -> UserKey:
+        self._record("create", user_id, budget, key)
+        return UserKey(key=key, alias=self.alias_for(user_id))
+
+    def converge_user_key(self, user_id: str, key: str) -> None:
+        self._record("converge", user_id, key)
+
+    def revoke_user_key(self, user_id: str) -> None:
+        self._record("revoke", user_id)
+
+    def named(self, name: str) -> list[tuple]:
+        return [call for call in self.calls if call[0] == name]
+
+
+@pytest.fixture
+def user() -> str:
+    return f"https://issuer.example|{uuid.uuid4().hex}"
+
+
+@pytest.fixture
+def store() -> InMemoryUserKeyStore:
+    return InMemoryUserKeyStore(CredentialCipher(os.urandom(CredentialCipher.KEY_BYTES)))
+
+
+@pytest.fixture
+def gateway() -> _FakeGateway:
+    return _FakeGateway()
+
+
+@pytest.fixture
+def manager(gateway, store) -> UserKeyManager:
+    return UserKeyManager(gateway, store, BUDGET)
+
+
+class TestProvisioning:
+    def test_a_first_call_stores_then_creates_then_marks_active(self, manager, gateway, store, user):
+        key = manager.key_for(user)
+
+        assert key.startswith("sk-ak-") and len(key) > 16
+        assert gateway.calls == [("create", user, BUDGET, key)]
+        held = store.get(user)
+        assert (held.key.get_secret_value(), held.alias, held.active) == (key, gateway.alias_for(user), True)
+
+    def test_a_second_call_is_served_from_the_cache(self, manager, gateway, store, user, monkeypatch):
+        key = manager.key_for(user)
+        monkeypatch.setattr(store, "get", lambda user_id: pytest.fail("the store was read"))
+
+        assert manager.key_for(user) == key and len(gateway.calls) == 1
+
+    def test_no_default_budget_creates_without_one(self, gateway, store, user):
+        UserKeyManager(gateway, store, None).key_for(user)
+        assert gateway.calls[0][2] is None
+
+    def test_a_pending_record_is_sent_again_and_marked_active(self, manager, gateway, store, user):
+        store.put_if_absent(user, KeyRecord(key="sk-ak-pending-value", alias=gateway.alias_for(user), active=False))
+
+        assert manager.key_for(user) == "sk-ak-pending-value"
+        assert gateway.calls == [("create", user, BUDGET, "sk-ak-pending-value")]
+        assert store.get(user).active
+
+    def test_an_active_record_is_converged_once_per_process(self, manager, gateway, store, user):
+        store.put_if_absent(user, KeyRecord(key="sk-ak-active-value", alias=gateway.alias_for(user), active=True))
+
+        assert manager.key_for(user) == manager.key_for(user) == "sk-ak-active-value"
+        assert gateway.calls == [("converge", user, "sk-ak-active-value")]
+
+    def test_a_gateway_failure_leaves_the_record_pending_and_it_is_sent_again(self, manager, gateway, store, user):
+        gateway.fail.add("create")
+        with pytest.raises(GatewayAdminError):
+            manager.key_for(user)
+        pending = store.get(user)
+        assert pending.active is False and not manager.created_within(user, 60)
+
+        gateway.fail.clear()
+        assert manager.key_for(user) == pending.key.get_secret_value()
+        assert [call[3] for call in gateway.named("create")] == [pending.key.get_secret_value()] * 2
+        assert store.get(user).active
+
+    def test_no_provisioning_path_revokes(self, manager, gateway, store, user):
+        gateway.fail.add("create")
+        with pytest.raises(GatewayAdminError):
+            manager.key_for(user)
+        gateway.fail.clear()
+        manager.key_for(user)
+        UserKeyManager(gateway, store, BUDGET).key_for(user)  # another process reads it active
+        assert not gateway.named("revoke")
+
+
+class TestRaces:
+    def test_two_processes_store_one_value_and_create_it_once(self, gateway, store, user):
+        managers = [UserKeyManager(gateway, store, BUDGET) for _ in range(2)]
+        barrier, keys = threading.Barrier(2), [None, None]
+
+        def run(i):
+            barrier.wait()
+            keys[i] = managers[i].key_for(user)
+
+        threads = [threading.Thread(target=run, args=(i,)) for i in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        assert keys[0] == keys[1] == store.get(user).key.get_secret_value()
+        assert len(gateway.named("create")) == 1
+
+    def test_a_lost_race_uses_the_stored_value_and_is_not_cached(self, manager, gateway, store, user, monkeypatch):
+        winner = KeyRecord(key="sk-ak-winner-value", alias=gateway.alias_for(user), active=False)
+        real_put = store.put_if_absent
+
+        def lose(user_id, record):  # another process stores its value between this one's read and write
+            real_put(user_id, winner)
+            return real_put(user_id, record)
+
+        monkeypatch.setattr(store, "put_if_absent", lose)
+
+        assert manager.key_for(user) == "sk-ak-winner-value"
+        assert not gateway.calls
+        monkeypatch.undo()
+        # The winner died before creating it: the next call finds the record pending and sends it.
+        assert manager.key_for(user) == "sk-ak-winner-value"
+        assert gateway.calls == [("create", user, BUDGET, "sk-ak-winner-value")]
+
+    def test_one_process_creates_once_however_many_threads_ask(self, manager, gateway, user):
+        barrier, keys = threading.Barrier(8), []
+
+        def run():
+            barrier.wait()
+            keys.append(manager.key_for(user))
+
+        threads = [threading.Thread(target=run) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        assert len(set(keys)) == 1 and len(gateway.named("create")) == 1
+
+
+class TestForget:
+    def test_it_revokes_then_deletes_and_the_next_call_makes_a_new_key(self, manager, gateway, store, user):
+        old = manager.key_for(user)
+        manager.forget(user)
+
+        assert gateway.calls[-1] == ("revoke", user) and store.get(user) is None
+        new = manager.key_for(user)
+        assert new != old and gateway.calls[-1] == ("create", user, BUDGET, new)
+
+    def test_a_failed_revoke_keeps_the_stored_key_and_a_second_forget_completes(self, manager, gateway, store, user):
+        key = manager.key_for(user)
+        gateway.fail.add("revoke")
+        with pytest.raises(GatewayAdminError):
+            manager.forget(user)
+
+        assert store.get(user).key.get_secret_value() == key
+        assert user not in manager._keys and not manager.created_within(user, 60)
+
+        gateway.fail.clear()
+        manager.forget(user)
+        assert store.get(user) is None and len(gateway.named("revoke")) == 2
+
+
+class TestCreatedWithin:
+    def test_it_is_true_just_after_a_create_and_false_once_the_window_passes(self, manager, user, monkeypatch):
+        now = [1000.0]
+        monkeypatch.setattr(manager_module.time, "monotonic", lambda: now[0])
+        manager.key_for(user)
+
+        assert manager.created_within(user, 10)
+        now[0] += 10
+        assert not manager.created_within(user, 10)
+
+    def test_a_key_read_as_active_was_not_created_here(self, manager, gateway, store, user):
+        store.put_if_absent(user, KeyRecord(key="sk-ak-active-value", alias=gateway.alias_for(user), active=True))
+        manager.key_for(user)
+        assert not manager.created_within(user, 60)
+
+
+class TestAsync:
+    def test_a_cache_hit_needs_no_thread(self, manager, user, monkeypatch):
+        key = manager.key_for(user)
+        monkeypatch.setattr(manager_module.asyncio, "to_thread", lambda *a: pytest.fail("a thread was used"))
+        assert asyncio.run(manager.akey_for(user)) == key
+
+    def test_a_miss_runs_on_a_worker_thread(self, manager, gateway, user):
+        loop_thread = threading.get_ident()
+        seen = []
+        real_create = gateway.create_user_key
+        gateway.create_user_key = lambda *args: (seen.append(threading.get_ident()), real_create(*args))[1]
+
+        key = asyncio.run(manager.akey_for(user))
+
+        assert key.startswith("sk-ak-") and seen and seen[0] != loop_thread
