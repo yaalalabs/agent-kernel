@@ -54,11 +54,11 @@ gh pr view <N> --comments
 gh api repos/{owner}/{repo}/pulls/<N>/comments --paginate
 gh api repos/{owner}/{repo}/pulls/<N>/reviews --paginate
 
-# CI status
+# CI status. Checks that are still running are reported as pending: the review does not wait for them.
 gh pr checks <N>
 ```
 
-The linked issues are the numbers in `closingIssuesReferences` plus each `#<n>` in the PR body that follows `Fixes`, `Closes`, `Resolves`, `Relates to` or `Related to` (any case). Read each with `gh issue view <n> --json number,title,body,state`, before any code.
+The linked issues are the numbers in `closingIssuesReferences` plus each `#<n>` in the PR body that follows `Fixes`, `Closes`, `Resolves`, `Relates to` or `Related to` (any case). Read each with `gh issue view <n> --json number,title,body,state`, before any code. `Relates to` marks a partial PR, which claims only the done items its description ticks.
 
 Then make the PR head readable locally **without touching the developer's working tree**:
 
@@ -85,11 +85,11 @@ While listing the changed files, check whether the PR includes spec documents: a
 
 ## Step 2: Load the Standards to Review Against
 
-Load these skills and use them as the review rubric. Do not review from memory:
+Load these skills and use them as the review rubric. Do not review from memory. A rubric skill that the PR itself changes is read from the base branch.
 
-1. **`ak-dev-architecture`**, always: design principles, core abstractions, execution flow, directory structure, and the **House Patterns for New Features** section that every new feature is reviewed against.
-2. **`ak-dev-code-quality`**, always: formatting, typing, logging, Python style, commit conventions, PR guidelines.
-3. **`ak-dev-testing-conventions`**, always: test patterns, async testing, mocking, CI workflows.
+1. **`ak-dev-code-quality`**, always: formatting, typing, logging, Python style, commit conventions, PR guidelines.
+2. **`ak-dev-architecture`** and **`ak-dev-testing-conventions`**, when the PR changes a file under `ak-py/`, `examples/` or `ak-deployment/`. The first holds the design principles and the **House Patterns for New Features** that every new feature is reviewed against; the second holds the test patterns and CI workflows.
+3. A PR with spec documents and no such file: only the **House Patterns for New Features** section of `ak-dev-architecture`.
 
 Then take the file list from Step 1 and load every specialized skill whose paths the PR touches:
 
@@ -107,7 +107,8 @@ Then take the file list from Step 1 and load every specialized skill whose paths
 | `identity/authz/` | `ak-dev-new-authorizer` |
 | `secret/` | `ak-dev-new-secret-provider` |
 | `test/core/evaluator/` | `ak-dev-new-evaluator-provider` |
-| `docs/`, `README.md`, `ak-py/README.md`, deployment/example READMEs (repo root) | `ak-dev-sync-docs-from-branch`: use its docs-surface map, the React landing and features pages included |
+| `docs/` except `docs/specs/`, `README.md`, `ak-py/README.md`, deployment/example READMEs (repo root) | `ak-dev-sync-docs-from-branch`: use its docs-surface map, the React landing and features pages included |
+| `changelog.d/` (repo root) | `ak-dev-sync-changelog-from-branch` |
 | `.agents/skills/` or `ak-py/src/agentkernel/skills/` (user skills) | `ak-dev-sync-skills-from-branch`: use its conventions to judge skill content and placement |
 
 A PR can match several rows: load every matching skill. When the PR touches an area only incidentally, a skim of the skill's checklist is enough. When it *adds or substantially modifies* that kind of component, walk the guide's checklist step by step and flag every step the PR skipped.
@@ -126,16 +127,18 @@ Load `ak-dev-write-spec`: its per-document rules are the rubric.
 
 Then run these checks:
 
-1. Format: a `design.md` with no `- **Status:**` line, or a `spec.md` or `plan.md` with no `- **Follows:**` line, predates the current format. No finding is raised for a missing Design decisions, Definition of done, Done map, Progress or `Closes` in such a document.
+1. Format: a `design.md` with no `- **Status:**` line, or a `spec.md` or `plan.md` with no `- **Follows:**` line, predates the current format. A spec set with such a document is judged by the altitude rules above and the three items below only: checks 2 to 6 are skipped, and the summary rows that depend on them say `n/a: predates the format`.
 2. `Status`: when the issue says `Review stops: each step`, a `spec.md` beside a `design.md` that is not `Approved` is a finding. Otherwise an unapproved design is a row in the summary table, not a finding.
-3. Decisions: each design decision has `Chosen` and `Rejected`. Decisions marked `(assumed)` are listed in the summary for the person who approves.
-4. Done items: each done item is checkable, and the list is identical to the issue's.
+3. Decisions: each design decision has a `Rejected` line, or a `Why` line when it had no second option. Decisions marked `(assumed)` are listed in the summary for the person who approves.
+4. Done items: each done item is checkable, and the list is identical to the issue's, tick marks aside. Issues that share a design are compared as one list.
 5. Length: a `design.md` over 300 lines with no `Length` line in its header is a `[suggestion]`.
-6. IDs trace end to end: each issue `R` and `T` is cited by a requirement in `design.md`; each `D` is in the spec's Done map and in exactly one plan iteration.
+6. IDs trace end to end: each issue `R` and `T` is cited by a requirement in `design.md`; each `D` is in the spec's Done map and in exactly one plan iteration, or under After the pull request.
+
+A failed check 3, 4 or 6 is a `[suggestion]`.
 
 Then, across whichever documents the PR contains:
 
-1. **Verify the documents' factual claims against the base branch**: file:line citations, config defaults, "appears in N places" counts, and described behaviors. A claim that turns out false is a finding.
+1. **Verify the documents' factual claims against the merge base** (`$BASE` of Step 1): file:line citations, config defaults, "appears in N places" counts, and described behaviors. A claim that turns out false is a finding.
 2. **Review each document itself**:
    - Consistency with OAK: the design it describes passes the checks of dimension 1. A departure from a house pattern (its last three checks) that the document does not state is a finding; one stated with a reason is a `[question]` at most.
    - Internal consistency: no contradictory requirements, undefined terms, or references to components that don't exist.
@@ -198,7 +201,7 @@ A stale file from Step 1 is one `[suggestion]` in the summary that asks for a de
 
 ### 6. Spec conformance (when the PR contains implementation code covered by spec documents)
 
-Walk the requirements checklist extracted in Step 3, from the spec documents in this PR or those already on the base branch under `docs/specs/<issue-number>-<short-title>/` for the issue this PR implements. Skip this dimension for spec-only PRs.
+Walk the requirements checklist of Step 3. When the spec documents are not in this PR, they are on the base branch under `docs/specs/<issue-number>-<short-title>/` for the issue this PR implements: extract the checklist from them first (Step 3, item 3). Skip this dimension for spec-only PRs.
 
 - Every requirement in `design.md`/`spec.md` is implemented in this PR, or its deferral is explicitly stated in the PR description or covered by a later `plan.md` iteration. Silent omissions are findings.
 - The implementation matches the spec's stated behavior, naming, config keys, and interfaces. Deviations are findings even when the deviation looks reasonable, phrased as `[question]` if the code might be right and the spec stale.
@@ -217,7 +220,7 @@ Walk the requirements checklist extracted in Step 3, from the spec documents in 
 ### 8. Issue conformance
 
 - Every `R` and `T` of each linked issue is met, or its deferral is stated in the PR description.
-- Every `D` is re-checked by reading: the test exists and asserts the behaviour, the file exists, CI ran the command and passed. A ticked item that states no evidence is a `[suggestion]`. A ticked item whose evidence does not hold is a `[blocker]`.
+- Every `D` that the PR ticks is re-checked by reading: the test exists and asserts the behaviour, the file exists, CI ran the command and passed. `Done items verified` counts those. A ticked item that states no evidence is a `[suggestion]`. A ticked item whose evidence does not hold is a `[blocker]`.
 - A PR that says `Fixes #<n>` and leaves a `D` unmet is a `[blocker]`: merging would close the issue early.
 - A PR with no linked issue is a `[blocker]` in the summary, unless `author.is_bot` is true.
 - An issue with no `R` or `D` items predates the structure: the PR is checked against its stated requirements or acceptance criteria, and the summary says so. That is not a finding.
@@ -244,7 +247,7 @@ Then run three more checks before posting:
 
 ## Step 6: Deduplicate Against Existing Feedback
 
-Compare surviving findings against the comments fetched in Step 1 (both issue comments and inline review comments, including resolved threads). Skip any finding that a human or previous automated review has already raised on the same code, even if worded differently.
+Fetch the comments and reviews of Step 1 again: other reviewers post while a review is written. Compare surviving findings against them (both issue comments and inline review comments, including resolved threads). Skip any finding that a human or previous automated review has already raised on the same code, even if worded differently. A skipped finding that would be a `[blocker]` still counts for the first line of the summary, and the summary links it under `Open from other reviewers`.
 
 An earlier review whose body opens with `**Ready` or `**Not ready`, or whose inline comments open with a severity tag, is an earlier pass of this skill. When one exists:
 
@@ -254,27 +257,13 @@ An earlier review whose body opens with `**Ready` or `**Not ready`, or whose inl
 
 ## Step 7: Post the Review to the PR
 
-Post **one** review containing all inline comments plus a summary body, never a stream of individual comments.
-
-Submit it as JSON:
+Post **one** review containing all inline comments plus a summary body, never a stream of individual comments. Write the request to a file from `mktemp` and submit it:
 
 ```bash
-cat > /tmp/pr-review.json <<'EOF'
-{
-  "event": "COMMENT",
-  "body": "**Not ready: <what blocks it>.**\n\n| Check | Result |\n|---|---|\n<the rows and sections of the summary shape below>",
-  "comments": [
-    {
-      "path": "ak-py/src/agentkernel/core/session/redis.py",
-      "line": 42,
-      "side": "RIGHT",
-      "body": "**[blocker]** <first line>\n\n- When: <case>\n- Why: <cause> (`path:line`)\n- Fix: <change>"
-    }
-  ]
-}
-EOF
-gh api repos/{owner}/{repo}/pulls/<N>/reviews --input /tmp/pr-review.json
+gh api repos/{owner}/{repo}/pulls/<N>/reviews --input <file>
 ```
+
+The request, the shape of a comment with its example, and the shape of the summary are in `review-format.md`, beside this file. Read it before writing the first comment.
 
 Rules for the posted review:
 
@@ -289,67 +278,7 @@ Each comment opens with one severity tag:
 - `[nit]`: the fix is trivial. The comment is its first line only, with a suggestion block when one fits.
 - `[question]`: one question the author can answer in a line. The first line is the question.
 
-A comment covers one problem. It has a first line, then at most four labelled lines, each one sentence, with no nested bullets:
-
-```markdown
-**[blocker]** <what goes wrong and for whom, in plain words, 120 characters at most>
-
-- When: <one concrete case: the input and the wrong result>
-- Why: <the cause> (`path:line`)
-- Fix: <the change to make>
-- Also at: <other locations with the same problem>
-```
-
-- The first line states the effect, not the mechanism, and holds at most one code name.
-- `When` is used for behaviour problems. `Also at` is used only when the sibling sweep finds hits.
-- `Fix` is a GitHub suggestion block instead of a sentence when the fix replaces exactly the commented lines.
-- No private shorthand: a spec ID, phase name or abbreviation is followed by what it is.
-- The rules of `ak-dev-sdlc`, *Writing Rules*, apply.
-
-One example pair:
-
-```markdown
-Bad: **[suggestion]** The answer's `issued_token_type` is never read, and `token_type` is kept but never
-reaches the tool, so an ID token, an `N_A` grant or a DPoP-bound token is handed out as a bearer access
-token. (followed by nested Why and Suggestion bullets, 1,057 characters in all)
-
-Good: **[blocker]** A token of the wrong kind can reach a tool as a normal access token.
-
-- When: the token server answers with an ID token, and the tool still sends it as `Authorization: Bearer`.
-- Why: the exchange never reads the kind of token returned (`issued_token_type`).
-- Fix: refuse an answer whose token kind is not the one requested.
-```
-
-In the summary body, sections with nothing to say are left out, except the first line, the table and `Not reviewed`:
-
-```markdown
-**<Ready | Not ready>: <what blocks it, or "no findings">.**
-
-| Check | Result |
-|---|---|
-| Issue linked | <#n, or none> |
-| Design approved | <yes, no, or no spec set> |
-| Done items verified | <n of m, or n/a> |
-| Consistency | <ok, or n mismatches> |
-| Spec conformance | <ok, n deviations, or n/a> |
-| CI | <passing, or failing: job names> |
-
-**Findings without a line anchor**
-
-1. **[suggestion]** <first line, in the comment shape>
-   - Why: <...>
-   - Fix: <...>
-
-**Earlier findings:** <n fixed, n open (links), n withdrawn>
-
-**Assumed decisions:** <DD ids, for the approver>
-
-**Not reviewed:** <files or areas, or "nothing: every changed file was read">
-```
-
-The first line says `Not ready` when a `[blocker]` is open, from this review or an earlier one, and `Ready` otherwise.
-
-CI failures the PR did not cause are not triaged in the posted review. The `CI` row names the failing jobs.
+A CI failure that the PR did not cause, or whose cause is not known, is not triaged in the posted review. The `CI` row names the failing jobs.
 
 ## Output
 
@@ -364,8 +293,8 @@ After posting, report back to the requester:
 
 Writes: one review.
 
-The report closes with the handover block (`ak-dev-sdlc`, *Handover Block*), with `Stage: review`.
+The report closes with the handover block (`ak-dev-sdlc`, *Handover Block*), with `Stage: review` and the review URL under `Wrote`. An open `[question]` goes under `Needs human`.
 
 ## Next
 
-`Next` is `ak-dev-implement-issue` when a finding is open, and `none` otherwise.
+`Next` is `ak-dev-implement-issue` when a `[blocker]` or a `[suggestion]` is open, and `none` otherwise.

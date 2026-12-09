@@ -1,7 +1,7 @@
 # #881 and #882: One development flow from issue to merged PR, carried by the dev skills
 
 - **Issues:** #881 (review skill), #882 (spec-writing skill). This design widens both (DD12).
-- **Status:** Approved (2026-12-08)
+- **Status:** Approved (2026-12-09)
 - **Readers:** the maintainer who approves it, then the agent that writes `spec.md` from it.
 - **Length:** over the 300-line target, because it covers two issues and six skills.
 
@@ -76,11 +76,14 @@ flowchart LR
     versioned with the documents).
 - **DD5: Design decisions are made and shown in `design.md`, where a reviewer reads them first.** `spec.md` keeps
   implementation-level choices only.
+  - Rejected: making them while writing `spec.md`, as the skill does today (`ak-dev-write-spec/SKILL.md:167`).
+    The person who approves the design never sees them.
 - **DD6: `develop` is merged, not rebased, at fixed points, by one shared procedure.**
   - Why: pushed branches are never force-pushed, and `develop` takes squash merges only, so merge commits never
     reach it.
 - **DD7: The issue templates are the only copy of the issue structure.** `ak-dev-create-issue` reads
   `.github/ISSUE_TEMPLATE/` at run time, so issues opened by hand and by the skill match.
+  - Rejected: a second copy of the sections in the skill (the two copies drift apart).
 - **DD8: Every PR needs an issue, except PRs opened by automation (answer to Q4).**
   - Why: the issue gate creates the issue when none exists, so a small fix costs one skill run.
   - Rejected: only `feat`, `fix`, `perf` and `refactor` PRs (docs and chore work would stay untracked).
@@ -89,8 +92,12 @@ flowchart LR
     and open a PR only when asked (running `ak-dev-raise-pr` is that request).
   - An automation harness that starts a stage skill authorises that skill's listed writes and nothing else.
   - No skill force-pushes, rebases pushed history, stashes, or merges a PR.
+  - Why: `AGENTS.md` sets the git rules for agents, and a skill that allowed more would change them without a
+    maintainer deciding it.
 - **DD10: Templates are files.** `ak-dev-write-spec/templates/{design,spec,plan}.md`; `SKILL.md` keeps the rules,
   and an agent reads only the template of its stage.
+  - Rejected: the three formats inline in `SKILL.md`, as today (`:96`, `:183`, `:263`). Every stage loads all
+    three, and the rules and the formats change in one file.
 - **DD11: Size limits are targets with a stated exception, and they never justify cryptic wording.**
   - Chosen: a design targets 300 lines and may pass it with the reason in its header; skills are capped in words.
   - Rejected: a hard cap (a complex design would squeeze its wording or split where no split belongs). Rejected:
@@ -107,6 +114,20 @@ flowchart LR
   - Rejected: a mandatory design approval before `spec.md`, which is today's rule
     (`ak-dev-write-spec/SKILL.md:45`). It stops every run.
   - Unchanged: only a person approves a design or merges a PR.
+- **DD14: A stage skill has Inputs, Preconditions, numbered steps, Output and Next (answer to Q5).**
+  - Chosen: the three new stage skills number their steps under one `Steps` heading. `ak-dev-write-spec` and
+    `ak-dev-review-pr` keep their numbered `Stage` and `Step` headings as their steps. T1 says so.
+  - Rejected: one `Steps` heading over the old ones (every reference to "Step 2" or "dimension 6" would move).
+- **DD15: `ak-dev-review-pr` is two files, and each has its own word cap (answer to Q6).**
+  - Chosen: `SKILL.md` at 3,794 words or fewer, and `review-format.md` (the format of the posted review, read
+    when the review is written) at 600 or fewer. T4 and D3 name both files.
+  - Rejected: one file under 3,794 words, which means cutting 364 words of review rules. Those rules close gaps
+    that the two trial reviews of D8 found.
+- **DD16: The changelog script follows DD8, and its own test is the test of this change (answer to Q7).**
+  - Chosen: the message of `scripts/changelog_fragments.py` that offered the fragment form without an issue
+    number to "a PR with no issue" now names automation PRs only. The standard items line names
+    `scripts/test_changelog_fragments.py` as the test, and says why `make lint-check-all` does not apply.
+  - Rejected: restoring the old message (the script would tell contributors what DD8 no longer allows).
 
 ## Requirements
 
@@ -141,7 +162,8 @@ Covers: R1, R6, R7, T1, T2, T3.
 - **Develop sync:**
   - Runs after `plan.md` is written, at the start of implementation when the branch is behind, and before the PR
     is raised.
-  - Needs a clean tree (stops otherwise). Fetches, records the old merge base, runs `git merge origin/develop`.
+  - Needs a clean tree (stops otherwise). Fetches, records the old merge base, builds the impact set, then runs
+    `git merge origin/develop`.
   - Impact check: files changed on `develop` since the old base, intersected with the files the spec set cites
     or plans to touch and the files the branch changed, plus new siblings in directories the spec enumerates.
   - Each hit is re-read and classed:
@@ -150,7 +172,8 @@ Covers: R1, R6, R7, T1, T2, T3.
     - design level (an `R`, `T`, `DD` or `D` no longer holds, or `develop` already delivers it): `design.md` is
       updated, `Status` returns to `In review`, and the change is reported. The skill stops when review stops
       are on, and always when an issue item is affected.
-  - Before a PR it also re-runs the tests of the touched areas and `make lint-check-all`.
+  - Before a PR it also re-runs the tests of the touched areas and, when the branch changes code,
+    `make lint-check-all`.
   - Reports the merged range, the files hit, the edits per document and anything that needs a decision.
 - **Consistency rule:** a downstream change that alters an upstream fact updates the upstream artifact in the same
   pass (the requester agrees to change a requirement: the issue is edited; code deviates from the spec: the spec
@@ -162,8 +185,8 @@ Covers: R1, R6, R7, T1, T2, T3.
     `spec.md` and `plan.md` are exempt: their first reader needs exact names only.
   - A rule that keeps being broken gets one bad and good example pair, at most one pair per rule, kept in the
     template files.
-- **Skill shape**, the same five parts in every stage skill: Inputs, Preconditions (stop when unmet), Steps,
-  Output, Next. Each rule is stated once.
+- **Skill shape**, the same five parts in every stage skill: Inputs, Preconditions (stop when unmet), numbered
+  steps, Output, Next (DD14). Each rule is stated once.
 - **Handover block**, the last lines of every stage report, fixed fields: `Stage`, `Issue`, `Branch`, `Wrote`,
   `State` (`done`, `waiting-for-human` or `blocked`), `Next`, `Needs human`. The work is thorough; the report
   above the block holds only what its reader must act on.
@@ -214,7 +237,7 @@ Covers: R3, T1.
     questions.
   - Motivation links to the issue's Problem and adds only code evidence found during design.
   - A design decision is recorded for each choice a reviewer could have made differently: `Chosen`, `Rejected`
-    (with the reason), `Why`.
+    (with the reason), `Why`. A decision with no second option has `Why` alone.
   - Definition of done: the issue's checklist copied as it is (DD4), `D` IDs kept, the standard items last.
   - Each open question carries a recommendation. A resolved question becomes a design decision, marked `assumed`
     when the skill decided it with review stops off. `Approved` needs zero open questions.
@@ -227,7 +250,9 @@ Covers: R3, T1.
   - Implementation-level decisions take the same `Chosen`, `Rejected`, `Why` form, numbered `SD1`...
   - It adds a done map: each `D` and the test or check that proves it.
 - `plan.md` opens with a progress checklist, one line per iteration, ticked when its Verify passes. Each iteration
-  lists the `D` items it closes; every `D` appears in exactly one iteration.
+  lists the `D` items it closes; every `D` appears in exactly one iteration. A `D` that can be checked only once
+  the PR is open (a review trial, a CI result) is listed after the iterations, under After the pull request,
+  and `ak-dev-raise-pr` checks it there.
 - Only a person approves, at a review stop or in the PR: an agent sets `Status: Approved` on the requester's
   explicit word, never on its own. With review stops off, the three documents are written in one run.
 - After `plan.md`: develop sync, then the issue gains the link to the spec folder and any item change the
@@ -320,13 +345,14 @@ Each bullet names the gap it closes in `research/review-gaps.md`.
   not cause are not triaged in the posted review.
 - **Spec documents** are also checked for: `Status` (with review stops on, a `spec.md` beside a `design.md` that
   is not `Approved` is a finding), decisions marked `assumed` (listed for the person who approves), design
-  decisions with rejected options, checkable done items, length (an overrun with no stated reason is a
-  finding), IDs traced end to end.
+  decisions with rejected options or a reason, checkable done items, length (an overrun with no stated reason
+  is a finding), IDs traced end to end.
 - **Freshness:** when `develop` changed a file the PR touches since the PR's merge base, a finding asks for a
   develop sync.
 - **Scope (G11):** the skill reviews any PR, the author's own included.
-- Still one review with `event: COMMENT`. Size: no more than today's 3,794 words (each rule is stated once; the
-  docs inventory lists at `:87` and `:176` become pointers to `ak-dev-sync-docs-from-branch`).
+- Still one review with `event: COMMENT`. Size: `SKILL.md` has no more than today's 3,794 words (each rule is
+  stated once; the docs inventory lists at `:87` and `:176` become pointers to `ak-dev-sync-docs-from-branch`),
+  and `review-format.md` has 600 at most (DD15).
 
 ### Surfaces that describe the flow
 
@@ -350,7 +376,8 @@ Covers: R7.
 - [ ] **D2:** `ak-dev-write-spec` has the readers table and three template files that match the layout of this
   folder's documents (`design.md`: `Status`, Design decisions, Definition of done); `wc -w` shows 4,216 words or fewer.
 - [ ] **D3:** `ak-dev-review-pr` fetches the linked issue and earlier reviews, and has the issue-conformance,
-  consistency and security dimensions and the readiness table; `wc -w` shows 3,794 words or fewer.
+  consistency and security dimensions and the readiness table; `wc -w` shows 3,794 words or fewer for `SKILL.md`
+  and 600 or fewer for `review-format.md`.
 - [ ] **D4:** each of `G1` to `G11` in `research/review-gaps.md` maps to a change in `ak-dev-review-pr` or is
   marked "not addressed" with a reason (#881).
 - [ ] **D5:** the five issue templates carry the common sections and the `Spec set` and `Review stops` lines;
@@ -365,8 +392,9 @@ Covers: R7.
   returns only automation wording.
 - [ ] **D11:** at merge, #881, #882, the PR description and the skills agree (the consistency rule applied to
   this change).
-- [ ] **Standard items:** tests n/a (no code); `make lint-check-all` n/a (no Python); docs: D10; dev skills: this
-  change; bundled skills n/a; changelog n/a (nothing users of OAK notice); example n/a; migration n/a.
+- [ ] **Standard items:** tests: `scripts/test_changelog_fragments.py` passes; `make lint-check-all` n/a (nothing
+  under `ak-py/` or `examples/` changes but one README sentence); docs: D10; dev skills: this change; bundled
+  skills n/a; changelog n/a (nothing users of OAK notice); example n/a; migration n/a.
 
 ## Non-goals
 
@@ -381,4 +409,5 @@ Covers: R7.
 
 ## Open questions
 
-None. Q1 to Q4 were answered in review on 2026-12-08 and are recorded as DD12, DD13, DD2 and DD8.
+None. Q1 to Q4 were answered in review on 2026-12-08 and are recorded as DD12, DD13, DD2 and DD8. Q5 to Q7 came
+from the review of the PR (#1062), were answered on 2026-12-09 and are recorded as DD14, DD15 and DD16.

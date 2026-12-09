@@ -38,6 +38,7 @@ public exports and signatures that stay fixed.>
 
 ## Implementation decisions
 
+<!-- A decision with no second option has a Why line alone. -->
 - **SD1: <the decision in one sentence>.**
   - Chosen: <what was chosen>.
   - Rejected: <the option> (<why not>).

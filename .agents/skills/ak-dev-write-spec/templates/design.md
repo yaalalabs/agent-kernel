@@ -18,7 +18,8 @@
 <!-- One per choice a reviewer could have made differently.
 Bad:  We will use a factory because it is more flexible.
 Good: **DD2: Backends are selected by a factory.** Chosen: `StoreFactory.create(type)`.
-      Rejected: an `if/else` in the runner (the core would name backends). -->
+      Rejected: an `if/else` in the runner (the core would name backends).
+A decision with no second option has a Why line alone. -->
 - **DD1: <the decision in one sentence>.**
   - Chosen: <what was chosen>.
   - Rejected: <the option> (<why not>).

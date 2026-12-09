@@ -117,7 +117,7 @@ Design decisions are made here. Design within the documented rules, and when the
 - **Classes, not scripts**: components are classes with one responsibility each and instance-held state; module-level functions are justified individually as small, stateless, shared utilities. When two classes would share logic, the spec names the base class or shared component that holds it.
 - **When unifying divergent copies**: for each divergence the evidence pass found, state which behavior wins and why. These become the Behavioural changes section of `spec.md`. A unification that doesn't enumerate its behavior changes is describing a different change than the one that will ship.
 
-Record one design decision for each choice a reviewer could have made differently, in the template's form. Write `Why` only when `Chosen` and `Rejected` do not already say it.
+Record one design decision for each choice a reviewer could have made differently, in the template's form. Write `Why` only when `Chosen` and `Rejected` do not already say it. A decision with no second option has a `Why` line alone.
 
 ### Write the Document
 
@@ -209,7 +209,7 @@ Walk this checklist before calling the spec done. These are the gaps reviews fin
 
 1. Start from `templates/plan.md`.
 2. `Progress` has one line per iteration. A line is ticked when that iteration's Verify passes.
-3. Each iteration has `Goal`, `Files`, `Steps`, `Closes` and `Verify`. `Closes` names the `D` items the iteration completes. Every `D` appears in exactly one iteration.
+3. Each iteration has `Goal`, `Files`, `Steps`, `Closes` and `Verify`. `Closes` names the `D` items the iteration completes. Every `D` appears in exactly one iteration. The exception is a `D` that can be checked only once the PR is open (a review trial, a CI result): it goes under `## After the pull request`, which is not an iteration and has no `Progress` line.
 4. Each iteration leaves the branch in a working, testable state.
 5. Every `spec.md` component appears in exactly one iteration.
 6. The Tests iteration and the "Sync docs, skills and changelog" iteration are never omitted.

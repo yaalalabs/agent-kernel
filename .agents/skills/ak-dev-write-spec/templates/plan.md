@@ -28,5 +28,11 @@ Good: Verify: `cd ak-py && uv run pytest tests/core/test_store.py` passes. -->
 <Which `.agents/skills/` files and docs surfaces the change invalidates, by file and line. State and verify
 when a surface needs no update. Run ak-dev-sync-docs-from-branch, ak-dev-sync-skills-from-branch and
 ak-dev-sync-changelog-from-branch. Name the changelog fragment files (`changelog.d/<issue>.<type>.md`) and
-their types: each user-visible item in the spec's "Behavioural changes" needs a `breaking` or `changed`
-fragment, or `fixed` when it corrects a bug users could hit; internal items need none.>
+their types, by the type table of ak-dev-sync-changelog-from-branch: one per user-visible item in the spec's
+"Behavioural changes"; internal items need none.>
+
+## After the pull request
+
+<!-- Only for a done item that can be checked only once the PR is open (a review trial, a CI result).
+It is not an iteration and has no Progress line. Delete this section when there is no such item. -->
+- **D<n>:** <the check, run by ak-dev-raise-pr when the PR is open>

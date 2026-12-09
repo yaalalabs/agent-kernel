@@ -19,7 +19,7 @@
 - [ ] Other (please describe):
 
 ## Related Issues
-<!-- Every PR needs an issue. Keep "Fixes" only when this PR completes the issue's definition of done; otherwise keep "Relates to". -->
+<!-- Every PR needs an issue, except a PR opened by automation. Keep "Fixes" only when this PR completes the issue's definition of done; otherwise keep "Relates to". -->
 
 Fixes #
 Relates to #
@@ -32,7 +32,7 @@ Relates to #
 - 
 
 ## Definition of Done
-<!-- Copy the done items from the issue. Tick each one and give its evidence (a test, a command or a file). -->
+<!-- Copy the done items from the issue. Tick each one that is verified and give its evidence (a test, a command or a file). Leave an item that this PR does not cover unticked and say so. -->
 
 - [ ] **D1:** 
 

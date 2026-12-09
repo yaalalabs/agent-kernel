@@ -146,12 +146,12 @@ test: add unit tests for CosmosDB session store
 - Keep the description under 72 characters
 - Use imperative mood ("add feature" not "added feature")
 - No period at the end
-- Reference the issue number: `feat: add telegram integration (#123)`
+- Reference the issue number: `feat: add telegram integration (#123)`. A PR opened by automation may have none
 - PR titles follow the same format. `.github/workflows/pr-title-check.yaml` fails the PR otherwise, and because `develop` is squash-merge only the title becomes the commit subject
 
 ## Pull Request Process
 
-Use `ak-dev-raise-pr` to raise a PR. It merges `develop`, verifies the issue's definition of done, and fills the PR template by the rules below. Every PR needs an issue (`ak-dev-sdlc`, *Issue Gate*).
+Use `ak-dev-raise-pr` to raise a PR. It merges `develop`, verifies the issue's definition of done, and fills the PR template by the rules below. Every PR needs an issue, except one opened by automation (`ak-dev-sdlc`, *Issue Gate*).
 
 ### Base Branch
 

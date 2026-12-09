@@ -17,7 +17,6 @@ shown as drafts first. Section names in Steps are those of `spec.md`.
 - [x] Iteration 6: Surfaces that describe the flow
 - [x] Iteration 7: Tests
 - [x] Iteration 8: Sync docs, skills and changelog
-- [ ] Iteration 9: Pull request and review trials
 
 Develop sync after this plan was written (2026-12-08): `Develop sync: up to date`. The branch and
 `origin/develop` were both at `bd7375605`, so nothing was merged and no document changed. This is the first of
@@ -26,16 +25,18 @@ the two reports D9 asks for.
 ## Iteration 1: Shared rules (`ak-dev-sdlc`)
 
 - **Goal:** the shared skill exists, so every later skill can cite its sections by name.
-- **Files:** create `.agents/skills/ak-dev-sdlc/SKILL.md` and `.agents/skills/ak-dev-sdlc/develop-sync.md`.
+- **Files:** create `.agents/skills/ak-dev-sdlc/SKILL.md`, and `develop-sync.md` and `routing.md` beside it.
 - **Steps:**
   1. Write the frontmatter and H1 ("Rules for the four new skill files", rules 1, 2 and 8; "`ak-dev-sdlc` (new)").
   2. Write the ten H2 sections in the given order, with their tables, commands and blocks ("`ak-dev-sdlc` (new)").
-  3. Write `develop-sync.md` from the rules listed under "**`develop-sync.md`**".
+  3. Write `develop-sync.md` from the rules listed under "**`develop-sync.md`**", and `routing.md` from those
+     under "**`routing.md`**".
   4. Count the words. When `SKILL.md` is over 1,700, cut the examples in parentheses first, then other
      explanation (rule 9).
 - **Closes:** none.
 - **Verify:**
-  - `wc -w .agents/skills/ak-dev-sdlc/SKILL.md` prints 1,700 or fewer; `wc -w` on `develop-sync.md` prints 500 or fewer.
+  - `wc -w .agents/skills/ak-dev-sdlc/SKILL.md` prints 1,700 or fewer; `wc -w` prints 500 or fewer for
+    `develop-sync.md` and 400 or fewer for `routing.md`.
   - `grep -c '^## ' .agents/skills/ak-dev-sdlc/SKILL.md` prints 10.
   - `grep -ci "no issue" .agents/skills/ak-dev-sdlc/SKILL.md .agents/skills/ak-dev-sdlc/develop-sync.md` prints 0 for both.
 
@@ -76,10 +77,11 @@ the two reports D9 asks for.
   - `wc -w .agents/skills/ak-dev-write-spec/SKILL.md` prints 4,216 or fewer.
   - `grep -c -E '^## (Readers|Inputs|Preconditions|After plan.md|Output|Next)$'` on `SKILL.md` prints 6, and
     `grep -c -E 'Common Pitfalls|PR Guidance'` prints 0.
-  - `grep -E '^## ' templates/design.md` and `grep -E '^## '` on this folder's `design.md` print the same six lines.
-  - `awk '/^```/{f=!f} !f && /^## /'` prints the same five lines for `templates/spec.md` and this folder's `spec.md`.
-  - In this folder's `plan.md`, `grep -c '^## Progress$'` prints 1, and `grep -c '^- \*\*Closes:\*\*'` and
-    `grep -c '^## Iteration'` both print 9.
+  - With `T=.agents/skills/ak-dev-write-spec/templates`: `grep -E '^## ' $T/design.md` and `grep -E '^## '` on
+    this folder's `design.md` print the same six lines.
+  - `awk '/^```/{f=!f} !f && /^## /'` prints the same five lines for `$T/spec.md` and this folder's `spec.md`.
+  - In this folder's `plan.md`, `grep -c '^## Progress$'` and `grep -c '^## After the pull request$'` each print
+    1, and `grep -c '^- \*\*Closes:\*\*'` and `grep -c '^## Iteration'` both print 8.
 
 ## Iteration 4: `ak-dev-implement-issue`, `ak-dev-raise-pr` and the PR template
 
@@ -104,34 +106,38 @@ the two reports D9 asks for.
 
 - **Goal:** `ak-dev-review-pr` reads the issue first, covers the three new dimensions, and writes short comments
   in the fixed shape.
-- **Files:** `.agents/skills/ak-dev-review-pr/SKILL.md`.
+- **Files:** `.agents/skills/ak-dev-review-pr/SKILL.md`; create `review-format.md` beside it.
 - **Steps:**
   1. Apply the change table from top to bottom ("`ak-dev-review-pr` (updated)").
-  2. Write the changes to Steps 1, 3, 4, 5, 6 and 7 as numbered there, with the comment shape, the example pair
-     and the summary skeleton.
+  2. Write the changes to Steps 1, 3, 4, 5, 6 and 7 as numbered there. The request, the comment shape, the
+     example pair and the summary skeleton go in `review-format.md`.
   3. Count the words against the budget table. When over 3,794, cut in the order the spec gives.
   4. Walk the gap map: for each of `G1` to `G11`, find the rule it names in the file.
 - **Closes:** D3, D4.
 - **Verify:**
-  - `wc -w .agents/skills/ak-dev-review-pr/SKILL.md` prints 3,794 or fewer.
+  - `wc -w` prints 3,794 or fewer for `.agents/skills/ak-dev-review-pr/SKILL.md` and 600 or fewer for
+    `review-format.md` (SD26).
   - `grep -c -E '^### (7\. Security|8\. Issue conformance|9\. Consistency)$'` prints 3.
   - `grep -c 'closingIssuesReferences'`, `grep -c 'pulls/<N>/reviews'` and `grep -c 'Done items verified'` each
-    print 1 or more; `grep -c 'Common Pitfalls'` prints 0.
+    print 1 or more; `grep -c 'Common Pitfalls'` prints 0. In `review-format.md`,
+    `grep -c -E '^- (When|Why|Fix|Also at):'` prints 4 or more and `grep -c 'Done items verified'` prints 1.
   - `grep -c -E '^## (Inputs|Preconditions|Output|Next)$'` prints 4.
-  - Every row of the gap map points at text that is in the file.
+  - Every row of the gap map points at text that is in one of the two files.
 
 ## Iteration 6: Surfaces that describe the flow
 
 - **Goal:** every page that tells a contributor or an agent how to work describes the same flow.
 - **Files:** `AGENTS.md`, `CONTRIBUTING.md`, `DEVELOPER_GUIDE.md`, `docs/docs/agent-skills.md`,
-  `.agents/skills/ak-dev-code-quality/SKILL.md`, `.agents/skills/ak-dev-sync-changelog-from-branch/SKILL.md`, and
-  the 12 `.agents/skills/ak-dev-new-*/SKILL.md`.
+  `.agents/skills/ak-dev-code-quality/SKILL.md`, `.agents/skills/ak-dev-sync-changelog-from-branch/SKILL.md`,
+  the 12 `.agents/skills/ak-dev-new-*/SKILL.md`, `changelog.d/README.md`, and one message string in
+  `scripts/changelog_fragments.py`.
 - **Steps:** apply each edit under "Consumer changes", file by file, in the order listed there.
 - **Closes:** D10.
 - **Verify:**
   - `grep -rni "no issue" .agents/skills` prints one line, in `ak-dev-sync-changelog-from-branch/SKILL.md`.
   - `ls .agents/skills | wc -l` prints 25, and `grep -c 'twenty-five' docs/docs/agent-skills.md` prints 1.
   - `grep -c '^## Development flow$' AGENTS.md` prints 1.
+  - `cd scripts && python test_changelog_fragments.py` passes (the command of `changelog-check.yaml`).
   - `cd docs && npm run build` passes. Where it fails on a missing `@theme/Debug*` module or runs out of heap,
     run `NODE_ENV=production NODE_OPTIONS=--max-old-space-size=6144 npm run build`.
 
@@ -141,7 +147,9 @@ the two reports D9 asks for.
 - **Files:** none.
 - **Steps:** run Testing items 1 to 6 of `spec.md`. A failure goes back to the iteration that owns the file.
 - **Closes:** none.
-- **Verify:** all six items pass. There is no Python change, so `uv run pytest` and `make lint-check-all` are not run.
+- **Verify:** all six items pass. Nothing under `ak-py/` or `examples/` changes except one sentence of
+  `ak-py/README.md`, so `uv run pytest` and `make lint-check-all` are not run. The one Python change, a message
+  string in `scripts/changelog_fragments.py`, is covered by the script test of iteration 6.
 
 ## Iteration 8: Sync docs, skills and changelog
 
@@ -164,30 +172,27 @@ the two reports D9 asks for.
   do not describe contributing. The changelog sync added no fragment; `check-pr` passes for the planned title
   with the `no-changelog` label and asks for a fragment without it.
 
-## Iteration 9: Pull request and review trials
+## After the pull request
 
-This iteration comes after the sync iteration because its three done items need the open PR.
+These three done items need the open PR, so they are not an iteration and have no `Progress` line. The PR is
+raised with `partial` first (`Relates to #881`, `Relates to #882`), and again without it when the three items
+pass: the body then says `Fixes #881` and `Fixes #882`. Title:
+`chore(skills): add the issue-to-PR development flow and tighten the review skill`.
 
-- **Goal:** the change is in a PR raised and reviewed by the new skills, and its done list is complete.
-- **Files:** none planned; fixes that the reviews ask for go to the files of iterations 1 to 6.
-- **Steps:**
-  1. Run `ak-dev-raise-pr` with `partial`. It runs the second develop sync, verifies D1 to D7 and D10, and opens
-     the PR with `Relates to #881` and `Relates to #882`. Title:
-     `chore(skills): add the issue-to-PR development flow and tighten the review skill`.
-     Both develop sync reports go under Additional Notes. Ask the maintainer for the `no-changelog` label.
-  2. Run `ak-dev-review-pr` on this PR, and on one other open PR that the maintainer names. Show each review to
-     the maintainer before it is posted.
-  3. Check the comments of both reviews with a script kept outside the repository: each body opens with a
-     severity tag, its first line is 120 characters or fewer, and every later line is one of `- When:`,
-     `- Why:`, `- Fix:`, `- Also at:` or part of a suggestion block. The maintainer reads each comment cold and
-     marks the unclear ones. A marked comment means the rule that allowed it is fixed in the skill and the
-     review of that PR is run again.
-  4. Fix the findings on this PR.
-  5. Run `ak-dev-raise-pr` again, without `partial`. The PR body changes to `Fixes #881` and `Fixes #882`, and
-     carries the full done list with evidence, the gap map, links to both reviews, and both sync reports.
-- **Closes:** D8, D9, D11.
-- **Verify:**
-  - The script of step 3 reports no failure, and the maintainer marks no comment unclear.
-  - `gh pr view --json body --jq .body | grep -c -E '^Fixes #(881|882)$'` prints 2, and the body has no unticked
-    done item.
-  - The consistency pass of the last `ak-dev-raise-pr` run reports no mismatch.
+- **D8:** `ak-dev-review-pr` is run on this PR and on one other open PR that the maintainer names. Each review
+  is shown to the maintainer before it is posted, and both are linked in the PR description.
+  - A script kept outside the repository checks every comment of both reviews: it opens with a severity tag,
+    its first line is 120 characters or fewer after the tag, and every later line is one of `- When:`,
+    `- Why:`, `- Fix:`, `- Also at:` or part of a suggestion block.
+  - The maintainer reads each comment cold and marks the unclear ones. A marked comment means the rule that
+    allowed it is fixed in the skill and the review of that PR is run again.
+- **D9:** the PR description carries both develop sync reports under Additional Notes: the one under Progress
+  above and the one `ak-dev-raise-pr` writes.
+- **D11:** the findings of the review of this PR are fixed, and the consistency pass of the last
+  `ak-dev-raise-pr` run reports no mismatch. `gh pr view --json body --jq .body | grep -c -E '^Fixes #(881|882)$'`
+  prints 2, and the body has no unticked done item.
+
+Status (2026-12-09): the PR is #1062, raised with `partial`. Both reviews are posted (on #1062 and on #1040) and
+the script reports no failure on either. The findings of the review of #1062 are fixed on the branch, and the
+three questions they raised about issue items are answered (DD14 to DD16 of `design.md`). Open: the maintainer's
+cold read (D8), and the second `ak-dev-raise-pr` run with its develop sync (D9, D11).

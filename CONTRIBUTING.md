@@ -162,8 +162,9 @@ If you have followed the guidelines in [Developer Guide](DEVELOPER_GUIDE.md) to 
    - **Description**: Explain what, why, and how
    - **Related issues**: `Fixes #123` when the PR completes the issue's definition of done, otherwise
      `Relates to #123`
-   - **Definition of done**: copy the issue's done items into the PR description and tick each one with
-     its evidence (a test, a command or a file)
+   - **Definition of done**: copy the issue's done items into the PR description and tick each verified
+     one with its evidence (a test, a command or a file). In a PR that says `Relates to`, an item it does
+     not cover stays unticked and says so
    - **Screenshots**: If UI changes are involved
    - **Testing notes**: How reviewers can test your changes
 

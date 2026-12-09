@@ -34,7 +34,8 @@ version section at release time and deletes them. The canonical rules are in `CO
 ## Step 1: Determine the Base and the Issue
 
 1. Base branch: the PR target if known, else `origin/develop`. Use `git merge-base HEAD <base>`.
-2. The issue number: the issue the PR fixes (`Fixes #N` in the PR body), the number in the branch
+2. The issue number: the issue the PR fixes or relates to (`Fixes #N` or `Relates to #N` in the PR
+   body), the number in the branch
    name (`feature/664-changelog`), or the spec directory (`docs/specs/664-*/`). Every PR has an
    issue (`ak-dev-sdlc`, *Issue Gate*); only a PR opened by automation can lack one, and its fragment is then
    an orphan (Step 5).

@@ -1,12 +1,13 @@
 # #881 and #882: One development flow from issue to merged PR, implementation spec
 
 - **Issues:** #881, #882
-- **Follows:** `design.md`, approved 2026-12-08
+- **Follows:** `design.md`, approved 2026-12-09 (first approved 2026-12-08, then amended with DD14 to DD16)
 - **Readers:** the agent that implements it, then a maintainer spot-checking.
 
 This spec turns `design.md` into exact file changes. It adds four skills under `.agents/skills/`, moves the spec
 templates into files, rewrites parts of `ak-dev-write-spec` and `ak-dev-review-pr`, restructures the five issue
-templates and the PR template, and updates the pages that describe the flow. No Python code changes.
+templates and the PR template, and updates the pages that describe the flow. The only Python change is one
+message string in `scripts/changelog_fragments.py`.
 
 Line numbers are those of commit `bd7375605`, the branch point. Text in code blocks is exact. Text in bullets is
 normative: every clause must appear in the file, and the wording may be tightened to fit a word cap.
@@ -18,22 +19,25 @@ normative: every clause must appear in the file, and the wording may be tightene
 | Path | Action |
 |---|---|
 | `.agents/skills/ak-dev-sdlc/SKILL.md` | create |
-| `.agents/skills/ak-dev-sdlc/develop-sync.md` | create |
+| `.agents/skills/ak-dev-sdlc/develop-sync.md`, `routing.md` | create |
 | `.agents/skills/ak-dev-create-issue/SKILL.md` | create |
 | `.agents/skills/ak-dev-implement-issue/SKILL.md` | create |
 | `.agents/skills/ak-dev-raise-pr/SKILL.md` | create |
 | `.agents/skills/ak-dev-write-spec/templates/design.md`, `spec.md`, `plan.md` | create |
 | `.agents/skills/ak-dev-write-spec/SKILL.md` | modify |
 | `.agents/skills/ak-dev-review-pr/SKILL.md` | modify |
+| `.agents/skills/ak-dev-review-pr/review-format.md` | create |
 | `.github/ISSUE_TEMPLATE/bug_report.md`, `documentation.md`, `feature_request.md`, `performance.md`, `task.md` | modify |
 | `.github/pull_request_template.md` | modify |
 | `AGENTS.md`, `CONTRIBUTING.md`, `DEVELOPER_GUIDE.md`, `docs/docs/agent-skills.md` | modify |
 | `ak-py/README.md` | modify, one line (found by the docs sync of iteration 8) |
 | `.agents/skills/ak-dev-code-quality/SKILL.md`, `.agents/skills/ak-dev-sync-changelog-from-branch/SKILL.md` | modify |
 | the 12 `.agents/skills/ak-dev-new-*/SKILL.md` | modify, one line each |
+| `changelog.d/README.md` | modify, one line |
+| `scripts/changelog_fragments.py` | modify, one message string |
 
-No file is deleted. `.claude/skills` and `.github/skills` are symlinks to `.agents/skills`, so a new skill folder
-needs no registration.
+No file is deleted. `.claude/skills` is a tracked symlink to `.agents/skills`, so a new skill folder needs no
+registration. `.github/skills` is a local link that git ignores (`.gitignore:8`).
 
 ### Rules for the four new skill files
 
@@ -64,8 +68,8 @@ needs no registration.
    `Stage` value the skill writes.
 7. Each rule is stated once in the file. There is no "Common Pitfalls" section.
 8. The product is "Open Agent Kernel" on first mention and "OAK" after (`AGENTS.md`, *Naming and brand*).
-9. `wc -w SKILL.md` prints 1,500 or fewer for a stage skill and 1,700 or fewer for `ak-dev-sdlc`, and
-   `wc -w develop-sync.md` prints 500 or fewer. When a draft is over, explanation is cut before rules. If the
+9. `wc -w SKILL.md` prints 1,500 or fewer for a stage skill and 1,700 or fewer for `ak-dev-sdlc`, and `wc -w`
+   prints 500 or fewer for `develop-sync.md` and 400 or fewer for `routing.md`. When a draft is over, explanation is cut before rules. If the
    rules alone do not fit, stop and report: that is a design-level deviation (D1).
 10. The phrase "no issue" is not used in any skill except for automation PRs, because D10 greps for it. Write
     "none is found" or "no linked issue".
@@ -89,10 +93,12 @@ H2 sections, in order: `The Flow`, `Issue Gate`, `Paths and Branch`, `Review Sto
 `Definition of Done and IDs`, `Develop Sync`, `Consistency`, `Writing Rules`, `Git and GitHub Writes`,
 `Handover Block`.
 
-The folder also holds `develop-sync.md`, the merge procedure. A stage skill reads it only at a sync point (SD17).
+The folder also holds two reference files. `develop-sync.md` is the merge procedure, and a stage skill reads it
+only at a sync point (SD17). `routing.md` finds the stage of an issue, and it is read only when a run starts
+without a handover block (SD24).
 The item formats and the standard items line are not repeated in it: the templates hold them (SD19).
 
-The rule text below is the text of the two files as written, with each H2 name shown in bold.
+The rule text below is the text of the three files as written, with each H2 name shown in bold.
 
 **The Flow**
 
@@ -106,20 +112,8 @@ The rule text below is the text of the two files as written, with each H2 name s
 | 6 Pull request | `ak-dev-raise-pr` | the branch | the PR, the issue update | the PR is open |
 | 7 Review | `ak-dev-review-pr` | the PR, the issue, the spec set | one review | the review is posted |
 
-The first rule that matches names the stage. `<dir>` is `docs/specs/<issue>-*/`. Rules 2 to 5 apply on the full
-path only and rule 6 on the short path only (Paths and Branch).
-
-1. The issue gate resolves nothing, or an issue that `ak-dev-create-issue` must complete: stage 1.
-2. `<dir>/design.md` is missing: stage 2.
-3. `<dir>/spec.md` is missing: stage 3.
-4. `<dir>/plan.md` is missing: stage 4.
-5. The `Progress` list in `plan.md` has an unticked line: stage 5.
-6. The branch does not exist, or has no commit ahead of `origin/develop`: stage 5.
-7. `gh pr list --head <branch> --state open --json number` returns nothing: stage 6.
-8. Otherwise: stage 7.
-
-An issue closed by its merged PR is finished: no stage runs. With review stops on, a `design.md` that is not
-`Approved` means `waiting-for-human`, not stage 3.
+A stage report names the next skill in its handover block. To find the stage of an issue without one, follow
+`routing.md`, beside this file.
 
 **Issue Gate**
 
@@ -135,11 +129,12 @@ Every PR needs an issue. The one exemption is a PR opened by automation (`author
    one is created and lists it under References.
 3. None is found: run `ak-dev-create-issue`.
 4. Read the issue with `gh issue view <n> --json number,title,state,body,labels,url`.
-5. The body has no `## Requirements` heading or no `## Definition of done` heading: run `ak-dev-create-issue` to
-   complete it.
-6. Several issues may share one branch and one spec folder. Read each. `<issue>` in a name is then their numbers in
-   ascending order, joined by `-`. The path is full, and review stops are on, when that holds for any of them.
-   `Issue:` in the handover block lists them all (`#881, #882`).
+5. The body has no `R` item under `## Requirements`, or no `D` item under `## Definition of done`: run
+   `ak-dev-create-issue` to complete it.
+6. Several issues may share one branch and one spec folder. `<issue>` in a name is then their numbers in ascending
+   order, joined by `-`, and every issue the name lists is read. The path is full, and review stops are on, when
+   that holds for any of them. `Issue:` in the handover block lists them all (`#881, #882`). When two of them use
+   the same ID, a reference carries the issue number (`#881 D1`).
 
 **Paths and Branch**
 
@@ -149,9 +144,11 @@ Every PR needs an issue. The one exemption is a PR opened by automation (`author
    these holds, and as `not required` otherwise: the change adds or changes a public surface (API, config key, CLI
    flag); it adds a component or adapter; it changes behaviour users notice; it crosses packages.
 3. The branch is `<type>/<issue>-<slug>`: `feature` for a `feat` change, otherwise the Conventional Commits type,
-   then a lowercase kebab-case slug of the issue title. An existing branch is found with `git branch -a --list
-   '*/<issue>-*'`. When there is none, the first stage that writes a file creates it, with `git fetch origin
-   develop && git switch -c <branch> --no-track origin/develop`.
+   then a lowercase kebab-case slug of the issue title. An existing branch is a line of `git branch -a
+   --format='%(refname:short)'` that matches `/([0-9]+-)*<n>-`, for any one issue number `<n>` (a local line and
+   its `origin/` copy are one branch). The spec folder is the `docs/specs/*/` path that matches the same pattern,
+   read on that branch. When there is no branch, the first stage that writes a file creates it, with `git fetch
+   origin develop && git switch -c <branch> --no-track origin/develop`.
 
 **Review Stops and Questions**
 
@@ -161,7 +158,7 @@ Every PR needs an issue. The one exemption is a PR opened by automation (`author
 2. `none`: the flow runs from the issue to the PR, where a person reviews the documents and the code.
 3. `each step`: the stage skill ends with `State: waiting-for-human` after each of `design.md`, `spec.md` and
    `plan.md`, and after each plan iteration. It continues on the requester's word; a person starting the next run
-   is that word.
+   is that word, except after `design.md`, which needs the approval of rule 4.
 4. Only a person approves a design. `Status: Approved (YYYY-MM-DD)` is written on the requester's explicit word.
 5. An issue item (`R`, `T` or `D`) is changed or dropped only on the requester's word: in either mode the skill
    stops with `State: blocked` and asks. A skill may add a `T` or `D` item it finds necessary; it adds the item to
@@ -182,8 +179,8 @@ Every PR needs an issue. The one exemption is a PR opened by automation (`author
 3. Each done item is checkable by a command, a test or an observable result. Each `R` has at least one `D`.
 4. The last done item is the `Standard items` line of the issue template. Each of its items is followed by what was
    done, or by `n/a (reason)`.
-5. The definition of done has one text: the issue holds it, `design.md` holds an identical copy when a spec set
-   exists, and the PR lists the same items with evidence.
+5. The definition of done has one text: the issue holds it, `design.md` holds an identical copy (tick marks aside)
+   when a spec set exists, and the PR lists the same items with evidence.
 
 **Develop Sync**
 
@@ -196,10 +193,11 @@ Every PR needs an issue. The one exemption is a PR opened by automation (`author
 2. `ak-dev-raise-pr` runs the consistency pass and `ak-dev-review-pr` repeats it. The pass checks these pairs and,
    for each mismatch, names the stale artifact and the edit to make:
    1. the issue's `R`, `T` and `D` items against the Requirements and Definition of done of `design.md`;
-   2. `design.md` against `spec.md` (every requirement covered) and `plan.md` (every `D` in exactly one iteration);
+   2. `design.md` against `spec.md` (every requirement covered) and `plan.md` (every `D` in exactly one iteration,
+      or under After the pull request);
    3. `spec.md` against the code (names, config keys, behaviours, tests);
    4. the docs and changelog fragments against the code;
-   5. the PR title and description against the diff.
+   5. the PR title and description against the diff and the issue.
 3. At merge all five agree.
 
 **Writing Rules**
@@ -208,18 +206,20 @@ These apply to everything a skill writes for people: the issue, the spec documen
 
 1. Plain beats short. A bullet is a complete sentence, or a label followed by one or by a plain list. A size limit
    is met by moving detail down a level, never by compressing the wording.
-2. A file, class or setting is named with what it is on first mention, as in "`auth.py` (the login code)".
-   `spec.md` and `plan.md` are exempt.
+2. A file, class or setting is named with what it is on first mention, as in "`auth.py` (the login code)". Text
+   inside `spec.md` and `plan.md` is exempt.
 3. A rule that keeps being broken gets one bad and good example pair, at most one pair per rule.
 
 **Git and GitHub Writes**
 
-1. Each stage skill lists its git and GitHub writes on the `Writes:` line of its `Output`, and makes no other.
+1. Each stage skill lists its git and GitHub writes on the `Writes:` line of its `Output`, and makes no other. A
+   skill that it starts (the gate starts `ak-dev-create-issue`) makes the writes of its own line, under the same
+   rules.
 2. In an interactive session the git rules of `AGENTS.md` hold: tell the person and get confirmation before each
    commit, merge commit included, and before creating or editing an issue. Asking for `ak-dev-raise-pr` is the
    request to push the branch and open its PR.
 3. An automation harness that starts a stage skill authorises the writes on that line and nothing else. A session
-   is interactive unless its harness says otherwise.
+   is interactive unless the prompt that started it says that it runs unattended.
 4. No skill force-pushes, rebases pushed history, stashes, approves a PR, merges a PR, or commits on `develop`.
 
 **Handover Block**
@@ -229,7 +229,7 @@ These apply to everything a skill writes for people: the issue, the spec documen
 
    ```text
    Stage: <issue | design | spec | plan | code | pull-request | review>
-   Issue: #<n>
+   Issue: <#n, or none>
    Branch: <branch, or none>
    Wrote: <paths or URLs, comma separated, or none>
    State: <done | waiting-for-human | blocked>
@@ -241,10 +241,9 @@ These apply to everything a skill writes for people: the issue, the spec documen
    review or approve, and `blocked` when it cannot continue without a decision or a fix. `Next` is the skill to run
    once `Needs human` is cleared.
 
-**`develop-sync.md`** (the reference file: H1 `# Develop Sync`, no frontmatter)
+**`develop-sync.md`** (a reference file: H1 `# Develop Sync`, no frontmatter)
 
-The shared procedure for merging `develop` into a working branch, read from `ak-dev-sdlc`, *Develop Sync*. Follow
-the rules in order.
+The shared procedure for merging `develop` into a working branch, read from `ak-dev-sdlc`, *Develop Sync*.
 
 1. Commands, in order:
 
@@ -253,27 +252,29 @@ the rules in order.
    git rev-list --count HEAD..origin/develop    # 0: report the one line "Develop sync: up to date", go to rule 5
    git status --porcelain                       # any output: stop, State: blocked, list the files
    OLD_BASE=$(git merge-base HEAD origin/develop)
-   git merge origin/develop                     # interactive session: ask first, it makes a merge commit
    git diff --name-only "$OLD_BASE" origin/develop    # the incoming files
-   git diff --name-only origin/develop HEAD           # the files the branch changed
+   git diff --name-only "$OLD_BASE" HEAD              # the files the branch changed
    ```
 
-2. Resolve a merge conflict when both sides' intent is clear. Otherwise run `git merge --abort`, report the
-   conflicting files, and stop with `State: blocked`.
+2. Build the impact set (rule 3) and class each file in it (rule 4) before merging, reading the incoming version
+   with `git show origin/develop:<path>`. Then run `git merge origin/develop -m "Merge develop into <branch>
+   (impact: <paths, or none>)"` and make the edits of rule 4. In an interactive session, ask first: the merge makes
+   a commit. Resolve a merge conflict when both sides' intent is clear. Otherwise run `git merge --abort`, report
+   the conflicting files, and stop with `State: blocked`.
 3. The impact set is the incoming files that are also (a) cited or planned in `design.md`, `spec.md` or `plan.md`,
    or (b) changed by the branch; plus (c) files added on `develop` in a directory whose contents the spec set lists
    (`git diff --name-only --diff-filter=A "$OLD_BASE" origin/develop -- <that directory>`).
-4. Re-read each file in the impact set and class it:
+4. Re-read each file in the impact set and class it. A file that fits no class needs no action:
 
    | Class | Meaning | Action |
    |---|---|---|
    | citation | only line numbers moved | fix the citation |
    | implementation | a name, path, signature or default changed | update `spec.md`, `plan.md` or code; list it in the report |
-   | design | an `R`, `T`, `DD` or `D` no longer holds, or `develop` already delivers it | update `design.md` and set `Status: In review`; a change to an issue item (`R`, `T` or `D`) is written there as an open question and is not made. Report it. Stop with `State: waiting-for-human` when review stops are on, and with `State: blocked` whenever an issue item is affected |
+   | design | an `R`, `T`, `DD` or `D` no longer holds, or `develop` already delivers it | update `design.md` and set `Status: In review`; a change to an issue item (`R`, `T` or `D`) is written there as an open question (on the short path, in the issue) and is not made. Report it. Stop with `State: waiting-for-human` when review stops are on, and with `State: blocked` whenever an issue item is affected |
 
-5. Before a PR, also run `cd ak-py && uv run pytest tests/<pkg>` for each `ak-py/src/agentkernel/<pkg>/` the branch
-   changed, and `make lint-check-all` when the branch changes `ak-py/` or `examples/`. A branch that changes
-   neither runs neither.
+5. Before a PR, also run the tests of each `ak-py/src/agentkernel/<pkg>/` the branch changed (`cd ak-py && uv run
+   pytest tests -k <pkg>`, or the full suite when that selects nothing), and `make lint-check-all` when the branch
+   changes a file under `ak-py/` or `examples/` that is not Markdown.
 6. The report goes into the stage report and, before a PR, into the PR description. After a merge it has the first
    four lines below, where `Files hit` is the impact set. Before a PR the `Checks` line follows, also after the
    one-line report of rule 1:
@@ -287,6 +288,41 @@ the rules in order.
    ```
 
    A run that stops says why and lists the files instead.
+
+**`routing.md`** (a reference file: H1 `# Routing`, no frontmatter)
+
+How to find the stage of an issue, read from `ak-dev-sdlc`, *The Flow*. It is for a start without a handover block:
+a stage report names the next skill itself.
+
+The first rule that matches names the stage. `<dir>` is the issue's spec folder and `<branch>` its branch
+(`ak-dev-sdlc`, *Paths and Branch*). Rules 2 to 4 and 7 apply on the full path only, and rule 8 on the short path
+only. When the current branch is another, a file of `<dir>` is read with `git show <branch>:<path>`.
+
+1. The issue gate resolves nothing, or an issue that `ak-dev-create-issue` must complete: stage 1.
+2. `<dir>/design.md` is missing: stage 2.
+3. `<dir>/spec.md` is missing: stage 3.
+4. `<dir>/plan.md` is missing: stage 4.
+5. A PR is open for the branch and no review by `ak-dev-review-pr` covers its head commit: stage 7.
+6. A PR is open, its head commit is reviewed, and the first line of that review says `Not ready` or counts a
+   suggestion: stage 5, to fix the findings. When the branch already has a commit that the PR head lacks, the fixes
+   are made: stage 6, to push them.
+7. The `Progress` list in `plan.md` has an unticked line: stage 5.
+8. The branch does not exist, or has no commit ahead of `origin/develop`: stage 5.
+9. No PR is open for the branch: stage 6.
+10. Otherwise the PR is open and its head commit is reviewed. When its description has an unticked done item: stage
+    6, to verify it and refresh the PR. When it has none, no stage runs: a person merges the PR.
+
+How each fact is read:
+
+- The open PR: `gh pr list --head <branch> --state open --json number,headRefOid`.
+- A review by `ak-dev-review-pr`: an entry of `gh api repos/{owner}/{repo}/pulls/<number>/reviews` whose `body`
+  opens with `**Ready` or `**Not ready`. It covers the head commit when its `commit_id` equals `headRefOid`.
+- A commit that the PR head lacks: `git rev-list --count <headRefOid>..<branch>` prints more than 0.
+
+Two cases stand outside the rules:
+
+- An issue closed by its merged PR is finished: no stage runs.
+- With review stops on, a `design.md` that is not `Approved` means `waiting-for-human`, not stage 3.
 
 ### `ak-dev-create-issue` (new)
 
@@ -348,8 +384,9 @@ the kind.
    - `--label` is passed once per template label that exists in `gh label list --limit 200 --json name`. A
      label that does not exist is skipped and named in the report.
    - `--assignee` is passed once per assignee in the template front matter.
-   - When `--type` is rejected (issue types are not set up for the repository), create without it and say so in
-     the report.
+   - When `--type` is rejected (issue types are not set up for the repository), run the search of Step 1 first:
+     the failed call may already have created the issue. Complete that one (Step 7). Otherwise create without
+     `--type`. Say so in the report.
 7. Complete mode: map the existing text into the sections, add what is missing, and update with
    `gh issue edit <n> --body-file <file>`, adding `--type <type>` when the type is unset. When the issue's
    author is not the current user (`gh api user --jq .login`), the original body is kept at the end:
@@ -450,13 +487,14 @@ is "None.". The requirement texts are:
 - **R11:** A review comment is understood by a reader who has not read the spec or the rest of the review, and it
   is not made longer to get there.
 - **T1:** The skills stay short enough to automate: each new stage skill is 1,500 words at most and the shared
-  skill 1,700, `ak-dev-write-spec` stays at or under 4,216 words, and every stage skill has the same five parts
-  and ends with the handover block.
+  skill 1,700, `ak-dev-write-spec` stays at or under 4,216 words, and every stage skill has Inputs,
+  Preconditions, numbered steps, Output and Next, and ends with the handover block.
 - **T2:** No skill widens git authority: commits are confirmed, nothing is force-pushed, rebased or stashed, and
   no pull request is approved or merged.
 - **T3:** The flow runs from the issue to the pull request without stopping, unless the requester opts in to
   review stops.
-- **T4:** `ak-dev-review-pr` stays at or under 3,794 words and still posts one review with `event: COMMENT`.
+- **T4:** `ak-dev-review-pr/SKILL.md` stays at or under 3,794 words and its reference file `review-format.md` at
+  or under 600, and the skill still posts one review with `event: COMMENT`.
 
 After both issues are updated, each Requirements area of `design.md` gains one line under its heading (SD16):
 
@@ -517,7 +555,8 @@ feature, refactor, or fix before it is implemented, e.g. "write a design spec fo
    direction, config-driven, adapter conventions, pluggable by default, config reuse before new fields, classes
    not scripts, unifying divergent copies) moves here unchanged in content.
 5. One design decision is recorded for each choice a reviewer could have made differently, in the template's
-   form. `Why` is written only when `Chosen` and `Rejected` do not already say it.
+   form. `Why` is written only when `Chosen` and `Rejected` do not already say it. A decision with no second
+   option has a `Why` line alone (SD27).
 6. Requirements keep today's rules (`:126-131`: pluggability, configuration reuse, components are classes, one
    diagram at most, complete but concise, testable).
 7. Definition of done is the issue's checklist copied as it is, IDs kept, the standard items line last.
@@ -543,7 +582,9 @@ feature, refactor, or fix before it is implemented, e.g. "write a design spec fo
 1. Start from `templates/plan.md`.
 2. `Progress` has one line per iteration. A line is ticked when that iteration's Verify passes.
 3. Each iteration has `Goal`, `Files`, `Steps`, `Closes` and `Verify`. `Closes` names the `D` items the
-   iteration completes. Every `D` appears in exactly one iteration.
+   iteration completes. Every `D` appears in exactly one iteration. The exception is a `D` that can be checked
+   only once the PR is open (a review trial, a CI result): it goes under `## After the pull request`, which is
+   not an iteration and has no `Progress` line (SD25).
 4. Today's rules stay: an iteration leaves the branch working; every spec component is in exactly one iteration;
    the Tests iteration and the "Sync docs, skills and changelog" iteration are never omitted (`:293-294`).
 
@@ -570,7 +611,8 @@ feature, refactor, or fix before it is implemented, e.g. "write a design spec fo
 <!-- One per choice a reviewer could have made differently.
 Bad:  We will use a factory because it is more flexible.
 Good: **DD2: Backends are selected by a factory.** Chosen: `StoreFactory.create(type)`.
-      Rejected: an `if/else` in the runner (the core would name backends). -->
+      Rejected: an `if/else` in the runner (the core would name backends).
+A decision with no second option has a Why line alone. -->
 - **DD1: <the decision in one sentence>.**
   - Chosen: <what was chosen>.
   - Rejected: <the option> (<why not>).
@@ -646,6 +688,7 @@ public exports and signatures that stay fixed.>
 
 ## Implementation decisions
 
+<!-- A decision with no second option has a Why line alone. -->
 - **SD1: <the decision in one sentence>.**
   - Chosen: <what was chosen>.
   - Rejected: <the option> (<why not>).
@@ -699,8 +742,14 @@ Good: Verify: `cd ak-py && uv run pytest tests/core/test_store.py` passes. -->
 <Which `.agents/skills/` files and docs surfaces the change invalidates, by file and line. State and verify
 when a surface needs no update. Run ak-dev-sync-docs-from-branch, ak-dev-sync-skills-from-branch and
 ak-dev-sync-changelog-from-branch. Name the changelog fragment files (`changelog.d/<issue>.<type>.md`) and
-their types: each user-visible item in the spec's "Behavioural changes" needs a `breaking` or `changed`
-fragment, or `fixed` when it corrects a bug users could hit; internal items need none.>
+their types, by the type table of ak-dev-sync-changelog-from-branch: one per user-visible item in the spec's
+"Behavioural changes"; internal items need none.>
+
+## After the pull request
+
+<!-- Only for a done item that can be checked only once the PR is open (a review trial, a CI result).
+It is not an iteration and has no Progress line. Delete this section when there is no such item. -->
+- **D<n>:** <the check, run by ak-dev-raise-pr when the PR is open>
 ```
 
 Word budget for `SKILL.md` (today 4,216, cap 4,216): the three templates leave (about 560 words), `PR Guidance`
@@ -736,7 +785,8 @@ H1: `# Implement an Issue`
 1. Run `ak-dev-sdlc`, *Develop Sync*.
 2. Load `ak-dev-architecture`, `ak-dev-code-quality` and `ak-dev-testing-conventions`, and the `ak-dev-new-*`
    skill of each area touched, chosen with the path table in `ak-dev-review-pr`, Step 2.
-3. Full path. For the first unticked line of `Progress` in `plan.md`:
+3. Full path. For the iteration the requester named, or otherwise the first unticked line of `Progress` in
+   `plan.md`:
    1. Read the spec sections the iteration cites.
    2. Implement the iteration.
    3. Run its `Verify`. On failure, fix and run again. After three failed runs with the same cause, stop with
@@ -746,10 +796,11 @@ H1: `# Implement an Issue`
       number, as in `feat(scope): what the iteration delivers (#492)`.
    6. With review stops on (`ak-dev-sdlc`, *Review Stops and Questions*), stop with `State: waiting-for-human`.
       Otherwise take the next line.
-4. The Tests iteration runs the full suite (`cd ak-py && uv run pytest`) and `make lint-check-all`. The other
-   iterations run only their own `Verify`.
+4. The Tests iteration runs the full suite (`cd ak-py && uv run pytest`) and `make lint-check-all` when the
+   branch changes a file under `ak-py/` or `examples/` that is not Markdown. The other iterations run only their
+   own `Verify`.
 5. Short path. Implement from the issue: one step per `R`, within each `T`, with tests by
-   `ak-dev-testing-conventions`. Then run `make lint-check-all` when the branch changes `ak-py/` or `examples/`.
+   `ak-dev-testing-conventions`. Then run `make lint-check-all` on the condition of step 4.
 6. Review findings. When the branch has an open PR whose review has open findings, they are the work. Read the
    review and its inline comments (`gh api repos/{owner}/{repo}/pulls/<n>/reviews` and `.../pulls/<n>/comments`),
    fix each finding, run the checks of the code it touches, and commit with a message in the form of step 3. A
@@ -760,12 +811,15 @@ H1: `# Implement an Issue`
    `ak-dev-sync-skills-from-branch` and `ak-dev-sync-changelog-from-branch`. On the short path the one commit
    follows them, with a message in the form of step 3.
 9. Self-check each `D` with the check in the spec's Done map, or with the item's own command on the short path.
+   A `D` that fails is fixed and checked again, with the three-run limit of step 3. A `D` listed under After the
+   pull request in `plan.md` is left to `ak-dev-raise-pr` (SD25).
 
 **Output:** the iterations completed, the deviations, a table of each `D` with pass or fail.
 `Writes: one commit per plan iteration, or one on the short path; one commit per round of review fixes; one merge commit; an edit of the issue only to add a T, a D or an open question.`
 `Stage: code`. The skill does not push and does not open a PR.
 
-**Next:** `ak-dev-raise-pr` when every `D` passes; otherwise this skill again.
+**Next:** `ak-dev-raise-pr` when every `D` checked in step 9 passes, and after a round of review fixes, so that
+the fixes reach the PR; otherwise this skill again.
 
 ### `ak-dev-raise-pr` (new) and the PR template
 
@@ -798,7 +852,9 @@ is missing or its `Progress` list has an unticked line.
 1. Run `ak-dev-sdlc`, *Develop Sync*. Keep its report.
 2. Verify the definition of done. For each `D`, run or read its check and record the evidence: a test name and
    its result, a command and its exit status, or a file path. A `partial` PR checks only the `D` items that
-   its ticked plan iterations name under `Closes`. A spec-only PR has none.
+   its ticked plan iterations name under `Closes`. A spec-only PR has none. A `D` listed under After the pull
+   request in `plan.md` is checked once the PR is open: the first run leaves it unticked and says "checked once
+   the pull request is open", and a later run verifies it (SD25).
 3. A `D` with no evidence stops the skill with `Next: ak-dev-implement-issue`. It is deferred only on the
    requester's word (`ak-dev-sdlc`, *Review Stops and Questions*): create a follow-up issue with
    `ak-dev-create-issue`, and mark the item in the issue as `(deferred to #<m>)`.
@@ -818,7 +874,7 @@ is missing or its `Progress` list has an unticked line.
    - A checklist or testing item that does not apply says so; it is not left unticked without a word.
    - A spec-only PR ticks "Documentation update" and says that the implementation follows in a later PR. A
      `research/` folder ships with the `design.md` it backs.
-8. Changelog label: when the branch adds no fragment under `changelog.d/` and the title type is `feat`, `fix`,
+8. Changelog label: when the branch adds or changes no fragment under `changelog.d/` and the title type is `feat`, `fix`,
    `perf`, `refactor`, `build` or `chore`, the Changelog Check fails until a maintainer adds the `no-changelog`
    label: the skill asks for it under `Needs human`. (A fragment that is missing is written in step 4, so that
    step 5 commits it.)
@@ -835,17 +891,18 @@ done list and the body.
 `Writes: one merge commit; commits of its own fixes; a push of the branch; one PR created or edited; edits of the issue.`
 `Stage: pull-request`. The skill never approves or merges.
 
-**Next:** `ak-dev-review-pr`.
+**Next:** `ak-dev-review-pr`; `none` when the run pushed no new commit and the head commit already has its
+review: a person merges the PR.
 
 **`.github/pull_request_template.md`**
 
 1. The comment at `:22` becomes:
-   `<!-- Every PR needs an issue. Keep "Fixes" only when this PR completes the issue's definition of done; otherwise keep "Relates to". -->`
+   `<!-- Every PR needs an issue, except a PR opened by automation. Keep "Fixes" only when this PR completes the issue's definition of done; otherwise keep "Relates to". -->`
 2. This block is inserted after the `## Changes Made` list (after `:32`), before `## Testing`:
 
    ```markdown
    ## Definition of Done
-   <!-- Copy the done items from the issue. Tick each one and give its evidence (a test, a command or a file). -->
+   <!-- Copy the done items from the issue. Tick each one that is verified and give its evidence (a test, a command or a file). Leave an item that this PR does not cover unticked and say so. -->
 
    - [ ] **D1:**
 
@@ -864,14 +921,14 @@ The skill keeps its `## Step N` headings as its steps. The changes, by section o
 | Scope sentence (`:22`) | Replace with: "This skill reviews any pull request, the author's own included. It is not for uncommitted working-tree changes." Add: "Load `ak-dev-sdlc` for the sections this skill cites." |
 | `## Inputs` (`:28-33`) | Keep. Move its last line into a new `## Preconditions`: (1) a PR identifier resolves, otherwise stop and ask; (2) `gh auth status` succeeds. |
 | Step 1 (`:35-65`) | Change as specified below. |
-| Step 2 (`:67-92`) | The docs row (`:87`) is cut to: "`ak-dev-sync-docs-from-branch`: use its docs-surface map, the React landing and features pages included". The path table gains four rows (SD20). |
+| Step 2 (`:67-92`) | The docs row (`:87`) is cut to: "`ak-dev-sync-docs-from-branch`: use its docs-surface map, the React landing and features pages included". The path table gains four rows (SD20) and a `changelog.d/` row. The rubric skills are loaded by what the PR changes, as specified below (SD28). |
 | Step 3 (`:94-121`) | Change as specified below. |
 | Step 4 (`:123-186`) | Dimensions 1 to 6 keep their numbers. Additions to 2 and 3, cuts in 5, and new dimensions 7, 8 and 9, as specified below. |
 | Step 5 (`:188-196`) | Add the three checks specified below. |
 | Step 6 (`:198-200`) | Add the re-review rules specified below. |
-| Step 7 (`:202-237`) | Replace the comment rules, the severity definitions and the summary rule as specified below. |
-| `## Output Expectations` (`:239-248`) | Rename to `## Output`. Keep items 1 to 6; item 3 adds the status of earlier findings. The CI status belongs here and not in the posted review. Add the line `Writes: one review.` End with the handover block; `Stage: review`. |
-| (new) `## Next` | `ak-dev-implement-issue` when a finding is open; otherwise `none`. |
+| Step 7 (`:202-237`) | Replace the comment rules, the severity definitions and the summary rule as specified below. The request, the comment shape and the summary shape move to `review-format.md` (SD26). |
+| `## Output Expectations` (`:239-248`) | Rename to `## Output`. Keep items 1 to 6; item 3 adds the status of earlier findings. The CI status belongs here and not in the posted review. Add the line `Writes: one review.` End with the handover block; `Stage: review`, the review URL under `Wrote`, and an open `[question]` under `Needs human`. |
+| (new) `## Next` | `ak-dev-implement-issue` when a `[blocker]` or a `[suggestion]` is open; otherwise `none`. |
 | `## Common Pitfalls` (`:250-269`) | Delete (SD7). |
 
 Description:
@@ -902,21 +959,37 @@ https://github.com/yaalalabs/agent-kernel/pull/342".
    both that list and the PR's file list is a stale file.
 6. Coverage: every changed source file is read in full. When that is not possible, the files or directories
    left unread are recorded for the summary.
+7. CI: `gh pr checks <N>`. Checks that are still running are reported as pending: the review does not wait.
+8. `Relates to` marks a partial PR, which claims only the done items its description ticks.
+
+**Step 2**
+
+1. `ak-dev-code-quality` is loaded always. `ak-dev-architecture` and `ak-dev-testing-conventions` are loaded
+   when the PR changes a file under `ak-py/`, `examples/` or `ak-deployment/`. A PR with spec documents and no
+   such file loads only the House Patterns for New Features section of `ak-dev-architecture` (SD28).
+2. A rubric skill that the PR itself changes is read from the base branch.
+3. New row in the path table: `changelog.d/` (repo root) to `ak-dev-sync-changelog-from-branch`.
+4. The docs row matches `docs/` except `docs/specs/`: a spec document alone does not load the docs sync skill.
 
 **Step 3** (spec documents). The per-document rules are those of `ak-dev-write-spec`; the altitude paragraph
 (`:100-104`) is cut to one sentence per document. Added checks:
 
 1. Format: a `design.md` with no `- **Status:**` line, or a `spec.md` or `plan.md` with no `- **Follows:**` line,
-   predates this format. No finding is raised for a missing Design decisions, Definition of done, Done map,
-   Progress or `Closes` in such a document.
+   predates this format. A spec set with such a document is judged by the altitude rules and by the three items
+   that follow these checks (claims, the document itself, the requirements checklist) only: checks 2 to 6 are
+   skipped, and the summary rows that depend on them say `n/a: predates the format`.
 2. `Status`: when the issue says `Review stops: each step`, a `spec.md` beside a `design.md` that is not
    `Approved` is a finding. Otherwise an unapproved design is a row in the summary table, not a finding.
-3. Each design decision has `Chosen` and `Rejected`. Decisions marked `(assumed)` are listed in the summary for
-   the person who approves.
-4. Each done item is checkable, and the list is identical to the issue's.
+3. Each design decision has a `Rejected` line, or a `Why` line when it had no second option (SD27). Decisions
+   marked `(assumed)` are listed in the summary for the person who approves.
+4. Each done item is checkable, and the list is identical to the issue's, tick marks aside. Issues that share a
+   design are compared as one list.
 5. Length: a `design.md` over 300 lines with no `Length` line in its header is a `[suggestion]`.
 6. IDs trace end to end: each issue `R` and `T` is cited by a requirement in `design.md`; each `D` is in the
-   spec's Done map and in exactly one plan iteration.
+   spec's Done map and in exactly one plan iteration, or under After the pull request.
+
+A failed check 3, 4 or 6 is a `[suggestion]`. The factual claims of the documents are verified against the merge
+base (`$BASE` of Step 1), not against the PR head.
 
 **Step 4**
 
@@ -939,9 +1012,9 @@ https://github.com/yaalalabs/agent-kernel/pull/342".
    - Every new entry point (route, tool, handler) passes the same authentication and authorisation as its siblings.
 5. New `### 8. Issue conformance`:
    - Every `R` and `T` of each linked issue is met, or its deferral is stated in the PR description.
-   - Every `D` is re-checked by reading: the test exists and asserts the behaviour, the file exists, CI ran the
-     command and passed. A ticked item that states no evidence is a `[suggestion]`. A ticked item whose evidence
-     does not hold is a `[blocker]`.
+   - Every `D` that the PR ticks is re-checked by reading: the test exists and asserts the behaviour, the file
+     exists, CI ran the command and passed. `Done items verified` counts those. A ticked item that states no
+     evidence is a `[suggestion]`. A ticked item whose evidence does not hold is a `[blocker]`.
    - A PR that says `Fixes #<n>` and leaves a `D` unmet is a `[blocker]`: merging would close the issue early.
    - No linked issue is a `[blocker]` in the summary, unless `author.is_bot` is true.
    - An issue with no `R` or `D` items predates the structure: the PR is checked against its stated
@@ -950,6 +1023,9 @@ https://github.com/yaalalabs/agent-kernel/pull/342".
    the stale artifact and the edit to make. A title type that does not match the change (a `docs:` title on a
    behaviour change) and a description that lists changes the diff does not contain are findings.
 7. A stale file from Step 1 is one `[suggestion]` in the summary that asks for a develop sync and lists the files.
+8. Dimension 6 (Spec conformance): when the spec documents are not in the PR, they are on the base branch under
+   `docs/specs/<issue-number>-<short-title>/` for the issue the PR implements, and the requirements checklist
+   is extracted from them first.
 
 **Step 5** gains three checks, run before posting:
 
@@ -960,7 +1036,11 @@ https://github.com/yaalalabs/agent-kernel/pull/342".
 3. Read-cold test: can the author tell what is wrong and what to change from this comment alone? A comment
    that fails is rewritten, not lengthened.
 
-**Step 6** gains re-review. An earlier review whose body opens with `**Ready` or `**Not ready`, or whose inline
+**Step 6** fetches the comments and reviews of Step 1 again, because other reviewers post while a review is
+written. A skipped finding that would be a `[blocker]` still counts for the first line of the summary, and the
+summary links it under `Open from other reviewers`.
+
+It also gains re-review. An earlier review whose body opens with `**Ready` or `**Not ready`, or whose inline
 comments open with a severity tag, is an earlier pass of this skill. When one exists:
 
 1. Each earlier finding gets one status: `fixed` (the code at the head no longer has the problem, verified by
@@ -976,92 +1056,135 @@ comments open with a severity tag, is an earlier pass of this skill. When one ex
    - `[suggestion]`: should change, does not block merging.
    - `[nit]`: a trivial fix. The comment is its first line only, with a suggestion block when one fits.
    - `[question]`: one question the author can answer in a line. The first line is the question.
-2. Comment shape, replacing `:235-236`. A comment covers one problem and has a first line, then at most four
-   labelled lines, each one sentence, with no nested bullets:
+2. The request example (`:208-224`), the comment rules (`:235-236`) and the description of the summary (`:212`)
+   leave `SKILL.md`. In their place: the request is written to a file from `mktemp` and submitted with
+   `gh api repos/{owner}/{repo}/pulls/<N>/reviews --input <file>`, followed by the sentence "The request, the
+   shape of a comment with its example, and the shape of the summary are in `review-format.md`, beside this
+   file. Read it before writing the first comment." (SD26)
+3. A CI failure that the PR did not cause, or whose cause is not known, is not triaged in the posted review. The
+   `CI` row names the failing jobs.
+4. Unchanged: one review, `event: COMMENT`, line anchoring rules (`:228-229`, `:237`).
 
-   ```markdown
-   **[blocker]** <what goes wrong and for whom, in plain words, 120 characters at most>
+**`review-format.md`** (a reference file: H1 `# Review Format`, no frontmatter). It holds the one example pair of
+the review skill (SD9), and its first-line rules follow SD21.
 
-   - When: <one concrete case: the input and the wrong result>
-   - Why: <the cause> (`path:line`)
-   - Fix: <the change to make>
-   - Also at: <other locations with the same problem>
-   ```
+The text below is the text of `review-format.md` as written, with each H2 name shown in bold.
 
-   - The first line states the effect, not the mechanism, and holds at most one code name.
-   - `When` is used for behaviour problems. `Also at` is used only when the sibling sweep finds hits.
-   - `Fix` is a GitHub suggestion block instead of a sentence when the fix replaces exactly the commented lines.
-   - No private shorthand: a spec ID, phase name or abbreviation is followed by what it is.
-   - The writing rules of `ak-dev-sdlc` apply.
-3. The skill carries this one example pair, placed after the comment shape:
+The request, the comment shape and the summary shape for a review, read from `ak-dev-review-pr`, Step 7.
 
-   ```markdown
-   Bad: **[suggestion]** The answer's `issued_token_type` is never read, and `token_type` is kept but never
-   reaches the tool, so an ID token, an `N_A` grant or a DPoP-bound token is handed out as a bearer access
-   token. (followed by nested Why and Suggestion bullets, 1,057 characters in all)
+**The request**
 
-   Good: **[blocker]** A token of the wrong kind can reach a tool as a normal access token.
+```json
+{
+  "event": "COMMENT",
+  "body": "<the summary, in the shape below>",
+  "comments": [
+    {
+      "path": "ak-py/src/agentkernel/core/session/redis.py",
+      "line": 42,
+      "side": "RIGHT",
+      "body": "**[blocker]** <first line>\n\n- When: <case>\n- Why: <cause> (`path:line`)\n- Fix: <change>"
+    }
+  ]
+}
+```
 
-   - When: the token server answers with an ID token, and the tool still sends it as `Authorization: Bearer`.
-   - Why: the exchange never reads the kind of token returned (`issued_token_type`).
-   - Fix: refuse an answer whose token kind is not the one requested.
-   ```
+**A comment**
 
-4. The `body` strings in the JSON example (`:212` and `:218`) take the new summary and comment shapes.
-5. Summary body, replacing the description at `:212`. Sections with nothing to say are left out, except the
-   first line, the table and `Not reviewed`:
+A comment covers one problem. It has a first line, then at most four labelled lines, each one sentence, with no
+nested bullets:
 
-   ```markdown
-   **<Ready | Not ready>: <what blocks it, or "no findings">.**
+```markdown
+**[blocker]** <what goes wrong and for whom, in plain words, 120 characters at most>
 
-   | Check | Result |
-   |---|---|
-   | Issue linked | <#n, or none> |
-   | Design approved | <yes, no, or no spec set> |
-   | Done items verified | <n of m, or n/a> |
-   | Consistency | <ok, or n mismatches> |
-   | Spec conformance | <ok, n deviations, or n/a> |
-   | CI | <passing, or failing: job names> |
+- When: <one concrete case: the input and the wrong result>
+- Why: <the cause> (`path:line`)
+- Fix: <the change to make>
+- Also at: <other locations with the same problem>
+```
 
-   **Findings without a line anchor**
+- The first line states the effect, not the mechanism, and holds at most one code name. The 120 characters do not
+  count the tag.
+- `When` is used for behaviour problems. `Also at` is used only when the sibling sweep finds hits.
+- `Fix` is a GitHub suggestion block instead of a sentence when the fix replaces exactly the commented lines.
+- A `[nit]` is its first line only, with a suggestion block when one fits. A `[question]` may add a `Why` line.
+- No private shorthand: a spec ID, phase name or abbreviation is followed by what it is.
+- The rules of `ak-dev-sdlc`, *Writing Rules*, apply.
 
-   1. **[suggestion]** <first line, in the comment shape>
-      - Why: <...>
-      - Fix: <...>
+One example pair:
 
-   **Earlier findings:** <n fixed, n open (links), n withdrawn>
+```markdown
+Bad: **[suggestion]** The answer's `issued_token_type` is never read, and `token_type` is kept but never
+reaches the tool, so an ID token, an `N_A` grant or a DPoP-bound token is handed out as a bearer access
+token. (followed by nested Why and Suggestion bullets, 1,057 characters in all)
 
-   **Assumed decisions:** <DD ids, for the approver>
+Good: **[blocker]** A token of the wrong kind can reach a tool as a normal access token.
 
-   **Not reviewed:** <files or areas, or "nothing: every changed file was read">
-   ```
+- When: the token server answers with an ID token, and the tool still sends it as `Authorization: Bearer`.
+- Why: the exchange never reads the kind of token returned (`issued_token_type`).
+- Fix: refuse an answer whose token kind is not the one requested.
+```
 
-6. The first line says `Not ready` when a `[blocker]` is open, from this review or an earlier one, and `Ready`
-   otherwise (SD21).
-7. CI failures the PR did not cause are not triaged in the posted review. The `CI` row names the failing jobs.
-8. Unchanged: one review, `event: COMMENT`, line anchoring rules (`:228-229`, `:237`).
+**The summary**
 
-Word budget (today 3,794, cap 3,794), by section, as targets:
+Sections with nothing to say are left out, except the first line, the table and `Not reviewed`:
+
+```markdown
+**<Ready | Not ready>: <what blocks it, or what is left>.**
+
+| Check | Result |
+|---|---|
+| Issue linked | <#n, or none> |
+| Design approved | <yes, no, no spec set, or n/a: predates the format> |
+| Done items verified | <n of m, or n/a> |
+| Consistency | <ok, or n mismatches> |
+| Spec conformance | <ok, n deviations, or n/a> |
+| CI | <passing, pending, or failing: job names> |
+
+**Findings without a line anchor**
+
+1. **[suggestion]** <first line, in the comment shape>
+   - Why: <...>
+   - Fix: <...>
+
+**Earlier findings:** <n fixed, n open (links), n withdrawn>
+
+**Open from other reviewers:** <links to findings of blocker grade that this review skipped as duplicates>
+
+**Assumed decisions:** <DD ids, for the approver>
+
+**Not reviewed:** <files or areas, or "nothing: every changed file was read">
+```
+
+- The first line says `Not ready` when a `[blocker]` is open, from this review, an earlier one or another reviewer,
+  and names what blocks it.
+- Otherwise it says `Ready`, followed by what is left: `no findings`, or the count by tag (`2 suggestions, 1 nit`).
+- A row may add a short reason after its value (`n/a: the issue predates the done-item structure`).
+
+Word budget for `SKILL.md` (today 3,794, cap 3,794), by section, as targets:
 
 | Section | Today | Target | As built |
 |---|---|---|---|
 | Frontmatter, title, intro, Goal, Inputs, Preconditions | 284 | 270 | 310 |
-| Step 1 | 189 | 290 | 282 |
-| Step 2 | 421 | 370 | 280 |
-| Step 3 | 694 | 520 | 435 |
-| Step 4 | 1,174 | 1,330 | 1,296 |
+| Step 1 | 189 | 290 | 313 |
+| Step 2 | 421 | 370 | 331 |
+| Step 3 | 694 | 520 | 496 |
+| Step 4 | 1,174 | 1,330 | 1,315 |
 | Step 5 | 80 | 170 | 151 |
-| Step 6 | 48 | 130 | 149 |
-| Step 7 | 354 | 520 | 721 |
-| Output, Next | 131 | 110 | 166 |
+| Step 6 | 48 | 130 | 188 |
+| Step 7 | 354 | 520 | 290 |
+| Output, Next | 131 | 110 | 182 |
 | Common Pitfalls | 419 | 0 | 0 |
-| Total | 3,794 | 3,710 | 3,790 |
+| Total | 3,794 | 3,710 | 3,576 |
 
-When the file is over the cap, cut in this order: restated rules in Step 3, explanation in Step 2, explanation
+`review-format.md` has 582 words against a cap of 600, so the two files have 4,158 together, 364 more than the
+one file had. The rules added after the trial reviews (SD29) took `SKILL.md` past its cap with the format inside
+it, and the format moved out (SD26). T4 and D3 cap each file on its own (DD15 of `design.md`).
+
+When `SKILL.md` is over the cap, cut in this order: restated rules in Step 3, explanation in Step 2, explanation
 in dimension 1. No rule of this spec is dropped to fit.
 
-As built, Step 7 is over its target because the comment shape, the example pair and the summary skeleton are
-kept whole. The words came from the three places above. Beyond the change table, these clauses of today's file
+Beyond the change table, these clauses of today's file
 are gone, each because another rule now owns it:
 
 1. The staging check of Step 3 (a `spec.md` beside a never-reviewed `design.md` is a `[question]`): replaced by
@@ -1083,7 +1206,7 @@ Gap map (D4). Every gap of `research/review-gaps.md` is addressed; none is left 
 | G4 | Step 5 check 1 (sibling sweep) |
 | G5 | Step 1 item 3 (earlier reviews); Step 6 re-review |
 | G6 | Step 7 item 1 (severity) |
-| G7 | Step 7 items 2 to 7; Step 5 check 3 (read-cold test) |
+| G7 | the comment and summary shapes of `review-format.md`; Step 7 item 3 (CI failures); Step 5 check 3 (read-cold test) |
 | G8 | dimension 9 |
 | G9 | Step 1 items 2 and 6; the `Not reviewed` line of the summary |
 | G10 | the naming rule added to dimension 3 |
@@ -1123,13 +1246,14 @@ Gap map (D4). Every gap of `research/review-gaps.md` is addressed; none is left 
 2. `:106-107`: "A PR with no issue uses" becomes "A PR opened by automation with no issue uses".
 3. `:159` becomes: "- **Related issues**: `Fixes #123` when the PR completes the issue's definition of done,
    otherwise `Relates to #123`". A bullet is added after it: "- **Definition of done**: copy the issue's done
-   items into the PR description and tick each one with its evidence (a test, a command or a file)".
+   items into the PR description and tick each verified one with its evidence (a test, a command or a file). In
+   a PR that says `Relates to`, an item it does not cover stays unticked and says so".
 
 **`DEVELOPER_GUIDE.md`**, `### Development Workflow` (`:149`)
 
 1. Insert a new step 1 and renumber the seven existing steps to 2 to 8: "1. **Start from an issue**" with the
-   body "Every pull request needs a GitHub issue with requirements and a definition of done; see
-   [CONTRIBUTING.md](CONTRIBUTING.md#before-submitting)."
+   body "Every pull request needs a GitHub issue with requirements and a definition of done (pull requests
+   opened by automation excepted); see [CONTRIBUTING.md](CONTRIBUTING.md#before-submitting)."
 2. `feature/your-feature-name` becomes `feature/<issue-number>-your-feature-name` in all three places of the
    file, and in the push step of `CONTRIBUTING.md` (`:150`).
 
@@ -1154,10 +1278,11 @@ Gap map (D4). Every gap of `research/review-gaps.md` is addressed; none is left 
 
 **`.agents/skills/ak-dev-code-quality/SKILL.md`**
 
-1. `:149` becomes: "- Reference the issue number: `feat: add telegram integration (#123)`".
+1. `:149` becomes: "- Reference the issue number: `feat: add telegram integration (#123)`. A PR opened by
+   automation may have none".
 2. After the heading `## Pull Request Process` (`:152`) insert: "Use `ak-dev-raise-pr` to raise a PR. It merges
    `develop`, verifies the issue's definition of done, and fills the PR template by the rules below. Every PR
-   needs an issue (`ak-dev-sdlc`, *Issue Gate*)."
+   needs an issue, except one opened by automation (`ak-dev-sdlc`, *Issue Gate*)."
 3. `:173` becomes: "- **Fill in the PR template**: description, type of change, the definition of done with
    evidence, deviations, testing done".
 
@@ -1167,6 +1292,8 @@ Gap map (D4). Every gap of `research/review-gaps.md` is addressed; none is left 
    (`ak-dev-sdlc`, *Issue Gate*); only a PR opened by automation can lack one, and its fragment is then an
    orphan (Step 5)."
 2. `:98`: "- No issue:" becomes "- No issue (automation PRs only):".
+3. `:37`: "the issue the PR fixes (`Fixes #N` in the PR body)" becomes "the issue the PR fixes or relates to
+   (`Fixes #N` or `Relates to #N` in the PR body)".
 
 **The 12 `ak-dev-new-*` checklists**
 
@@ -1185,11 +1312,20 @@ Gap map (D4). Every gap of `research/review-gaps.md` is addressed; none is left 
    [CONTRIBUTING.md](https://github.com/yaalalabs/agent-kernel/tree/develop/CONTRIBUTING.md) covers the workflow
    from the issue to the pull request."
 
+**`changelog.d/README.md`** and **`scripts/changelog_fragments.py`** (found by the review of the PR; DD16)
+
+1. `changelog.d/README.md:13`: "- A PR with no issue uses" becomes "- A PR opened by automation, the only kind
+   without an issue, uses".
+2. `scripts/changelog_fragments.py:179`, in the message the Changelog Check prints when a fragment is missing:
+   "a PR with no issue uses" becomes "a PR opened by automation, the only kind without an issue, uses". No
+   logic changes, and `scripts/test_changelog_fragments.py` passes as it is.
+
 Verified unchanged: `ak-dev-sync-skills-from-branch` and `ak-dev-sync-skills-and-docs-from-commit` name no
 individual flow skill; `ak-dev-architecture/SKILL.md:40` stays true; `auto-sync-skills-docs.yaml`,
-`changelog-check.yaml`, `pr-title-check.yaml` and `scripts/changelog_fragments.py` read none of the changed text;
-`scripts/update_skills_version.py` scans `SKILL.md` and `evals.json` only, so the template files and
-`develop-sync.md` do not affect it; no test under `ak-py/tests` reads `.agents/skills/`.
+`changelog-check.yaml` and `pr-title-check.yaml` read none of the changed text;
+`scripts/update_skills_version.py` scans `SKILL.md` and `evals.json` only, so the template files and the three
+reference files (`develop-sync.md`, `routing.md`, `review-format.md`) do not affect it; no test under
+`ak-py/tests` reads `.agents/skills/`.
 
 ### Config changes
 
@@ -1214,12 +1350,17 @@ All intentional.
 9. A bug or a security defect is a `[blocker]` whatever the size of its fix.
 10. `ak-dev-review-pr` states that it reviews the author's own PR too.
 11. Issues opened from the web templates get the new sections. The PR template has two more sections.
-12. The docs call the no-issue changelog fragment form an automation-only form.
+12. The docs call the no-issue changelog fragment form an automation-only form, and so does the message the
+    Changelog Check prints when a fragment is missing.
+13. A plan may list done items under After the pull request. Such an item is in no iteration, and
+    `ak-dev-raise-pr` verifies it once the PR is open (SD25).
+14. `ak-dev-review-pr` loads the architecture and testing rubric skills only for a PR that changes code (SD28),
+    and reads a rubric skill that the PR changes from the base branch.
 
 **Non-changes:** the `docs/specs/` location and folder naming; the file names `design.md`, `spec.md`, `plan.md`
 and `research/`; the 60 existing spec folders; the severity tag names; one review with `event: COMMENT`; the
-front matter of the issue templates; every CI workflow and script; `scripts/changelog_fragments.py` still
-accepts `+<slug>` fragments; the bundled skills under `ak-py/src/agentkernel/skills/`.
+front matter of the issue templates; every CI workflow; the logic of `scripts/changelog_fragments.py`, which
+still accepts `+<slug>` fragments; the bundled skills under `ak-py/src/agentkernel/skills/`.
 
 ## Implementation decisions
 
@@ -1242,6 +1383,7 @@ accepts `+<slug>` fragments; the bundled skills under `ak-py/src/agentkernel/ski
 - **SD6: The two existing skills keep their `## Step N` and `## Stage N` headings as their steps**, and gain
   `Preconditions`, `Output` and `Next` around them.
   - Rejected: one `## Steps` section with H3 steps (every cross-reference to "Step 2" or "dimension 6" would move).
+  - T1 said "the same five parts" and was reworded on 2026-12-09 to name numbered steps (DD14 of `design.md`).
 - **SD7: Both "Common Pitfalls" sections are deleted.**
   - `ak-dev-write-spec`: each of the 16 bullets (`:324-339`) restates a rule that stays in the body or moves
     with its section (bullet 11 moves to `ak-dev-raise-pr` with PR Guidance; bullets 1 and 10 are replaced by
@@ -1252,7 +1394,7 @@ accepts `+<slug>` fragments; the bundled skills under `ak-py/src/agentkernel/ski
   - Why: without it the branch tracks `origin/develop`, and a plain `git push` is refused or aimed at `develop`.
 - **SD9: Example pairs: four in the templates, one in the review skill.**
   - Chosen: design decision and done item (`templates/design.md`), exact instruction (`templates/spec.md`),
-    Verify line (`templates/plan.md`), review comment (`ak-dev-review-pr`, which has no template file).
+    Verify line (`templates/plan.md`), review comment (`ak-dev-review-pr/review-format.md`).
 - **SD10: `DEVELOPER_GUIDE.md` and `CONTRIBUTING.md:106-107` are added to the surfaces.**
   - Why: both tell a contributor how to start work or name a PR with no issue; `design.md` now lists them.
 - **SD11: The new review dimensions are numbered 7, 8 and 9.**
@@ -1261,7 +1403,7 @@ accepts `+<slug>` fragments; the bundled skills under `ak-py/src/agentkernel/ski
   - Why: a branch that is up to date needs no merge, so uncommitted work is no obstacle.
 - **SD13: A merge conflict that needs a decision ends with `git merge --abort`.**
   - Rejected: leaving the merge in progress (a later run, or a person, would find a half-merged tree).
-- **SD14: On the short path, stage 6 decides whether stage 5 is finished** (routing rule 7).
+- **SD14: On the short path, stage 6 decides whether stage 5 is finished** (rules 8 and 9 of `routing.md`).
   - Why: with no `plan.md` there is no artifact that says the code is complete; the done-item check is the test.
 - **SD15: IDs are unique across #881 and #882, and each issue holds its own subset.**
   - Chosen: the split in the table under "Issues #881 and #882"; the `D` IDs and texts are those of `design.md`.
@@ -1271,7 +1413,7 @@ accepts `+<slug>` fragments; the bundled skills under `ak-py/src/agentkernel/ski
   - Why: the issues get their IDs after the design was approved, and each `R` maps to a whole area.
   - Rejected: a citation on every requirement bullet (about 90 bullets, for the same information).
 - **SD17: The develop sync procedure is a reference file, `ak-dev-sdlc/develop-sync.md`.**
-  - Why: it is about 380 words that are needed at three points only. `SKILL.md` keeps when the sync runs and
+  - Why: it is about 500 words that are needed at three points only. `SKILL.md` keeps when the sync runs and
     where the procedure is.
   - Rejected: one file of about 2,000 words. Rejected: compressing the wording (against the writing rules).
   - The cap for `ak-dev-sdlc` is 1,700 words, raised from 1,500 by the requester on 2026-12-08: a cold-read
@@ -1288,7 +1430,8 @@ accepts `+<slug>` fragments; the bundled skills under `ak-py/src/agentkernel/ski
   - Why: `ak-dev-implement-issue` step 2 sends its reader to this table, and the table covered 8 of the 12
     `ak-dev-new-*` skills.
 - **SD21: A `[blocker]` decides the first line of the review summary.**
-  - Chosen: `Not ready` when a `[blocker]` is open, from this review or an earlier one; `Ready` otherwise.
+  - Chosen: `Not ready` when a `[blocker]` is open, from this review, an earlier one or another reviewer;
+    `Ready` otherwise, followed by `no findings` or the count of findings by tag.
   - Why: the skeleton offers both words and `design.md` does not say which findings choose between them.
   - Rejected: `Not ready` on any finding (a `[nit]` would then block the same way a defect does).
 - **SD22: `ak-dev-implement-issue` fixes review findings (its step 6).**
@@ -1303,8 +1446,81 @@ accepts `+<slug>` fragments; the bundled skills under `ak-py/src/agentkernel/ski
     fragment written before the commit of `ak-dev-raise-pr` and not after it; the PR body file; the `Checks` line
     of the develop sync report; a design-level change to an issue item written as an open question and not made;
     an earlier summary-only review recognised by its first line.
-  - Left as designed: one commit ends the short-path code stage (SD14); an open PR always routes to the review
-    stage, and the handover block of the last run names the next skill.
+  - Left as designed: one commit ends the short-path code stage (SD14). The other point left then, that an open
+    PR always routes to the review stage, changed on 2026-12-09 (SD24).
+- **SD24: Routing is a reference file, `ak-dev-sdlc/routing.md`.**
+  - Chosen: ten rules. Rules 5, 6 and 10 read the reviews of the open PR: an unreviewed head commit routes to
+    the review stage; a head whose review says `Not ready` or counts a suggestion routes to the code stage, or
+    to the pull request stage when the fixes are committed and not pushed; a reviewed PR with an unticked done
+    item routes to the pull request stage; any other reviewed PR routes to no stage (a person merges it).
+  - Why: a stage report names the next skill in its handover block, so the rules are read only when a run
+    starts from an issue number alone. With the three rules above they no longer fit under the 1,700-word cap
+    of `SKILL.md`.
+  - Rejected: an open PR always routes to the review stage (a head that is already reviewed would be reviewed
+    again, and nothing would route to the fixes).
+- **SD25: A done item that needs the open PR is listed under `## After the pull request` in `plan.md`.**
+  - Chosen: the section is not an iteration and has no `Progress` line. `ak-dev-implement-issue` leaves its
+    items alone. `ak-dev-raise-pr` leaves them unticked on the run that opens the PR and verifies them on a
+    later run.
+  - Rejected: an iteration after the sync iteration, as the plan of this change had. Its `Progress` line could
+    not be ticked before the PR existed, and `ak-dev-raise-pr` treats a plan with an unticked line as `partial`.
+- **SD26: The format of the posted review is a reference file, `ak-dev-review-pr/review-format.md`.**
+  - Chosen: the request, the comment shape with its example pair, and the summary skeleton with its first-line
+    rules, capped at 600 words. `SKILL.md` keeps the posting rules and the severity tags.
+  - Why: the format is read once, when the review is written, and the rules of SD29 took `SKILL.md` past 3,794
+    words with the format inside it.
+  - Rejected: cutting about 360 words of review rules to stay in one file. T4 and D3 named one file and were
+    reworded on 2026-12-09 to name both (DD15 of `design.md`).
+- **SD27: The review checks a design decision for a `Rejected` line, or for a `Why` line when it had no second
+  option.**
+  - Why: the decision sentence states what was chosen, so a `Chosen` line is not required, and some decisions
+    had no second option to reject.
+  - Rejected: `Chosen` and `Rejected` on every decision (a decision with one option would invent a rejected one).
+- **SD28: `ak-dev-review-pr` loads its rubric skills by what the PR changes.**
+  - Chosen: `ak-dev-code-quality` always; `ak-dev-architecture` and `ak-dev-testing-conventions` when the PR
+    changes a file under `ak-py/`, `examples/` or `ak-deployment/`; the House Patterns section alone for a PR
+    of spec documents with no such file.
+  - Why: the two skills have 34,756 and 19,344 words, and a PR of skills, docs or workflows uses neither.
+  - Rejected: all three for every PR, as today.
+- **SD29: The skills were run on two PRs on 2026-12-09 (#1062, the PR of this change, and #1040), and the gaps
+  found were closed in the skill text.** The sources are the two reviews, what the two reviewing agents reported
+  about the skill, and the automated review on #1062.
+  - `ak-dev-sdlc`: an issue is found by any one number of a shared branch or folder name; every issue of a
+    shared name is read, and an ID that two of them use is cited with its issue number; an issue with no `R` or
+    no `D` item is completed; a new run does not stand for the approval of `design.md`; the done list is
+    identical "tick marks aside"; the PR description is also checked against the issue; a skill that the gate
+    starts makes its own listed writes; a session is interactive unless its harness says otherwise; the
+    handover block can say `Issue: none`; routing (SD24).
+  - `develop-sync.md`: the impact set is built and classed before the merge, and the merge message names it; on
+    the short path an open question goes into the issue; the test command selects by package name; `make
+    lint-check-all` runs only when the branch changes code.
+  - `ak-dev-create-issue`: a rejected `--type` is followed by a search, because the failed call may have
+    created the issue.
+  - `ak-dev-implement-issue`: the requester can name the iteration; a failed `D` is fixed and checked again;
+    `Next` is `ak-dev-raise-pr` after a round of review fixes.
+  - `ak-dev-raise-pr`: a changed fragment counts for the changelog label; After the pull request (SD25).
+  - `ak-dev-write-spec` and its templates: SD25 and SD27; the plan template names the changelog types by the
+    type table of `ak-dev-sync-changelog-from-branch`.
+  - `ak-dev-review-pr`: SD26 to SD28; CI that is still running is reported as pending; a `Relates to` PR is
+    partial; a document that predates the format skips the format checks; claims are verified against the merge
+    base; the specs of an implementation PR are read from the base branch; only the done items the PR ticks are
+    counted; comments are fetched again before posting, and a blocker of another reviewer counts for the first
+    line; the request file comes from `mktemp`.
+  - Surfaces: the automation exception is stated wherever "every PR needs an issue" is (the PR template,
+    `DEVELOPER_GUIDE.md`, `ak-dev-code-quality`); `changelog.d/README.md` and the Changelog Check message name
+    automation PRs; the PR template and `CONTRIBUTING.md` say that an item a PR does not cover stays unticked.
+  - Left as they are: the 12 `ak-dev-new-*` checklists do not get the automation-only fragment form back (a
+    person following a checklist always has an issue), and `ak-py/README.md` does not state the automation
+    exception (its reader is a contributor, not automation).
+  - A second cold read, by a fresh agent against ten scenarios on the changed rules, led to these: the lint
+    condition reads one way only ("a file under `ak-py/` or `examples/` that is not Markdown"); a file of the
+    impact set that fits no class needs no action; a local branch line and its `origin/` copy are one branch,
+    and the spec folder is read on that branch; a session is unattended when the prompt that started it says so;
+    rule 6 of `routing.md` as in SD24; the words for an unticked After the pull request item and the `none`
+    value of `Next` in `ak-dev-raise-pr`; the docs row of the review excludes `docs/specs/`; one document that
+    predates the format switches the format checks off for its whole spec set; a `[nit]` may carry a suggestion
+    block. Left as they are: a `Not ready` line names what blocks it and carries no count, and a `Why` line
+    alone does not forbid a `Chosen` line.
 
 ## Error handling
 
@@ -1322,15 +1538,19 @@ accepts `+<slug>` fragments; the bundled skills under `ak-py/src/agentkernel/ski
 | A push is rejected | raise-pr | `State: blocked`; no force-push |
 | An open PR already exists for the branch | raise-pr | the PR is refreshed with `gh pr edit` |
 | A template label does not exist | create-issue | the label is skipped and named in the report |
-| `--type` is rejected | create-issue | the issue is created without a type; the report says so |
+| `--type` is rejected | create-issue | the skill searches for an issue the failed call created and completes it; otherwise it creates the issue without a type; the report says so |
+| A done item is listed under After the pull request | raise-pr | unticked on the run that opens the PR; verified on a later run |
+| CI checks are still running | review | the `CI` row says pending; the review does not wait |
 | No PR identifier resolves | review | the skill stops and asks, as today |
 
 ## Testing
 
-No Python code changes, so there are no unit tests. Verification is by command and by trial.
+The one Python change is a message string, so there are no new unit tests. Verification is by command and by
+trial.
 
 1. Word caps: `wc -w` on the six `SKILL.md` files (1,700 for `ak-dev-sdlc`; 1,500 for each new stage skill;
-   4,216 and 3,794 for the two updated ones) and on `ak-dev-sdlc/develop-sync.md` (500).
+   4,216 and 3,794 for the two updated ones) and on the three reference files (`ak-dev-sdlc/develop-sync.md`
+   500, `ak-dev-sdlc/routing.md` 400, `ak-dev-review-pr/review-format.md` 600).
 2. Shape: `grep -c -E '^## (Inputs|Preconditions|Steps|Output|Next)$'` prints 5 for each of the three new stage
    skills; `grep -c -E '^## (Inputs|Preconditions|Output|Next)$'` prints 4 for the two updated skills;
    `grep -c "Common Pitfalls"` prints 0 for all six.
@@ -1340,6 +1560,7 @@ No Python code changes, so there are no unit tests. Verification is by command a
 5. `ls .agents/skills | wc -l` prints 25, and `docs/docs/agent-skills.md` says "twenty-five".
 6. Docs build: `cd docs && npm run build` passes (it fails on broken links and bad MDX).
 7. Trials: D6, D7, D8 and D9 in the Done map.
+8. `cd scripts && python test_changelog_fragments.py` passes.
 
 ## Done map
 
@@ -1347,12 +1568,12 @@ No Python code changes, so there are no unit tests. Verification is by command a
 |---|---|
 | D1 | The four folders exist; Testing 1, 2 and 3 pass for them; each stage skill names the handover block and cites *Review Stops and Questions*. |
 | D2 | `## Readers` and the three template files exist; `diff` of this folder's section headings against the templates shows the same order; Testing 1. |
-| D3 | The Step 1 call lists `closingIssuesReferences` and the `reviews` call; headings `### 7. Security`, `### 8. Issue conformance`, `### 9. Consistency` exist; the summary skeleton is present; Testing 1. |
+| D3 | The Step 1 call lists `closingIssuesReferences` and the `reviews` call; headings `### 7. Security`, `### 8. Issue conformance`, `### 9. Consistency` exist; the summary skeleton is present in `review-format.md`; Testing 1. |
 | D4 | Each row of the gap map in this spec names a rule that is present in the skill; the PR description carries the same table. |
 | D5 | Each of the five templates has the eight common headings and both lines (`Spec set:`, `Review stops:`); the PR template has `## Definition of Done` and `## Deviations from the Issue or Spec`. |
 | D6 | #881 and #882 show the eight common sections with the items listed under "Issues #881 and #882"; each keeps its original text under "Original description". |
 | D7 | The three documents of this folder have the headers and sections of the templates. |
-| D8 | Two posted reviews, linked in the PR; a script over their comments finds no first line over 120 characters and no nested bullet; the maintainer marks no comment unclear. |
+| D8 | Two posted reviews, linked in the PR; a script over their comments finds no first line over 120 characters and no nested bullet; the maintainer marks no comment unclear. Listed under After the pull request in `plan.md`, as are D9 and D11. |
 | D9 | Two develop sync reports in the PR description, under Additional Notes. |
 | D10 | Testing 4, 5 and 6; each edit under Consumer changes is present. |
 | D11 | The consistency pass of `ak-dev-raise-pr` reports no mismatch between #881, #882, the PR description and the skills. |

@@ -58,7 +58,7 @@ Turn a request into a GitHub issue that the rest of the Open Agent Kernel (OAK) 
    - The title is the template's prefix followed by one line that states the outcome, with no final period.
    - Pass `--label` once per template label that exists in `gh label list --limit 200 --json name`. Skip a label that does not exist and name it in the report.
    - Pass `--assignee` once per assignee in the template's front matter.
-   - When `--type` is rejected (issue types are not set up for the repository), create without it and say so in the report.
+   - When `--type` is rejected (issue types are not set up for the repository), run the search of Step 1 first: the failed call may already have created the issue. Complete that one (Step 7). Otherwise create without `--type`. Say so in the report.
 7. **Complete an existing issue.** Map its text into the sections, add what is missing, and update it with `gh issue edit <n> --body-file <file>`, adding `--type <type>` when the type is unset. When its author is not the current user (`gh api user --jq .login`), keep the original body at the end:
 
    ```markdown

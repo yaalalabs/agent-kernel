@@ -149,7 +149,8 @@ code; they only call the GitHub API. Keep it that way when editing them.
 ### Development Workflow
 
 1. **Start from an issue**
-   - Every pull request needs a GitHub issue with requirements and a definition of done; see
+   - Every pull request needs a GitHub issue with requirements and a definition of done (pull requests
+     opened by automation excepted); see
      [CONTRIBUTING.md](CONTRIBUTING.md#before-submitting)
 
 2. **Create a feature branch**

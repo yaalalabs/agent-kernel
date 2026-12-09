@@ -122,7 +122,7 @@ Line numbers are `ak-dev-review-pr/SKILL.md` at `bd7375605`.
 | G4 | No sibling sweep | No rule in Step 4 or Step 5 | M4 |
 | G5 | No re-review or fix check | Step 6 (`:198-200`) only dedupes; Step 1 (`:46-48`) never fetches earlier reviews | P3, P4 |
 | G6 | Severity has no decision test | `:230-234`; the nit rule (`:233`) has no size or volume limit | N3, N4 |
-| G7 | Comment and summary format is loose | `:212`, `:218`, `:236`; the CI status for the requester (`:243`) leaks into the posted body | U1 to U4 |
+| G7 | Comment and summary format is loose | `:212`, `:218`, `:236`; no rule keeps CI triage out of the posted body (`:243` asks for the CI status in the report to the requester only, yet 17 of the 23 surveyed reviews carry it) | U1 to U4 |
 | G8 | PR description check is one clause | `:154` | P2 |
 | G9 | Large PRs | `:41` (`files` stops at 100), `:63` (no coverage rule) | P6 |
 | G10 | No naming or readability item | Code quality (`:156-162`) | M5 |

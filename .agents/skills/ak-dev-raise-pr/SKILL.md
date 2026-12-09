@@ -31,7 +31,7 @@ Take a finished Open Agent Kernel (OAK) branch to an open pull request whose des
 ## Steps
 
 1. Run `ak-dev-sdlc`, *Develop Sync*, and keep its report.
-2. **Verify the definition of done.** For each `D`, run or read its check and record the evidence: a test name and its result, a command and its exit status, or a file path. A `partial` pull request checks only the `D` items that its ticked plan iterations name under `Closes`. A spec-only pull request has none.
+2. **Verify the definition of done.** For each `D`, run or read its check and record the evidence: a test name and its result, a command and its exit status, or a file path. A `partial` pull request checks only the `D` items that its ticked plan iterations name under `Closes`. A spec-only pull request has none. A `D` listed under After the pull request in `plan.md` is checked once the pull request is open: the first run leaves it unticked and says "checked once the pull request is open", and a later run verifies it.
 3. A `D` without evidence stops the skill with `Next: ak-dev-implement-issue`. It is deferred only on the requester's word (`ak-dev-sdlc`, *Review Stops and Questions*): create a follow-up issue with `ak-dev-create-issue`, and mark the item in the issue as `(deferred to #<m>)`.
 4. Run the consistency pass (`ak-dev-sdlc`, *Consistency*) and fix each stale artifact, a missing changelog fragment included (`ak-dev-sync-changelog-from-branch`). In the issue, tick the done items that passed.
 5. Commit the changes of steps 1 to 4.
@@ -43,7 +43,7 @@ Take a finished Open Agent Kernel (OAK) branch to an open pull request whose des
    - `Additional Notes`: the develop sync report.
    - A testing or checklist item that does not apply says so. It is not left unticked without a word.
    - A spec-only pull request ticks "Documentation update" and says that the implementation follows in a later pull request. A `research/` folder ships with the `design.md` it backs.
-8. **Changelog label.** When the branch adds no fragment under `changelog.d/` and the title type is `feat`, `fix`, `perf`, `refactor`, `build` or `chore`, the Changelog Check fails until a maintainer adds the `no-changelog` label: ask for it under `Needs human`.
+8. **Changelog label.** When the branch adds or changes no fragment under `changelog.d/` and the title type is `feat`, `fix`, `perf`, `refactor`, `build` or `chore`, the Changelog Check fails until a maintainer adds the `no-changelog` label: ask for it under `Needs human`.
 9. Push with `git push -u origin <branch>`. A rejected push stops the skill with `State: blocked`. It never forces.
 10. When `gh pr list --head <branch> --state open --json number` returns a pull request, refresh it with `gh pr edit <number> --title "<title>" --body-file <file>`. Otherwise create it with `gh pr create --base develop --head <branch> --title "<title>" --body-file <file>`.
 11. Add the pull request URL under References in the issue.
@@ -58,4 +58,4 @@ The skill can be run again after review fixes: it syncs again and refreshes the 
 
 ## Next
 
-`ak-dev-review-pr`.
+`ak-dev-review-pr`. `none` when the run pushed no new commit and the head commit already has its review: a person merges the pull request.
