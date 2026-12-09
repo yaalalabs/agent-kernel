@@ -1148,7 +1148,7 @@ dependencies = [
 ```
 
 **Key rules:**
-- Agent definitions (`OpenAIModule([...])`) go in `app_agent_runner.py`. When A2A or agent MCP is enabled, import the same agent modules in `app_rest_service.py` too: the REST service builds the A2A catalog and MCP agent tools from its own agent registry.
+- Agent definitions (`OpenAIModule([...])`) go in `app_agent_runner.py`. When the REST service serves A2A, agent MCP, conversation threads (`ThreadRequestHandler`) or AG-UI (`AGUIPipelineRequestHandler`), import the same agent modules in `app_rest_service.py` too (or share the agent registry with `registry.type: redis`, `valkey` or `dynamodb`): those surfaces judge each request by the agents the REST service's own registry knows, and without them threads refuse every chat and AG-UI answers every run with a 404.
 - `RESTGateway` starts two threads via `ThreadRunner`; if the output-consumer pool crashes, sibling consumer threads finish their in-flight message first (graceful drain via a shared `shutdown_event`), then the container exits (`os._exit(1)`) so ECS can restart it. The REST API thread doesn't participate in the drain — it's just terminated at that point.
 - `AgentRunner` and `ResponseHandler` are the shared pipeline classes (`agentkernel.pipeline`), the same ones every queue transport uses; `AgentRunner.run()` dispatches to `StreamAgentRunner` (`delta`) or `RealtimeAgentRunner` (`realtime`). Extend `ECSSQSConsumer` only for your own custom SQS consumers.
 

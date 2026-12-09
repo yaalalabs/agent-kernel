@@ -212,9 +212,20 @@ if __name__ == "__main__":
     AgentRunner.run()
 ```
 
-The web tier does not need your agents. Load them there too when a surface lists them from the process
-that serves it: MCP builds one tool per agent, and A2A one card per agent, from the agents the process
-knows (or share the agent registry with `registry.type: redis`, `valkey` or `dynamodb`).
+The plain chat routes do not need your agents in the web tier: a request naming an agent the web tier does
+not know is left to the agent runner to answer. Every other surface judges each request by the agents the web
+tier knows, so it needs them there too: import the same agent modules in the web tier, or share the agent
+registry with `registry.type: redis`, `valkey` or `dynamodb` and start the agent runner first.
+
+| Surface | Without the agents in the web tier |
+|---|---|
+| Conversation threads (`ThreadRequestHandler`) | Every chat is refused before its thread is written: 404 for a named agent, 400 for none |
+| AG-UI (`AGUIPipelineRequestHandler`) | The agent list is empty and every run is a 404; an `agui.default_agent` fails the start |
+| A2A | The catalog is empty and every agent route is a 404 |
+| MCP with `expose_agents` | The tool list has no agent tools |
+| `GET /api/v1/agents` | The catalog is empty |
+
+The web tier logs a warning at startup when it serves threads, AG-UI, A2A or agent MCP and knows no agent.
 
 ### GCP Cloud Run
 

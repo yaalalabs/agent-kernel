@@ -1,3 +1,4 @@
+import logging
 from abc import ABC, abstractmethod
 
 from fastapi import APIRouter, HTTPException, Request
@@ -52,6 +53,30 @@ class RESTRequestHandler(ABC):
         gate = Runtime.access_gate()
         if gate is not None:
             gate.validate_configuration(Runtime.current().registry.agents().values())
+
+    @staticmethod
+    def _warn_if_no_agents_known(log: logging.Logger, surface: str, consequence: str) -> None:
+        """
+        Warn when a handler that judges each request by the agent registry is built in a process whose registry
+        knows no agent: a web tier that neither imports the agent modules nor shares the registry the agent runner
+        registers into. A warning, not an error: over a shared registry the runner may simply not have started yet.
+
+        A diagnostic never stops the start: when the registry's store cannot be read this says so and returns.
+        :param log: The handler's logger.
+        :param surface: What the handler serves, as the warning names it.
+        :param consequence: What its callers get while the registry stays empty.
+        """
+        try:
+            empty = Runtime.current().registry.is_empty()
+        except Exception as e:
+            log.warning(f"{surface}: this process could not read the agent registry to check it knows any agent: {e}")
+            return
+        if empty:
+            log.warning(
+                f"{surface} is mounted but the agent registry knows no agents: {consequence}. Import the agent modules in "
+                "this process too, or share the registry the agent runner registers into (registry.type: redis, valkey or "
+                "dynamodb) and start the runner first"
+            )
 
 
 class AuthorisedRESTRequestHandler(RESTRequestHandler):

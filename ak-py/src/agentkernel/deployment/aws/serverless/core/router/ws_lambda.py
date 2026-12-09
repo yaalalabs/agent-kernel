@@ -14,6 +14,7 @@ from ......core.util.factory import AKConfigError
 from ......identity.errors import AuthenticationError
 from ......identity.provider.base import RequestContext
 from ......identity.provider.request import RequestAuthenticator
+from ......pipeline.attachments import AttachmentOffloader
 from ....core.sqs_handler import SQSHandler
 from ....core.websocket_service import AWSWebSocketHandler, WebSocketConnectionStore
 from .common import BaseLambdaRouter
@@ -297,6 +298,10 @@ class SystemRoutesHandler(LambdaWSHandler):
                 "the Lambda WebSocket router needs execution.queues (an input queue URL): Agent Kernel runs every "
                 f"request through the queue. See https://kernel.yaala.ai/docs/deployment/migrate-to-queue-mode"
             )
+        # Every chat frame crosses SQS, whose message limit is far below api.max_file_size: file bytes are saved to
+        # the attachment store and only their ids are queued.
+        self._attachments = AttachmentOffloader(transport_type="sqs")
+        self._attachments.warn_if_uploads_refused(self._log)
 
     def get_routes(self) -> dict[str, Callable[[dict[str, Any], Any], Any]]:
         """
@@ -336,6 +341,8 @@ class SystemRoutesHandler(LambdaWSHandler):
 
         Used for both delta and complete replies.
         Response will arrive via output queue -> ResponseHandler -> WebSocket.
+        File bytes are saved to the attachment store first and only their ids ride the queue; files that
+        cannot be saved where the agent runner reads them are answered with a 400 naming the reason.
 
         :param event: WebSocket event
         :param context: Lambda context object
@@ -358,6 +365,13 @@ class SystemRoutesHandler(LambdaWSHandler):
             session_id = request_body.session_id
             if not session_id:
                 raise ValueError("session_id is required")
+
+            try:
+                self._attachments.offload(request_body)
+            except ValueError as e:
+                # The client's files cannot be queued: the reason is its to fix, so it is answered, not hidden.
+                self._log.warning(f"Refused WebSocket request: request_id={request.request_id}: {e}")
+                return 400, self._build_lambda_response(user_id=user_id, msg=str(e), success=False)
 
             self._log.info(f"Sending WebSocket request to queue: request_id={request.request_id}, session_id={session_id}")
 

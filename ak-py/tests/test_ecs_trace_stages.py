@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from agentkernel.core.config import _ExecutionConfig
+from agentkernel.core.config import _ExecutionConfig, _MultimodalConfig
 from agentkernel.core.logger import TRACE, TraceStage
 from agentkernel.core.model import ExecutionMode, Principal
 from agentkernel.deployment.aws.containerized.core.api.websocket_api import ECSWebSocketRequestHandler
@@ -26,6 +26,7 @@ async def _enqueue_ws_chat(monkeypatch, caplog, message_type: str | None) -> dic
         execution=_ExecutionConfig(mode=ExecutionMode.ASYNC, message_type=message_type),
         identity=None,
         registry=None,
+        multimodal=_MultimodalConfig(),
     )
     config.execution.queues.input.url = "https://sqs.test/input"
     monkeypatch.setattr("agentkernel.core.config.AKConfig.get", classmethod(lambda cls: config))

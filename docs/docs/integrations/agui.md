@@ -74,7 +74,12 @@ a broker transport a session store and an attachment store the agent runner can 
 | `execution.response_store.retry_count` x `delay` | how long the edge waits for each *next* chunk: 25s by default | the same; this budget does not depend on the transport, nor on the Redis or Valkey client's socket read timeout, because the store waits in 1-second slices |
 
 The handler checks the three store settings at startup and refuses to boot with a message naming the
-setting to change, rather than accepting a request whose answer could never come back. The chunk
+setting to change, rather than accepting a request whose answer could never come back.
+
+The web process needs the agents as well as the agent runner: the handler lists agents and resolves
+each run from the agent registry of the process that serves it. Import the same agent modules there,
+or share the registry with `registry.type: redis`, `valkey` or `dynamodb` and start the agent runner
+first. A web process that knows no agent lists none, answers every run with a 404, and warns at startup. The chunk
 budget it cannot check, because only the run knows how long it will be quiet: it covers the first
 token's wait as well as the gap between a tool call and its result, so raise it when a turn can go
 quiet for longer than the product of the two values.

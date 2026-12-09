@@ -21,6 +21,7 @@ from ......core.util.factory import AKConfigError
 from ......identity.errors import AuthenticationError
 from ......identity.provider.base import RequestContext
 from ......identity.provider.request import RequestAuthenticator
+from ......pipeline.attachments import AttachmentOffloader
 from ......pipeline.transport.base import QueueTransportFactory
 from ....core.sqs_handler import SQSHandler
 from ....core.websocket_service import AWSWebSocketHandler, WebSocketConnectionStore
@@ -266,6 +267,10 @@ class ECSWebSocketRequestHandler(ECSWebSocketHandlerBase):
         self._log = logging.getLogger("ak.ecs.ws_handler")
 
         self._custom_routes: dict[str, Callable] = dict(custom_routes or {})
+        # Every chat frame crosses SQS, whose message limit is far below api.max_file_size: file bytes are saved to
+        # the attachment store and only their ids are queued.
+        self._attachments = AttachmentOffloader(transport_type="sqs")
+        self._attachments.warn_if_uploads_refused(self._log)
 
     def get_router(self) -> APIRouter:
         """Return an APIRouter: chat at ``POST /ws/chat`` plus each registered custom route at ``POST /ws/<route>``."""
@@ -381,7 +386,11 @@ class ECSWebSocketRequestHandler(ECSWebSocketHandlerBase):
         return JSONResponse(status_code=200, content=response)
 
     async def _handle_chat(self, request: Request) -> JSONResponse:
-        """Handle a chat frame: enqueue it; the shared Response Handler pushes the reply over the connection."""
+        """Handle a chat frame: enqueue it; the shared Response Handler pushes the reply over the connection.
+
+        File bytes are saved to the attachment store first and only their ids ride the queue; files that cannot be
+        saved where the agent runner reads them are answered with a 400 naming the reason.
+        """
         try:
             ctx = await self.build_route_context(request, is_chat_request=True)
 
@@ -397,6 +406,12 @@ class ECSWebSocketRequestHandler(ECSWebSocketHandlerBase):
             body.principal = ctx.principal
             # A chat frame is a REST-family request: only an agent on `rest` is served to it.
             body.surface = "rest"
+            try:
+                # Saving waits on the store, so it runs off the event loop as the enqueue does.
+                await self._offload(self._attachments.offload, body)
+            except ValueError as e:
+                self._log.warning(f"Refused WebSocket chat frame: request_id={ctx.message.request_id}: {e}")
+                return self.build_error_http_response(400, str(e), user_id=ctx.user_id)
             return await self._enqueue_chat(body, ctx.user_id, ctx.message.request_id, session_id, ctx.endpoint_url)
         except self.WSRouteError as e:
             return self.build_error_http_response(e.status_code, e.message)

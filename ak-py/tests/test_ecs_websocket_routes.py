@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from agentkernel.core.config import _ExecutionConfig
+from agentkernel.core.config import _ExecutionConfig, _MultimodalConfig
 from agentkernel.core.model import BaseRequest, ExecutionMode, Principal
 from agentkernel.core.util.factory import AKConfigError
 from agentkernel.deployment.aws.containerized.core.api.websocket_api import (
@@ -29,6 +29,7 @@ def _fake_config(mode=ExecutionMode.REST_SYNC, message_type=None):
         identity=None,
         registry=None,
         authorization=None,
+        multimodal=_MultimodalConfig(),
     )
 
 

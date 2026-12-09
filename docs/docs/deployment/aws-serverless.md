@@ -970,6 +970,7 @@ The AWS serverless runtime supports these execution modes:
 
 **Queue Interaction**:
 - The request handler sends every chat message to the SQS input queue, and refuses to start without `execution.queues.input.url`
+- File and image bytes never ride the queue: the request handler saves them to the attachment store and queues only their ids, which the agent runner resolves. A request carrying base64 files therefore needs `multimodal.enabled` with `storage_type: redis` or `dynamodb` (with `create_dynamodb_multimodal_memory_table = true` the table reaches the request handler too); otherwise it is refused with a 400 naming the setting. Links (`http://`, `https://`, `s3://`) travel as they are
 - For `async` WebSocket mode with `message_type: complete`, the agent runner processes the full request and sends the complete response to the output queue; the response handler broadcasts it via WebSocket as a `CHAT_RESPONSE` message
 - For `async` WebSocket mode with `message_type: delta`, `ServerlessStreamAgentRunner` sends each streamed token as a separate SQS message to the output queue; the response handler broadcasts each chunk via WebSocket wrapped in a `STREAM_CHUNK` envelope
 

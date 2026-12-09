@@ -59,6 +59,11 @@ class ThreadRequestHandler(RequestHandler):
             raise ValueError("Conversation Thread Support is not configured. Add a 'thread' block to config.yaml")
         self._recorder = ThreadRecorder(manager)
         self._read_handler = ThreadRESTRequestHandler()
+        # The user message is recorded only for an agent the registry knows (`_record_user_message`), so a web tier
+        # that loads no agent and shares no registry would refuse every chat.
+        self._warn_if_no_agents_known(
+            self._log, "Conversation thread support", "every chat request is refused before its thread is written (404, or 400 naming no agent)"
+        )
 
     def get_router(self) -> APIRouter:
         """The inherited pipeline chat routes plus the thread read routes."""
@@ -128,6 +133,10 @@ class ThreadRequestHandler(RequestHandler):
         originals on the body would send every attachment through the broker a second time
         (where a real broker's message-size limit is waiting), for a field the runner ignores
         once `requests` is set.
+
+        The agent is checked against the registry this process reads, so the process needs the agents: it imports
+        the agent modules, or shares the registry the agent runner registers into. A web tier with neither refuses
+        every request here (``__init__`` warns about it at startup).
 
         :param body: The chat request, mutated in place into its queue-ready form.
         :raises HTTPException: 404 when the request names an agent the registry does not know or one

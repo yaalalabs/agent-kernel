@@ -43,7 +43,8 @@ class AGUIPipelineRequestHandler(AuthorisedRESTRequestHandler):
     The edge keeps the caller's SSE socket, enqueues the run, and drains the reply back out of the
     response store that the Response Handler writes into. It lists and resolves every agent the
     registry knows, hosted in this process or not, since the run goes to the process that hosts it.
-    Mount it with ``RESTGateway.run(handlers=[AGUIPipelineRequestHandler()])``.
+    The registry has to know them: the process imports the agent modules, or shares the registry the
+    agent runner registers into. Mount it with ``RESTGateway.run(handlers=[AGUIPipelineRequestHandler()])``.
 
     With an `authorization` block the routes answer for the caller (#603): the listing is the agents it may
     see, a run for an agent it may not see is the unknown agent's 404, and a run for one it sees and holds no
@@ -79,6 +80,9 @@ class AGUIPipelineRequestHandler(AuthorisedRESTRequestHandler):
                 f"default_agent setting."
             )
         self._validate_topology()
+        # Every route resolves the agent from its descriptor in the registry this process reads, so a web tier that
+        # loads no agent and shares no registry would list none and answer every run with a 404.
+        self._warn_if_no_agents_known(self._log, "AG-UI", "the agent list is empty and every run is a 404")
         self._store = ResponseStoreFactory.create()
         self._producer = RequestProducer()
 

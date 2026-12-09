@@ -10,6 +10,7 @@ from ......core.model import BaseRequest, ExecutionMode, Principal
 from ......core.util.async_bridge import run_async_sync
 from ......core.util.factory import AKConfigError
 from ......identity.provider.request import RequestAuthenticator
+from ......pipeline.attachments import AttachmentOffloader
 from ......pipeline.response_store.factory import ResponseStoreFactory
 from ....core.sqs_handler import SQSHandler
 from .common import BaseLambdaRouter
@@ -28,6 +29,10 @@ class DefaultEndpointsHandler:
         self._default_chat_method = "POST"
         self._config = AKConfig.get()
         self._response_store = ResponseStoreFactory.create() if self._config.execution.response_store is not None else None
+        # Every chat request crosses SQS, whose message limit is far below api.max_file_size: file bytes are saved
+        # to the attachment store and only their ids are queued.
+        self._attachments = AttachmentOffloader(transport_type="sqs")
+        self._attachments.warn_if_uploads_refused(self._log)
 
     def get_default_endpoint_info(self):
         """
@@ -202,10 +207,15 @@ class DefaultEndpointsHandler:
         """
         Send request payload to SQS queue, the request's credential kept for its run first.
 
+        File bytes do not ride the queue: they are saved to the attachment store and the queued body carries their
+        ids, which ``MultimodalPreHook`` resolves in the agent runner Lambda.
+
         :param payload: Request payload containing a request_id and nested run body
         :param event: The API Gateway event, whose ``Authorization`` header carries the credential to keep
         :return: Queue submission status
-        :raises ValueError: If body, request_id, or session_id is missing
+        :raises ValueError: If body, request_id, or session_id is missing, or its files cannot be saved where the
+            agent runner reads them (multimodal disabled, a store the runner cannot read, a file over
+            ``api.max_file_size`` or the store's item limit)
         """
         if payload.request_id:
             # Here, not in _handle_request: that also serves the async status polls, which reuse the request_id.
@@ -220,6 +230,8 @@ class DefaultEndpointsHandler:
         if not session_id:
             raise ValueError("session_id is required")
 
+        # Before the credential is kept, so a refused file leaves nothing behind.
+        self._attachments.offload(request_body)
         self._retain_credential(payload, event)
         self._log.log(TRACE, "[%s] request_id=%s", TraceStage.INPUT_ENQUEUED, payload.request_id)
         response = SQSHandler.send_message_to_input_queue(

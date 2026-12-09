@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from agentkernel.api.http import RESTAPI
-from agentkernel.core.config import _ExecutionConfig
+from agentkernel.core.config import _ExecutionConfig, _MultimodalConfig
 from agentkernel.core.model import ExecutionMode, Principal
 from agentkernel.core.util.factory import AKConfigError
 from agentkernel.deployment.aws.containerized.core.api.websocket_api import (
@@ -52,6 +52,7 @@ def config(monkeypatch):
         ),
         execution=_ExecutionConfig(mode=ExecutionMode.ASYNC),
         identity=None,
+        multimodal=_MultimodalConfig(),
     )
     monkeypatch.setattr("agentkernel.core.config.AKConfig.get", classmethod(lambda cls: cfg))
     return cfg

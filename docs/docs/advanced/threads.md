@@ -73,6 +73,12 @@ reply — it is the only process holding it. Give the agent-runner process the s
 configuration as the API process; without it the reply cannot be recorded and the runner logs a
 warning naming the missing block.
 
+The API process needs the agents too: it checks the agent a request names before it writes the
+user message, so a request for an agent that does not exist leaves no unanswered turn in the
+thread. Import the same agent modules in the API process, or share the agent registry the agent
+runner registers into (`registry.type: redis`, `valkey` or `dynamodb`). An API process that knows
+no agent refuses every chat (404 for a named agent, 400 for none) and warns at startup.
+
 Then select the store backend in `config.yaml` (constructing the handler without a `thread` block,
 or without an `identity` block, fails fast at startup):
 
