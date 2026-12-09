@@ -439,7 +439,8 @@ class UserKeyManager:
 - **Provisioning** (design.md decision 9, the same on every gateway):
   1. Generate `"sk-ak-" + secrets.token_urlsafe(32)` (LiteLLM requires `sk-` and at least 16 characters).
   2. `put_if_absent(KeyRecord(active=False))`.
-  3. If the stored value differs, use it and stop: another process owns the create.
+  3. If the stored value differs, use it and stop: another process owns the create. It is not cached, so the next
+     call reads the store again and sends the record if its creator died leaving it pending.
   4. Else `create_user_key(..., key=value)`, then `mark_active`.
   - A record read back with `active=False` is sent again (`create_user_key` with its value), then marked active,
     before use. `create_user_key` is idempotent for the same value on LiteLLM, so this never adds a second key there.
@@ -453,11 +454,12 @@ class UserKeyManager:
     LiteLLM keeps the no-op, because its key insert never duplicates. **Remaining gap:** a process that already cached
     the key does not look again, so the duplicate lasts until a process without the cache serves that user.
   - Provisioning never revokes. A value reaches the gateway only after the store holds it.
-- **`forget`:** `store.delete`, then `gateway.revoke_user_key`, then drop the cache entry.
-  - **Open (iteration 3.3):** if the revoke fails after the store delete, the old key stays at the gateway under the
-    alias. The next provisioning then finds a different key (Agentgateway) or a taken alias whose `/key/info` lookup
-    of the new value is a 404 (LiteLLM), and raises `GatewayAdminError` on every call, so that user is locked out.
-    3.3 settles the order or a recovery.
+- **`forget`:** `gateway.revoke_user_key`, then `store.delete`; the cache entry is dropped whatever happens.
+  - Revoke comes first so a failed `forget` can be run again until it completes: the stored key is kept until the
+    revoke succeeds, and a revoke of keys already gone is a no-op (404 on both gateways). Deleting first would leave
+    the old key at the gateway with nothing to revoke it by; every new key would then clash with it (a different key
+    on Agentgateway, a taken alias on LiteLLM) and lock the user out.
+  - **Remaining gap:** other processes keep a key they cached until they restart.
 - **Thread safety:** the per-user lock settles races within a process. The store's put-if-absent settles them
   between processes.
 

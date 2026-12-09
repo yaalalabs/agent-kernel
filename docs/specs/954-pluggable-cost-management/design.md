@@ -265,8 +265,9 @@ cost:
        also runs that cleanup once per user, the first time it reads the active key. Verified in iteration 1.1 ([research/gateway-verification.md](research/gateway-verification.md)).
   - A value reaches the gateway only after the store holds it, so no process can lose a key it created. Provisioning
     never orphans a key and never revokes one.
-- `UserKeyManager.forget(user_id)` deletes the stored key and calls `revoke_user_key(user_id)`, so the next call
-  creates a fresh key. This is the operator's recovery for a key the gateway rejects. On LiteLLM the user, their budget
+- `UserKeyManager.forget(user_id)` calls `revoke_user_key(user_id)` and then deletes the stored key, so the next call
+  creates a fresh key. Revoking first keeps a failed `forget` repeatable: the stored key stays until the revoke
+  succeeds. This is the operator's recovery for a key the gateway rejects. On LiteLLM the user, their budget
   and their spend are kept.
 - `UserKeyStore` ABC (`cost/keys/store.py`, backends beside it): `get(user_id)`,
   `put_if_absent(user_id, record) -> stored_record`, `mark_active(user_id)`, `delete(user_id)`.
