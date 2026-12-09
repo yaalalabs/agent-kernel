@@ -163,6 +163,11 @@ class LLMGateway(ABC):
     def revoke_user_key(self, user_id: str) -> None:
         raise UnsupportedCapabilityError(f"{type(self).__name__} cannot revoke per-user keys")
 
+    def revoke_key_value(self, user_id: str, key: str) -> None:
+        """Revokes the user's key only if it is ``key``: another key under the user's alias is left alone. A key already
+        gone is not an error."""
+        raise UnsupportedCapabilityError(f"{type(self).__name__} cannot revoke per-user keys")
+
     def fetch_usage(self, query: UsageQuery) -> UsageReport:
         raise UnsupportedCapabilityError(f"{type(self).__name__} cannot read usage back")
 

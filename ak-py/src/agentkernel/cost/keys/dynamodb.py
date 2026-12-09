@@ -9,7 +9,8 @@ Item layout (one item per user):
     user_key -> sha256(user_id), the partition key
     value    -> the ciphertext (B)
 
-The conditional create is a ``put_item`` on condition that no item has the key. A read is strongly consistent,
+The conditional create is a ``put_item`` on condition that no item has the key, activation one on condition that
+``value`` still holds the bytes read, and a delete returns the item it removed. A read is strongly consistent,
 since the process that reads a key is often not the one that wrote it a moment earlier.
 """
 
@@ -39,8 +40,9 @@ class DynamoDBUserKeyStore(UserKeyStore):
     def _write_if_absent(self, key: str, data: bytes) -> bool:
         return self._driver.put_if_absent({"user_key": key, "value": data})
 
-    def _overwrite(self, key: str, data: bytes) -> None:
-        self._driver.put({"user_key": key, "value": data})
+    def _replace_if(self, key: str, expected: bytes, data: bytes) -> bool:
+        return self._driver.put_if_equal({"user_key": key, "value": data}, "value", expected)
 
-    def _remove(self, key: str) -> None:
-        self._driver.delete(key)
+    def _remove(self, key: str) -> bytes | None:
+        item = self._driver.delete(key, return_old=True)
+        return None if item is None else bytes(item["value"])

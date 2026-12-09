@@ -53,6 +53,17 @@ class _FakeRedisLikeClient:
     def get(self, key: str) -> bytes | None:
         return self.values.get(key)
 
+    def getdel(self, key: str) -> bytes | None:
+        return self.values.pop(key, None)
+
+    def eval(self, script: str, numkeys: int, key: str, expected: bytes, value: bytes) -> int:
+        # The driver's compare-and-swap script, run as the server runs it: in one step.
+        self.sets.append({"key": key, "ex": None, "nx": False, "script": True})
+        if self.values.get(key) != expected:
+            return 0
+        self.values[key] = value
+        return 1
+
     def delete(self, *keys: str) -> None:
         for key in keys:
             self.values.pop(key, None)
@@ -71,16 +82,21 @@ class _FakeDynamoDBDriver:
         self.items[item["user_key"]] = dict(item)
         return True
 
-    def put(self, item: dict) -> None:
+    def put_if_equal(self, item: dict, attribute: str, expected: bytes) -> bool:
+        held = self.items.get(item["user_key"])
+        if held is None or held[attribute] != expected:
+            return False
         self.items[item["user_key"]] = dict(item)
+        return True
 
     def get(self, pk_value: str, sk_value=None, consistent: bool = False) -> dict | None:
         self.reads.append(consistent)
         item = self.items.get(pk_value)
         return None if item is None else dict(item)
 
-    def delete(self, pk_value: str, sk_value=None) -> None:
-        self.items.pop(pk_value, None)
+    def delete(self, pk_value: str, sk_value=None, return_old: bool = False) -> dict | None:
+        item = self.items.pop(pk_value, None)
+        return item if return_old else None
 
 
 # --- the backends -------------------------------------------------------------------------------------
@@ -122,9 +138,9 @@ class TestRedisUserKeyStore(UserKeyStoreContract):
 
     def test_a_record_sits_under_the_prefix_by_the_hash_of_the_user_and_never_expires(self, store, client):
         store.put_if_absent(ALICE, RECORD)
-        store.mark_active(ALICE)
+        store.mark_active(ALICE, RECORD.key.get_secret_value())
         assert set(client.values) == {f"ak:cost:key:{hashlib.sha256(ALICE.encode()).hexdigest()}"}
-        assert [(s["nx"], s["ex"]) for s in client.sets] == [(True, None), (False, None)]
+        assert [(s["nx"], s["ex"], s.get("script", False)) for s in client.sets] == [(True, None, False), (False, None, True)]
 
     def test_without_a_key_it_refuses_to_be_built(self):
         with pytest.raises(AKConfigError, match="cost.key_store.encryption_key"):
@@ -218,11 +234,11 @@ class _VaultUserKeyStore(UserKeyStore):
     def _write_if_absent(self, key, data):
         return True
 
-    def _overwrite(self, key, data):
-        pass
+    def _replace_if(self, key, expected, data):
+        return False
 
     def _remove(self, key):
-        pass
+        return None
 
 
 class _NotAStore:

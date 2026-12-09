@@ -274,6 +274,14 @@ class TestBudgets:
             20,
         )
 
+    def test_update_with_a_key_rotated_since_it_was_read_raises_and_keeps_the_record(self, gateway, fake):
+        gateway.create_user_key(ALICE, Budget(max_budget=10, duration="720h"), "sk-ak-new-value")
+        before = json.dumps(fake.records, sort_keys=True)
+        with pytest.raises(GatewayAdminError) as raised:
+            gateway.update_budget(ALICE, Budget(max_budget=20, duration="720h"), KEY)
+        assert "different key" in raised.value.detail
+        assert json.dumps(fake.records, sort_keys=True) == before and not fake.sent("PUT", f"{KEYS}/{fake.records[0]['id']}")
+
     def test_update_without_a_record_raises(self, gateway):
         with pytest.raises(GatewayAdminError):
             gateway.update_budget(ALICE, Budget(max_budget=20, duration="720h"), KEY)
@@ -321,6 +329,12 @@ class TestRevoke:
 
     def test_no_record_is_fine(self, gateway):
         gateway.revoke_user_key(ALICE)
+
+    def test_by_value_only_the_records_holding_that_key_are_deleted(self, gateway, fake):
+        gateway.create_user_key(ALICE, None, KEY)
+        fake.add({"key": "sk-ak-other-value", "metadata": {"name": gateway.alias_for(ALICE), "user": ALICE}})
+        gateway.revoke_key_value(ALICE, KEY)
+        assert [r["value"]["key"] for r in fake.records] == ["sk-ak-other-value"]
 
 
 class TestFetchUsage:

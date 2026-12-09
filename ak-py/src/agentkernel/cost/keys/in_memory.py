@@ -41,10 +41,13 @@ class InMemoryUserKeyStore(UserKeyStore):
             self._entries[key] = data
             return True
 
-    def _overwrite(self, key: str, data: bytes) -> None:
+    def _replace_if(self, key: str, expected: bytes, data: bytes) -> bool:
         with self._lock:
+            if self._entries.get(key) != expected:
+                return False
             self._entries[key] = data
+            return True
 
-    def _remove(self, key: str) -> None:
+    def _remove(self, key: str) -> bytes | None:
         with self._lock:
-            self._entries.pop(key, None)
+            return self._entries.pop(key, None)

@@ -1,7 +1,7 @@
 """Redis-protocol user-key store body, shared by the Redis and Valkey backends.
 
 Layout: one key per user, ``{prefix}{sha256(user_id)}``, holding the ciphertext, with no expiry. The conditional
-create is ``SET ... NX``.
+create is ``SET ... NX``, activation a compare-and-swap script, and a delete ``GETDEL``.
 """
 
 from ...core.util.driver.redis_like import _RedisLikeDriver
@@ -27,8 +27,9 @@ class _RedisLikeUserKeyStore(UserKeyStore):
     def _write_if_absent(self, key: str, data: bytes) -> bool:
         return self._driver.set(self._driver.key(key), data, nx=True)
 
-    def _overwrite(self, key: str, data: bytes) -> None:
-        self._driver.set(self._driver.key(key), data)
+    def _replace_if(self, key: str, expected: bytes, data: bytes) -> bool:
+        return self._driver.set_if_equal(self._driver.key(key), expected, data)
 
-    def _remove(self, key: str) -> None:
-        self._driver.delete(self._driver.key(key))
+    def _remove(self, key: str) -> bytes | None:
+        held: bytes | None = self._driver.getdel(self._driver.key(key))
+        return held

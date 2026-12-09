@@ -122,6 +122,11 @@ class LiteLLMGateway(LLMGateway):
         # A key already gone is not an error: this is the operator's recovery.
         self._request("revoke user key", "POST", "/key/delete", json={"key_aliases": [self.alias_for(user_id)]}, accept=frozenset({404}))
 
+    def revoke_key_value(self, user_id: str, key: str) -> None:
+        # By the key's hash, which /key/delete takes as well as the key, so the value is in no request.
+        digest = hashlib.sha256(key.encode()).hexdigest()
+        self._request("revoke user key", "POST", "/key/delete", json={"keys": [digest]}, accept=frozenset({404}), redact=(key,))
+
     def fetch_usage(self, query: UsageQuery) -> UsageReport:
         if query.request_id:
             raise UnsupportedCapabilityError("LiteLLM cannot filter usage by request id")

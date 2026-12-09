@@ -25,7 +25,7 @@ class UserKeyStore(ABC):
     """Where each user's gateway key is kept, encrypted.
 
     ``get`` / ``put_if_absent`` / ``mark_active`` / ``delete`` are the interface; a backend implements ``_read``,
-    ``_write_if_absent``, ``_overwrite`` and ``_remove`` over ciphertext. A store shared with other processes
+    ``_write_if_absent``, ``_replace_if`` and ``_remove`` over ciphertext. A store shared with other processes
     (``shared``, the default) refuses to be built without a cipher: keys would otherwise sit in plaintext in a database.
     """
 
@@ -84,18 +84,39 @@ class UserKeyStore(ABC):
             raise CredentialError("another process stored this user's key and it was deleted before it could be read")
         return held
 
-    def mark_active(self, user_id: str) -> None:
-        """Records that the gateway accepted the user's key. A user with no record, or an active one, is left as is."""
-        # shortcut: read-then-overwrite, so a delete racing it can bring the record back; make it conditional if
-        # forget and provisioning ever run concurrently for one user.
-        held = self.get(user_id)
-        if held is not None and not held.active:
-            key = self.store_key(user_id)
-            self._overwrite(key, self._seal(key, held.model_copy(update={"active": True})))
+    def mark_active(self, user_id: str, key: str) -> bool:
+        """
+        Records that the gateway accepted ``key``, only if the store still holds that very record: a compare-and-swap
+        on the stored bytes, so a delete or a replacement by another process is never undone.
 
-    def delete(self, user_id: str) -> None:
-        """Removes the user's record; a user with none is not an error."""
-        self._remove(self.store_key(user_id))
+        :return: Whether the store holds ``key`` as active afterwards: False when the record was deleted or replaced.
+        """
+        store_key = self.store_key(user_id)
+        held = self._read(store_key)
+        record = None if held is None else self._open(store_key, held)
+        if record is None or record.key.get_secret_value() != key:
+            return False
+        # Every seal takes a fresh nonce, so equal bytes are the same record.
+        if record.active or self._replace_if(store_key, held, self._seal(store_key, record.model_copy(update={"active": True}))):
+            return True
+        # Replaced since the read: fine only if another sender activated this same key.
+        now = self.get(user_id)
+        return now is not None and now.active and now.key.get_secret_value() == key
+
+    def delete(self, user_id: str) -> KeyRecord | None:
+        """
+        Removes the user's record, read and removed in one step.
+
+        :return: The record removed, or None when there was none or it did not decrypt (it is removed either way).
+        """
+        store_key = self.store_key(user_id)
+        held = self._remove(store_key)
+        if held is None:
+            return None
+        try:
+            return self._open(store_key, held)
+        except CredentialError:
+            return None
 
     def _seal(self, key: str, record: KeyRecord) -> bytes:
         data = record.to_plaintext()
@@ -117,12 +138,20 @@ class UserKeyStore(ABC):
         """
 
     @abstractmethod
-    def _overwrite(self, key: str, data: bytes) -> None:
-        """Keeps ``data`` under ``key``, replacing what is there."""
+    def _replace_if(self, key: str, expected: bytes, data: bytes) -> bool:
+        """
+        Keeps ``data`` under ``key`` only if it still holds ``expected``, in one step no other process can split.
+
+        :return: Whether it was written; False when the key holds something else or nothing.
+        """
 
     @abstractmethod
-    def _remove(self, key: str) -> None:
-        """:param key: The store key; one holding nothing is not an error."""
+    def _remove(self, key: str) -> bytes | None:
+        """
+        Removes what is kept under ``key``, read and removed in one step; a key holding nothing is not an error.
+
+        :return: What was kept, or None.
+        """
 
 
 class UserKeyStoreFactory:

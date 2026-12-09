@@ -158,8 +158,24 @@ class DynamoDBDriver(BaseDriver):
         :param item: The complete item dict, including key attributes.
         :return: True if the item was written, False if an item with its key already exists.
         """
+        return self._put_on_condition(item, Attr(self._partition_key).not_exists())
+
+    def put_if_equal(self, item: dict, attribute: str, expected: Any) -> bool:
+        """
+        Replace a single item only if the stored item's ``attribute`` equals ``expected``, prepared as :meth:`put`
+        prepares it: a compare-and-swap. No stored item is no match.
+
+        :param item: The complete item dict, including key attributes.
+        :param attribute: The attribute compared.
+        :param expected: The value it must hold.
+        :return: True if the item was written, False if the stored item is absent or holds another value.
+        """
+        return self._put_on_condition(item, Attr(attribute).eq(expected))
+
+    def _put_on_condition(self, item: dict, condition: Any) -> bool:
+        """``put_item`` on a condition: False when the condition fails, any other error raised."""
         try:
-            self.table.put_item(Item=self._prepared(item), ConditionExpression=Attr(self._partition_key).not_exists())
+            self.table.put_item(Item=self._prepared(item), ConditionExpression=condition)
             return True
         except ClientError as e:
             if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
@@ -196,15 +212,21 @@ class DynamoDBDriver(BaseDriver):
             self._log.error("Failed to get item from table %s: %s", self._table_name, e)
             raise
 
-    def delete(self, pk_value: Any, sk_value: Any = None) -> None:
+    def delete(self, pk_value: Any, sk_value: Any = None, return_old: bool = False) -> dict | None:
         """
         Delete a single item by key.
 
         :param pk_value: Partition key value.
         :param sk_value: Sort key value (required when the table has a sort key).
+        :param return_old: Return the item as it was before the delete, read in the same step.
+        :return: The deleted item when ``return_old`` is set and there was one, else None.
         """
         try:
-            self.table.delete_item(Key=self._item_key(pk_value, sk_value))
+            if not return_old:
+                self.table.delete_item(Key=self._item_key(pk_value, sk_value))
+                return None
+            resp = self.table.delete_item(Key=self._item_key(pk_value, sk_value), ReturnValues="ALL_OLD")
+            return DynamoDecimalCodec.from_dynamo(resp.get("Attributes"))
         except Exception as e:
             self._log.error("Failed to delete item from table %s: %s", self._table_name, e)
             raise
