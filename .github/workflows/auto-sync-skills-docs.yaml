@@ -138,7 +138,7 @@ jobs:
         with:
           app-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
-          owner: yaalalabs
+          owner: ${{ github.repository_owner }}
           repositories: |
             agent-kernel
 
@@ -149,9 +149,11 @@ jobs:
           fetch-depth: 0
 
       - name: Configure git
-        run: |
-          git config user.name "agent-kernel-ci[bot]"
-          git config user.email "agent-kernel-ci[bot]@users.noreply.github.com"
+        uses: ./.github/actions/bot-identity
+        with:
+          app-slug: ${{ steps.app-token.outputs.app-slug }}
+          token: ${{ steps.app-token.outputs.token }}
+          git-config: local
 
       - name: Create working branch
         id: branch

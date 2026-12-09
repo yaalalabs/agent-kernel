@@ -20,7 +20,7 @@ name: Request Copilot Review
 #
 # COPILOT_REVIEW_PAT requirements:
 #   - created by a maintainer who holds a Copilot license (the request runs as that user)
-#   - resource owner: the yaalalabs organization; repository access: this repository only
+#   - resource owner: the repository's organization; repository access: this repository only
 #   - repository permission "Pull requests: Read and write"
 #   - approved by an org owner if the org requires fine-grained PAT approval
 # This is deliberately not COPILOT_REQUEST_TOKEN (used by auto-sync-skills-docs.yaml): that one
@@ -54,7 +54,7 @@ jobs:
           COPILOT_REVIEW_PAT: ${{ secrets.COPILOT_REVIEW_PAT }}
         run: |
           if [ -z "$COPILOT_REVIEW_PAT" ]; then
-            echo "::error::COPILOT_REVIEW_PAT secret is not configured. As a Copilot license holder, create a fine-grained PAT with resource owner yaalalabs, access to this repository, and 'Pull requests: Read and write', then store it as COPILOT_REVIEW_PAT."
+            echo "::error::COPILOT_REVIEW_PAT secret is not configured. As a Copilot license holder, create a fine-grained PAT with this repository's organization as resource owner, access to this repository, and 'Pull requests: Read and write', then store it as COPILOT_REVIEW_PAT."
             exit 1
           fi
 
