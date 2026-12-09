@@ -44,9 +44,9 @@ Done by an owner in phase 1. Where an API exists, the call is given; the rest ar
   | Team | Repository role | Members |
   |---|---|---|
   | `maintainers` | admin on `agent-kernel` and the nine module repositories | `amithad`, `tharindud` |
-  | `core` | write on `agent-kernel` | the 12 members of `yaalalabs/ai`: `amithad`, `tharindud`, `hamparawa`, `manoj-bandara`, `NagithaAbeywickrema`, `SandunYL`, `yl-nuwan`, `induwara-yaala`, `lakindu-yl`, `malithaYL`, `pulindu-yl`, `anusan-yl` |
+  | `core` | write on `agent-kernel` | 10 of the 12 members of `yaalalabs/ai` (not `hamparawa` and `NagithaAbeywickrema`, decided 2026-12-09): `amithad`, `tharindud`, `manoj-bandara`, `SandunYL`, `yl-nuwan`, `induwara-yaala`, `lakindu-yl`, `malithaYL`, `pulindu-yl`, `anusan-yl` |
 
-  The 11 people who are not yet members are invited with `POST orgs/open-agent-kernel/invitations`
+  The 9 people who are not yet members are invited with `POST orgs/open-agent-kernel/invitations`
   (`invitee_id`, `team_ids`). Team grants on `agent-kernel` are passed in the transfer call (section 10).
 - Verified domain: Settings, Verified and approved domains, `openagentkernel.ai`. GitHub shows a TXT record name and
   value, which go into Route 53 (section 5).
@@ -287,7 +287,7 @@ Added in phase 1, in the AWS account that holds the zone.
     `robots.txt` (allow all, `Sitemap: https://kernel.yaala.ai/sitemap.xml`)
 - Input: the `github-pages` artifact of the last `deploy-docs.yml` run on `develop` before the window:
   `gh run download <run id> -n github-pages`, then `tar -xf artifact.tar`. The artifact expires after one day, so it
-  is downloaded on 2026-12-09, after a manual `deploy-docs.yml` run if nothing deployed that day. Routes do not
+  is downloaded on 2026-12-16, after a manual `deploy-docs.yml` run if nothing deployed that day. Routes do not
   change in this work, so the page list is final.
 - Output, at most the 234 MB of the build less the 32 MB of scripts, is committed to the redirect repository in
   phase 1 by hand. It is not a workflow.
@@ -312,12 +312,22 @@ Added in phase 1, in the AWS account that holds the zone.
 Added in phase 1 next to the existing entries, with the same form as the existing entries (read first, then copied
 with the owner changed).
 
+The `sub` claim changes format with the transfer. GitHub gives repositories created, renamed or transferred after
+2026-07-15 the immutable format, which adds the numeric owner and repository ids: `open-agent-kernel/.github`
+already has the prefix `repo:open-agent-kernel@318102028/.github@1480263254`, while `yaalalabs/agent-kernel` keeps
+`repo:yaalalabs/agent-kernel` (`use_immutable_subject: false`). The new subject is therefore
+`repo:open-agent-kernel@318102028/agent-kernel@1022054597:environment:ci-tests`; the repository id survives the
+transfer. Entries that match `sub` (AWS, Azure, a GCP `principal://.../subject/...` binding) use this form; claims
+read on their own (`repository`, `repository_owner`, `repository_owner_id`, used by PyPI and the GCP condition) are
+unaffected. The cutover checks the format (Testing) and turns on "Use immutable subject claim" if the transfer did
+not (decided 2026-12-09).
+
 | Identity | Where | New entry |
 |---|---|---|
 | PyPI trusted publisher | pypi.org, `agentkernel`, Publishing | owner `open-agent-kernel`, repository `agent-kernel`, workflow `publish.yaml`, environment `production` |
 | TestPyPI trusted publisher | test.pypi.org | none (decided 2026-12-02): the last test publish was on 2025-10-16, and `publish.yaml` with `environment: test` fails at its upload step from the new owner until one is added |
-| AWS role `vars.AWS_ROLE_NAME` in account `vars.AWS_ACCOUNT_ID_DEV` | IAM role trust policy | `token.actions.githubusercontent.com:sub` value with `open-agent-kernel/agent-kernel` |
-| Azure app `AZURE_CLIENT_ID` | Entra app registration, Federated credentials | one credential per existing subject, with the new repository |
+| AWS role `vars.AWS_ROLE_NAME` in account `vars.AWS_ACCOUNT_ID_DEV` | IAM role trust policy | `token.actions.githubusercontent.com:sub` value `repo:open-agent-kernel@318102028/agent-kernel@1022054597:*` (and `repo:open-agent-kernel/agent-kernel:*`, added first, until cleanup) |
+| Azure app `AZURE_CLIENT_ID` | Entra app registration, Federated credentials | one credential per existing subject, in the immutable form (organization id `318102028`, repository id `1022054597`) |
 | GCP `GCP_WORKLOAD_IDENTITY_PROVIDER` | provider attribute condition, and the service account's IAM bindings | the condition and each `principalSet` that names the repository or owner, with the new values |
 
 - PATs, re-issued in the cutover window for resource owner `open-agent-kernel`, repository `agent-kernel`, with the
@@ -573,4 +583,6 @@ curl -sI https://github.com/yaalalabs/agent-kernel/issues/603 | grep -i location
 git ls-remote https://github.com/yaalalabs/agent-kernel HEAD        # resolves through the redirect
 helm pull oci://ghcr.io/open-agent-kernel/charts/agent-kernel --version 0.10.2
 gh workflow run start-new-iteration.yaml -R open-agent-kernel/agent-kernel -f dry_run=true   # reaches projects/1
+gh api repos/open-agent-kernel/agent-kernel/actions/oidc/customization/sub --jq .sub_claim_prefix
+#   repo:open-agent-kernel@318102028/agent-kernel@1022054597 (immutable format, section 11)
 ```

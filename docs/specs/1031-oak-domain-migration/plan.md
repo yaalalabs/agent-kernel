@@ -1,12 +1,13 @@
 # #1031: Move OAK to openagentkernel.ai and the open-agent-kernel GitHub organization: Implementation Plan
 
-Target: done by Tuesday 2026-12-15. Cutover window: Thursday 2026-12-10. Release freeze: from iteration 6
-(2026-12-08) to the end of the window. Section numbers refer to `spec.md`.
+Target: done by Tuesday 2026-12-22. Cutover window: Thursday 2026-12-17. Release freeze: from iteration 6
+(2026-12-15) to the end of the window. Section numbers refer to `spec.md`. The dates moved one week on 2026-12-09,
+when iterations 4 to 6 had not started.
 
 Each iteration ends with a check, and the next starts only after it passes. Results (record names, App ids, test
 messages, digests, timings) go into a checklist comment on #1031 as they happen.
 
-## Phase 1: Prepare (2026-12-01 to 2026-12-09)
+## Phase 1: Prepare (2026-12-01 to 2026-12-16)
 
 No user-visible change.
 
@@ -22,7 +23,7 @@ No user-visible change.
 - **Goal:** `open-agent-kernel` is ready to receive repositories, the new App exists, and the board is copied.
 - **Steps:**
   1. Profile, member privileges, Epic issue type, Actions policy, code security configuration (§1).
-  2. Teams `maintainers` and `core`; invitations to the 11 people (§1).
+  2. Teams `maintainers` and `core`; invitations to the 9 people (§1).
   3. `open-agent-kernel/.github` with `profile/README.md` and the community health files (§1), pushed once the
      addresses of iteration 2 receive mail.
   4. Create `open-agent-kernel-ci` with the permissions in §2, including the organization permission Projects; it
@@ -42,14 +43,14 @@ No user-visible change.
   4. Search Console: Domain property for `openagentkernel.ai` (TXT) (§15).
 - **Verify:** `dig` returns every record; GitHub shows both domains as verified; four test messages arrived.
 
-## Iteration 3: CI identities for the new owner (2026-12-02 to 2026-12-04)
+## Iteration 3: CI identities for the new owner (2026-12-02 to 2026-12-11)
 
 - **Goal:** every trust that names the repository also accepts `open-agent-kernel/agent-kernel`.
 - **Steps:** the PyPI publisher (TestPyPI skipped); the AWS trust policy; Azure federated credentials; GCP provider
   condition and bindings. Each is read first, then the new entry is added in the same form (§11).
 - **Verify:** each console lists both the old and the new entry. They are proven after the transfer (iteration 8).
 
-## Iteration 4: PR A, owner-agnostic workflows and the redirect generator (2026-12-03 to 2026-12-05)
+## Iteration 4: PR A, owner-agnostic workflows and the redirect generator (2026-12-09 to 2026-12-11)
 
 - **Goal:** workflows no longer name the owner, and the redirect generator exists. Nothing changes while the owner
   is still `yaalalabs`.
@@ -63,13 +64,13 @@ No user-visible change.
   commit by the bot shows the id-based address. The rollover is not run: it fails on the old board, as it always
   has, until the move.
 
-## Iteration 5: Helm chart at the new registry (Monday 2026-12-07)
+## Iteration 5: Helm chart at the new registry (Monday 2026-12-14)
 
 - **Goal:** all 9 chart versions are public at `ghcr.io/open-agent-kernel/charts/agent-kernel`.
 - **Steps:** list the tags again, `oras cp` each, set the package public (§7).
 - **Verify:** digests match for every version; anonymous `helm pull` works for every version.
 
-## Iteration 6: Terraform modules at the new namespace (Tuesday 2026-12-08)
+## Iteration 6: Terraform modules at the new namespace (Tuesday 2026-12-15)
 
 - **Goal:** every module version is published under `open-agent-kernel`.
 - **Steps:**
@@ -79,7 +80,7 @@ No user-visible change.
   3. Publish each module on the registry, approving the HashiCorp app for the organization when asked (§1, §8).
 - **Verify:** for each module the two version lists match, and `terraform init` at `0.10.2` succeeds (§8).
 
-## Iteration 7: Cutover preparation (Wednesday 2026-12-09)
+## Iteration 7: Cutover preparation (Wednesday 2026-12-16)
 
 - **Goal:** everything the window needs is ready and approved.
 - **Steps:**
@@ -95,7 +96,7 @@ No user-visible change.
 - **Verify:** PR B is green and approved; the generated site, served locally with `python3 -m http.server`, sends
   sample pages, a missing path and the feeds to the right targets; the rehearsal's board check shows no difference.
 
-## Phase 2: Cutover window (Thursday 2026-12-10)
+## Phase 2: Cutover window (Thursday 2026-12-17)
 
 ## Iteration 8: Cutover
 
@@ -103,7 +104,8 @@ No user-visible change.
 - **Steps**, in order, each checked before the next:
   1. Confirm no workflow is running and the freeze holds.
   2. Export settings; transfer with the team ids; set team roles; export again and diff; re-create anything
-     missing (§10).
+     missing (§10). Check that `sub_claim_prefix` is `repo:open-agent-kernel@318102028/agent-kernel@1022054597`, and
+     turn on "Use immutable subject claim" if it is not (§11).
   3. Add `agent-kernel` to `open-agent-kernel-ci`; replace `APP_ID` and `APP_PRIVATE_KEY`; change the ruleset bypass
      actors (§2).
   4. Re-issue the PATs that are scoped to `yaalalabs` (§11).
@@ -121,9 +123,9 @@ No user-visible change.
 - **Rollback:** before step 7, transfer back (§10); between steps 7 and 8, put `kernel.yaala.ai` back on
   `agent-kernel` (§12).
 
-## Phase 3: Pointers, announcement and cleanup (2026-12-11 to 2026-12-15)
+## Phase 3: Pointers, announcement and cleanup (2026-12-18 to 2026-12-22)
 
-## Iteration 9: Proofs (Friday 2026-12-11)
+## Iteration 9: Proofs (Friday 2026-12-18)
 
 - **Goal:** the parts that only a real run can prove are proven.
 - **Steps:**
@@ -135,7 +137,7 @@ No user-visible change.
   4. The 18 DEV articles show the new canonical URL.
 - **Verify:** each result recorded on #1031.
 
-## Iteration 10: Pointers and announcement (Monday 2026-12-14)
+## Iteration 10: Pointers and announcement (Monday 2026-12-21)
 
 - **Goal:** old locations point to new ones, and users hear about the move.
 - **Files:** `docs/blog/<date>-oak-moves-home.md` and its PNG banner (PR C).
@@ -144,7 +146,7 @@ No user-visible change.
   openagentkernel.ai (#1031)`; Discord post (§15).
 - **Verify:** the old module repositories show as archived with the notice; the blog post is live and on DEV.
 
-## Iteration 11: Cleanup (Tuesday 2026-12-15)
+## Iteration 11: Cleanup (Tuesday 2026-12-22)
 
 - **Goal:** nothing old still grants access, except what the next release needs.
 - **Steps:** remove the old TestPyPI publisher if there is one, the cloud trust entries and the old PATs; uninstall `agent-kernel-ci`

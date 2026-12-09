@@ -105,14 +105,16 @@ Made by Amitha on 2026-12-01.
   GitHub, 2026-12-02). `agent-kernel-ci` is retired after the cutover.
 - Helm chart: every published version is copied to the new registry.
 - Contact addresses: new addresses on `openagentkernel.ai`.
-- Teams: `maintainers` (admin; amithad, tharindud) and `core` (write; all 12 members of `ai`).
+- Teams: `maintainers` (admin; amithad, tharindud) and `core` (write; 10 of the 12 members of `ai`, without
+  hamparawa and NagithaAbeywickrema, decided 2026-12-09).
 - Docs location: the same site, at `openagentkernel.ai/docs`.
 - Redirect repository: `yaalalabs/kernel-yaala-ai-redirect`.
 - Contact addresses: `security@`, `conduct@`, `privacy@` and `hello@openagentkernel.ai`.
 - Entity naming: Yaala Labs stays the data controller in the legal pages, the copyright holder in `NOTICE`, and
   `author: yaalalabs` in the bundled skills. Only locations change.
-- Cutover window: Thursday 2026-12-10. Releases freeze from the module mirroring (about 2026-12-08) until then.
-- Target: the migration is complete by 2026-12-15.
+- Cutover window: Thursday 2026-12-17 (moved from 2026-12-10 on 2026-12-09). Releases freeze from the module
+  mirroring (about 2026-12-15) until then.
+- Target: the migration is complete by 2026-12-22.
 
 ## Requirements
 
@@ -223,6 +225,8 @@ Made by Amitha on 2026-12-01.
   - the AWS IAM role trust policy subject
   - the Azure federated credentials of the `AZURE_CLIENT_ID` app registration
   - the GCP workload identity provider attribute condition
+  - subjects in GitHub's immutable format, `repo:open-agent-kernel@318102028/agent-kernel@1022054597:...`: GitHub
+    gives it to transferred repositories, and `open-agent-kernel/.github` already has it (found 2026-12-09)
 - Every PAT secret is checked, and those scoped to `yaalalabs` are re-issued for the new resource owner.
 - Each binding is proven by one real run after the transfer: `test-github-app.yaml` and a manual run of
   `integration-test-weekly.yaml`. The PyPI publisher is proven by the next production release.
