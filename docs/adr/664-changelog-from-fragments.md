@@ -16,7 +16,7 @@ One shared `CHANGELOG.md` breaks under concurrent pull requests. Two that add a 
 
 - A pull request with a change that users notice adds `changelog.d/<issue>.<type>.md`, written for users of OAK.
 - `CHANGELOG.md` is written only by the publish workflow, which compiles the fragments with towncrier into a version section at release and deletes them.
-- The Changelog Check fails a pull request whose title type needs a fragment and has none, unless a maintainer adds the `no-changelog` label.
+- The Changelog Check fails a pull request whose title type needs a fragment and has none. It passes one that a bot opened, or that carries the `no-changelog` label a maintainer adds.
 
 ## Rejected
 
@@ -25,4 +25,4 @@ One shared `CHANGELOG.md` breaks under concurrent pull requests. Two that add a 
 ## Consequences
 
 - No pull request edits `CHANGELOG.md`. A maintainer edits it only to correct an entry that is already released.
-- A title marked breaking (`!`) needs a `breaking` fragment, and a pending `breaking` fragment keeps a release from shipping as a patch.
+- A title marked breaking (`!`) needs a `breaking` fragment, with the same two exemptions, and a pending `breaking` fragment keeps a release from shipping as a patch.

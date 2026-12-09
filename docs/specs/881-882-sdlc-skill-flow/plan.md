@@ -52,7 +52,7 @@ the two reports D9 asks for.
   2. Write the skill ("`ak-dev-create-issue` (new)").
   3. Run the skill in complete mode on #882, then on #881, with the content given under "Issues #881 and #882".
      Show each draft to the maintainer, who sets the `Review stops` line; edit the issue on their word.
-  4. Add the seven `Covers:` lines to `design.md` ("Issues #881 and #882", last table).
+  4. Add the eight `Covers:` lines to `design.md` ("Issues #881 and #882", last table).
 - **Closes:** D6.
 - **Verify:**
   - For each template, `grep -c -E '^## (Summary|Problem|Requirements|Design and technical requirements|Definition of done|Out of scope|Open questions|References)$'`
@@ -187,7 +187,7 @@ Added on 2026-12-09, after the first review rounds, on the requester's word (SD3
   2. Move the long sections of the two rubric skills into reference files, and point every citation of a moved
      section at its file (SD35).
   3. Cut the descriptions (SD36).
-  4. Create `docs/adr/` with its index, its template and seven records, and name it in the spec, review, flow
+  4. Create `docs/adr/` with its index, its template and eight records, and name it in the spec, review, flow
      and architecture skills (SD37, SD38).
 - **Closes:** D12, D13.
 - **Verify:** Testing 1, 9, 10 and 11 of `spec.md`. This iteration updates its own docs surfaces (`AGENTS.md`,
@@ -217,4 +217,4 @@ pass: the body then says `Fixes #881` and `Fixes #882`. Title:
 Status (2026-12-09): the PR is #1062, raised with `partial`. Both reviews are posted (on #1062 and on #1040) and
 the script reports no failure on either. The findings of the review of #1062 are fixed on the branch, and the
 three questions they raised about issue items are answered (DD14 to DD16 of `design.md`). Open: the maintainer's
-cold read (D8), and the second `ak-dev-raise-pr` run with its develop sync (D9, D11).
+cold read (D8), and the last `ak-dev-raise-pr` run, which ticks D11. D9 is done: the PR carries the reports.

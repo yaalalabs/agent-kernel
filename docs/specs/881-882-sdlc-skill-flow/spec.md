@@ -1,7 +1,7 @@
 # #881 and #882: One development flow from issue to merged PR, implementation spec
 
 - **Issues:** #881, #882
-- **Follows:** `design.md`, approved 2026-12-09 (first approved 2026-12-08, then amended with DD14 to DD16)
+- **Follows:** `design.md`, approved 2026-12-09 (first approved 2026-12-08, then amended with DD14 to DD18, which the approval covers)
 - **Readers:** the agent that implements it, then a maintainer spot-checking.
 
 This spec turns `design.md` into exact file changes. It adds four skills under `.agents/skills/`, moves the spec
@@ -36,7 +36,7 @@ normative: every clause must appear in the file, and the wording may be tightene
 | `.agents/skills/ak-dev-architecture/SKILL.md`, `.agents/skills/ak-dev-testing-conventions/SKILL.md` | modify: the long sections move out (SD35), the description is cut (SD36) |
 | `.agents/skills/ak-dev-architecture/references/` (17 files), `.agents/skills/ak-dev-testing-conventions/test-files.md`, `ci-workflows.md` | create, from the moved sections (SD35) |
 | `.agents/skills/ak-dev-sync-skills-from-branch/SKILL.md`, `.agents/skills/ak-dev-sync-skills-and-docs-from-commit/SKILL.md`, `.github/workflows/auto-sync-skills-docs.yaml` | modify: reference files and the description rule (SD35, SD36) |
-| `docs/adr/README.md`, `template.md`, seven records named `<issue>-<slug>.md` | create (SD37, SD38) |
+| `docs/adr/README.md`, `template.md`, eight records named `<issue>-<slug>.md` | create (SD37, SD38, SD39) |
 | `.agents/skills/ak-dev-write-spec/templates/design.md` | modify, one line (SD37) |
 | `changelog.d/README.md` | modify, one line |
 | `scripts/changelog_fragments.py` | modify, one message string |
@@ -153,8 +153,8 @@ Every PR needs an issue. The one exemption is a PR opened by automation (`author
    then a lowercase kebab-case slug of the issue title. An existing branch is a line of `git branch -a
    --format='%(refname:short)'` that matches `/([0-9]+-)*<n>-`, for any one issue number `<n>` (a local line and
    its `origin/` copy are one branch). The spec folder is the `docs/specs/*/` path that matches the same pattern,
-   read on that branch. When there is no branch, the first stage that writes a file creates it, with `git fetch
-   origin develop && git switch -c <branch> --no-track origin/develop`.
+   read on that branch, or on `origin/develop` without one. When there is no branch, the first stage that writes a
+   file creates it, with `git fetch origin develop && git switch -c <branch> --no-track origin/develop`.
 
 **Review Stops and Questions**
 
@@ -277,7 +277,7 @@ The shared procedure for merging `develop` into a working branch, read from `ak-
    |---|---|---|
    | citation | only line numbers moved | fix the citation |
    | implementation | a name, path, signature or default changed | update `spec.md`, `plan.md` or code; list it in the report |
-   | design | an `R`, `T`, `DD` or `D` no longer holds, or `develop` already delivers it | update `design.md` and set `Status: In review`; a change to an issue item (`R`, `T` or `D`) is written there as an open question (on the short path, in the issue) and is not made. Report it. Once every file has had its action, stop with `State: waiting-for-human` when review stops are on, and with `State: blocked` whenever an issue item is affected |
+   | design | an `R`, `T`, `DD` or `D` no longer holds, or `develop` already delivers it | update `design.md` and set `Status: In review`; a change to an issue item (`R`, `T` or `D`) is written there as an open question (on the short path, in the issue) and is not made. Report it. After every file's action, commit the edits and stop with `State: waiting-for-human` when review stops are on, and with `State: blocked` whenever an issue item is affected |
 
 5. Before a PR, also run the full suite (`cd ak-py && uv run pytest`) when the branch changes a file under `ak-py/`
    that is not Markdown, and `make lint-check-all` when it changes such a file under `ak-py/` or `examples/`.
@@ -302,7 +302,7 @@ a stage report names the next skill itself.
 
 The first rule that matches names the stage. `<dir>` is the issue's spec folder and `<branch>` its branch
 (`ak-dev-sdlc`, *Paths and Branch*). Rules 6 to 9 apply on the full path only, and rule 10 on the short path only.
-When the current branch is another, a file of `<dir>` is read with `git show <branch>:<path>`.
+A file of `<dir>` is read with `git show <branch>:<path>`, or from `origin/develop` when the branch is gone.
 
 An issue closed by its merged PR is finished, and no stage runs. Otherwise:
 
@@ -349,7 +349,8 @@ later call of that run.
 2. **GitHub output is filtered where it is fetched.** A `gh` call names the fields it needs with `--json` or
    `--jq`. Unfiltered API output is not read: one inline review comment has about 3,000 tokens of it.
 3. **The diff of a PR starts at the merge base. A diff between two commits of its branch is limited to the files of
-   the PR**: it otherwise includes everything a merge of the base branch brought in.
+   the PR**, and a hunk that the base branch made in one of them is skipped: the diff otherwise includes what a
+   merge of the base branch brought in.
 4. **An added file is read once**, in full. Its diff is the same text again.
 5. **Independent read commands go into one call.**
 6. **What the run already holds is not fetched again** (a file, an issue body, a command output), unless a step
@@ -572,7 +573,7 @@ The skill keeps its file and its three stages. The changes, by section of today'
 | `## Stage 3` (`:259-294`) | The template (`:263-291`) moves to `templates/plan.md`. The rest as specified below. |
 | (new) `## After plan.md` | Add: commit the documents, because the sync needs a clean tree; run `ak-dev-sdlc`, *Develop Sync*; then edit each issue of the spec set once: add the spec folder under References, and apply any item change the requester agreed to in the issue that holds the item. The step gives the two commands of SD30. |
 | `## PR Guidance` (`:298-308`) | Delete. Its rules move to `ak-dev-raise-pr`. |
-| `## Output Expectations` (`:310-320`) | Rename to `## Output`. Keep items 1 to 4. Replace item 5 and `:320` with: the line `Writes: files under docs/specs/ and docs/adr/; commits of them; one merge commit; one issue edit.`; the report ends with the handover block; `Stage` is `design`, `spec` or `plan`. |
+| `## Output Expectations` (`:310-320`) | Rename to `## Output`. Keep items 1 to 4. Replace item 5 and `:320` with: the line `Writes: files under docs/specs/ and docs/adr/; commits of them; one merge commit; one edit of each issue of the spec set.`; the report ends with the handover block; `Stage` is `design`, `spec` or `plan`. |
 | (new) `## Next` | With review stops on: the same skill for the next document, after the requester's word. After `plan.md`: `ak-dev-implement-issue`. |
 | `## Common Pitfalls` (`:322-339`) | Delete (SD7). |
 
@@ -849,20 +850,23 @@ H1: `# Implement an Issue`
    `ak-dev-testing-conventions`. Then run `make lint-check-all` on the condition of step 4.
 6. Review findings. When the branch has an open PR (`gh pr list --head <branch> --state open --json number`)
    whose review has open findings, they are the work. Read the newest review of `ak-dev-review-pr` and its
-   inline comments. The rest of the discussion is read only when the requester names it. The step gives four
-   filtered commands (SD34):
+   inline comments. The rest of the discussion is read only when the requester names it. The step gives five
+   filtered commands (SD34, SD39):
 
    ```bash
    # the newest review (the API lists the oldest first), then its inline comments
    gh api repos/{owner}/{repo}/pulls/<n>/reviews --paginate --jq '.[] | select(.body | test("^\\*\\*(Ready|Not ready)")) | {id, commit_id, body}' | tail -n 1
-   gh api repos/{owner}/{repo}/pulls/<n>/reviews/<id>/comments --paginate --jq '.[] | {path, line: (.line // .original_line), body}'
-   # a finding that the summary links: #discussion_r<id> is an inline comment, #issuecomment-<id> a comment on the pull request
+   gh api repos/{owner}/{repo}/pulls/<n>/comments --paginate --jq '.[] | select(.pull_request_review_id == <id>) | {path, line: (.line // .original_line), body}'
+   # a finding that the summary links: #discussion_r<id> is an inline comment, #issuecomment-<id> a comment on the pull request, #pullrequestreview-<id> the summary of an earlier review
    gh api repos/{owner}/{repo}/pulls/comments/<id> --jq '{path, line: (.line // .original_line), body}'
    gh api repos/{owner}/{repo}/issues/comments/<id> --jq .body
+   gh api repos/{owner}/{repo}/pulls/<n>/reviews/<id> --jq .body
    ```
 
    Fix each finding, run the checks of the code it touches, and commit with a message in the form of step 3. A
-   finding that is wrong is not fixed: the report says why, for the requester to answer on the PR.
+   finding that is wrong is not fixed: the report says why, for the requester to answer on the PR. A round
+   that fixes nothing, because every open finding is wrong, names `ak-dev-review-pr` as next: a review of the
+   same head withdraws what the answers reject.
 7. A deviation from `spec.md` that is implementation level is written into `spec.md` (and `plan.md`) in the same
    commit and listed in the report. A design-level one follows the `design` row of `ak-dev-sdlc`, *Develop Sync*.
 8. End of branch (the last plan iteration on the full path): run `ak-dev-sync-docs-from-branch`,
@@ -915,7 +919,8 @@ is missing or its `Progress` list has an unticked line.
    its ticked plan iterations name under `Closes`. A spec-only PR has none. A `D` listed under After the pull
    request in `plan.md` is checked once the PR is open: the first run leaves it unticked and says "checked once
    the pull request is open", and a later run verifies it (SD25).
-3. A `D` that step 2 checked and that has no evidence stops the skill with `Next: ak-dev-implement-issue`. The
+3. A `D` that step 2 checked and whose check fails, or that has no evidence, stops the skill with
+   `Next: ak-dev-implement-issue`. The
    exception is a `D` listed under After the pull request: it stays unticked, the description says what is still
    open, and the run goes on. A `D` is deferred only on the
    requester's word (`ak-dev-sdlc`, *Review Stops and Questions*): create a follow-up issue with
@@ -1016,14 +1021,17 @@ review on https://github.com/yaalalabs/agent-kernel/pull/342".
    each file with its status (`added`, `modified`, `removed`, `renamed`). The `files` field of `gh pr view` stops
    at 100 and is not used.
 3. Earlier reviews, inline comments and the discussion are fetched with three filtered calls (SD34). Each names
-   the fields the review uses, and `STRIP` removes what bots wrap around their text (HTML comments, `<picture>`
-   and `<details>` blocks). A review with an empty body is left out. `gh pr view <N> --comments` is not used.
+   the fields the review uses. `STRIP` removes HTML comments and `<picture>` blocks from every body, and the
+   `<details>` blocks that start a line from a bot's body only: a person's `<details>` block can hold the
+   finding itself (SD39). An inline comment carries `review`, the id of its review. A review with an empty
+   body is left out. `gh pr view <N> --comments` is not used. Before these calls the step records the time
+   as `<T>`, with `date -u +%Y-%m-%dT%H:%M:%SZ`, for Step 6.
 
    ```bash
-   STRIP='gsub("<!--[\\s\\S]*?-->|<picture>[\\s\\S]*?</picture>|<details>[\\s\\S]*?</details>"; "")'
-   gh api repos/{owner}/{repo}/issues/<N>/comments --paginate --jq ".[] | {user: .user.login, body: (.body | $STRIP)}"
-   gh api repos/{owner}/{repo}/pulls/<N>/comments --paginate --jq ".[] | {id, user: .user.login, path, line: (.line // .original_line), commit_id, body: (.body | $STRIP)}"
-   gh api repos/{owner}/{repo}/pulls/<N>/reviews --paginate --jq ".[] | select(.body != \"\") | {id, user: .user.login, commit_id, body: (.body | $STRIP)}"
+   STRIP='def clean: (.user.type == "Bot") as $b | .body | gsub("<!--[\\s\\S]*?-->|<picture>[\\s\\S]*?</picture>"; "") | if $b then gsub("(^|\\n)<details>[\\s\\S]*?</details>"; "") else . end;'
+   gh api repos/{owner}/{repo}/issues/<N>/comments --paginate --jq "$STRIP .[] | {user: .user.login, body: clean}"
+   gh api repos/{owner}/{repo}/pulls/<N>/comments --paginate --jq "$STRIP .[] | {id, review: .pull_request_review_id, user: .user.login, path, line: (.line // .original_line), commit_id, body: clean}"
+   gh api repos/{owner}/{repo}/pulls/<N>/reviews --paginate --jq "$STRIP .[] | select(.body != \"\") | {id, user: .user.login, commit_id, body: clean}"
    ```
 4. The linked issues are the numbers in `closingIssuesReferences` plus each `#<n>` in the PR body that follows
    `Fixes`, `Closes`, `Resolves`, `Relates to` or `Related to` (any case). Each is read with
@@ -1035,15 +1043,16 @@ review on https://github.com/yaalalabs/agent-kernel/pull/342".
    what the base branch changed since, and a file in both that list and the PR's file list is a stale file.
 6. Coverage: every changed source file is read in full. When that is not possible, the files or directories
    left unread are recorded for the summary.
-7. CI: `gh pr checks <N> --json name,bucket --jq '.[] | select(.bucket != "pass" and .bucket != "skipping") | "\(.bucket) \(.name)"'`
-   prints the jobs that did not pass, and nothing when all passed. Checks that are still running are reported
-   as pending: the review does not wait.
+7. CI: `gh pr checks <N> --json name,bucket --jq '[.[] | select(.bucket != "pass" and .bucket != "skipping")] | group_by(.bucket)[] | if .[0].bucket == "pending" then "pending \(length) jobs" else .[] | "\(.bucket) \(.name)" end'`
+   prints each failed job and one count of the jobs still running, and nothing when all passed. The review
+   does not wait for them (SD39).
 8. `Relates to` marks a partial PR, which claims only the done items its description ticks.
 
 **Step 2**
 
 1. `ak-dev-code-quality` is loaded always. `ak-dev-architecture` and `ak-dev-testing-conventions` are loaded
-   when the PR changes a file under `ak-py/`, `examples/` or `ak-deployment/`. A PR with spec documents and no
+   when the PR changes a file that is not Markdown under `ak-py/`, `examples/` or `ak-deployment/` (SD39). A PR
+   with spec documents and no
    such file loads `ak-dev-architecture` without its reference files, for its House Patterns for New Features
    section (SD28, SD35).
 2. A rubric skill that the PR itself changes is read from the base branch. The two rubric skills say which of
@@ -1116,8 +1125,10 @@ base (`$BASE` of Step 1), not against the PR head.
 3. Read-cold test: can the author tell what is wrong and what to change from this comment alone? A comment
    that fails is rewritten, not lengthened.
 
-**Step 6** fetches the comments and reviews of Step 1 again, because other reviewers post while a review is
-written. A skipped finding is still open, also when its thread is resolved: it counts under its tag for the
+**Step 6** runs the three comment and review calls of Step 1 again, with
+`.[] | select((.updated_at // .submitted_at) > "<T>")` in place of `.[]`, and its checks call: other reviewers
+post and CI finishes while a review is written, and only what changed since `<T>` is new (SD39). A skipped
+finding is still open, also when its thread is resolved: it counts under its tag for the
 first line of the summary, and the summary links it under `Open from other reviewers`.
 
 It also gains re-review. An earlier review whose body opens with `**Ready` or `**Not ready`, or whose inline
@@ -1125,8 +1136,11 @@ comments open with a severity tag, is an earlier pass of this skill. When one ex
 
 1. Each earlier finding gets one status: `fixed` (the code at the head no longer has the problem, verified by
    reading it and not by the author's reply), `open`, or `withdrawn` (the reply shows the finding was wrong).
-2. The new review covers `git diff <commit_id of the earlier review> pr/<N> -- <the file list of Step 1>` in full,
-   on every dimension. Without the file list, a merge of the base branch since that review enters the diff.
+2. The new review covers `git diff <E> pr/<N> -- <the file list of Step 1>` in full, on every dimension, where
+   `<E>` is the `commit_id` of the earlier review. Without the file list, a merge of the base branch since that
+   review enters the diff. Inside a file of the PR, a hunk that
+   `git diff $(git merge-base <E> "$BASE") "$BASE" -- <file>` also shows came in with such a merge and is not
+   the PR's (SD39). Step 1 says that on a re-review the diff and the files to read are these.
 3. An `open` finding is not posted again. The summary lists it with its link.
 
 **Step 7**
@@ -1193,7 +1207,7 @@ nested bullets:
 - No private shorthand: a spec ID, phase name or abbreviation is followed by what it is.
 - The rules of `ak-dev-sdlc`, *Writing Rules*, apply.
 
-One example pair:
+Example:
 
 ```markdown
 Bad: **[suggestion]** The answer's `issued_token_type` is never read, and `token_type` is kept but never
@@ -1241,29 +1255,30 @@ Sections with nothing to say are left out, except the first line, the table and 
 - The first line says `Not ready` when a `[blocker]` is open, from this review, an earlier one or another reviewer,
   and names what blocks it.
 - Otherwise it says `Ready`, followed by what is left: `no findings`, or the count by tag (`2 suggestions, 1 nit`).
-  The count includes the findings skipped as duplicates.
+  The count includes earlier findings still open and findings skipped as duplicates.
 - A row may add a short reason after its value (`n/a: the issue predates the done-item structure`).
 
 Word budget for `SKILL.md` (today 3,794, cap 3,794), by section, as targets:
 
 | Section | Today | Target | As built |
 |---|---|---|---|
-| Frontmatter, title, intro, Goal, Inputs, Preconditions | 284 | 270 | 258 |
-| Step 1 | 189 | 290 | 441 |
-| Step 2 | 421 | 370 | 343 |
+| Frontmatter, title, intro, Goal, Inputs, Preconditions | 284 | 270 | 250 |
+| Step 1 | 189 | 290 | 476 |
+| Step 2 | 421 | 370 | 331 |
 | Step 3 | 694 | 520 | 513 |
-| Step 4 | 1,174 | 1,330 | 1,353 |
+| Step 4 | 1,174 | 1,330 | 1,343 |
 | Step 5 | 80 | 170 | 151 |
-| Step 6 | 48 | 130 | 218 |
+| Step 6 | 48 | 130 | 262 |
 | Step 7 | 354 | 520 | 290 |
-| Output, Next | 131 | 110 | 182 |
+| Output, Next | 131 | 110 | 177 |
 | Common Pitfalls | 419 | 0 | 0 |
-| Total | 3,794 | 3,710 | 3,749 |
+| Total | 3,794 | 3,710 | 3,793 |
 
-`review-format.md` has 597 words against a cap of 600, so the two files have 4,346 together, 552 more than the
+`review-format.md` has 599 words against a cap of 600, so the two files have 4,392 together, 598 more than the
 one file had. The filtered commands (SD34) added 160 words to Steps 1, 2 and 6. Steps 1 and 6 are over their targets,
 and the room left by Steps 3 and 7 pays for it. The decision records (SD37) added 55 words to Steps 3 and 4, and
-the shorter description (SD36) took 52 from the frontmatter. The rules added after the trial reviews (SD29) took `SKILL.md` past its cap with the format inside
+the shorter description (SD36) took 52 from the frontmatter. The fixes of SD39 added 79 words to Steps 1 and 6
+and cut 35 from the intro, Steps 2 and 4 and Output, which leaves one word under the cap. The rules added after the trial reviews (SD29) took `SKILL.md` past its cap with the format inside
 it, and the format moved out (SD26). T4 and D3 cap each file on its own (DD15 of `design.md`, decided when
 the two files had 4,158 words, 364 more).
 
@@ -1728,9 +1743,9 @@ still accepts `+<slug>` fragments; the bundled skills under `ak-py/src/agentkern
     develop sync, and is applied to the reference file by hand.
 - **SD36: A dev skill description says what the skill is for and when to use it, in 450 characters or fewer
   (on the requester's word, 2026-12-09; DD17 of `design.md`).**
-  - Every session loads the 25 descriptions. They had 12,238 characters (about 3,500 tokens) and have 8,196
-    (about 2,340).
-  - Changed: `ak-dev-architecture` (1,465 to 450 characters), the 11 `ak-dev-new-*` skills that had a sentence
+  - Every session loads the 25 descriptions. They had 12,238 characters (about 3,500 tokens) and have 8,062
+    (about 2,300).
+  - Changed: `ak-dev-architecture` (1,465 to 316 characters: it no longer lists what the skill covers, SD39), the 11 `ak-dev-new-*` skills that had a sentence
     starting "Covers" (the sentence is cut and nothing else, except one clause of `ak-dev-new-authorizer`),
     `ak-dev-testing-conventions`, `ak-dev-sdlc`, `ak-dev-write-spec`, `ak-dev-review-pr` and
     `ak-dev-sync-changelog-from-branch`.
@@ -1741,7 +1756,7 @@ still accepts `+<slug>` fragments; the bundled skills under `ak-py/src/agentkern
   2026-12-09; DD18 of `design.md`).**
   - `docs/adr/README.md` holds the three conditions for a record, six rules and the index. `template.md` gives
     the form: front matter (SD38), then Context, Decision, Rejected, Consequences.
-  - Seven records to start: this decision, the framework-agnostic core and the three house patterns (taken
+  - Eight records to start (seven at first, and the record for DD17 after the review, SD39): this decision, the framework-agnostic core and the three house patterns (taken
     from `ak-dev-architecture`), the changelog fragments (#664) and the flow of this change (DD1, DD2 and
     DD8). Each states only what its source states.
   - Left out: a record for the queue pipeline of #495. Issue #959 (remove direct mode) is open, so that
@@ -1795,6 +1810,51 @@ still accepts `+<slug>` fragments; the bundled skills under `ak-py/src/agentkern
     design skill asks for the record, and the miss does not block a merge.
   - Rejected: the running number kept beside the issue number (the counter is the part that collides).
     Rejected: a date as the name (it does not say where the detail is).
+- **SD39: The review of commit `369e60b36` and 17 bot threads led to one round of fixes (2026-12-09).**
+  - Each finding was checked against the files before any edit. The review had nine new findings and the bot
+    threads 17. All but one were right.
+  - `ak-dev-review-pr`, from the review:
+    - The two code rubric skills load for a file that is not Markdown under `ak-py/`, `examples/` or
+      `ak-deployment/`. A README edit loaded both.
+    - The count on the first line of the summary includes earlier findings that are still open. A re-review
+      could say `Ready: no findings` with a suggestion open.
+    - In a re-review, a hunk that the base branch made in a file of the PR is skipped, and Step 6 gives the
+      command that shows such a hunk. Rule 3 of `token-use.md` says the same.
+    - The checks call prints one count of the jobs still running in place of every name.
+    - Step 1 records the time, and Step 6 fetches only what changed since then, with the checks call again.
+    - An inline comment carries the id of its review.
+  - `ak-dev-review-pr`, from a bot thread: `STRIP` drops a `<details>` block only from a bot's body and only
+    where the block starts a line. Before, a person's comment that named the tag lost the text up to the next
+    closing tag.
+  - `ak-dev-implement-issue`, step 6: the inline comments of a review come from `/pulls/<n>/comments`, selected
+    by review id, because `/pulls/<n>/reviews/<id>/comments` returns no `line`; a link to an earlier review
+    (`#pullrequestreview-<id>`) is read with a command of its own; a round that fixes nothing names
+    `ak-dev-review-pr` as next, so that rejected findings are withdrawn and the flow does not loop.
+  - `ak-dev-raise-pr`, step 3: a `D` whose check fails stops the skill, as one without evidence does.
+  - `develop-sync.md`: the edits are committed before the stop, so the next run starts on a clean tree.
+  - `routing.md` and *Paths and Branch*: a spec folder is read from `origin/develop` when its branch is gone.
+  - `ak-dev-write-spec`: the `Writes:` line says one edit of each issue of the spec set.
+  - `ak-dev-architecture`: the description no longer lists what the skill covers; principle 6 says what the
+    code does (no module-level import in `core/`, one in-method import in `core/tool.py`, and a pipeline that
+    reaches `integration/` through in-method imports); house pattern 2 gives the `schedule` block as its
+    example and says how threads are enabled; the table names the AG-UI tools of `core/tool.py`; a stale pointer
+    in `references/core-abstractions.md` is corrected.
+  - Records: four were corrected against the code while the PR is open, when rule 2 of `docs/adr/README.md`
+    does not bind them yet. The core record states the module-level rule and its one exception. The
+    reuse-configuration record also applies to a driver, transport or adapter that reads configuration, and
+    its `thread` example is right. The pluggable record asks for a config block only when the backend needs
+    one. The changelog record names the two exemptions (a bot author, the `no-changelog` label).
+  - An eighth record, `docs/adr/882-skills-read-only-what-a-step-needs.md`, holds DD17, on the requester's
+    word (2026-12-09). D13 says eight records, in #882 and in `design.md`.
+  - The requester confirmed that the approval of `design.md` covers DD17 and DD18. Its `Status` line says so.
+  - `plan.md`: step 4 of iteration 2 names the eight `Covers:` lines, and the status no longer lists D9 as
+    open.
+  - Declined: a bot thread asked step 6 of `ak-dev-implement-issue` to read the reviews of people as well.
+    Rule 2 of `routing.md` runs `ak-dev-review-pr` before a fix round, and its summary links each open
+    finding of another reviewer under `Open from other reviewers`. The step follows those links.
+  - Left as it is: Step 2 of the review reads a rubric skill that the PR changes from the base branch, and
+    Step 3 does not say the same for `ak-dev-write-spec`. It matters only for a PR that changes that skill and
+    adds spec documents, as this one does.
 
 ## Error handling
 
@@ -1808,7 +1868,7 @@ still accepts `+<slug>` fragments; the bundled skills under `ak-py/src/agentkern
 | A design-level change that affects an issue item | develop sync, implement | the change is written as an open question in `design.md` and not made; `Status: In review`; `State: blocked` |
 | `design.md` is not `Approved` and review stops are on | implement | `State: waiting-for-human` |
 | The same Verify fails three times | implement | `State: blocked`; the output is in the report |
-| A done item has no evidence | raise-pr | `State: blocked`; `Next: ak-dev-implement-issue` |
+| A done item fails its check or has no evidence | raise-pr | `State: blocked`; `Next: ak-dev-implement-issue` |
 | A push is rejected | raise-pr | `State: blocked`; no force-push |
 | An open PR already exists for the branch | raise-pr | the PR is refreshed with `gh pr edit` |
 | A template label does not exist | create-issue | the label is skipped and named in the report |
@@ -1840,7 +1900,7 @@ trial.
    each of the 17 names is in the table of `SKILL.md`.
 10. Descriptions: no `description` in `.agents/skills/*/SKILL.md` is longer than 450 characters, counted with
     the folded lines joined by one space.
-11. Decision records: `ls docs/adr/[0-9]*.md | wc -l` prints 7, each starts with front matter that has `status`,
+11. Decision records: `ls docs/adr/[0-9]*.md | wc -l` prints 8, each starts with front matter that has `status`,
     `date`, `issue`, `source` and `applies_to`, each has a row in the index of `docs/adr/README.md`,
     and `wc -w` prints 300 or fewer for each.
 

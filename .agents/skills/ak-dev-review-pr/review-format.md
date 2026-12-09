@@ -40,7 +40,7 @@ A comment covers one problem. It has a first line, then at most four labelled li
 - No private shorthand: a spec ID, phase name or abbreviation is followed by what it is.
 - The rules of `ak-dev-sdlc`, *Writing Rules*, apply.
 
-One example pair:
+Example:
 
 ```markdown
 Bad: **[suggestion]** The answer's `issued_token_type` is never read, and `token_type` is kept but never
@@ -86,5 +86,5 @@ Sections with nothing to say are left out, except the first line, the table and 
 ```
 
 - The first line says `Not ready` when a `[blocker]` is open, from this review, an earlier one or another reviewer, and names what blocks it.
-- Otherwise it says `Ready`, followed by what is left: `no findings`, or the count by tag (`2 suggestions, 1 nit`). The count includes the findings skipped as duplicates.
+- Otherwise it says `Ready`, followed by what is left: `no findings`, or the count by tag (`2 suggestions, 1 nit`). The count includes earlier findings still open and findings skipped as duplicates.
 - A row may add a short reason after its value (`n/a: the issue predates the done-item structure`).

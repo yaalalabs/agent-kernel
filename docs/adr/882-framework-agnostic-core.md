@@ -16,12 +16,12 @@ Open Agent Kernel (OAK) runs agents written for eight agent frameworks behind on
 
 - The core abstractions (`Session`, `Agent`, `Tool`, `Runner`, `Module`, `Runtime`) are framework-independent.
 - Framework-specific logic lives only in the adapter modules under `framework/`. Each framework subclasses `Agent`, `Runner` and `Module` around its own native objects.
-- Integrations, deployment adapters and API layers depend on the core. The core never imports from `framework/`, `integration/`, `deployment/` or `api/`.
-- The queue pipeline (`pipeline/`) imports only `core`, `api` and `secret`, and `deployment/` imports `pipeline`.
+- Integrations, deployment adapters and API layers depend on the core. `core/` has no module-level import from `framework/`, `integration/`, `deployment/` or `api/`. One in-method import exists: `core/tool.py` imports `integration.agui.state` when the AG-UI state tools are enabled.
+- At module level the queue pipeline (`pipeline/`) imports only `core`, `api`, `identity` and `secret`. It reaches `integration/` through in-method imports (AG-UI runs, thread recording, outbound delivery) or under `TYPE_CHECKING`, and `deployment/` imports `pipeline`.
 
 ## Rejected
 
-- An import of a framework, an integration, a deployment adapter or an API layer inside `core/`: the core would then name the things it is meant to be independent of.
+- A module-level import of a framework, an integration, a deployment adapter or an API layer inside `core/`: the core would then name the things it is meant to be independent of.
 
 ## Consequences
 

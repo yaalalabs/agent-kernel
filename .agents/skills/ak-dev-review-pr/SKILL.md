@@ -13,7 +13,7 @@ metadata:
 
 # Review a Pull Request Against Open Agent Kernel Practices
 
-Use this skill when asked to review a specific pull request by number or URL. It fetches the PR with the GitHub CLI (`gh`), reviews the delta against Open Agent Kernel's documented practices, and posts the verified findings to the PR as one review.
+Use this skill to review a pull request given by number or URL. It fetches the PR with `gh`, reviews the delta against Open Agent Kernel's documented practices, and posts the verified findings as one review.
 
 This skill reviews any pull request, the author's own included. It is not for uncommitted working-tree changes. Load `ak-dev-sdlc` for the sections this skill cites.
 
@@ -36,23 +36,26 @@ Produce a thorough, low-noise review that the author can act on, without duplica
 Gather everything first:
 
 ```bash
+# The time, kept as <T> for Step 6
+date -u +%Y-%m-%dT%H:%M:%SZ
+
 # Metadata, with the linked issues
 gh pr view <N> --json number,title,body,author,baseRefName,headRefName,headRefOid,state,isDraft,additions,deletions,changedFiles,closingIssuesReferences,url
 
-# The changed files with their status. The `files` field of `gh pr view` stops at 100 and is not used.
+# The changed files with their status (`gh pr view` lists 100 at most)
 gh api repos/{owner}/{repo}/pulls/<N>/files --paginate --jq '.[] | "\(.status) \(.filename)"'
 
-# Discussion, inline comments and earlier reviews, for Step 6. STRIP drops the markup bots wrap around their text.
-STRIP='gsub("<!--[\\s\\S]*?-->|<picture>[\\s\\S]*?</picture>|<details>[\\s\\S]*?</details>"; "")'
-gh api repos/{owner}/{repo}/issues/<N>/comments --paginate --jq ".[] | {user: .user.login, body: (.body | $STRIP)}"
-gh api repos/{owner}/{repo}/pulls/<N>/comments --paginate --jq ".[] | {id, user: .user.login, path, line: (.line // .original_line), commit_id, body: (.body | $STRIP)}"
-gh api repos/{owner}/{repo}/pulls/<N>/reviews --paginate --jq ".[] | select(.body != \"\") | {id, user: .user.login, commit_id, body: (.body | $STRIP)}"
+# Discussion, inline comments, earlier reviews. STRIP drops HTML comments, pictures and a bot's `<details>` blocks.
+STRIP='def clean: (.user.type == "Bot") as $b | .body | gsub("<!--[\\s\\S]*?-->|<picture>[\\s\\S]*?</picture>"; "") | if $b then gsub("(^|\\n)<details>[\\s\\S]*?</details>"; "") else . end;'
+gh api repos/{owner}/{repo}/issues/<N>/comments --paginate --jq "$STRIP .[] | {user: .user.login, body: clean}"
+gh api repos/{owner}/{repo}/pulls/<N>/comments --paginate --jq "$STRIP .[] | {id, review: .pull_request_review_id, user: .user.login, path, line: (.line // .original_line), commit_id, body: clean}"
+gh api repos/{owner}/{repo}/pulls/<N>/reviews --paginate --jq "$STRIP .[] | select(.body != \"\") | {id, user: .user.login, commit_id, body: clean}"
 
-# CI status: the jobs that did not pass (no output: all passed). Checks that are still running are reported as pending: the review does not wait for them.
-gh pr checks <N> --json name,bucket --jq '.[] | select(.bucket != "pass" and .bucket != "skipping") | "\(.bucket) \(.name)"'
+# CI: each failed job, and a count of those still running. No output: all passed. The review does not wait.
+gh pr checks <N> --json name,bucket --jq '[.[] | select(.bucket != "pass" and .bucket != "skipping")] | group_by(.bucket)[] | if .[0].bucket == "pending" then "pending \(length) jobs" else .[] | "\(.bucket) \(.name)" end'
 ```
 
-These calls return only the fields the review uses (`ak-dev-sdlc`, `token-use.md`). Unfiltered, they are several times larger than the diff.
+These calls return only the fields the review uses (`ak-dev-sdlc`, `token-use.md`).
 
 The linked issues are the numbers in `closingIssuesReferences` plus each `#<n>` in the PR body that follows `Fixes`, `Closes`, `Resolves`, `Relates to` or `Related to` (any case). Read each with `gh issue view <n> --json number,title,body,state`, before any code. `Relates to` marks a partial PR, which claims only the done items its description ticks.
 
@@ -69,7 +72,7 @@ git diff --name-only "$BASE" origin/<base>   # what the base branch changed sinc
 
 Never run `gh pr checkout`: it would switch the developer's branch. A file in both the last list and the PR's file list is a stale file.
 
-Read every changed source file in full at the PR head, not just the diff hunks. An added file is read once: its full text is its diff. When that is not possible, record the files or directories left unread for the summary.
+Read every changed source file in full at the PR head, not just the diff hunks. An added file is read once: its full text is its diff. On a re-review (Step 6), the diff and the files to read are those of its item 2. When that is not possible, record the files or directories left unread for the summary.
 
 While listing the changed files, check whether the PR includes spec documents: any added or modified `design.md`, `spec.md`, or `plan.md` under `docs/specs/<issue-number>-<short-title>/` (case-insensitive; also match a bare `spec.md` elsewhere from before the staged layout). If any exists, Step 3 is mandatory and runs before any code is reviewed.
 
@@ -78,7 +81,7 @@ While listing the changed files, check whether the PR includes spec documents: a
 Load these skills and use them as the review rubric. Do not review from memory. A rubric skill that the PR itself changes is read from the base branch.
 
 1. **`ak-dev-code-quality`**, always: formatting, typing, logging, Python style, commit conventions, PR guidelines.
-2. **`ak-dev-architecture`** and **`ak-dev-testing-conventions`**, when the PR changes a file under `ak-py/`, `examples/` or `ak-deployment/`. The first holds the design principles and the **House Patterns for New Features** that every new feature is reviewed against; the second holds the test patterns. Each says which of its reference files to read for the change.
+2. **`ak-dev-architecture`** and **`ak-dev-testing-conventions`**, when the PR changes a file that is not Markdown under `ak-py/`, `examples/` or `ak-deployment/`. The first holds the design principles and the **House Patterns for New Features** that every new feature is reviewed against; the second holds the test patterns. Each says which of its reference files to read for the change.
 3. A PR with spec documents and no such file: `ak-dev-architecture` without its reference files, for its **House Patterns for New Features** section.
 
 Then take the file list from Step 1 and load every specialized skill whose paths the PR touches:
@@ -101,9 +104,9 @@ Then take the file list from Step 1 and load every specialized skill whose paths
 | `changelog.d/` (repo root) | `ak-dev-sync-changelog-from-branch` |
 | `.agents/skills/` or `ak-py/src/agentkernel/skills/` (user skills) | `ak-dev-sync-skills-from-branch`: use its conventions to judge skill content and placement |
 
-A PR can match several rows: load every matching skill. When the PR touches an area only incidentally, a skim of the skill's checklist is enough. When it *adds or substantially modifies* that kind of component, walk the guide's checklist step by step and flag every step the PR skipped.
+When the PR touches an area only incidentally, a skim of the skill's checklist is enough. When it *adds or substantially modifies* that kind of component, walk the guide's checklist step by step and flag every step the PR skipped.
 
-When a finding concerns one of these areas, cite the specific checklist step or convention from the loaded skill, not a general impression.
+A finding in one of these areas cites the checklist step or convention of the loaded skill.
 
 ## Step 3: Review the Spec Documents First (When the PR Contains Any)
 
@@ -145,8 +148,7 @@ A stale file from Step 1 is one `[suggestion]` in the summary that asks for a de
 
 ### 1. Architecture & design
 
-- **Framework-agnostic core**: no framework-specific imports or logic in `ak-py/src/agentkernel/core/`. Framework code belongs in `framework/<name>/` adapters.
-- **Coupling direction**: integrations, deployment adapters, and API layers may depend on core; core must never import from them.
+- **Framework-agnostic core**: no framework-specific import or logic in `ak-py/src/agentkernel/core/`, and no module-level import there of an integration, a deployment adapter or an API layer.
 - **Decision records**: read the index in `docs/adr/README.md`, at the PR head, and the records that apply to the change the PR makes or designs. A departure from a record that no design decision names is a `[blocker]`.
 - **Adapter pattern**: new framework/provider code implements the established base interfaces (`Agent`, `Runner`, `Module`, `AttachmentStore`, `BaseTrace`, guardrail hooks) rather than inventing parallel abstractions.
 - **Config-driven behavior**: new knobs go through `AKConfig` (Pydantic, YAML/env with `AK_` prefix), not module-level constants or ad-hoc `os.environ` reads.
@@ -238,12 +240,12 @@ Then run three more checks before posting:
 
 ## Step 6: Deduplicate Against Existing Feedback
 
-Fetch the comments and reviews of Step 1 again: other reviewers post while a review is written. Compare surviving findings against them (both issue comments and inline review comments, including resolved threads). Skip any finding that a human or previous automated review has already raised on the same code, even if worded differently. A skipped finding is still open, also when its thread is resolved: it counts under its tag for the first line of the summary, and the summary links it under `Open from other reviewers`.
+Run the three comment and review calls of Step 1 again with `.[] | select((.updated_at // .submitted_at) > "<T>")` in place of `.[]`, and its checks call: others post and CI finishes while a review is written. Compare surviving findings against everything fetched (resolved threads included). Skip any finding that a human or previous automated review has already raised on the same code, even if worded differently. A skipped finding is still open, also when its thread is resolved: it counts under its tag for the first line of the summary, and the summary links it under `Open from other reviewers`.
 
 An earlier review whose body opens with `**Ready` or `**Not ready`, or whose inline comments open with a severity tag, is an earlier pass of this skill. When one exists:
 
 1. Each earlier finding gets one status: `fixed` (the code at the head no longer has the problem, verified by reading it and not by the author's reply), `open`, or `withdrawn` (the reply shows the finding was wrong).
-2. The new review covers `git diff <commit_id of the earlier review> pr/<N> -- <the file list of Step 1>` in full, on every dimension. Without the file list, a merge of the base branch since that review enters the diff.
+2. The new review covers `git diff <E> pr/<N> -- <the file list of Step 1>` in full, on every dimension, where `<E>` is the `commit_id` of the earlier review. The file list keeps a merge of the base branch since that review out of the diff, and a hunk that `git diff $(git merge-base <E> "$BASE") "$BASE" -- <file>` also shows came in with one: it is not the PR's.
 3. An `open` finding is not posted again. The summary lists it with its link.
 
 ## Step 7: Post the Review to the PR
@@ -280,7 +282,7 @@ After posting, report back to the requester:
 3. A findings summary grouped by severity, each with `file:line` and a one-line description, and the status of each earlier finding.
 4. Which findings were skipped as duplicates of existing PR feedback.
 5. A link to the posted review.
-6. If there were **no** findings: still post the summary-only review, and say so in the report.
+6. With **no** findings, still post the summary-only review and say so.
 
 Writes: one review.
 

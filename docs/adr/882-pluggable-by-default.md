@@ -10,7 +10,7 @@ applies_to: "a new backend, provider, store, transport or integration"
 
 ## Context
 
-OAK talks to session stores, queue brokers, sandboxes, tracing backends, identity providers and more, and users run it with backends that OAK does not ship.
+OAK talks to session stores, queue brokers, sandboxes, tracing backends and identity providers, and users run it with backends it does not ship.
 
 ## Decision
 
@@ -24,9 +24,9 @@ OAK talks to session stores, queue brokers, sandboxes, tracing backends, identit
 
 - `if/else` chains on a backend name in the core: the core would name its backends.
 - A first backend that is the only possible one: the second backend would then reshape the core.
-- An extra abstraction layer added so that all adapters behave alike: adapters share a shape (file location, factory branch, config block, contract test, example), not a behaviour.
+- An extra abstraction layer added so that all adapters behave alike: adapters share a shape (file location, factory branch, contract test, example), not a behaviour.
 
 ## Consequences
 
-- A new backend adds a file, a factory branch, a config block, a contract test subclass and an example, and changes no core logic.
+- A new backend adds a file, a factory branch, a contract test subclass and an example, and a config block when it needs one. It changes no core logic.
 - Behaviour that all adapters need (retries, health checks, expiry) lives in one shared component, not in each adapter.

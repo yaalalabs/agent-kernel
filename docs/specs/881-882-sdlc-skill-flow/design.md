@@ -1,7 +1,7 @@
 # #881 and #882: One development flow from issue to merged PR, carried by the dev skills
 
 - **Issues:** #881 (review skill), #882 (spec-writing skill). This design widens both (DD12).
-- **Status:** Approved (2026-12-09)
+- **Status:** Approved (2026-12-09). The approval covers DD17 and DD18, which were added the same day.
 - **Readers:** the maintainer who approves it, then the agent that writes `spec.md` from it.
 - **Length:** over the 300-line target, because it covers two issues and six skills.
 
@@ -139,9 +139,10 @@ flowchart LR
     ranges, and a skill started as a skill still loads whole).
   - Why: measured on PR #1062, the review fetch returned about 316,000 tokens unfiltered and 53,000 filtered, and
     the two skills had about 120,000 tokens together.
+  - ADR: `docs/adr/882-skills-read-only-what-a-step-needs.md`.
 - **DD18: Decisions that later changes must follow are kept as records in `docs/adr/` (decided by the requester
   on 2026-12-09).**
-  - Chosen: one short record per decision, an index in `docs/adr/README.md`, seven records to start. The design
+  - Chosen: one short record per decision, an index in `docs/adr/README.md`, eight records to start. The design
     stage reads the index and writes new records. The review checks a change against them. A record is named
     by the issue whose design made the decision (`docs/adr/<issue>-<slug>.md`), and its metadata is front
     matter.
@@ -435,7 +436,7 @@ Covers: R12, T5.
 - [ ] **D12:** `ak-dev-architecture/SKILL.md` has at most 2,000 words and `ak-dev-testing-conventions/SKILL.md` at
   most 2,400, with their long sections in reference files that each `SKILL.md` names; no dev skill description
   is longer than 450 characters; `ak-dev-sdlc/token-use.md` exists (#882).
-- [ ] **D13:** `docs/adr/` has `README.md` (the rules and the index), `template.md` and seven records of 300 words
+- [ ] **D13:** `docs/adr/` has `README.md` (the rules and the index), `template.md` and eight records of 300 words
   at most; `ak-dev-write-spec` and `ak-dev-review-pr` name `docs/adr/README.md` (#882).
 - [ ] **Standard items:** tests: `scripts/test_changelog_fragments.py` passes; `make lint-check-all` n/a (nothing
   under `ak-py/` or `examples/` changes but one README sentence); docs: D10; dev skills: this change; bundled

@@ -2,7 +2,7 @@
 
 How to find the stage of an issue, read from `ak-dev-sdlc`, *The Flow*. It is for a start without a handover block: a stage report names the next skill itself.
 
-The first rule that matches names the stage. `<dir>` is the issue's spec folder and `<branch>` its branch (`ak-dev-sdlc`, *Paths and Branch*). Rules 6 to 9 apply on the full path only, and rule 10 on the short path only. When the current branch is another, a file of `<dir>` is read with `git show <branch>:<path>`.
+The first rule that matches names the stage. `<dir>` is the issue's spec folder and `<branch>` its branch (`ak-dev-sdlc`, *Paths and Branch*). Rules 6 to 9 apply on the full path only, and rule 10 on the short path only. A file of `<dir>` is read with `git show <branch>:<path>`, or from `origin/develop` when the branch is gone.
 
 An issue closed by its merged PR is finished, and no stage runs. Otherwise:
 

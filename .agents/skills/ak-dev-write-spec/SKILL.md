@@ -231,7 +231,7 @@ Report back to the requester:
 3. For Stage 2+: behavioural changes the design implies, so nobody discovers them in review.
 4. For Stage 3: which `ak-dev-*` skills and docs surfaces the implementation will need to update (from the plan's final iteration).
 
-Writes: files under docs/specs/ and docs/adr/; commits of them; one merge commit; one issue edit.
+Writes: files under docs/specs/ and docs/adr/; commits of them; one merge commit; one edit of each issue of the spec set.
 
 The report ends with the handover block (`ak-dev-sdlc`, *Handover Block*). `Stage` is `design`, `spec` or `plan`.
 
