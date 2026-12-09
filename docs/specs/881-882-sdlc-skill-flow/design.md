@@ -61,11 +61,13 @@ flowchart LR
     `ak-dev-review-pr`; shared rules in `ak-dev-sdlc`.
   - Rejected: one large "deliver" skill (an agent loads every stage to run one, and a stage cannot go to its own
     agent). Rejected: shared rules repeated in each skill (they drift and every skill grows).
+  - ADR: `docs/adr/0007-one-flow-from-issue-to-pull-request.md`.
 - **DD2: The stage of an issue is read from its artifacts, never stored separately.**
   - Chosen: the issue, `design.md` and its `Status` line, `spec.md`, `plan.md` and its progress list, the open
     PR. A person's approval of a design is recorded on that `Status` line (answer to Q3).
   - Rejected: stage or approval labels, or a project-board field (a second copy that goes stale and needs label
     rights).
+  - ADR: `docs/adr/0007-one-flow-from-issue-to-pull-request.md`.
 - **DD3: Items carry stable IDs:** requirements `R1`, technical requirements `T1`, done items `D1`, design
   decisions `DD1`, open questions `Q1`.
   - Why: later artifacts cite IDs, so coverage and consistency checks are mechanical and a comment can name its item.
@@ -87,6 +89,7 @@ flowchart LR
 - **DD8: Every PR needs an issue, except PRs opened by automation (answer to Q4).**
   - Why: the issue gate creates the issue when none exists, so a small fix costs one skill run.
   - Rejected: only `feat`, `fix`, `perf` and `refactor` PRs (docs and chore work would stay untracked).
+  - ADR: `docs/adr/0007-one-flow-from-issue-to-pull-request.md`.
 - **DD9: Skills never widen git authority.** Each lists its writes (commit, merge commit, push, PR, issue edit).
   - Interactive sessions keep the git rules for agents (`AGENTS.md:239-241`): confirm before each commit; push
     and open a PR only when asked (running `ak-dev-raise-pr` is that request).
@@ -128,6 +131,21 @@ flowchart LR
     number to "a PR with no issue" now names automation PRs only. The standard items line names
     `scripts/test_changelog_fragments.py` as the test, and says why `make lint-check-all` does not apply.
   - Rejected: restoring the old message (the script would tell contributors what DD8 no longer allows).
+- **DD17: A run reads only what its step needs (decided by the requester on 2026-12-09).**
+  - Chosen: GitHub output is filtered where it is fetched; `ak-dev-architecture` and `ak-dev-testing-conventions`
+    keep their long sections in reference files that each `SKILL.md` names; a dev skill description says what
+    the skill is for and when to use it, in 450 characters at most.
+  - Rejected: the two long skills read by section from one file (each run lists the sections and picks line
+    ranges, and a skill started as a skill still loads whole).
+  - Why: measured on PR #1062, the review fetch returned about 316,000 tokens unfiltered and 53,000 filtered, and
+    the two skills had about 120,000 tokens together.
+- **DD18: Decisions that later changes must follow are kept as records in `docs/adr/` (decided by the requester
+  on 2026-12-09).**
+  - Chosen: one short record per decision, an index in `docs/adr/README.md`, seven records to start. The design
+    stage reads the index and writes new records. The review checks a change against them.
+  - Rejected: decisions kept only in the spec folders (65 of them, and most decisions in them are local to one
+    change). Rejected: the reasons added to `ak-dev-architecture` (it is rewritten as the code changes).
+  - ADR: `docs/adr/0001-record-architecture-decisions.md`.
 
 ## Requirements
 
@@ -367,6 +385,25 @@ Covers: R7.
 - `ak-dev-sync-changelog-from-branch/SKILL.md:98` and the 12 `ak-dev-new-*` checklists: the no-issue fragment
   form is for automation PRs only.
 
+### Token use and decision records
+
+- `ak-dev-sdlc/token-use.md` holds the rules that keep a run small, and the steps that fetch from GitHub carry
+  filtered commands (DD17).
+- `ak-dev-architecture/SKILL.md` keeps the design principles, the house patterns and a table of its reference
+  files, one per area under `references/`. `ak-dev-testing-conventions/SKILL.md` keeps the test patterns; the
+  table of test files and the CI workflows are two files beside it. No text is lost in the move.
+- The sync skills and the commit sync workflow know the reference files, so that later updates go into them.
+- No dev skill description is longer than 450 characters.
+- `docs/adr/` holds the decision records: `README.md` (when to write one, the rules, the index), `template.md`
+  and the records (DD18).
+  - `ak-dev-write-spec` reads the index and the records that apply, and writes a record for a decision that
+    later changes must follow.
+  - `ak-dev-review-pr` reports a departure from a record that no design decision names, and a decision
+    that should have a record and has none.
+  - The consistency pass checks a decision with an `ADR:` line against its record and its index row.
+
+Covers: R12, T5.
+
 ## Definition of done
 
 - [ ] **D1:** `ak-dev-sdlc` (with the writing rules), `ak-dev-create-issue`, `ak-dev-implement-issue` and
@@ -392,6 +429,11 @@ Covers: R7.
   returns only automation wording.
 - [ ] **D11:** at merge, #881, #882, the PR description and the skills agree (the consistency rule applied to
   this change).
+- [ ] **D12:** `ak-dev-architecture/SKILL.md` has at most 2,000 words and `ak-dev-testing-conventions/SKILL.md` at
+  most 2,400, with their long sections in reference files that each `SKILL.md` names; no dev skill description
+  is longer than 450 characters; `ak-dev-sdlc/token-use.md` exists (#882).
+- [ ] **D13:** `docs/adr/` has `README.md` (the rules and the index), `template.md` and seven records of 300 words
+  at most; `ak-dev-write-spec` and `ak-dev-review-pr` name `docs/adr/README.md` (#882).
 - [ ] **Standard items:** tests: `scripts/test_changelog_fragments.py` passes; `make lint-check-all` n/a (nothing
   under `ak-py/` or `examples/` changes but one README sentence); docs: D10; dev skills: this change; bundled
   skills n/a; changelog n/a (nothing users of OAK notice); example n/a; migration n/a.

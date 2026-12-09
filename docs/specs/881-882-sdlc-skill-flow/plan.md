@@ -17,6 +17,7 @@ shown as drafts first. Section names in Steps are those of `spec.md`.
 - [x] Iteration 6: Surfaces that describe the flow
 - [x] Iteration 7: Tests
 - [x] Iteration 8: Sync docs, skills and changelog
+- [x] Iteration 9: Token use and decision records
 
 Develop sync after this plan was written (2026-12-08): `Develop sync: up to date`. The branch and
 `origin/develop` were both at `bd7375605`, so nothing was merged and no document changed. This is the first of
@@ -172,6 +173,26 @@ the two reports D9 asks for.
   unchanged. The skills sync changed nothing: no other skill cites a section that moved, and the bundled skills
   do not describe contributing. The changelog sync added no fragment; `check-pr` passes for the planned title
   with the `no-changelog` label and asks for a fragment without it.
+
+## Iteration 9: Token use and decision records
+
+Added on 2026-12-09, after the first review rounds, on the requester's word (SD34 to SD37 of `spec.md`).
+
+- **Goal:** a run reads only what its step needs, and the decisions that later changes must follow have one place.
+- **Files:** `.agents/skills/ak-dev-sdlc/token-use.md`; `.agents/skills/ak-dev-architecture/SKILL.md` and its
+  `references/`; `.agents/skills/ak-dev-testing-conventions/SKILL.md`, `test-files.md` and `ci-workflows.md`; the
+  `description` of 17 dev skills; `docs/adr/`; the skills, the workflow prompt and the docs that SD35 to SD37 name.
+- **Steps:**
+  1. Filter the GitHub calls of the review, implement and routing steps, and write `token-use.md` (SD34).
+  2. Move the long sections of the two rubric skills into reference files, and point every citation of a moved
+     section at its file (SD35).
+  3. Cut the descriptions (SD36).
+  4. Create `docs/adr/` with its index, its template and seven records, and name it in the spec, review, flow
+     and architecture skills (SD37).
+- **Closes:** D12, D13.
+- **Verify:** Testing 1, 9, 10 and 11 of `spec.md`. This iteration updates its own docs surfaces (`AGENTS.md`,
+  `docs/docs/agent-skills.md`), and it needs no changelog fragment: it changes dev skills and repository
+  documents only.
 
 ## After the pull request
 

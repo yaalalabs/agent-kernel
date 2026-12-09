@@ -1,13 +1,10 @@
 ---
 name: ak-dev-new-identity-provider
 description: >
-  Step-by-step guide for adding a new built-in identity provider to Open Agent Kernel's identity layer
-  (beyond oidc, cognito, entra, firebase and static). Use this skill when a credential type or
-  issuer needs a short `identity.provider.type` name of its own. It starts with the check that
-  most issuers (Auth0, Keycloak, Okta, Google) are an `oidc` configuration, not a subclass. Covers
-  the IdentityProvider contract, deriving from the OIDC family, the config sub-block, factory
-  registration behind the `auth` extra, the dotted-path bring-your-own path, the role mapper, the
-  IdentityProviderContract test suite, and docs.
+  Step-by-step guide for adding a new built-in identity provider to Open Agent Kernel's identity
+  layer (beyond oidc, cognito, entra, firebase and static). Use this skill when a credential type or
+  issuer needs a short `identity.provider.type` name of its own. It starts with the check that most
+  issuers (Auth0, Keycloak, Okta, Google) are an `oidc` configuration, not a subclass.
 license: Apache-2.0
 metadata:
   author: yaalalabs
@@ -21,7 +18,7 @@ This guide walks through adding a built-in provider to the identity layer
 (`identity/provider/cognito.py`) as the reference for a token issuer, since it derives from the
 OIDC family and changes only what Cognito does differently. Use `StaticIdentityProvider`
 (`identity/provider/static.py`) as the reference for a credential that is not a JWT. The
-`ak-dev-architecture` skill's *Identity and Access* section covers the principal, the
+`ak-dev-architecture` skill's *Identity and Access* file (`references/identity.md`) covers the principal, the
 `RequestAuthenticator` and the surfaces this guide builds on.
 
 ## Existing Providers
@@ -197,7 +194,7 @@ pins every dependency with.
 - `docs/docs/core-concepts/configuration.md`: the new sub-block and the `type` value.
 - `ak-py/README.md` (its *Identity* configuration fields) and the root `README.md` (the *Identity
   and Access* bullet), which list the providers by name.
-- `ak-dev-architecture/SKILL.md`, *Identity and Access*: the provider in the built-ins list and
+- `ak-dev-architecture/references/identity.md` (*Identity and Access*): the provider in the built-ins list and
   the factory mapping.
 - The bundled skills that list the providers: `ak-add-capabilities` (its *Identity* section) and
   `ak-cloud-deploy` (*Deploying the Identity Provider*), with their `evals/evals.json` when an

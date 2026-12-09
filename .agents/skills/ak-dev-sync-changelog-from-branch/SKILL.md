@@ -1,12 +1,10 @@
 ---
 name: ak-dev-sync-changelog-from-branch
 description: >
-  Write the changelog fragment(s) for an Open Agent Kernel branch before it is merged. Use this
+  Write the changelog fragment(s) for an Open Agent Kernel branch before it is merged:
+  changelog.d/<issue>.<type>.md files written for users, never an edit to CHANGELOG.md. Use this
   skill when a feature or bugfix branch is functionally ready, in the same end-of-branch pass as
-  ak-dev-sync-docs-from-branch and ak-dev-sync-skills-from-branch: it reads the branch delta,
-  decides whether users of OAK would notice the change, and adds changelog.d/<issue>.<type>.md
-  files written for users (never an edit to CHANGELOG.md), then checks them the way the
-  Changelog Check workflow will.
+  ak-dev-sync-docs-from-branch and ak-dev-sync-skills-from-branch.
 license: Apache-2.0
 metadata:
   author: yaalalabs

@@ -1,11 +1,9 @@
 ---
 name: ak-dev-new-sandbox-provider
 description: >
-  Step-by-step guide for adding a new sandbox provider to Open Agent Kernel (OAK).
-  Use this skill when you need to integrate a new code-execution backend for the sandbox
-  capability (beyond local_subprocess, docker, kubernetes, e2b, daytona, ec2_ssm, and boxd). Covers implementing
-  the Sandbox / SandboxProvider ABCs, declaring capabilities honestly, factory registration,
-  configuration, the contract test suite, and examples.
+  Step-by-step guide for adding a new sandbox provider to Open Agent Kernel (OAK). Use this skill
+  when you need to integrate a new code-execution backend for the sandbox capability (beyond
+  local_subprocess, docker, kubernetes, e2b, daytona, ec2_ssm, and boxd).
 license: Apache-2.0
 metadata:
   author: yaalalabs

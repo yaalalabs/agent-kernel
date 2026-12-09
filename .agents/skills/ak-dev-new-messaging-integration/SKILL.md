@@ -1,11 +1,9 @@
 ---
 name: ak-dev-new-messaging-integration
 description: >
-  Step-by-step guide for adding a new messaging platform integration to Open Agent Kernel (OAK).
-  Use this skill when you need to add support for a new chat platform (beyond Slack,
-    WhatsApp, Messenger, Instagram, Telegram, Teams, Gmail). Covers writing the
-  inbound/outbound adapter pair, hosting it, webhook verification, attachments, configuration,
-  and examples.
+  Step-by-step guide for adding a new messaging platform integration to Open Agent Kernel (OAK). Use
+  this skill when you need to add support for a new chat platform (beyond Slack, WhatsApp,
+  Messenger, Instagram, Telegram, Teams, Gmail).
 license: Apache-2.0
 metadata:
   author: yaalalabs

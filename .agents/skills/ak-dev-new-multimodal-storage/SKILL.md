@@ -1,11 +1,9 @@
 ---
 name: ak-dev-new-multimodal-storage
 description: >
-  Step-by-step guide for adding a new multimodal attachment storage backend to
-  Open Agent Kernel (OAK). Use this skill when you need to integrate a new storage service
-  (beyond in-memory, Redis, and DynamoDB) for persisting image and file
-  attachments. Covers implementing the AttachmentStore interface, factory
-  registration, configuration, and testing.
+  Step-by-step guide for adding a new multimodal attachment storage backend to Open Agent Kernel
+  (OAK). Use this skill when you need to integrate a new storage service (beyond in-memory, Redis,
+  and DynamoDB) for persisting image and file attachments.
 license: Apache-2.0
 metadata:
   author: yaalalabs

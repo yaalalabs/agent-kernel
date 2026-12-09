@@ -119,6 +119,8 @@ and plan (`ak-dev-write-spec`), code (`ak-dev-implement-issue`), pull request (`
 (`ak-dev-review-pr`). `ak-dev-sdlc` holds the flow and the rules the stages share; load it to find which
 stage an issue is in and which skill runs next.
 
+- **Decisions that later changes must follow are records in `docs/adr/`.** A design reads the index
+  (`docs/adr/README.md`) and follows the records that apply, or names the record it departs from in a design decision.
 - **Every PR needs an issue.** Only PRs opened by automation are exempt. When work has none, create it with
   `ak-dev-create-issue` before writing a spec or code.
 - **The flow runs from the issue to the PR without stopping**, unless the issue says

@@ -1,12 +1,11 @@
 ---
 name: ak-dev-sdlc
 description: >
-  The software development life cycle (SDLC) for Open Agent Kernel: the flow from a GitHub issue to a
-  merged pull request, and the rules every stage shares (issue gate, paths, review stops, definition of
-  done, develop sync, consistency, writing rules, git and GitHub writes, handover block). Use this skill
-  to find which stage an issue is in and which skill runs next, and load it whenever
-  ak-dev-create-issue, ak-dev-write-spec, ak-dev-implement-issue, ak-dev-raise-pr or ak-dev-review-pr
-  cites one of its sections.
+  The software development life cycle (SDLC) for Open Agent Kernel: the flow from a GitHub issue to
+  a merged pull request, and the rules every stage shares. Use this skill to find which stage an
+  issue is in and which skill runs next, and load it whenever ak-dev-create-issue,
+  ak-dev-write-spec, ak-dev-implement-issue, ak-dev-raise-pr or ak-dev-review-pr cites one of its
+  sections.
 license: Apache-2.0
 metadata:
   author: yaalalabs
@@ -80,7 +79,7 @@ Every PR needs an issue. The one exemption is a PR opened by automation (`author
 1. A downstream change that alters an upstream fact updates the upstream artifact in the same pass.
 2. `ak-dev-raise-pr` runs the consistency pass and `ak-dev-review-pr` repeats it. The pass checks these pairs and, for each mismatch, names the stale artifact and the edit to make:
    1. the issue's `R`, `T` and `D` items against the Requirements and Definition of done of `design.md`;
-   2. `design.md` against `spec.md` (every requirement covered) and `plan.md` (every `D` in exactly one iteration, or under After the pull request);
+   2. `design.md` against `spec.md` (every requirement covered), `plan.md` (every `D` in exactly one iteration, or under After the pull request) and `docs/adr/` (each decision with an `ADR:` line has its record and index row);
    3. `spec.md` against the code (names, config keys, behaviours, tests);
    4. the docs and changelog fragments against the code;
    5. the PR title and description against the diff and the issue.

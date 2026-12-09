@@ -1,14 +1,10 @@
 ---
 name: ak-dev-review-pr
 description: >
-  Review a GitHub pull request against its linked issue (requirements and definition of done), its
-  spec documents, and Open Agent Kernel's architecture, code quality, testing and security rules, check
-  that the issue, the PR description, the docs and the code agree, then post the findings to the PR as
-  one review with short, plainly worded comments. When the PR contains spec documents (design.md,
-  spec.md, or plan.md under docs/specs/), they are reviewed first, each at its own stage's altitude,
-  and any implementation is checked against them. Use this skill when given a PR number or URL to
-  review, e.g. "review PR 342" or "run a review on
-  https://github.com/yaalalabs/agent-kernel/pull/342".
+  Review a GitHub pull request against its linked issue, its spec documents, and Open Agent Kernel's
+  architecture, code quality, testing and security rules, then post the findings to the PR as one
+  review. Use this skill when given a PR number or URL to review, e.g. "review PR 342" or "run a
+  review on https://github.com/yaalalabs/agent-kernel/pull/342".
 license: Apache-2.0
 metadata:
   author: yaalalabs
@@ -79,11 +75,11 @@ While listing the changed files, check whether the PR includes spec documents: a
 
 ## Step 2: Load the Standards to Review Against
 
-Load these skills and use them as the review rubric. Do not review from memory. A rubric skill that the PR itself changes is read from the base branch. The two long ones are read by section (`ak-dev-sdlc`, `token-use.md`).
+Load these skills and use them as the review rubric. Do not review from memory. A rubric skill that the PR itself changes is read from the base branch.
 
 1. **`ak-dev-code-quality`**, always: formatting, typing, logging, Python style, commit conventions, PR guidelines.
-2. **`ak-dev-architecture`** and **`ak-dev-testing-conventions`**, when the PR changes a file under `ak-py/`, `examples/` or `ak-deployment/`. The first holds the design principles and the **House Patterns for New Features** that every new feature is reviewed against; the second holds the test patterns and CI workflows.
-3. A PR with spec documents and no such file: only the **House Patterns for New Features** section of `ak-dev-architecture`.
+2. **`ak-dev-architecture`** and **`ak-dev-testing-conventions`**, when the PR changes a file under `ak-py/`, `examples/` or `ak-deployment/`. The first holds the design principles and the **House Patterns for New Features** that every new feature is reviewed against; the second holds the test patterns. Each says which of its reference files to read for the change.
+3. A PR with spec documents and no such file: `ak-dev-architecture` without its reference files, for its **House Patterns for New Features** section.
 
 Then take the file list from Step 1 and load every specialized skill whose paths the PR touches:
 
@@ -123,7 +119,7 @@ Then run these checks:
 
 1. Format: a `design.md` with no `- **Status:**` line, or a `spec.md` or `plan.md` with no `- **Follows:**` line, predates the current format. A spec set with such a document is judged by the altitude rules above and the three items below only: checks 2 to 6 are skipped, and the summary rows that depend on them say `n/a: predates the format`.
 2. `Status`: when the issue says `Review stops: each step`, a `spec.md` beside a `design.md` that is not `Approved` is a finding. Otherwise an unapproved design is a row in the summary table, not a finding.
-3. Decisions: each design decision has a `Rejected` line, or a `Why` line when it had no second option. Decisions marked `(assumed)` are listed in the summary for the person who approves.
+3. Decisions: each design decision has a `Rejected` line, or a `Why` line when it had no second option. Decisions marked `(assumed)` are listed in the summary for the person who approves. A decision that meets the three conditions of `docs/adr/README.md` and has no record there is a `[suggestion]`.
 4. Done items: each done item is checkable, and the list is identical to the issue's, tick marks aside. Issues that share a design are compared as one list.
 5. Length: a `design.md` over 300 lines with no `Length` line in its header is a `[suggestion]`.
 6. IDs trace end to end: each issue `R` and `T` is cited by a requirement in `design.md`; each `D` is in the spec's Done map and in exactly one plan iteration, or under After the pull request.
@@ -151,6 +147,7 @@ A stale file from Step 1 is one `[suggestion]` in the summary that asks for a de
 
 - **Framework-agnostic core**: no framework-specific imports or logic in `ak-py/src/agentkernel/core/`. Framework code belongs in `framework/<name>/` adapters.
 - **Coupling direction**: integrations, deployment adapters, and API layers may depend on core; core must never import from them.
+- **Decision records**: read the index in `docs/adr/README.md`, at the PR head, and the records that apply to the change the PR makes or designs. A departure from a record that no design decision names is a `[blocker]`.
 - **Adapter pattern**: new framework/provider code implements the established base interfaces (`Agent`, `Runner`, `Module`, `AttachmentStore`, `BaseTrace`, guardrail hooks) rather than inventing parallel abstractions.
 - **Config-driven behavior**: new knobs go through `AKConfig` (Pydantic, YAML/env with `AK_` prefix), not module-level constants or ad-hoc `os.environ` reads.
 - **Session lifecycle correctness**: session state mutations happen inside the session context; transient per-request data uses `v_cache`, cross-request data uses `nv_cache`; no state stored on module globals.

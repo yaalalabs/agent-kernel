@@ -31,7 +31,7 @@ Build what an Open Agent Kernel (OAK) issue asks for, on its branch, and leave e
 ## Steps
 
 1. Run `ak-dev-sdlc`, *Develop Sync*.
-2. Load `ak-dev-architecture`, `ak-dev-code-quality` and `ak-dev-testing-conventions`, and the `ak-dev-new-*` skill of each area the change touches. The path table in `ak-dev-review-pr`, Step 2, says which skill covers which path. The two long skills are read by section (`ak-dev-sdlc`, `token-use.md`).
+2. Load `ak-dev-architecture`, `ak-dev-code-quality` and `ak-dev-testing-conventions`, and the `ak-dev-new-*` skill of each area the change touches. The path table in `ak-dev-review-pr`, Step 2, says which skill covers which path.
 3. **Full path.** For the iteration the requester named, or otherwise the first unticked line of `Progress` in `plan.md`:
    1. Read the `spec.md` sections the iteration cites.
    2. Implement the iteration.

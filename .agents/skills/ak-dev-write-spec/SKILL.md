@@ -3,12 +3,9 @@ name: ak-dev-write-spec
 description: >
   Write the spec documents for a planned Open Agent Kernel change under
   docs/specs/<issue-number>-<short-title>/ from its GitHub issue, in three ordered stages: a design
-  spec (design.md) with the design decisions and the definition of done, then an implementation spec
-  (spec.md) written for the agent that implements it, then an implementation plan (plan.md) with a
-  progress list, plus an optional research/ subfolder holding the supporting research behind the
-  design. Use this skill when asked to write or update a design, spec, plan, or research notes for a
-  feature, refactor, or fix before it is implemented, e.g. "write a design spec for issue #492" or
-  "spec out the shared driver extraction".
+  spec (design.md), an implementation spec (spec.md) and an implementation plan (plan.md). Use this
+  skill when asked to write or update a design, spec, plan, or research notes for a feature,
+  refactor, or fix before it is implemented, e.g. "write a design spec for issue #492".
 license: Apache-2.0
 metadata:
   author: yaalalabs
@@ -101,9 +98,10 @@ docs/specs/<issue>-<slug>/
 
 ### Prepare
 
-1. Read **`ak-dev-architecture`** by section (`ak-dev-sdlc`, `token-use.md`): the design must fit the documented architecture (coupling direction, adapter pattern, config via `AKConfig`, pluggable interfaces), not re-derive it. Its **House Patterns for New Features** section is the rubric every design is held to: pluggable by default (ABC + factory + dotted-path BYO, even when one backend ships first), reuse of existing configuration over new knobs (existing config implicitly enables the feature where it applies), and classes over script-style functions. A design that departs from one of them says so in an explicit point with the reason; a silent departure is a review finding. When the change adds a component of a kind covered by an `ak-dev-new-*` skill (framework adapter, guardrail provider, knowledge base, messaging integration, multimodal storage, tracing provider, sandbox provider, queue transport), load that skill too: its checklist defines what "complete" means for the requirements.
+1. Load **`ak-dev-architecture`**, and the reference files its table names for the change: the design must fit the documented architecture (coupling direction, adapter pattern, config via `AKConfig`, pluggable interfaces), not re-derive it. Its **House Patterns for New Features** section is the rubric every design is held to: pluggable by default (ABC + factory + dotted-path BYO, even when one backend ships first), reuse of existing configuration over new knobs (existing config implicitly enables the feature where it applies), and classes over script-style functions. A design that departs from one of them says so in an explicit point with the reason; a silent departure is a review finding. When the change adds a component of a kind covered by an `ak-dev-new-*` skill (the path table of `ak-dev-review-pr`, Step 2, lists them), load that skill too: its checklist defines what "complete" means for the requirements.
 2. Do a **scoped evidence pass**: read the code the change touches well enough that every point you write is verified, and record `path:line` for the claims that motivate the change. The document stays point-form, but the points must still be true.
 3. If a `research/` folder exists (or you just did investigation worth keeping), draw the Motivation and decisions from it. If the investigation is worth preserving but isn't captured yet, write it under `research/` first (see Optional: `research/`).
+4. Read the index of the architecture decision records in `docs/adr/README.md`, then each record whose `Applies to` matches the change. The design follows them. A departure is a design decision that names the record, by rule 3 of that file.
 
 ### Make the Design Decisions
 
@@ -118,6 +116,8 @@ Design decisions are made here. Design within the documented rules, and when the
 - **When unifying divergent copies**: for each divergence the evidence pass found, state which behavior wins and why. These become the Behavioural changes section of `spec.md`. A unification that doesn't enumerate its behavior changes is describing a different change than the one that will ship.
 
 Record one design decision for each choice a reviewer could have made differently, in the template's form. Write `Why` only when `Chosen` and `Rejected` do not already say it. A decision with no second option has a `Why` line alone.
+
+A decision that meets the three conditions of `docs/adr/README.md` also gets a record: write `docs/adr/NNNN-<slug>.md` from `docs/adr/template.md`, add its row to the index, and end the decision with its `ADR:` line.
 
 ### Write the Document
 
@@ -144,9 +144,9 @@ Record one design decision for each choice a reviewer could have made differentl
 
 ### Step 1: Load the Standards to Design Against
 
-Load these skills before writing, the two long ones by section (`ak-dev-sdlc`, `token-use.md`), so the spec fits the documented architecture instead of re-deriving it:
+Load these skills before writing, so the spec fits the documented architecture instead of re-deriving it:
 
-1. **`ak-dev-architecture`** (always): design principles, core abstractions, coupling rules, directory structure.
+1. **`ak-dev-architecture`** (always), with the reference files its table names for the change: design principles, house patterns, core abstractions, directory structure.
 2. **`ak-dev-code-quality`** (always): the conventions the implementation must follow (typing, logging, formatting, commit/PR rules).
 3. **`ak-dev-testing-conventions`** (always): testing requirements must use real patterns (pytest, async, monkeypatching config, existing test files and their patch targets).
 
@@ -231,7 +231,7 @@ Report back to the requester:
 3. For Stage 2+: behavioural changes the design implies, so nobody discovers them in review.
 4. For Stage 3: which `ak-dev-*` skills and docs surfaces the implementation will need to update (from the plan's final iteration).
 
-Writes: files under docs/specs/; commits of them; one merge commit; one issue edit.
+Writes: files under docs/specs/ and docs/adr/; commits of them; one merge commit; one issue edit.
 
 The report ends with the handover block (`ak-dev-sdlc`, *Handover Block*). `Stage` is `design`, `spec` or `plan`.
 

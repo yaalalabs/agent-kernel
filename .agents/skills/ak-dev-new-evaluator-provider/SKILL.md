@@ -2,11 +2,9 @@
 name: ak-dev-new-evaluator-provider
 description: >
   Step-by-step guide for adding a new built-in test evaluator provider to Open Agent Kernel (OAK)
-  (beyond DeepEval, Opik and JEV). Use this skill when you need to give the test framework's pluggable
-  AKEvaluator interface a new first-party scoring/judge backend addressable by a short
-  config name (e.g. "trulens"), not a one-off bring-your-own evaluator. Covers implementing
-  score-based and LLM-as-judge evaluation, factory registration, configuration, optional
-  dependencies, and testing.
+  (beyond DeepEval, Opik and JEV). Use this skill when you need to give the test framework's
+  pluggable AKEvaluator interface a new first-party scoring/judge backend addressable by a short
+  config name (e.g. "trulens"), not a one-off bring-your-own evaluator.
 license: Apache-2.0
 metadata:
   author: yaalalabs

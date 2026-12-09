@@ -32,7 +32,12 @@ normative: every clause must appear in the file, and the wording may be tightene
 | `AGENTS.md`, `CONTRIBUTING.md`, `DEVELOPER_GUIDE.md`, `docs/docs/agent-skills.md` | modify |
 | `ak-py/README.md` | modify, one line (found by the docs sync of iteration 8) |
 | `.agents/skills/ak-dev-code-quality/SKILL.md`, `.agents/skills/ak-dev-sync-changelog-from-branch/SKILL.md` | modify |
-| the 12 `.agents/skills/ak-dev-new-*/SKILL.md` | modify, one line each |
+| the 12 `.agents/skills/ak-dev-new-*/SKILL.md` | modify, one line each; the description of 11 (SD36); the citations of 4 (SD35) |
+| `.agents/skills/ak-dev-architecture/SKILL.md`, `.agents/skills/ak-dev-testing-conventions/SKILL.md` | modify: the long sections move out (SD35), the description is cut (SD36) |
+| `.agents/skills/ak-dev-architecture/references/` (17 files), `.agents/skills/ak-dev-testing-conventions/test-files.md`, `ci-workflows.md` | create, from the moved sections (SD35) |
+| `.agents/skills/ak-dev-sync-skills-from-branch/SKILL.md`, `.agents/skills/ak-dev-sync-skills-and-docs-from-commit/SKILL.md`, `.github/workflows/auto-sync-skills-docs.yaml` | modify: reference files and the description rule (SD35, SD36) |
+| `docs/adr/README.md`, `template.md`, `0001` to `0007` | create (SD37) |
+| `.agents/skills/ak-dev-write-spec/templates/design.md` | modify, one line (SD37) |
 | `changelog.d/README.md` | modify, one line |
 | `scripts/changelog_fragments.py` | modify, one message string |
 
@@ -80,12 +85,11 @@ registration. `.github/skills` is a local link that git ignores (`.gitignore:8`)
 Description:
 
 ```text
-The software development life cycle (SDLC) for Open Agent Kernel: the flow from a GitHub issue to a
-merged pull request, and the rules every stage shares (issue gate, paths, review stops, definition of
-done, develop sync, consistency, writing rules, git and GitHub writes, handover block). Use this skill
-to find which stage an issue is in and which skill runs next, and load it whenever
-ak-dev-create-issue, ak-dev-write-spec, ak-dev-implement-issue, ak-dev-raise-pr or ak-dev-review-pr
-cites one of its sections.
+The software development life cycle (SDLC) for Open Agent Kernel: the flow from a GitHub issue to
+a merged pull request, and the rules every stage shares. Use this skill to find which stage an
+issue is in and which skill runs next, and load it whenever ak-dev-create-issue,
+ak-dev-write-spec, ak-dev-implement-issue, ak-dev-raise-pr or ak-dev-review-pr cites one of its
+sections.
 ```
 
 H1: `# The Development Flow: From Issue to Merged Pull Request`
@@ -195,8 +199,9 @@ Every PR needs an issue. The one exemption is a PR opened by automation (`author
 2. `ak-dev-raise-pr` runs the consistency pass and `ak-dev-review-pr` repeats it. The pass checks these pairs and,
    for each mismatch, names the stale artifact and the edit to make:
    1. the issue's `R`, `T` and `D` items against the Requirements and Definition of done of `design.md`;
-   2. `design.md` against `spec.md` (every requirement covered) and `plan.md` (every `D` in exactly one iteration,
-      or under After the pull request);
+   2. `design.md` against `spec.md` (every requirement covered), `plan.md` (every `D` in exactly one iteration, or
+      under After the pull request) and `docs/adr/` (each decision with an `ADR:` line has its record and index
+      row);
    3. `spec.md` against the code (names, config keys, behaviours, tests);
    4. the docs and changelog fragments against the code;
    5. the PR title and description against the diff and the issue.
@@ -338,15 +343,9 @@ How each fact is read:
 Rules that keep a run small, read from the stage skills. Whatever a run reads early is paid for again on every
 later call of that run.
 
-1. **A long skill is read by section, as a file.** Starting it as a skill loads all of it: `ak-dev-architecture`
-   has about 80,000 tokens and `ak-dev-testing-conventions` about 40,000. List the sections with `grep -n '^## '
-   .agents/skills/<skill>/SKILL.md` and read them by line range:
-   - `ak-dev-architecture`: always `Design Principles`, `House Patterns for New Features` and `Core Abstractions`.
-     `Directory Structure` when the change adds a file that is not a test. Any other section only when its heading
-     names a changed file, a folder that holds one, or the subject of the change.
-   - `ak-dev-testing-conventions`: every section except `Test File Organization`, a catalogue. Of that one, read
-     only the lines that `grep -n '<folder>' .agents/skills/ak-dev-testing-conventions/SKILL.md` prints for each
-     folder the change touches (`sandbox`).
+1. **A reference file of a skill is read only when the skill says so.** `ak-dev-architecture` and
+   `ak-dev-testing-conventions` keep their long parts in reference files, about 75,000 and 36,000 tokens. Each
+   `SKILL.md` says which file to read for which change. The catalogue of test files is searched, never read whole.
 2. **GitHub output is filtered where it is fetched.** A `gh` call names the fields it needs with `--json` or
    `--jq`. Unfiltered API output is not read: one inline review comment has about 3,000 tokens of it.
 3. **The diff of a PR starts at the merge base. A diff between two commits of its branch is limited to the files of
@@ -565,7 +564,7 @@ The skill keeps its file and its three stages. The changes, by section of today'
 | `## Stage 3` (`:259-294`) | The template (`:263-291`) moves to `templates/plan.md`. The rest as specified below. |
 | (new) `## After plan.md` | Add: commit the documents, because the sync needs a clean tree; run `ak-dev-sdlc`, *Develop Sync*; then edit each issue of the spec set once: add the spec folder under References, and apply any item change the requester agreed to in the issue that holds the item. The step gives the two commands of SD30. |
 | `## PR Guidance` (`:298-308`) | Delete. Its rules move to `ak-dev-raise-pr`. |
-| `## Output Expectations` (`:310-320`) | Rename to `## Output`. Keep items 1 to 4. Replace item 5 and `:320` with: the line `Writes: files under docs/specs/; commits of them; one merge commit; one issue edit.`; the report ends with the handover block; `Stage` is `design`, `spec` or `plan`. |
+| `## Output Expectations` (`:310-320`) | Rename to `## Output`. Keep items 1 to 4. Replace item 5 and `:320` with: the line `Writes: files under docs/specs/ and docs/adr/; commits of them; one merge commit; one issue edit.`; the report ends with the handover block; `Stage` is `design`, `spec` or `plan`. |
 | (new) `## Next` | With review stops on: the same skill for the next document, after the requester's word. After `plan.md`: `ak-dev-implement-issue`. |
 | `## Common Pitfalls` (`:322-339`) | Delete (SD7). |
 
@@ -574,16 +573,13 @@ Description:
 ```text
 Write the spec documents for a planned Open Agent Kernel change under
 docs/specs/<issue-number>-<short-title>/ from its GitHub issue, in three ordered stages: a design
-spec (design.md) with the design decisions and the definition of done, then an implementation spec
-(spec.md) written for the agent that implements it, then an implementation plan (plan.md) with a
-progress list, plus an optional research/ subfolder holding the supporting research behind the
-design. Use this skill when asked to write or update a design, spec, plan, or research notes for a
-feature, refactor, or fix before it is implemented, e.g. "write a design spec for issue #492" or
-"spec out the shared driver extraction".
+spec (design.md), an implementation spec (spec.md) and an implementation plan (plan.md). Use this
+skill when asked to write or update a design, spec, plan, or research notes for a feature,
+refactor, or fix before it is implemented, e.g. "write a design spec for issue #492".
 ```
 
-**Stage 1 rules** (the Prepare steps at `:86-90` stay; step 1 reads `ak-dev-architecture` by section, as
-`ak-dev-sdlc`, `token-use.md` says, SD34):
+**Stage 1 rules** (the Prepare steps at `:86-90` stay; step 1 also reads the reference files that the table of
+`ak-dev-architecture` names, SD35, and a step 4 reads the decision records, SD37):
 
 1. Start from `templates/design.md`. Remove a template's HTML comments from the written document; this holds for
    all three templates.
@@ -596,6 +592,8 @@ feature, refactor, or fix before it is implemented, e.g. "write a design spec fo
 5. One design decision is recorded for each choice a reviewer could have made differently, in the template's
    form. `Why` is written only when `Chosen` and `Rejected` do not already say it. A decision with no second
    option has a `Why` line alone (SD27).
+   A decision that meets the three conditions of `docs/adr/README.md` also gets a record there, written from
+   `docs/adr/template.md`, with its row in the index, and the decision ends with its `ADR:` line (SD37).
 6. Requirements keep today's rules (`:126-131`: pluggability, configuration reuse, components are classes, one
    diagram at most, complete but concise, testable).
 7. Definition of done is the issue's checklist copied as it is, IDs kept, the standard items line last.
@@ -605,8 +603,7 @@ feature, refactor, or fix before it is implemented, e.g. "write a design spec fo
    longer adds `- **Length:** <reason>` to its header.
 10. The writing rules of `ak-dev-sdlc` apply.
 
-**Stage 2 rules** (Steps 1, 2, 5 and 6 at `:143-165` and `:233-255` stay, tightened; Step 1 reads the two long
-skills by section, SD34):
+**Stage 2 rules** (Steps 1, 2, 5 and 6 at `:143-165` and `:233-255` stay, tightened):
 
 1. Start from `templates/spec.md`.
 2. The implementer chooses nothing: every path, name, signature, default, error message and test name is given.
@@ -657,6 +654,7 @@ A decision with no second option has a Why line alone. -->
   - Chosen: <what was chosen>.
   - Rejected: <the option> (<why not>).
   - Why: <the reason, when the two lines above do not already say it>.
+  - ADR: <`docs/adr/NNNN-<slug>.md`, only when the decision also has a record there>.
 
 ## Requirements
 
@@ -824,8 +822,7 @@ H1: `# Implement an Issue`
 
 1. Run `ak-dev-sdlc`, *Develop Sync*.
 2. Load `ak-dev-architecture`, `ak-dev-code-quality` and `ak-dev-testing-conventions`, and the `ak-dev-new-*`
-   skill of each area touched, chosen with the path table in `ak-dev-review-pr`, Step 2. The two long skills are
-   read by section (`ak-dev-sdlc`, `token-use.md`).
+   skill of each area touched, chosen with the path table in `ak-dev-review-pr`, Step 2.
 3. Full path. For the iteration the requester named, or otherwise the first unticked line of `Progress` in
    `plan.md`:
    1. Read the spec sections the iteration cites.
@@ -996,14 +993,10 @@ The skill keeps its `## Step N` headings as its steps. The changes, by section o
 Description:
 
 ```text
-Review a GitHub pull request against its linked issue (requirements and definition of done), its
-spec documents, and Open Agent Kernel's architecture, code quality, testing and security rules, check
-that the issue, the PR description, the docs and the code agree, then post the findings to the PR as
-one review with short, plainly worded comments. When the PR contains spec documents (design.md,
-spec.md, or plan.md under docs/specs/), they are reviewed first, each at its own stage's altitude,
-and any implementation is checked against them. Use this skill when given a PR number or URL to
-review, e.g. "review PR 342" or "run a review on
-https://github.com/yaalalabs/agent-kernel/pull/342".
+Review a GitHub pull request against its linked issue, its spec documents, and Open Agent Kernel's
+architecture, code quality, testing and security rules, then post the findings to the PR as one
+review. Use this skill when given a PR number or URL to review, e.g. "review PR 342" or "run a
+review on https://github.com/yaalalabs/agent-kernel/pull/342".
 ```
 
 **Step 1**
@@ -1043,9 +1036,10 @@ https://github.com/yaalalabs/agent-kernel/pull/342".
 
 1. `ak-dev-code-quality` is loaded always. `ak-dev-architecture` and `ak-dev-testing-conventions` are loaded
    when the PR changes a file under `ak-py/`, `examples/` or `ak-deployment/`. A PR with spec documents and no
-   such file loads only the House Patterns for New Features section of `ak-dev-architecture` (SD28).
-2. A rubric skill that the PR itself changes is read from the base branch. The two long ones are read by section
-   (`ak-dev-sdlc`, `token-use.md`).
+   such file loads `ak-dev-architecture` without its reference files, for its House Patterns for New Features
+   section (SD28, SD35).
+2. A rubric skill that the PR itself changes is read from the base branch. The two rubric skills say which of
+   their reference files to read for the change (SD35).
 3. New row in the path table: `changelog.d/` (repo root) to `ak-dev-sync-changelog-from-branch`.
 4. The docs row matches `docs/` except `docs/specs/`: a spec document alone does not load the docs sync skill.
 
@@ -1246,21 +1240,22 @@ Word budget for `SKILL.md` (today 3,794, cap 3,794), by section, as targets:
 
 | Section | Today | Target | As built |
 |---|---|---|---|
-| Frontmatter, title, intro, Goal, Inputs, Preconditions | 284 | 270 | 310 |
+| Frontmatter, title, intro, Goal, Inputs, Preconditions | 284 | 270 | 258 |
 | Step 1 | 189 | 290 | 441 |
-| Step 2 | 421 | 370 | 341 |
-| Step 3 | 694 | 520 | 496 |
-| Step 4 | 1,174 | 1,330 | 1,315 |
+| Step 2 | 421 | 370 | 343 |
+| Step 3 | 694 | 520 | 513 |
+| Step 4 | 1,174 | 1,330 | 1,353 |
 | Step 5 | 80 | 170 | 151 |
-| Step 6 | 48 | 130 | 217 |
+| Step 6 | 48 | 130 | 218 |
 | Step 7 | 354 | 520 | 290 |
 | Output, Next | 131 | 110 | 182 |
 | Common Pitfalls | 419 | 0 | 0 |
-| Total | 3,794 | 3,710 | 3,743 |
+| Total | 3,794 | 3,710 | 3,749 |
 
-`review-format.md` has 597 words against a cap of 600, so the two files have 4,340 together, 546 more than the
+`review-format.md` has 597 words against a cap of 600, so the two files have 4,346 together, 552 more than the
 one file had. The filtered commands (SD34) added 160 words to Steps 1, 2 and 6. Steps 1 and 6 are over their targets,
-and the room left by Steps 3 and 7 pays for it. The rules added after the trial reviews (SD29) took `SKILL.md` past its cap with the format inside
+and the room left by Steps 3 and 7 pays for it. The decision records (SD37) added 55 words to Steps 3 and 4, and
+the shorter description (SD36) took 52 from the frontmatter. The rules added after the trial reviews (SD29) took `SKILL.md` past its cap with the format inside
 it, and the format moved out (SD26). T4 and D3 cap each file on its own (DD15 of `design.md`, decided when
 the two files had 4,158 words, 364 more).
 
@@ -1404,12 +1399,11 @@ Gap map (D4). Every gap of `research/review-gaps.md` is addressed; none is left 
    "a PR with no issue uses" becomes "a PR opened by automation that has no issue uses". No
    logic changes, and `scripts/test_changelog_fragments.py` passes as it is.
 
-Verified unchanged: `ak-dev-sync-skills-from-branch` and `ak-dev-sync-skills-and-docs-from-commit` name no
-individual flow skill; `ak-dev-architecture/SKILL.md:40` stays true; `auto-sync-skills-docs.yaml`,
-`changelog-check.yaml` and `pr-title-check.yaml` read none of the changed text;
-`scripts/update_skills_version.py` scans `SKILL.md` and `evals.json` only, so the template files and the four
-reference files (`develop-sync.md`, `routing.md`, `token-use.md`, `review-format.md`) do not affect it; no test under
-`ak-py/tests` reads `.agents/skills/`.
+Verified unchanged: `changelog-check.yaml` and `pr-title-check.yaml` read none of the changed text; the first
+paragraph of *House Patterns for New Features* in `ak-dev-architecture` stays true; `scripts/update_skills_version.py`
+scans `SKILL.md` and `evals.json` under `ak-py/src/agentkernel/skills/` only, so the template files and the reference
+files of the dev skills do not affect it; no test under `ak-py/tests` reads `.agents/skills/`. The two sync skills and
+the prompt of `auto-sync-skills-docs.yaml` name no individual flow skill. They change only where SD35 and SD36 say.
 
 ### Config changes
 
@@ -1687,7 +1681,7 @@ still accepts `+<slug>` fragments; the bundled skills under `ak-py/src/agentkern
     written into `ak-dev-review-pr` Steps 1 and 6, `ak-dev-implement-issue` step 6 and `routing.md`.
   - Rejected: the rules as a section of `ak-dev-sdlc`, which is at its cap. Also rejected for this change:
     splitting the two long skills into a short `SKILL.md` and reference files. Other skills cite their sections
-    by name and neither issue asks for it, so it is left for an issue of its own.
+    by name and neither issue asks for it, so it was left for an issue of its own. The requester asked for it the same day: SD35.
   - The newest review in `ak-dev-implement-issue` step 6 is taken with `| tail -n 1` and not with `last` inside
     the jq filter: `--paginate` applies the filter to each page, so a PR with more than 30 review records (a
     reply in a thread is one) would print one result per page.
@@ -1699,6 +1693,68 @@ still accepts `+<slug>` fragments; the bundled skills under `ak-py/src/agentkern
     catalogue of test files is read only at the lines a search for the folder prints; rule 3 names the two
     diffs apart; the re-review diff takes its file list from Step 1; the commands of the implement step cover a
     linked finding that is a comment on the PR.
+- **SD35: `ak-dev-architecture` and `ak-dev-testing-conventions` keep their long sections in reference files
+  (on the requester's word, 2026-12-09; DD17 of `design.md`).**
+  - `ak-dev-architecture/SKILL.md` keeps the design principles, the house patterns, a pointer to the decision
+    records and a table of its reference files: about 4,000 tokens, from 78,700. The other 17 sections are 17
+    files under `references/`, one per section, with *Request/Reply Model*, *Tools* and *Hooks* in one file. The
+    table gives each file's content and the change that calls for it.
+  - `ak-dev-testing-conventions/SKILL.md` keeps the test patterns: about 5,300 tokens, from 41,400. The table
+    of test files (32,000 tokens) is `test-files.md`, which a run searches and never reads whole, and the
+    *CI/CD Workflows* section is `ci-workflows.md`.
+  - The text moved as it was. A script compared every line of the two files at commit `f979248a7` with the new
+    files: none is missing. Five sentences changed, each a pointer to a section that is now a file.
+  - Rule 1 of `token-use.md` is now one sentence about reference files, and the pointers to it in
+    `ak-dev-implement-issue`, `ak-dev-write-spec` and `ak-dev-review-pr` Step 2 are gone: each rubric skill says
+    itself what to read. With rule 1 as SD34 had it, a run listed the sections and chose line ranges each time,
+    and a skill started as a skill still loaded whole.
+  - Citations that named a moved section now name its file: `ak-dev-new-queue-transport`,
+    `ak-dev-new-authorizer`, `ak-dev-new-identity-provider`, `ak-dev-new-secret-provider`.
+  - So that the files stay split, `ak-dev-sync-skills-from-branch`, `ak-dev-sync-skills-and-docs-from-commit`
+    and the prompt of `auto-sync-skills-docs.yaml` list the reference files and say that a fact about one area
+    goes into that area's file. `docs/docs/agent-skills.md` says that a skill may have reference files.
+  - Rejected: one reference file for all areas (a change in one area would load the others). Rejected: a
+    split of *Core Abstractions* (14,100 tokens) and *Identity and Access* (17,900) into smaller files in this
+    change: their parts refer to each other, so a split needs rewording, not a move.
+  - Cost: while this PR is open, a change on `develop` to a section that moved conflicts with it at the next
+    develop sync, and is applied to the reference file by hand.
+- **SD36: A dev skill description says what the skill is for and when to use it, in 450 characters or fewer
+  (on the requester's word, 2026-12-09; DD17 of `design.md`).**
+  - Every session loads the 25 descriptions. They had 12,238 characters (about 3,500 tokens) and have 8,196
+    (about 2,340).
+  - Changed: `ak-dev-architecture` (1,465 to 450 characters), the 11 `ak-dev-new-*` skills that had a sentence
+    starting "Covers" (the sentence is cut and nothing else, except one clause of `ak-dev-new-authorizer`),
+    `ak-dev-testing-conventions`, `ak-dev-sdlc`, `ak-dev-write-spec`, `ak-dev-review-pr` and
+    `ak-dev-sync-changelog-from-branch`.
+  - The rule is in the authoring rules of the two sync skills, so that the commit sync keeps to it.
+  - Rejected: a lower cap of 300 characters (the triggers of `ak-dev-create-issue` and `ak-dev-raise-pr`, 443
+    and 437 characters, would lose their examples).
+- **SD37: Decisions that later changes must follow are records in `docs/adr/` (on the requester's word,
+  2026-12-09; DD18 of `design.md`).**
+  - `docs/adr/README.md` holds the three conditions for a record, six rules and the index. `template.md` gives
+    the form: `Status`, `Date`, `Source`, `Applies to`, then Context, Decision, Rejected, Consequences.
+  - Seven records to start: 0001 (this decision), 0002 to 0005 (the framework-agnostic core and the three house
+    patterns, taken from `ak-dev-architecture`), 0006 (changelog fragments, #664) and 0007 (the flow of this
+    change, DD1, DD2 and DD8). Each states only what its source states.
+  - Left out: a record for the queue pipeline of #495. Issue #959 (remove direct mode) is open, so that
+    decision is still moving and its record belongs to that change.
+  - Wiring: `ak-dev-write-spec` Stage 1 reads the index and the records that apply (Prepare, step 4) and writes
+    a record for a decision that meets the conditions; the `design.md` template has the `ADR:` line;
+    `ak-dev-review-pr` treats a departure that no design decision names as a `[blocker]` (dimension 1) and
+    a missing record as a `[suggestion]` (Step 3); pair 2 of `ak-dev-sdlc`, *Consistency*, checks the record
+    and its index row; `ak-dev-architecture` and `AGENTS.md` point to the index.
+  - A fresh agent applied the split and the records to seven scenarios on 2026-12-09 and named the intended
+    files and findings in each: a fix in one package reads `SKILL.md` of the two rubric skills and one
+    reference file, and searches the table of test files. Its report led to these changes: a one-off
+    exception to a record is a design decision that names it, and only a change of the rule supersedes it
+    (rule 3); `Applies to` of five records names what a change touches, so that a bug fix reads none of them;
+    the numbering rule covers two branches that take the same number; a decision that only applies a record
+    gets none of its own; the review reads the records at the PR head. `ak-dev-write-spec` no longer carries
+    its own list of the `ak-dev-new-*` kinds, which had fallen four behind: it points to the path table of
+    the review skill.
+  - Rejected: a `Proposed` status (the PR that merges a record is its review). Rejected:
+    records written at merge by a separate step (the design that makes the decision is where a reviewer reads
+    it first, as DD5 says).
 
 ## Error handling
 
@@ -1739,6 +1795,13 @@ trial.
 6. Docs build: `cd docs && npm run build` passes (it fails on broken links and bad MDX).
 7. Trials: D6, D7, D8 and D9 in the Done map.
 8. `cd scripts && python test_changelog_fragments.py` passes.
+9. The rubric skills: `wc -w` prints 2,000 or fewer for `ak-dev-architecture/SKILL.md` and 2,400 or fewer for
+   `ak-dev-testing-conventions/SKILL.md`; `ls .agents/skills/ak-dev-architecture/references | wc -l` prints 17, and
+   each of the 17 names is in the table of `SKILL.md`.
+10. Descriptions: no `description` in `.agents/skills/*/SKILL.md` is longer than 450 characters, counted with
+    the folded lines joined by one space.
+11. Decision records: `ls docs/adr/0*.md | wc -l` prints 7, each has a row in the index of `docs/adr/README.md`,
+    and `wc -w` prints 300 or fewer for each.
 
 ## Done map
 
@@ -1754,5 +1817,7 @@ trial.
 | D8 | Two posted reviews, linked in the PR; a script over their comments finds no first line over 120 characters and no nested bullet; the maintainer marks no comment unclear. Listed under After the pull request in `plan.md`, as are D9 and D11. |
 | D9 | Two develop sync reports in the PR description, under Additional Notes. |
 | D10 | Testing 4, 5 and 6; each edit under Consumer changes is present. |
+| D12 | Testing 9 and 10. |
+| D13 | Testing 11; `grep -l 'docs/adr/README.md'` finds `ak-dev-write-spec/SKILL.md`, `ak-dev-review-pr/SKILL.md` and `ak-dev-architecture/SKILL.md`. |
 | D11 | The consistency pass of `ak-dev-raise-pr` reports no mismatch between #881, #882, the PR description and the skills. |
 | Standard items | The PR description states each item as done or `n/a` with the reason given in `design.md`. |

@@ -24,6 +24,7 @@ A decision with no second option has a Why line alone. -->
   - Chosen: <what was chosen>.
   - Rejected: <the option> (<why not>).
   - Why: <the reason, when the two lines above do not already say it>.
+  - ADR: <`docs/adr/NNNN-<slug>.md`, only when the decision also has a record there>.
 
 ## Requirements
 
