@@ -65,7 +65,7 @@ line and setting `project_id` in `config.yaml`.
 Scale the runner by starting more of them: Pub/Sub has no partition ceiling. Locally the runner
 pulls requests. On Cloud Run the `io` side is what `CloudRun.run()` starts, and the runner is a
 second service that Pub/Sub pushes each request to, started by `CloudRunAgentRunner.run()` (see the
-ak-gcp modules' `queue_mode`).
+ak-gcp modules).
 
 ## The tester
 

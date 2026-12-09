@@ -1,10 +1,9 @@
-# Queue Mode Resources
-# This file orchestrates SQS queues, agent runner, and related resources for queue-based execution
+# Queues and the agent runner
+# Every request goes through the SQS Input Queue to the agent runner ECS service, which runs the agent.
 
 # SQS Queues Module
 
 module "queues" {
-  count  = var.queue_mode ? 1 : 0
   source = "./modules/queues"
 
   prefix = var.prefix
@@ -21,7 +20,6 @@ module "queues" {
 # Agent Runner Module
 
 module "agent_runner" {
-  count  = var.queue_mode ? 1 : 0
   source = "./modules/agent-runner"
 
   prefix = var.prefix
@@ -35,10 +33,10 @@ module "agent_runner" {
   ecs_cluster_arn  = module.ecs.cluster_arn
   ecs_cluster_name = module.ecs.cluster_name
 
-  input_queue_url  = module.queues[0].input_queue_url
-  input_queue_arn  = module.queues[0].input_queue_arn
-  output_queue_url = module.queues[0].output_queue_url
-  output_queue_arn = module.queues[0].output_queue_arn
+  input_queue_url  = module.queues.input_queue_url
+  input_queue_arn  = module.queues.input_queue_arn
+  output_queue_url = module.queues.output_queue_url
+  output_queue_arn = module.queues.output_queue_arn
 
   redis_url                      = local.redis_url
   valkey_url                     = local.valkey_url

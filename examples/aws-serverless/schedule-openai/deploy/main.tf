@@ -14,8 +14,6 @@ module "serverless_agents" {
   private_subnet_ids   = var.private_subnet_ids
 
   # ---- Queue Mode ----
-  # Mandatory for scheduling: EventBridge Scheduler delivers each occurrence to the Input Queue.
-  queue_mode     = true
   execution_mode = "rest_sync"
 
   # ---- Stores ----

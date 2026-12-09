@@ -12,9 +12,8 @@ module "containered_agents" {
   private_subnet_ids   = var.private_subnet_ids
   product_display_name = "AK Google ADK Containered Example"
 
-  # Queue mode: an SQS input and output queue, a DynamoDB response store, and an agent runner service
-  # beside the rest service. Every request goes through the queue to the agent runner.
-  queue_mode     = true
+  # The module always creates an SQS input and output queue, a DynamoDB response store, and an agent runner
+  # service beside the rest service. Every request goes through the queue to the agent runner.
   execution_mode = "rest_sync"
 
   queue_config = {

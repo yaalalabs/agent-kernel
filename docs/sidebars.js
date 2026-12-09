@@ -69,6 +69,7 @@ const sidebars = {
       items: [
         'deployment/overview',
         'deployment/local',
+        'deployment/migrate-to-queue-mode',
         {
           type: 'category',
           label: 'AWS',

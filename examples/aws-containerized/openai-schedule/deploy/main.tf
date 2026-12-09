@@ -39,8 +39,6 @@ module "containerized_agents" {
   create_dynamodb_memory_table = true
 
   # ---- Queue Mode ----
-  # Mandatory for scheduling: EventBridge Scheduler delivers each occurrence to the Input Queue.
-  queue_mode     = true
   execution_mode = "rest_sync"
 
   # ---- Scheduling ----

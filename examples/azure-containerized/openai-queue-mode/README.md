@@ -13,7 +13,7 @@ client -> APIM -> edge app (app_io_handler.py) -> Service Bus "input" -> agent r
 
 ## Deployed Resources
 
-The `ak-containerized/azurerm` module with `queue_mode = true` deploys:
+The `ak-containerized/azurerm` module deploys:
 
 - **Edge Container App**: REST (`IOHandler.run()`), the image's default command
 - **Agent runner Container App**: `AgentRunner.run()` in the same image, no ingress, scaled by a KEDA

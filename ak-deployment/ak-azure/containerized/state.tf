@@ -36,9 +36,9 @@ locals {
   function_subnet_id   = var.vnet_id != null ? data.azurerm_subnet.function_subnet[0].id : module.vnet[0].private_subnet_ids[1]
 
   # Redis configuration
-  redis_url      = var.create_redis_cluster == true ? module.redis[0].url : null
-  redis_password = var.create_redis_cluster == true ? module.redis[0].primary_key : null
-  full_redis_url = var.create_redis_cluster == true ? module.redis[0].full_redis_url : null
+  redis_url      = module.redis.url
+  redis_password = module.redis.primary_key
+  full_redis_url = module.redis.full_redis_url
 
   # CosmosDB configuration
   cosmosdb_table_name        = var.create_cosmosdb_cluster == true ? module.cosmos[0].table_name : null
@@ -64,9 +64,8 @@ module "vnet" {
   tags                 = var.tags
 }
 
-# Redis Module (optional)
+# Redis: the response store the edge waits on, and the session store when config.yaml selects redis
 module "redis" {
-  count                    = var.create_redis_cluster == true ? 1 : 0
   source                   = "yaalalabs/ak-common/azurerm//modules/redis"
   region                         = var.region
   version                  = "0.10.2"

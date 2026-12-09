@@ -14,8 +14,7 @@ module "serverless_agents" {
   vpc_id               = var.vpc_id
   private_subnet_ids   = var.private_subnet_ids
 
-  # Queue mode: creates the SQS input and output queues and the agent runner and response handler Lambdas
-  queue_mode     = true
+  # The module always creates the SQS input and output queues and the agent runner and response handler Lambdas
   execution_mode = "rest_sync"
 
   # The response store is the shared example Redis named in config.yaml (execution.response_store)

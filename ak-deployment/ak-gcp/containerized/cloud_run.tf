@@ -124,9 +124,8 @@ resource "google_cloud_run_v2_service" "service" {
           cpu    = var.cpu
           memory = var.memory
         }
-        # Queue mode: the response handler thread pulls replies between requests, so its CPU must
-        # stay allocated. null leaves the attribute unset outside queue mode.
-        cpu_idle = var.queue_mode ? false : null
+        # The response handler thread pulls replies between requests, so its CPU must stay allocated.
+        cpu_idle = false
       }
 
       # Health check — like the ALB target group health check

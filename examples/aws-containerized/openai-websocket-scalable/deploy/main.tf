@@ -28,7 +28,6 @@ module "containerized_agents" {
   }
 
   # Queue mode + WebSocket
-  queue_mode     = true
   execution_mode = "async" # see ../../openai-stream-queue-mode for the message_type = "delta" (token-by-token) variant
   ws_chat_route  = "chat"
 

@@ -56,7 +56,6 @@ Scheduling needs Terraform **and** `config.yaml` to agree, exactly like thread s
 1. **`deploy/main.tf`** sets the flags, which provision the backends and inject their coordinates:
 
    ```hcl
-   queue_mode                     = true   # mandatory: occurrences arrive on the Input Queue
    enable_scheduling              = true
    create_dynamodb_schedule_table = true
    ```

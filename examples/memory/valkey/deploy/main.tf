@@ -15,8 +15,7 @@ module "serverless_agents" {
   private_subnet_ids    = var.private_subnet_ids
   region                = var.region
 
-  # Queue mode: creates the SQS input and output queues and the agent runner and response handler Lambdas
-  queue_mode     = true
+  # The module always creates the SQS input and output queues and the agent runner and response handler Lambdas
   execution_mode = "rest_sync"
 
   # The response store reuses the Valkey cluster created above; Terraform injects its URL

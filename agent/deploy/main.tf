@@ -41,9 +41,8 @@ module "containered_agents" {
   throttling_rate_limit  = 50
   throttling_burst_limit = 50
 
-  # Queue mode: an SQS input and output queue, a DynamoDB response store, and an agent runner service
-  # beside the rest service. Every request goes through the queue to the agent runner.
-  queue_mode     = true
+  # The module always creates an SQS input and output queue, a DynamoDB response store, and an agent runner
+  # service beside the rest service. Every request goes through the queue to the agent runner.
   execution_mode = "rest_sync"
 
   queue_config = {

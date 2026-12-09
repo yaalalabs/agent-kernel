@@ -14,8 +14,7 @@ module "serverless_agents" {
   product_display_name                    = "Agent Kernel OpenAI Multimodal with DynamoDB"
   region                                  = var.region
 
-  # Queue mode: creates the SQS input and output queues and the agent runner and response handler Lambdas
-  queue_mode     = true
+  # The module always creates the SQS input and output queues and the agent runner and response handler Lambdas
   execution_mode = "rest_sync"
 
   # A DynamoDB table for the replies; Terraform injects its name

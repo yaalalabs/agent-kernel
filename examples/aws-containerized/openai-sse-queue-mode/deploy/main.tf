@@ -39,7 +39,6 @@ module "containerized_agents" {
   }
 
   # Queue mode + SSE: rest_sync holds the request open, delta makes the reply chunked.
-  queue_mode     = true
   execution_mode = "rest_sync"
   message_type   = "delta"
 

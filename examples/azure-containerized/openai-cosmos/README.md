@@ -65,8 +65,6 @@ region = "eastus"
 prefix        = "ak-oai-dev-examples"        # Used in resource names
 
 # Feature flags
-queue_mode = true              # an edge and an agent runner over Service Bus
-create_redis_cluster = true     # the response store the edge waits on
 create_cosmosdb_cluster = true  # Required for agent memory
 
 # Environment configuration

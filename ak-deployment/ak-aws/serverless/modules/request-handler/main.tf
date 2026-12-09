@@ -188,10 +188,9 @@ resource "aws_iam_role_policy_attachment" "lambda_websocket_connections_dynamodb
   policy_arn = aws_iam_policy.lambda_websocket_connections_dynamodb_policy[0].arn
 }
 
-# SQS permissions for RequestHandler Lambda (conditional on queue_mode)
+# SQS permissions for RequestHandler Lambda: it puts every request on the input queue
 resource "aws_iam_policy" "lambda_sqs_policy" {
-  count = var.queue_mode ? 1 : 0
-  name  = "${var.prefix}-${var.function_name}-sqs"
+  name = "${var.prefix}-${var.function_name}-sqs"
   
   policy = jsonencode({
     Version = "2012-10-17"
@@ -209,9 +208,19 @@ resource "aws_iam_policy" "lambda_sqs_policy" {
 }
 
 resource "aws_iam_role_policy_attachment" "lambda_sqs_attachment" {
-  count      = var.queue_mode ? 1 : 0
   role       = aws_iam_role.lambda_role.name
-  policy_arn = aws_iam_policy.lambda_sqs_policy[0].arn
+  policy_arn = aws_iam_policy.lambda_sqs_policy.arn
+}
+
+# These two lost their count when queue mode became the only mode (#959): keep their state.
+moved {
+  from = aws_iam_policy.lambda_sqs_policy[0]
+  to   = aws_iam_policy.lambda_sqs_policy
+}
+
+moved {
+  from = aws_iam_role_policy_attachment.lambda_sqs_attachment[0]
+  to   = aws_iam_role_policy_attachment.lambda_sqs_attachment
 }
 
 # Scheduling permissions (management routes: amend/cancel reach EventBridge Scheduler)

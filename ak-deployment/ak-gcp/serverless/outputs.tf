@@ -34,16 +34,16 @@ output "authorizer_status" {
 }
 
 output "input_topic" {
-  description = "Pub/Sub topic carrying chat requests (queue mode only)"
-  value       = var.queue_mode ? module.pubsub[0].topics["input"] : null
+  description = "Pub/Sub topic carrying chat requests"
+  value       = module.pubsub.topics["input"]
 }
 
 output "output_topic" {
-  description = "Pub/Sub topic carrying agent replies (queue mode only)"
-  value       = var.queue_mode ? module.pubsub[0].topics["output"] : null
+  description = "Pub/Sub topic carrying agent replies"
+  value       = module.pubsub.topics["output"]
 }
 
 output "agent_runner_service" {
-  description = "Name of the agent-runner Cloud Run service (queue mode only)"
-  value       = var.queue_mode ? module.agent_runner[0].service_name : null
+  description = "Name of the agent-runner Cloud Run service"
+  value       = module.agent_runner.service_name
 }

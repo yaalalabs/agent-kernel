@@ -3,7 +3,7 @@
 #   Pub/Sub and answers with the reply once it is stored in Memorystore;
 # - the agent runner (agent_runner.command, app.runner -> CloudRunAgentRunner.run()): a private
 #   service Pub/Sub pushes each request to. It runs the agents and publishes the reply.
-# Both scale to zero. queue_mode is the module's default; Memorystore is created as the reply store.
+# Both scale to zero. Memorystore is created as the reply store.
 module "serverless_agents" {
   source  = "yaalalabs/ak-serverless/google"
   version = "0.10.2"
@@ -17,9 +17,7 @@ module "serverless_agents" {
   container_port       = 8000
   memory               = "512Mi"
   product_display_name = "AK OpenAI Queue Mode Example"
-
-  queue_mode     = true # the default, shown for clarity
-  execution_mode = "rest_sync"
+  execution_mode       = "rest_sync"
 
   # A request waits for its reply, which includes a cold start of the runner after a quiet spell.
   # config.yaml's response store waits up to 100 s, inside this 110 s gateway deadline.

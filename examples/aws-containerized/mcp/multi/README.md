@@ -69,7 +69,6 @@ module "containered_agents" {
   ssm_enabled = true
 
   # Every request goes through SQS to the agent runner service
-  queue_mode     = true
   execution_mode = "rest_sync"
 
   # REST service (container build and networking): the REST API and the MCP server

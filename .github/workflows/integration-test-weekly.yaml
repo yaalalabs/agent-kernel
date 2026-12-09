@@ -524,6 +524,11 @@ jobs:
           cp app.py dist-rest-service/data
           cp app_agent_runner.py dist-agent-runner/data
 
+      - name: Inject dependencies
+        if: env.PROVISION_E2E_MESSAGING == 'true'
+        # Deploy the harness against this checkout's Terraform modules, as the example jobs do.
+        run: python3 scripts/deploy/inject_dependencies.py
+
       - name: Deploy e2e messaging app
         if: env.PROVISION_E2E_MESSAGING == 'true'
         working-directory: e2e/app/deploy

@@ -83,7 +83,6 @@ region = "us-central1"
 prefix        = "demo-dev-api"          # Used in resource names
 
 # Feature flags
-create_redis_cluster = false    # Redis not needed for this example
 create_firestore_database = true # Required for agent memory
 
 # Environment configuration

@@ -69,9 +69,8 @@ module "containerd_agent" {
   container_port              = 8000
   container_health_check_path = "/health"
 
-  # Edge + agent runner over Service Bus; Redis holds sessions and the replies the edge waits for.
-  queue_mode           = true
-  create_redis_cluster = true
+  # The module runs the edge and an agent runner over Service Bus; Redis holds sessions and the replies
+  # the edge waits for.
   # No Cosmos DB: the Cosmos module's private DNS zone has a fixed name, so only one deployment per resource
   # group can create it, and the openai-cosmos example holds it in the resource group the weekly tests share.
   create_cosmosdb_cluster = false

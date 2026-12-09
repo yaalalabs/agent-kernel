@@ -13,7 +13,6 @@ module "serverless_agents" {
   prefix                       = var.prefix
   product_display_name         = "Waste Sorting Assistant"
   region                       = var.region
-  queue_mode                   = true
   execution_mode               = "rest_sync"
   create_dynamodb_memory_table = true
 

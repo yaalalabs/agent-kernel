@@ -14,8 +14,7 @@ module "serverless_agents" {
   private_subnet_ids   = var.private_subnet_ids
   product_display_name = "AK Langraph Serverless Example"
 
-  # Queue mode: creates the SQS input and output queues and the agent runner and response handler Lambdas
-  queue_mode     = true
+  # The module always creates the SQS input and output queues and the agent runner and response handler Lambdas
   execution_mode = "rest_sync"
 
   # The response store is the shared example Redis named in config.yaml (execution.response_store)

@@ -14,9 +14,8 @@ module "containered_agents" {
   create_redis_cluster = true
   enable_mcp_server    = true # endpoint = /<api_base_path>/<api_version>/mcp
 
-  # Queue mode: an SQS input and output queue, a DynamoDB response store, and an agent runner service
-  # beside the rest service. Every request goes through the queue to the agent runner.
-  queue_mode     = true
+  # The module always creates an SQS input and output queue, a DynamoDB response store, and an agent runner
+  # service beside the rest service. Every request goes through the queue to the agent runner.
   execution_mode = "rest_sync"
 
   queue_config = {

@@ -249,8 +249,6 @@ The Agent Runner automatically scales based on queue backlog per task.
 
 **Enable autoscaling in `deploy/main.tf`:**
 ```hcl
-queue_mode = true
-
 scaling_config = {
   enabled            = true
   min_count          = 1   # Minimum tasks (0 to scale to zero)
