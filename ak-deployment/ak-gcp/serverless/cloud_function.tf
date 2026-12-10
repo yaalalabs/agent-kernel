@@ -135,7 +135,8 @@ resource "google_cloud_run_v2_service" "service" {
         }
         initial_delay_seconds = 5
         period_seconds        = 10
-        failure_threshold     = 3
+        # Python imports alone take ~20 s on a cold start; allow ~2 min, like the agent runner.
+        failure_threshold = 12
       }
 
       liveness_probe {
