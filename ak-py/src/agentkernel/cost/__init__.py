@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 _LAZY_EXPORTS = {
     "AttributionResolver": ".attribution",
     "BudgetChangeAuthorizer": ".budget",
+    "BudgetChangeRequest": ".handler",
     "BudgetChangeAuthorizerFactory": ".budget",
     "GatewayAttributionError": ".errors",
     "GatewayLiteLLM": ".client",
@@ -30,6 +31,7 @@ _LAZY_EXPORTS = {
     "Attribution": ".model",
     "Budget": ".model",
     "BudgetChange": ".model",
+    "CostRESTRequestHandler": ".handler",
     "CostManager": ".manager",
     "KeyRecord": ".model",
     "ModelUsage": ".model",
@@ -49,6 +51,7 @@ if TYPE_CHECKING:  # pragma: no cover: static resolution only, preserves lazines
     from .gateway.agentgateway import AgentgatewayGateway
     from .gateway.base import GatewayCapabilities, LLMGateway, LLMGatewayFactory
     from .gateway.litellm import LiteLLMGateway
+    from .handler import BudgetChangeRequest, CostRESTRequestHandler
     from .keys.dynamodb import DynamoDBUserKeyStore
     from .keys.in_memory import InMemoryUserKeyStore
     from .keys.manager import UserKeyManager
