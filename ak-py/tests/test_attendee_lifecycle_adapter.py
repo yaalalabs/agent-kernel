@@ -1518,3 +1518,83 @@ def test_mask_media_token_installs_the_filter_once_on_a_logger_named_or_given():
 
     assert [type(f) for f in logger.filters] == [_MediaTokenLogFilter]
     logger.filters.clear()
+
+
+class TestSeveralMeetingsAtOnce:
+    """One server, several meetings at the same time: each its own edge, session, media socket and principal, as LiveKit rooms are."""
+
+    MEETINGS = [("aaa-bbbb-ccc", "nonce-a", "bot_a"), ("ddd-eeee-fff", "nonce-d", "bot_d"), ("ggg-hhhh-iii", "nonce-g", "bot_g")]
+
+    @staticmethod
+    def _of(body: dict, session: str, nonce: str, bot: str) -> dict:
+        return {**body, "bot_id": bot, "bot_metadata": {"ak_session_id": session, "ak_media_nonce": nonce}}
+
+    @pytest.fixture
+    def hosted(self):
+        from agentkernel.pipeline.thread_runner import ThreadRunner
+        from agentkernel.pipeline.transport.in_memory import InMemoryTransport
+
+        InMemoryTransport.reset()
+        ThreadRunner.shutdown_event.clear()
+        adapter = AttendeeLifecycleAdapter(url="http://attendee:8000", public_url=PUBLIC_URL, api_key="k", webhook_secret=SECRET)
+        handler = EdgeLifecycleRESTRequestHandler(adapter)
+        app = FastAPI()
+        app.include_router(handler.get_router())
+        # The media tests' client: it waits for each socket's handler to return, so TestClient does not cancel it on exit.
+        client = TestMediaSocket._SettlingClient(TestMediaSocket._HandlerTracker(app))
+
+        def send(body):
+            return client.post("/attendee/webhook", json=body, headers={"X-Webhook-Signature": sign_payload(body, SECRET_BYTES)})
+
+        yield adapter, handler, client, send
+        for runner in list(handler._runners.values()):
+            runner.stop()
+        _wait_until(lambda: not handler._runners, timeout=10)
+        InMemoryTransport.reset()
+        ThreadRunner.shutdown_event.clear()
+
+    def test_each_meeting_gets_its_own_edge_socket_and_session_and_one_ending_leaves_the_others(self, hosted):
+        from agentkernel.pipeline.envelope import QueueName
+        from agentkernel.pipeline.transport.in_memory import InMemoryTransport
+
+        adapter, handler, client, send = hosted
+        for session, nonce, bot in self.MEETINGS:
+            assert send(self._of(_state_change(), session, nonce, bot)).status_code == 200
+        _wait_until(lambda: all(getattr(StatefulEdgeRegistry.get(s), "ready", False) for s, _, _ in self.MEETINGS))
+
+        edges = {session: StatefulEdgeRegistry.get(session) for session, _, _ in self.MEETINGS}
+        assert len({id(edge) for edge in edges.values()}) == 3
+        assert {(s, e.media_nonce, e._bot_id) for s, e in edges.items()} == set(self.MEETINGS)
+        assert len({e._loop for e in edges.values()}) == 3  # each edge on its own thread and loop
+
+        urls = {s: f"/attendee/media/{s}?nonce={n}&token={adapter.media_token(s, n)}" for s, n, _ in self.MEETINGS}
+        with client.websocket_connect(urls["aaa-bbbb-ccc"]) as a, client.websocket_connect(urls["ddd-eeee-fff"]) as d:
+            with client.websocket_connect(urls["ggg-hhhh-iii"]) as g:
+                _wait_until(lambda: all(e._link is not None for e in edges.values()))
+                for socket, (_, _, bot) in zip((a, d, g), self.MEETINGS):
+                    socket.send_text(_mixed_audio(chunk=PCM * 5, bot_id=bot))  # enough for one input batch
+
+                consumer = InMemoryTransport().create_consumer(QueueName.INPUT)
+                seen: dict[str, set] = {}
+
+                def collect():
+                    for message in consumer.fetch(10, 0.1):
+                        body = json.loads(message.body)
+                        principal = body.get("principal") or {}
+                        if principal.get("subject") == "meeting":
+                            seen.setdefault(body["session_id"], set()).add(principal.get("namespace"))
+                    return len(seen) == 3
+
+                _wait_until(collect)
+                # Each meeting's audio is its own session, under a principal scoped by that session.
+                assert seen == {s: {s} for s, _, _ in self.MEETINGS}
+
+                # The first meeting ends; the other two keep their edges and sockets.
+                stop = self._of(_state_change("post_processing", "meeting_ended", old_state="joined_recording"), *self.MEETINGS[0])
+                assert send(stop).status_code == 200
+                _wait_until(lambda: "aaa-bbbb-ccc" not in handler._runners, timeout=10)
+
+                assert StatefulEdgeRegistry.get("aaa-bbbb-ccc") is None
+                for session in ("ddd-eeee-fff", "ggg-hhhh-iii"):
+                    edge = StatefulEdgeRegistry.get(session)
+                    assert edge is edges[session] and edge.ready and not edge.ending and edge._link is not None

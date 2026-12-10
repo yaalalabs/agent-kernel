@@ -21,6 +21,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from secrets import token_urlsafe
 from typing import Any, ClassVar
 from urllib.parse import quote, urlsplit
@@ -42,6 +43,13 @@ WEBHOOK_PATH = "/attendee/webhook"
 MEDIA_PATH = "/attendee/media/{session_id}"
 # Cap on inbound requests staged for the sender task (~6 s of audio); only reached when the broker is slow or down.
 MAX_PENDING_REQUESTS = 64
+
+
+def _describe(error: BaseException) -> str:
+    """An exception for a log line: its type, and Attendee's status code for a refusal; never its message, which may carry a provider's text."""
+    if isinstance(error, httpx.HTTPStatusError):
+        return f"{type(error).__name__} {error.response.status_code}"
+    return type(error).__name__
 
 
 class _AttendeeClient:
@@ -299,6 +307,12 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         self._connected = False
         self._pending: "asyncio.Queue | None" = None
         self._sender_task: asyncio.Task | None = None
+        # The one worker thread every queue send runs on, in order (spec #1035 §5, End). Its own executor, not ``asyncio.to_thread``:
+        # ``asyncio.run`` waits for the default executor, so a send stuck in a slow broker would keep the edge's thread, and a
+        # replacement edge for the session, waiting after the wait for it gave up.
+        self._send_executor: ThreadPoolExecutor | None = None
+        # The one release ``start()`` and ``stop()`` both await, so only it decides whether the staged frames were sent.
+        self._release_task: asyncio.Task | None = None
         self._background_tasks: set[asyncio.Task] = set()
         self._watchdog: asyncio.Task | None = None
         # The current media socket. Assigned only on the edge's loop; read by the Response Handler thread, which calls only its
@@ -346,6 +360,7 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         self._loop = asyncio.get_running_loop()
         self._init_producer()
         self._pending = asyncio.Queue(maxsize=MAX_PENDING_REQUESTS)
+        self._send_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"attendee-send-{self.session_id}")
         self._sender_task = asyncio.create_task(self._drain_requests())
         self._connected = True
         self._arm_watchdog()
@@ -402,11 +417,21 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
             _log.warning(f"on_meeting_ended took longer than {self.MEETING_ENDED_HOOK_TIMEOUT_SECONDS}s in session {self.session_id}; continuing")
         except asyncio.CancelledError:
             raise
-        except Exception:
-            _log.exception(f"The Attendee hook on_meeting_ended failed in session {self.session_id}")
+        except Exception as e:
+            _log.error(f"The Attendee hook on_meeting_ended failed in session {self.session_id}: {type(e).__name__}")
+            _log.debug("on_meeting_ended traceback", exc_info=True)
 
     async def _release(self) -> None:
-        """Send the end-of-session control, stop the background work, and close the media socket."""
+        """Send the end-of-session control, stop the background work, and close the media socket; once.
+
+        ``start()`` (the stop event) and ``stop()`` (the host) can both get here, one while the other waits for the staged frames:
+        whichever comes first creates the one release and both await it, so the sender is never stopped while the release waits on it.
+        """
+        if self._release_task is None:
+            self._release_task = asyncio.ensure_future(self._release_once())
+        await asyncio.shield(self._release_task)
+
+    async def _release_once(self) -> None:
         self._flush_tail()
         await self._send_session_end()
         if self._sender_task:
@@ -417,6 +442,13 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         link, self._link = self._link, None
         if link is not None:
             link.close()
+        if self._send_executor is not None:
+            # A send still in the broker finishes on its own; frames not yet handed to the thread are dropped with the session.
+            self._send_executor.shutdown(wait=False, cancel_futures=True)
+
+    async def _send(self, message: Any) -> None:
+        """Hand one message to the queue on the edge's send thread, behind every earlier one."""
+        await asyncio.get_running_loop().run_in_executor(self._send_executor, self._producer.enqueue, self.name, message, self.source)
 
     async def _send_session_end(self) -> None:
         """Send the end-of-session control once, behind the frames already staged, so the pool closes the session now.
@@ -438,14 +470,12 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
                 )
                 return
         try:
-            await asyncio.wait_for(
-                asyncio.to_thread(self._producer.enqueue, self.name, self._enqueue_end(), self.source),
-                timeout=self.SESSION_END_TIMEOUT_SECONDS,
-            )
+            # On the send thread too, so it can never pass a frame still being sent.
+            await asyncio.wait_for(self._send(self._enqueue_end()), timeout=self.SESSION_END_TIMEOUT_SECONDS)
         except asyncio.TimeoutError:
             _log.warning(f"The end-of-session control for session {self.session_id} was not accepted within {self.SESSION_END_TIMEOUT_SECONDS}s")
         except Exception as e:
-            _log.warning(f"Could not send the end-of-session control for session {self.session_id}: {e}")
+            _log.warning(f"Could not send the end-of-session control for session {self.session_id}: {_describe(e)}")
 
     # -- the media socket, called by AttendeeLifecycleAdapter on the API server's loop -------------
 
@@ -530,7 +560,7 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         try:
             await self._leave("media_lost")
         except RuntimeError as e:
-            _log.warning(f"Could not make the bot leave session {self.session_id}: {e}")
+            _log.warning(f"Could not make the bot leave session {self.session_id}: {_describe(e)}")
             self._set_meeting_over("media_lost")
             if self._stop_event is not None:
                 self._stop_event.set()
@@ -647,9 +677,9 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         while True:
             inbound = await self._pending.get()
             try:
-                await asyncio.to_thread(self._producer.enqueue, self.name, inbound, self.source)
-            except Exception:
-                _log.exception(f"Failed to enqueue request for session {self.session_id}")
+                await self._send(inbound)
+            except Exception as e:
+                _log.error(f"Failed to enqueue request for session {self.session_id}: {_describe(e)}")
             finally:
                 self._pending.task_done()
 
@@ -677,8 +707,9 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
             self._interrupted = False
             self._audio_carry.clear()
             self._clear_playback()
-            # The error can carry a provider's raw message, and a meeting has guests from outside: the log gets it, the chat does not.
-            _log.warning(f"Realtime error in session {self.session_id}: {chunk.error}")
+            # The error can carry a provider's raw message: the realtime connection logs it where it happened, and neither this log nor
+            # the chat (a meeting has guests from outside) repeats it.
+            _log.warning(f"Realtime error in session {self.session_id}; the meeting chat gets the generic message")
             await self.deliver_error(self.ERROR_MESSAGE, reply_context)
             return
 
@@ -768,8 +799,10 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
             await hook(*args)
         except asyncio.CancelledError:
             raise
-        except Exception:
-            _log.exception(f"The Attendee hook {getattr(hook, '__name__', hook)} failed in session {self.session_id}")
+        except Exception as e:
+            name = getattr(hook, "__name__", "hook")
+            _log.error(f"The Attendee hook {name} failed in session {self.session_id}: {type(e).__name__}")
+            _log.debug(f"{name} traceback", exc_info=True)
 
     def _in_background(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task:
         """Run ``coro`` on the edge's loop; cancelled on release."""
@@ -786,7 +819,7 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         try:
             await self.send_chat(text)
         except Exception as e:
-            _log.warning(f"Could not post to the meeting chat of session {self.session_id}: {e}")
+            _log.warning(f"Could not post to the meeting chat of session {self.session_id}: {_describe(e)}")
 
     async def on_participant_joined(self, participant: dict[str, Any]) -> None:
         """A participant joined the meeting. ``participant`` is Attendee's participant event; does nothing by default."""
@@ -885,7 +918,7 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         try:
             await self._client.leave(bot_id)
         except Exception as e:
-            _log.warning(f"Could not make the Attendee bot leave session {self.session_id}: {e}")
+            _log.warning(f"Could not make the Attendee bot leave session {self.session_id}: {_describe(e)}")
         finally:
             self._call_on_loop(self._set_meeting_over, reason)
             if self._stop_event is not None:

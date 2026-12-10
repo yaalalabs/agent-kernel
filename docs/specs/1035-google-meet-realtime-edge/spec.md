@@ -313,10 +313,10 @@ log lines, so the later lift into a shared base is a move (design §3, the decla
 | Member | LiveKit source | Difference |
 |---|---|---|
 | `_stage_request(request, participant_identity=None)` | `livekit/adapter.py:391-404` | `namespace=self.session_id` where LiveKit has `self._api_key` (the one expression a lift turns into a property); one added keyword, `request_id: str \| None = None`, after LiveKit's parameters, which sets the staged `InboundRequest.request_id` when given |
-| `_drain_requests`, `_pending` (`MAX_PENDING_REQUESTS`), `_sender_task` | `:406-416`, `:182-183` | none |
+| `_drain_requests`, `_pending` (`MAX_PENDING_REQUESTS`), `_sender_task` | `:406-416`, `:182-183` | sends through `_send`, on the edge's one-thread `_send_executor`, not `asyncio.to_thread` (see End) |
 | input batching (`_input_batch_ms`, `_input_batch_bytes`, tail flush) | `:105-107`, `:363-389` | fed by media messages, not an `rtc.AudioStream` |
-| `_send_session_end`, `_end_sent`, `_connected` | `:260-287` | none |
-| `_stop_event`, `ending`, `_release` | `:179`, `:228-258` | `_release` closes the media link instead of leaving rooms |
+| `_send_session_end`, `_end_sent`, `_connected` | `:260-287` | the control goes through `_send`, behind any frame still being sent |
+| `_stop_event`, `ending`, `_release` | `:179`, `:228-258` | `_release` closes the media link instead of leaving rooms, and is one shared task (see End) |
 | `_in_background`, `_background_tasks` | `:587-591` | none |
 | `opening_prompt(participant_identity)` | `:337-342` | called with `MEETING_SPEAKER`; see Opening |
 
@@ -472,7 +472,12 @@ watchdog. The watchdog is one background task: while no link is attached for `ME
 own: its client tries 30 times, 10 s apart (`bot_websocket_client.py:39-40`, `:88-119`), then marks the socket
 `FAILED` and never reconnects (`:127`, `:130-133`). Leaving at that point takes a bot that can no longer hear or speak out of
 the meeting instead of leaving it there silent. `_release()` sends the end-of-session control once behind the staged
-input, cancels the sender and background tasks, and closes the link.
+input, cancels the sender and background tasks, closes the link, and shuts the send executor down without waiting.
+It is one task that `start()` and `stop()` both await (as `_notify_meeting_ended` is), so a second caller cannot cancel the
+sender while the first waits on it. Every queue send runs on the edge's one-thread `ThreadPoolExecutor` (`_send`), so the
+control cannot pass a frame still in the broker, and a send stuck there does not hold `asyncio.run`, which waits only for the
+default executor (review of #1077). The LiveKit edge still uses `asyncio.to_thread` and a release per caller; a lift into a
+shared base takes this with it.
 
 ### 6. Consumer changes
 

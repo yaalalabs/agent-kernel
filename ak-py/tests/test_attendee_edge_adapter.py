@@ -578,7 +578,7 @@ class TestAudioOut:
 
         assert run.client.chats == []
 
-    def test_a_reply_is_posted_and_an_error_chunk_posts_only_the_generic_message(self, make_edge, caplog):
+    def test_a_reply_is_posted_and_an_error_chunk_posts_only_the_generic_message_and_logs_no_raw_text(self, make_edge, caplog):
         run = make_edge()
 
         with caplog.at_level("WARNING", logger="ak.integration.attendee"):
@@ -588,7 +588,9 @@ class TestAudioOut:
 
         assert sorted(text for _, text, _ in run.client.chats) == sorted(["the reply", AttendeeEdgeAdapter.ERROR_MESSAGE])
         assert "sk-secret-ish" not in " ".join(text for _, text, _ in run.client.chats)
-        assert "provider said sk-secret-ish detail" in caplog.text
+        # The realtime connection logs the raw error where it happened; the edge repeats it nowhere.
+        assert "sk-secret-ish" not in caplog.text
+        assert f"Realtime error in session {SESSION}" in caplog.text
 
     def test_a_failed_chat_post_is_logged_and_the_edge_keeps_running(self, make_edge, caplog):
         run = make_edge()
@@ -598,6 +600,7 @@ class TestAudioOut:
             asyncio.run(run.edge.deliver_error("boom", {}))
             _wait_until(lambda: "Could not post to the meeting chat" in caplog.text)
 
+        assert "attendee unreachable" not in caplog.text  # the exception type is logged, not its message
         assert not run.edge.ending
 
     def test_a_handoff_is_logged_only(self, make_edge):
@@ -1020,6 +1023,48 @@ class TestEnd:
         _wait_until(run.finished.is_set)
 
         assert [bool(r.end_session) for r in run.producer.inbound] == [False, True]
+
+    def test_a_stop_and_a_leave_at_once_share_one_release_and_the_end_never_passes_a_frame_being_sent(self, make_edge):
+        """The host's stop() waits for a frame stuck in the broker while leave() sets the stop event, so start() releases too."""
+        run = make_edge(batch_bytes=0)
+        run.producer.gate = threading.Event()
+        run.edge.on_media_message(_mixed_audio())
+        _wait_until(lambda: run.edge._pending.empty())  # the sender holds the frame, blocked in the broker
+
+        stopping = asyncio.run_coroutine_threadsafe(run.edge.stop(), run.loop)
+        run.loop.call_soon_threadsafe(run.edge._stop_event.set)  # what leave() does
+        time.sleep(0.2)
+        run.producer.gate.set()
+        stopping.result(5)
+        _wait_until(run.finished.is_set)
+
+        assert [bool(r.end_session) for r in run.producer.inbound] == [False, True]
+
+    def test_a_send_stuck_in_the_broker_does_not_keep_the_edges_thread(self, monkeypatch):
+        """asyncio.run waits for the default executor; the edge's own send thread is not waited for, so the edge's thread ends."""
+        monkeypatch.setattr(AttendeeEdgeAdapter, "SESSION_END_TIMEOUT_SECONDS", 0.2)
+        edge = AttendeeEdgeAdapter(SESSION, client=_Client(), bot_id="bot_1", media_nonce=NONCE)
+        edge._input_batch_bytes = 0
+        producer = _Producer()
+        producer.gate = threading.Event()
+        edge._init_producer = lambda: setattr(edge, "_producer", producer)
+        ended = threading.Event()
+
+        def run():
+            asyncio.run(edge.start())
+            ended.set()
+
+        threading.Thread(target=run, daemon=True).start()
+        try:
+            _wait_until(lambda: edge.ready)
+            edge.on_media_message(_mixed_audio())
+            _wait_until(lambda: edge._pending.empty())
+            edge._loop.call_soon_threadsafe(edge._stop_event.set)
+
+            assert ended.wait(3)
+            assert producer.ends() == []  # the control would have passed the stuck frame
+        finally:
+            producer.gate.set()
 
     def test_stop_closes_the_media_link(self, make_edge):
         run = make_edge()
