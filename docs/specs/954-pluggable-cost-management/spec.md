@@ -652,11 +652,10 @@ class CostManager:
 
 - **Where it is built at startup.** "Fails at startup" (design.md) is made true by building `CostManager` in the
   processes that serve traffic, before the first request. This is the schedule precedent (`schedule/handler.py:79-87`):
-  - `CostRESTRequestHandler.get_router()`
   - `RESTAPI.build_app()`, inside `if AKConfig.get().cost is not None`, with a lazy import (`api/` may import `cost/`)
   - `AgentRunner.run()`, through `AgentRunner._build_cost()` beside `_build_credentials()`, with a lazy in-method
     import (the pipeline rule for optional capabilities). `IOHandler.run()` serves `RESTAPI.build_app()`, so it is
-    covered there.
+    covered there, and so is `CostRESTRequestHandler`, which `RESTAPI.build_app()` mounts.
   - Elsewhere (the CLI, an application's own process) it is built on first use, so a configuration error surfaces on
     the first LLM call there. Documented.
 - `get()` builds everything once, under the lock:
@@ -886,7 +885,7 @@ New files:
 | `tests/test_cost_client.py` | `call_kwargs` per call from context; two concurrent runs never sharing a key; Agent Kernel's headers winning; a caller passing its own `api_key`, `base_url` and `metadata.session_id` still sending the user's key, the gateway's `api_base` and Agent Kernel's session; `include_usage`; `litellm` module globals untouched; `GatewayError` raised with the key redacted |
 | `tests/test_cost_errors.py` | a `GatewayError` wrapped by each framework's own exception type (openai-agents, crewai, langchain shapes) reaching `process_chat_request` as the gateway status and `{"error": msg}`, through a real adapter `run` over a fake model raising; SSE and stream chunks carrying the message; AG-UI's `RunErrorEvent`; thread recording nothing on it; a `GatewayAdminError` reaching REST, SSE, AG-UI and the queue as 500 `Internal server error`, with the detail only in the log; a framework-wrapped `GatewayAdminError` on the stream path whose detail is in neither the chunk nor `repr` of the wrapper; without cost `user_facing_error_message` unchanged (`test_error_util.py` stays green unchanged) |
 | `tests/test_cost_routes.py` | through `RESTAPI.build_app` with `static_identity`: budgets 400/401/403 (no authorizer, a denying one, a raising one)/404/500, provisioning on first change, the key never in a response; usage scoped to the caller, 403 for another user, another user's session yielding nothing, 400 for `request_id` on LiteLLM, the default window, `limit` clamped, a malformed cursor 400, `next_cursor` round-trip with the user filter re-applied and the first page's window kept when `start`/`end` change, 404 and 500; every 500 body exactly `{"error": "Internal server error"}` |
-| `tests/test_cost_manager.py` | `get()` once and `None` without the block; built by `get_router()`, `RESTAPI.build_app()` and `AgentRunner.run()`, so a bad block fails there; the startup warnings without a default budget and without an `identity` block; `usage` validation; `change_budget` order and logging; `key_for` called from inside a running event loop (a sync tool on the loop thread) working |
+| `tests/test_cost_manager.py` | `get()` once and `None` without the block; built by `RESTAPI.build_app()` and `AgentRunner.run()`, so a bad block fails there; the startup warnings without a default budget and without an `identity` block; `usage` validation; `change_budget` order and logging; `key_for` called from inside a running event loop (a sync tool on the loop thread) working |
 | `tests/test_cost_budget.py` | `BudgetChangeAuthorizerContract` over a sample allow-with-ceiling authorizer and a deny-all one: a `Decision` for every change, a ceiling refusal carrying its reason, the principal and the current budget handed in; the factory resolving a dotted path and refusing a class that is not an authorizer |
 | `tests/test_cost_litellm_live.py`, `tests/test_cost_agentgateway_live.py` | env-gated, skipped otherwise: `LLMGatewayContract` against a real LiteLLM Proxy and a real Agentgateway |
 | `tests/test_cost_bindings_<fw>.py` | one per binding, at the locked version (skipped when the framework extra is absent): the key and headers reach the call per call, from context; a recorded gateway 429 raised inside the framework's call reaches `process_chat_request` as the gateway's status and message |
