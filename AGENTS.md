@@ -117,7 +117,8 @@ newest capabilities are listed in `docs/docs/whats-new.md` (see `ak-dev-sync-doc
 Every change follows one chain, and each link is a dev skill: issue (`ak-dev-create-issue`), design, spec
 and plan (`ak-dev-write-spec`), code (`ak-dev-implement-issue`), pull request (`ak-dev-raise-pr`), review
 (`ak-dev-review-pr`). `ak-dev-sdlc` holds the flow and the rules the stages share; load it to find which
-stage an issue is in and which skill runs next.
+stage an issue is in and which skill runs next. A PR that went stale while it waited to merge (it conflicts
+with `develop`, or `develop` changed its files) is brought back in line with `ak-dev-reconcile-pr`.
 
 - **Decisions that later changes must follow are records in `docs/adr/`.** A design reads the index
   (`docs/adr/README.md`) and follows the records that apply, or names the record it departs from in a design decision.
