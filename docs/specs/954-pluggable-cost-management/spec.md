@@ -57,8 +57,10 @@ Coupling:
 
 - `cost/` imports `core/`, `secret/` and `identity/` (the cipher, `Decision`, `ServiceHttp`, `AuthorisedRESTRequestHandler`'s
   base through `api/handler.py`, in `handler.py` only).
-- `core/` never imports `cost/`. `framework/<fw>/cost.py` imports `cost/client.py` lazily, so a framework module loads
-  without the `cost` extra.
+- `core/` imports `cost/` only lazily, at its own LLM calls (the two multimodal call sites), through
+  `GatewayLiteLLM.if_enabled()`, which checks for a `cost` block before importing `cost.manager` (and so `httpx`); the
+  precedent is `core/tool.py`'s in-method import of `integration/`. `framework/<fw>/cost.py` imports `cost/client.py`
+  lazily, so a framework module loads without the `cost` extra.
 
 ### Models (`cost/model.py`)
 
@@ -541,17 +543,23 @@ another key's budget. A caller's `base_url` is dropped rather than relied on: Li
   - Agentgateway's first-call 401 retry happens here.
 - Nothing is set on the `litellm` module: no `litellm.api_key`, no `litellm.headers`.
 
-**Agent Kernel's own calls**, switched when `CostManager.get()` is not `None`:
+**Agent Kernel's own calls**, switched by `GatewayLiteLLM.if_enabled()`: the client on `CostManager.get()` with a `cost`
+block, else `None` and the existing `litellm` call:
 
 - `core/multimodal/hooks.py:74`, `:98`: `await GatewayLiteLLM().acompletion(...)`. These run inside a run, so attribution
   comes from context.
 - `core/multimodal/tools.py:78`: `GatewayLiteLLM().completion(...)`. It runs inside a tool, in context; a CrewAI sync
   tool loses context (design.md).
 - `integration/thread/naming.py:122`: `ThreadNamingStrategy._complete` runs before `Runtime`.
-  - `ThreadRecorder.pre_run` passes `user_id=AttributionResolver.user_id_of(principal)` and `session_id`.
-  - `_complete` gains `user_id` and `session_id` keyword arguments, default `None`. A bring-your-own strategy that
-    overrides `_complete` without them keeps working without cost, and with cost it fails closed
-    (`GatewayAttributionError`), which falls back to the prompt-prefix name (`naming.py`'s existing fallback).
+  - `ThreadRecorder.pre_run` wraps thread creation in
+    `ThreadNamingStrategy.attributed(AttributionResolver.user_id_of(principal), session_id)`, a context manager over a
+    module `ContextVar`. Passing the user through `generate_name` instead would break the documented custom strategies
+    that override `generate_name(prompt)` and call `self._complete(instruction)`; with the context they are attributed
+    with no change.
+  - `_complete` gains `user_id` and `session_id` keyword arguments, default `None`; given, they win over the context.
+    A bring-your-own strategy that overrides `_complete` itself keeps working without cost (its own call is not routed).
+    With cost and no user, the call fails closed (`GatewayAttributionError`), which falls back to the prompt-prefix
+    name (`naming.py`'s existing fallback).
 
 **Framework bindings** (`framework/<fw>/cost.py`), exported lazily from `agentkernel.<fw>`.
 
@@ -617,8 +625,9 @@ class CostManager:
   processes that serve traffic, before the first request. This is the schedule precedent (`schedule/handler.py:79-87`):
   - `CostRESTRequestHandler.get_router()`
   - `RESTAPI.build_app()`, inside `if AKConfig.get().cost is not None`, with a lazy import (`api/` may import `cost/`)
-  - `AgentRunner.run()` and `IOHandler.run()`, beside `_build_credentials()`, with a lazy in-method import (the pipeline
-    rule for optional capabilities)
+  - `AgentRunner.run()`, through `AgentRunner._build_cost()` beside `_build_credentials()`, with a lazy in-method
+    import (the pipeline rule for optional capabilities). `IOHandler.run()` serves `RESTAPI.build_app()`, so it is
+    covered there.
   - Elsewhere (the CLI, an application's own process) it is built on first use, so a configuration error surfaces on
     the first LLM call there. Documented.
 - `get()` builds everything once, under the lock:

@@ -10,6 +10,7 @@ import asyncio
 import time
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from ..core.config import AKConfig
 from ..core.util.error_util import GatewayError
 from ..core.util.factory import AKConfigError, require_extra
 from .attribution import AttributionResolver
@@ -39,6 +40,20 @@ class GatewayLiteLLM:
         if manager is None:
             raise AKConfigError("GatewayLiteLLM needs cost management: add a cost block to the configuration")
         self._manager = manager
+
+    @classmethod
+    def if_enabled(cls) -> "GatewayLiteLLM | None":
+        """
+        The client on the process's cost manager, or None without a ``cost`` block: the one switch Agent Kernel's own
+        LLM calls take. Without the block nothing of ``cost`` beyond this module is imported (no ``httpx``).
+
+        :raises AKConfigError: If the ``cost`` block cannot be built.
+        """
+        if getattr(AKConfig.get(), "cost", None) is None:
+            return None
+        from .manager import CostManager
+
+        return cls(CostManager.get())
 
     # per-call settings
 
