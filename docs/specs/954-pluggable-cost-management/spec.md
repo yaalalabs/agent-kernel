@@ -570,15 +570,16 @@ block, else `None` and the existing `litellm` call:
   hands it `GatewayLiteLLM` as that client. Where it calls `litellm` inside a method, the binding overrides that
   method.
 - The seams were verified for headers at older versions (`research/framework-bindings.md`). plan.md's bindings
-  iteration re-verifies each at the `uv.lock` version **[verify]**.
+  iterations re-verify each at the `uv.lock` version: openai-agents, google-adk and agent-framework-core were
+  re-verified in 4.4 (the rows below); smolagents, crewai and langchain remain **[verify]** until 4.5.
 
 | Framework (locked) | Binding | Where the call is made |
 |---|---|---|
-| openai-agents 0.20.0 | `GatewayLitellmModel(LitellmModel)` | `_fetch_response`, whose `litellm.acompletion` call becomes `GatewayLiteLLM.acompletion` |
-| google-adk 2.13.0 | `GatewayLiteLLMClient(LiteLLMClient)`, passed as `LiteLlm(llm_client=...)` | `acompletion` / `completion`, delegating to `GatewayLiteLLM` |
+| openai-agents 0.20.0 | `GatewayLitellmModel(LitellmModel)` | `_fetch_response` calls the module global `litellm.acompletion` (`agents/extensions/models/litellm_model.py:654`) with the framework's `api_key` / `base_url` (`:671-672`); `get_response` and `stream_response` both go through it. The binding's `_fetch_response` is the installed method rebuilt over a `litellm` whose `acompletion` is `GatewayLiteLLM.acompletion`, so it follows 0.20.x patches instead of a copy; importing it fails if the method stops calling the module's `litellm` |
+| google-adk 2.13.0 | `GatewayLiteLLMClient(LiteLLMClient)`, passed as `LiteLlm(model=..., llm_client=GatewayLiteLLMClient())` | `LiteLLMClient.acompletion` / `completion` (`google/adk/models/lite_llm.py:1165-1222`), called at `:4363` (stream) and `:4631`, delegating to `GatewayLiteLLM` |
 | smolagents 1.26.0 | `GatewayLiteLLMModel(LiteLLMModel)` | `create_client()` returns `GatewayLiteLLM`; `generate` / `generate_stream` call `self.client.completion` |
 | crewai 1.15.28 | `GatewayCrewLLM(LLM)` with `is_litellm=True` | the non-streaming and streaming handlers that call `litellm.completion` / `acompletion` |
-| agent-framework-core 1.26.0 | `GatewayChatClient(BaseChatClient)` | `_inner_get_response`, over `GatewayLiteLLM.acompletion` |
+| agent-framework-core 1.26.0 | `GatewayChatClient(FunctionInvocationLayer, ChatMiddlewareLayer, ChatTelemetryLayer, BaseChatClient)`: core has no LiteLLM client and `agent-framework-openai` is not locked | `_inner_get_response` (`agent_framework/_clients.py:498`), over `GatewayLiteLLM.acompletion` as a Chat Completions call: the instructions as a system message, text, images (data or URI), function calls and results; tools, `tool_choice` and the sampling options; a streamed tool call is reassembled and yielded whole. Any other content raises `ValueError` rather than being dropped |
 | langchain / langgraph | `GatewayChatLiteLLM(ChatLiteLLM)` from `langchain-litellm` (added to the `langgraph` extra) | its `client` set to `GatewayLiteLLM`, which `completion_with_retry` / `acompletion_with_retry` call |
 
 - A framework whose seam cannot route the call through `GatewayLiteLLM` per call gets no binding, and that is
@@ -587,7 +588,10 @@ block, else `None` and the existing `litellm` call:
   the bindings iteration checks whether it overrides the client's own key. If it does not, these two are documented as
   unsupported, and no binding ships for them. Even where it does, their gateway errors are not converted. That is
   documented too.
-- A binding never stores a key on `self`: bound models are shared across runs.
+- A binding never stores a key on `self`, and resolves `GatewayLiteLLM()` per call: bound models are shared across
+  runs and built before cost management is.
+- Gap: ADK's file uploads for OpenAI and Azure models (`_get_upload_params`, `lite_llm.py:4091`) call LiteLLM directly
+  with the provider's or the environment's key, so they bypass the gateway and the user's budget.
 
 ### Budgets (`cost/budget.py`)
 
