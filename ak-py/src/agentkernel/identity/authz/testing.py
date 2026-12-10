@@ -1,11 +1,101 @@
 """Public testing helpers for authorizers. Imports pytest, so import from test code only."""
 
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, ClassVar
 
 import pytest
 
 from ...core.model import AccessLevel, AgentDescriptor, Principal
-from .base import Authorizer
+from .base import Authorizer, Decision
+from .mapping import AuthorizerMapping
+from .subjects import SubjectMatcher
+
+# One rule an engine holds: a subject may do an action on a resource, each in the engine's names.
+PolicyRow = tuple[str, str, str]
+
+
+class PolicyRows:
+    """A contract's policy, stated in the static backend's terms, as the rows a policy engine is loaded with.
+
+    The contracts state their policy once, as grants (and, for ``EngineToolContract``, tool rules). An engine
+    holds a policy as (subject, action, resource) rules in names of its own, so a fixture renders the policy
+    through the ``mapping`` its authorizer is built with and writes the rows wherever the engine keeps them: a
+    policy file, tuples in a store, a table behind a decision point.
+
+    - A grant's level implies the lower ones: an engine with no order of its own still answers ``read`` for a
+      ``write`` grant.
+    - ``*`` among the agents is every agent of the contract. A ``tag:`` entry is the tag's resource, or, under
+      a mapping with no tags, each agent carrying the tag.
+    - A subject form the mapping never sends writes no row: an engine that expresses it some other way (a
+      public tuple for everyone) loads that in its own fixture.
+    """
+
+    def __init__(self, mapping: AuthorizerMapping, descriptors: Sequence[AgentDescriptor], principals: Sequence[Principal]):
+        """
+        :param mapping: The names of the engine the rows are for.
+        :param descriptors: The agents of the contract, for ``*`` and for a tag the mapping does not name.
+        :param principals: The principals of the contract. A ``user:`` subject is rendered for each one it
+            names, since a ``user`` template may read a namespace and a provider only a principal has.
+        """
+        self._mapping = mapping
+        self._descriptors = descriptors
+        self._principals = principals
+
+    def of_grants(self, grants: Iterable[Mapping[str, Any]]) -> list[PolicyRow]:
+        """Return the rows of grants: every subject, at the level and those below it, on every agent named."""
+        rows: list[PolicyRow] = []
+        for grant in grants:
+            held = AccessLevel(grant["level"])
+            actions = [action for level, action in self._mapping.levels() if level <= held]
+            rows.extend(
+                (subject, action, resource)
+                for form in self._listed(grant["subjects"])
+                for subject in self.subjects(form)
+                for entry in self._listed(grant["agents"])
+                for resource in self.resources(entry)
+                for action in actions
+            )
+        return list(dict.fromkeys(rows))
+
+    def of_tool_rules(self, rules: Iterable[Mapping[str, Any]]) -> list[PolicyRow]:
+        """Return the rows of tool rules: every subject may call every tool named, of the rule's agent.
+
+        :raises ValueError: If the mapping does not hand tools to the engine (it has no ``tool``).
+        """
+        rows: list[PolicyRow] = []
+        for rule in rules:
+            for tool in self._listed(rule["tools"]):
+                named = self._mapping.tool(rule["agent"], tool)
+                if named is None:
+                    raise ValueError("the mapping has no `tool`: an engine it describes is not asked about tools")
+                resource, action = named
+                rows.extend((subject, action, resource) for form in self._listed(rule["subjects"]) for subject in self.subjects(form))
+        return list(dict.fromkeys(rows))
+
+    def subjects(self, form: str) -> list[str]:
+        """Return the engine's names for a subject form of the policy; none when the mapping never sends it."""
+        if form.startswith("user:"):
+            rendered = [self._mapping.subject(form, principal) for principal in self._principals if SubjectMatcher.matches(form, principal)]
+        else:
+            rendered = [self._mapping.subject(form)]
+        return list(dict.fromkeys(subject.value for subject in rendered if subject is not None))
+
+    def resources(self, entry: str) -> list[str]:
+        """Return the engine's names for an agent entry of a grant: an agent id, ``*`` or ``tag:<name>``."""
+        if entry == "*":
+            return [self._mapping.agent(descriptor.id) for descriptor in self._descriptors]
+        if entry.startswith("tag:"):
+            tag = entry.removeprefix("tag:")
+            resource = self._mapping.tag(tag)
+            if resource is not None:
+                return [resource]
+            return [self._mapping.agent(descriptor.id) for descriptor in self._descriptors if tag in descriptor.tags]
+        return [self._mapping.agent(entry)]
+
+    @staticmethod
+    def _listed(value: str | list[str]) -> list[str]:
+        """One entry or a list of them, as a grant is written."""
+        return [value] if isinstance(value, str) else list(value)
 
 
 class AuthorizerContract:
@@ -87,6 +177,19 @@ class AuthorizerContract:
     def authorizer(self) -> Authorizer:
         """The authorizer under contract, holding the policy above; every subclass must override this fixture."""
         raise NotImplementedError("subclasses must override the `authorizer` fixture")
+
+    @classmethod
+    def policy_rows(cls, mapping: AuthorizerMapping | None = None) -> list[PolicyRow]:
+        """Return ``GRANTS`` as the (subject, action, resource) rows a policy engine is loaded with.
+
+        For the fixture of an ``EngineAuthorizer``: the tool policy (``TOOLS``) stays what the authorizer is
+        built with. See ``PolicyRows`` for how a grant becomes rows.
+
+        :param mapping: The names of the engine, the mapping its authorizer is built with. Omitted, Open Agent
+            Kernel's own names.
+        """
+        names = mapping if mapping is not None else AuthorizerMapping(None, "authorization.contract")
+        return PolicyRows(names, cls.DESCRIPTORS, cls.PRINCIPALS).of_grants(cls.GRANTS)
 
     async def _levels(self, authorizer: Authorizer, principal: Principal) -> dict[str, AccessLevel | None]:
         return {agent_id: await authorizer.agent_level(principal, agent_id) for agent_id in self.AGENT_IDS}
@@ -249,6 +352,34 @@ class AuthorizerContract:
             checked = [tool for tool in tools if (await authorizer.check_tool(principal, "k8s-troubleshooter", tool)).allowed]
             assert await authorizer.filter_tools(principal, "k8s-troubleshooter", tools) == checked, principal.subject
 
+    @staticmethod
+    def _verdicts(decisions: Mapping[str, Decision]) -> dict[str, tuple[bool, str]]:
+        """Each decision as what a caller acts on: whether the tool is allowed, and the reason when it is not."""
+        return {tool: (decision.allowed, "" if decision.allowed else decision.reason) for tool, decision in decisions.items()}
+
+    @pytest.mark.asyncio
+    async def test_contract_check_tools_gives_each_tool_the_decision_check_tool_gives_it(self, authorizer):
+        tools = ["refund", "create_ticket", "delete_ticket", "summarize", "lookup_ticket"]
+        for principal in self.PRINCIPALS:
+            checked = {tool: await authorizer.check_tool(principal, "support-triage", tool) for tool in tools}
+            decided = await authorizer.check_tools(principal, "support-triage", tools)
+            assert list(decided) == tools, principal.subject
+            assert self._verdicts(decided) == self._verdicts(checked), principal.subject
+
+    @pytest.mark.asyncio
+    async def test_contract_check_tools_decides_the_same_from_a_level_it_is_handed(self, authorizer):
+        # What a run does: it was admitted at a level, and hands that level over with the tools.
+        tools = ["kubectl_get", "kubectl_apply", "kubectl_exec", "kubectl_delete"]
+        for principal, level in ((self.ERIN, self.READ), (self.ALICE, self.WRITE), (self.CAROL, self.ADMIN)):
+            assert await authorizer.agent_level(principal, "k8s-troubleshooter") == level
+            asked = await authorizer.check_tools(principal, "k8s-troubleshooter", tools)
+            handed = await authorizer.check_tools(principal, "k8s-troubleshooter", tools, level)
+            assert self._verdicts(handed) == self._verdicts(asked), principal.subject
+
+    @pytest.mark.asyncio
+    async def test_contract_check_tools_of_no_tools_is_no_decision(self, authorizer):
+        assert await authorizer.check_tools(self.CAROL, "billing", []) == {}
+
     # Listing
 
     @pytest.mark.asyncio
@@ -271,3 +402,129 @@ class AuthorizerContract:
 
     def test_contract_capabilities_are_declared(self, authorizer):
         assert isinstance(authorizer.capabilities.lists_resources, bool)
+
+
+class EngineToolContract:
+    """Conformance suite for a policy engine that decides tools itself (``mapping.tool``). Override the ``authorizer`` fixture.
+
+    Not prefixed ``Test`` so pytest does not collect it on its own. An engine authorizer runs
+    ``AuthorizerContract`` with Open Agent Kernel's tool policy, and this suite with its tools handed to the
+    engine. The fixture builds the authorizer with a ``mapping`` that has a ``tool`` block, with
+    ``system_tiers=self.system_tiers`` and tags read from ``DESCRIPTORS``, over an engine loaded with
+    ``policy_rows(mapping)``.
+
+    What the policy says, of the one agent ``billing``:
+
+    - The finance group holds ``write`` and may call ``lookup_invoice``; a holder of the approver role may
+      call ``refund``.
+    - The user ``rita`` holds ``read`` and may call ``lookup_invoice`` and ``schedule_create``.
+    - The user ``olga`` may call ``lookup_invoice`` and holds no level on the agent.
+    - Nobody may call ``export_ledger``.
+    - ``schedule_create`` is one of Open Agent Kernel's own tools on the agent, and declares ``write``.
+    """
+
+    AGENT_ID: ClassVar[str] = "billing"
+    DESCRIPTORS: ClassVar[list[AgentDescriptor]] = [
+        AgentDescriptor(id="billing", name="billing", tools=["lookup_invoice", "refund", "export_ledger", "schedule_create"]),
+    ]
+    GRANTS: ClassVar[list[dict[str, Any]]] = [
+        {"subjects": "group:finance", "agents": "billing", "level": "write"},
+        {"subjects": "user:rita", "agents": "billing", "level": "read"},
+    ]
+    TOOL_RULES: ClassVar[list[dict[str, Any]]] = [
+        {"subjects": "group:finance", "agent": "billing", "tools": "lookup_invoice"},
+        {"subjects": "role:approver", "agent": "billing", "tools": "refund"},
+        {"subjects": "user:rita", "agent": "billing", "tools": ["lookup_invoice", "schedule_create"]},
+        {"subjects": "user:olga", "agent": "billing", "tools": "lookup_invoice"},
+    ]
+    SYSTEM_TIERS: ClassVar[dict[str, AccessLevel]] = {"schedule_create": AccessLevel.WRITE}
+    TOOLS_ASKED: ClassVar[list[str]] = ["refund", "schedule_create", "export_ledger", "lookup_invoice"]
+
+    FINN: ClassVar[Principal] = Principal(subject="finn", provider="oidc", namespace="https://idp.example", groups=["finance"])
+    ROSA: ClassVar[Principal] = Principal(subject="rosa", provider="oidc", namespace="https://idp.example", groups=["finance"], roles=["approver"])
+    RITA: ClassVar[Principal] = Principal(subject="rita", provider="static", namespace="static")
+    OLGA: ClassVar[Principal] = Principal(subject="olga", provider="static", namespace="static")
+
+    PRINCIPALS: ClassVar[list[Principal]] = [FINN, ROSA, RITA, OLGA]
+
+    @pytest.fixture
+    def authorizer(self) -> Authorizer:
+        """The authorizer under contract, its engine holding the policy above; every subclass must override this fixture."""
+        raise NotImplementedError("subclasses must override the `authorizer` fixture")
+
+    @classmethod
+    def policy_rows(cls, mapping: AuthorizerMapping | None = None) -> list[PolicyRow]:
+        """Return ``GRANTS`` and ``TOOL_RULES`` as the (subject, action, resource) rows the engine is loaded with.
+
+        :param mapping: The names of the engine, the mapping its authorizer is built with; it has a ``tool``
+            block. Omitted, Open Agent Kernel's own names.
+        """
+        names = mapping if mapping is not None else AuthorizerMapping({"tool": {}}, "authorization.contract")
+        rows = PolicyRows(names, cls.DESCRIPTORS, cls.PRINCIPALS)
+        return [*rows.of_grants(cls.GRANTS), *rows.of_tool_rules(cls.TOOL_RULES)]
+
+    @classmethod
+    def system_tiers(cls, agent_id: str) -> dict[str, AccessLevel]:
+        """The tiers the system tools of an agent declare, for the ``system_tiers`` of the authorizer under contract."""
+        return dict(cls.SYSTEM_TIERS) if agent_id == cls.AGENT_ID else {}
+
+    @pytest.mark.asyncio
+    async def test_contract_a_tool_the_engine_allows_is_allowed(self, authorizer):
+        assert await authorizer.check_tool(self.FINN, self.AGENT_ID, "lookup_invoice") == Decision(allowed=True)
+        assert (await authorizer.check_tool(self.ROSA, self.AGENT_ID, "refund")).allowed
+
+    @pytest.mark.asyncio
+    async def test_contract_a_tool_the_engine_allows_someone_else_is_refused(self, authorizer):
+        refused = await authorizer.check_tool(self.FINN, self.AGENT_ID, "refund")
+
+        assert not refused.allowed
+        assert "refund" in refused.reason and authorizer.name in refused.reason
+
+    @pytest.mark.asyncio
+    async def test_contract_a_tool_the_engine_holds_no_rule_for_is_refused(self, authorizer):
+        # The opposite of the tool policy's default, where a tool nothing names is a read tool.
+        refused = await authorizer.check_tool(self.ROSA, self.AGENT_ID, "export_ledger")
+
+        assert not refused.allowed
+        assert "export_ledger" in refused.reason and authorizer.name in refused.reason
+
+    @pytest.mark.asyncio
+    async def test_contract_no_level_on_the_agent_refuses_every_tool(self, authorizer):
+        # The engine holds a rule that lets olga call the tool; she cannot reach the agent it belongs to.
+        assert await authorizer.agent_level(self.OLGA, self.AGENT_ID) is None
+        for tool in self.TOOLS_ASKED:
+            refused = await authorizer.check_tool(self.OLGA, self.AGENT_ID, tool)
+            assert not refused.allowed and refused.reason, tool
+
+    @pytest.mark.asyncio
+    async def test_contract_a_system_tool_is_decided_by_the_tier_it_declares(self, authorizer):
+        # Write reaches it though the engine holds no rule for the finance group; read does not, though it holds one for rita.
+        assert (await authorizer.check_tool(self.FINN, self.AGENT_ID, "schedule_create")).allowed
+        assert not (await authorizer.check_tool(self.RITA, self.AGENT_ID, "schedule_create")).allowed
+
+    @pytest.mark.asyncio
+    async def test_contract_filter_tools_keeps_the_allowed_tools_in_the_order_given(self, authorizer):
+        assert await authorizer.filter_tools(self.FINN, self.AGENT_ID, self.TOOLS_ASKED) == ["schedule_create", "lookup_invoice"]
+        assert await authorizer.filter_tools(self.ROSA, self.AGENT_ID, self.TOOLS_ASKED) == ["refund", "schedule_create", "lookup_invoice"]
+        assert await authorizer.filter_tools(self.RITA, self.AGENT_ID, self.TOOLS_ASKED) == ["lookup_invoice"]
+        assert await authorizer.filter_tools(self.OLGA, self.AGENT_ID, self.TOOLS_ASKED) == []
+
+    @pytest.mark.asyncio
+    async def test_contract_filter_tools_agrees_with_check_tool(self, authorizer):
+        for principal in self.PRINCIPALS:
+            checked = [tool for tool in self.TOOLS_ASKED if (await authorizer.check_tool(principal, self.AGENT_ID, tool)).allowed]
+            assert await authorizer.filter_tools(principal, self.AGENT_ID, self.TOOLS_ASKED) == checked, principal.subject
+
+    @pytest.mark.asyncio
+    async def test_contract_check_tools_gives_each_tool_the_decision_check_tool_gives_it(self, authorizer):
+        for principal in self.PRINCIPALS:
+            checked = {tool: await authorizer.check_tool(principal, self.AGENT_ID, tool) for tool in self.TOOLS_ASKED}
+            assert await authorizer.check_tools(principal, self.AGENT_ID, self.TOOLS_ASKED) == checked, principal.subject
+
+    @pytest.mark.asyncio
+    async def test_contract_check_tools_decides_the_same_from_a_level_it_is_handed(self, authorizer):
+        # What a run does: it was admitted at a level, and hands that level over with the tools.
+        for principal, level in ((self.FINN, AccessLevel.WRITE), (self.ROSA, AccessLevel.WRITE), (self.RITA, AccessLevel.READ)):
+            assert await authorizer.agent_level(principal, self.AGENT_ID) == level
+            asked = await authorizer.check_tools(principal, self.AGENT_ID, self.TOOLS_ASKED)
+            assert await authorizer.check_tools(principal, self.AGENT_ID, self.TOOLS_ASKED, level) == asked, principal.subject

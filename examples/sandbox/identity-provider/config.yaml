@@ -1,0 +1,51 @@
+# Sandbox identity with no application code (REST API).
+#
+# Who is calling: the static provider maps one credential to one principal. The credential VALUES
+# are not written here. Each key names a secret the secret capability resolves when the app starts
+# (an environment variable by default), so export ALICE_TOKEN and BOB_TOKEN before `python app.py`
+# and send that value as the bearer token. Swap `static` for `oidc`, `cognito`, `entra` or
+# `firebase` to authenticate real tokens: nothing else in this file changes.
+identity:
+  provider:
+    type: static
+    static:
+      principals:
+        ALICE_TOKEN:
+          subject: alice
+          groups: [engineering]
+        BOB_TOKEN:
+          subject: bob
+          groups: [analytics]
+
+# Whose session it is: with an authorization block, a session belongs to the first authenticated
+# caller that ran in it, and anyone else who sends its session_id gets a 403. Without one, a caller
+# who learns another's session id continues that conversation, and the per_session profile below
+# hands them the sandbox it created for the owner. The one grant gives everyone, the anonymous
+# caller included, the level the sandbox tools need (write), so the block decides nothing else.
+authorization:
+  type: static
+  static:
+    grants:
+      - subjects: ["*"]
+        agents: [coder]
+        level: write
+
+# What sandboxed code runs as: the 'secure' profile uses identity.mode: user, so every execution
+# runs under the caller's identity. No principal_resolver is set: the default one already resolves
+# an authenticated run to that caller (subject and groups), and anything else to the agent, which
+# a user-mode profile refuses.
+#
+# The profile is backed by a bring-your-own demo provider (sandbox_provider.py) that declares
+# principal_user support and exposes the acting identity to the code it runs, so the whole
+# request -> identity provider -> default resolver -> sandbox provider path runs with no cloud.
+sandbox:
+  enabled: true
+  default_profile: secure
+  profiles:
+    secure:
+      type: sandbox_provider.DemoIdentitySandboxProvider
+      scope: per_session
+      identity:
+        mode: user
+  broker:
+    flavor: thread

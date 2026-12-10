@@ -33,6 +33,10 @@ Examples demonstrating OAK's API capabilities and integrations:
 - **`claude/`** - Claude Agent SDK subagents and a bound tool served through the REST chat endpoint
 - **`claude-hitl/`** - Claude Agent SDK tool approval: pause a REST request, approve or deny it, and resume the same session
 - **`claude-streaming/`** - Claude Agent SDK token streaming over SSE (`execution.message_type: delta`), including a bound tool's call, arguments and result as stream events
+- **`crewai-streaming/`** - CrewAI token streaming over SSE (`execution.message_type: delta`), with text deltas and message boundaries
+- **`smolagents-streaming/`** - smolagents token streaming over SSE (`execution.message_type: delta`), including the `final_answer` tool call and its result
+- **`identity/`** - Identity: `oidc-keycloak/` (the `oidc` provider against a Keycloak realm, with Auth0 and Okta configurations), `custom-provider/` (a provider of your own for signed API keys), `principal-in-tools/` (the caller in tools and hooks), `protocols/` (bearer tokens over MCP and A2A) and `token-exchange/` (a tool calling a downstream API with a token Keycloak exchanged for it) ([Identity and Access](../advanced/identity-and-access.md))
+- **`authorization/`** - Authorization: one example per backend over the same policy (`static/`, `casbin/`, `openfga/`, `authzen/`), `existing-model/` (an OpenFGA model in an enterprise's own names, reached through a `mapping`) and `custom-engine/` (an `EngineAuthorizer` subclass for a policy service of its own)
 
 ### 📁 CLI Examples (`/examples/cli`)
 
@@ -50,6 +54,7 @@ Command-line interface examples for local development and testing:
 - **`openai/`** - OpenAI Agent SDK integration examples
 - **`openai-dynamic/`** - OpenAI Agent SDK agents registered dynamically at runtime
 - **`openai_structured/`** - OpenAI Agent SDK agent returning structured (Pydantic) output
+- **`openai-identity/`** - The CLI as a signed-in caller: a bearer token in `AK_CLI_TOKEN` or `--token`, authenticated once through the `identity` block
 - **`openai-secret/`** - Secrets resolved through `SecretManager` with the default `env` provider: a required model key read at startup and an optional tool key that degrades gracefully (see the [Secret Resolution](../advanced/secrets.md) guide)
 - **`pydanticai/`** - Pydantic AI framework integration examples
 - **`claude/`** - Claude Agent SDK integration example: a triage agent delegating to subagents, with an OAK tool
@@ -88,6 +93,8 @@ Sandbox capability examples (execute code/commands in an isolated, permission-bo
 - **`daytona/`** - The daytona provider: cloud container sandboxes with enforced network and resource policy and native idle auto-stop (requires a Daytona API key)
 - **`e2b/`** - The e2b provider: Firecracker micro-VM sandboxes with a stateful Jupyter kernel (variables persist across executions) and enforced network policy (requires an E2B API key)
 - **`identity/`** - Sandbox code running under the authenticated end user's identity, end-to-end over REST (custom pre-hook, principal resolver, and bring-your-own provider)
+- **`identity-provider/`** - Sandbox code running as the caller with configuration alone: an `identity` block, `identity.mode: user` and the default principal resolver, with an `authorization` block keeping each session and its sandbox with the caller who opened it
+- **`boxd/`** - The boxd provider: isolated micro-VM sandboxes with enforced network and resource policy; idle machines go to standby (requires a boxd API key)
 - **`ec2-ssm/`** - The ec2_ssm provider (mode-3 attach): execute code on an existing EC2 instance over SSM (manual; requires a real instance and AWS credentials)
 - **`broker-kafka/`** - The queue broker flavor over Kafka: a two-process split where the worker runs read-only kubectl pods in a kind cluster via the kubernetes provider, with RBAC as the security boundary (requires Docker, kind, kubectl)
 - **`broker-nats/`** - The queue broker fully in-cluster: pipeline plus sandbox worker deployed by the ak-k8s Helm chart over NATS, with sandbox pods in a hardened namespace (requires a micro-cluster and Helm)
@@ -115,6 +122,7 @@ AWS ECS/Fargate deployment examples:
 - **`adk/`** - Google ADK agents deployed on AWS container services
 - **`crewai/`** - CrewAI agents deployed on AWS container services
 - **`openai-dynamodb-scalable/`** - OpenAI agents on AWS ECS with SQS queue mode for scalable, asynchronous request processing and DynamoDB response storage; the OpenAI key is read from SSM Parameter Store (`ssm_enabled`, `secret.provider.type: aws_ssm`)
+- **`openai-sse-queue-mode/`** - OpenAI agents on AWS ECS in queue mode streaming token-by-token over SSE (`execution.mode: rest_sync` with `execution.message_type: delta`) through the REST API gateway, with a Redis/Valkey response store
 - **`openai-websocket/`** - OpenAI agents on AWS ECS over a WebSocket API in direct (non-queue) mode: one service authenticates `$connect`, runs the agent inline, and pushes the reply back over the same connection
 - **`openai-websocket-scalable/`** - OpenAI agents on AWS ECS over a WebSocket API in queue mode: the REST/IO service enqueues chat frames and pushes responses, while a separately-scalable Agent Runner service processes them from SQS
 - **`openai-stream/`** - OpenAI agents on AWS ECS over a WebSocket API in direct (non-queue) mode with `execution.mode: async` and `execution.message_type: delta`: the reply is delivered token-by-token as `STREAM_CHUNK` messages instead of one final `CHAT_RESPONSE`
@@ -129,6 +137,8 @@ AWS Lambda serverless deployment examples:
 - **`crewai/`** - CrewAI agents running on AWS Lambda
 - **`langgraph/`** - LangGraph agents running on AWS Lambda
 - **`openai/`** - OpenAI agents running on AWS Lambda, with the OpenAI key read from SSM Parameter Store (`ssm_enabled`, `secret.provider.type: aws_ssm`)
+- **`openai-auth/`** - The authorizer Lambda (`APIGatewayAuthorizer`) on the `static` provider, with an Auth0 `oidc` configuration documented beside it
+- **`openai-cognito/`** - Amazon Cognito tokens checked by the authorizer Lambda through the `cognito` provider, on a user pool the example's Terraform creates
 - **`websocket-openai/`** - OpenAI agents with WebSocket API for real-time bidirectional communication
 - **`streaming-openai/`** - OpenAI agents with WebSocket event streaming (`execution.mode: async` with `execution.message_type: delta`)
 - **`schedule-openai/`** - Deferred and recurring chats on AWS Lambda: EventBridge Scheduler delivers each occurrence into the Input Queue for the agent-runner Lambda, backed by a DynamoDB schedule store
@@ -143,6 +153,7 @@ Azure Container Apps deployment examples:
 - **`crewai/`** - CrewAI agents deployed on Azure Container Apps
 - **`openai-cosmos/`** - OpenAI agents on Azure Container Apps with Cosmos DB session storage
 - **`openai-queue-mode/`** - OpenAI agents in queue mode on Azure Container Apps, with Azure Service Bus as the queue transport (separate API and agent-runner apps)
+- **`openai-entra/`** - Microsoft Entra ID tokens on Azure Container Apps through the `entra` provider, with the API's app registration created by the example's Terraform
 
 ### 📁 Azure Serverless Examples (`/examples/azure-serverless`)
 
@@ -158,7 +169,7 @@ Azure Functions serverless deployment examples:
 GCP Cloud Run serverless deployment examples (scale-to-zero). All run in queue mode: an edge service and an agent-runner service over Pub/Sub.
 
 - **`openai/`** - OpenAI agents on Cloud Run with Redis sessions
-- **`openai-auth/`** - OpenAI agents with JWT authentication via API Gateway
+- **`openai-auth/`** - OpenAI agents with JWT authentication via API Gateway, and the caller recovered in the app from `X-Forwarded-Authorization` by a provider of their own
 - **`openai-firestore/`** - OpenAI agents with Firestore session storage
 - **`openai-queue-mode/`** - Queue mode: an edge service and a push-driven agent-runner service over Pub/Sub, both scaling to zero
 
@@ -167,7 +178,8 @@ GCP Cloud Run serverless deployment examples (scale-to-zero). All run in queue m
 GCP Cloud Run containerized deployment examples (always-on). Both run in queue mode: an edge service and an agent-runner service over Pub/Sub.
 
 - **`openai/`** - OpenAI agents on Cloud Run with Redis sessions
-- **`openai-auth/`** - OpenAI agents with JWT authentication via API Gateway
+- **`openai-auth/`** - OpenAI agents with JWT authentication via API Gateway, and the caller recovered in the app from `X-Forwarded-Authorization` by a provider of their own
+- **`openai-firebase/`** - Firebase Authentication (Identity Platform) through the `firebase` provider, in queue mode
 
 ## Supported Frameworks
 

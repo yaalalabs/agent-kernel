@@ -9,7 +9,7 @@ from collections.abc import Callable
 
 import pytest
 
-from ...core.model import Principal
+from ...core.model import AgentIdentitySpec, Principal
 from ..errors import CredentialError
 from .exchange import IssuedToken, TokenExchanger
 from .store import CredentialCipher, CredentialStore
@@ -163,7 +163,9 @@ class CredentialStoreContract:
 class TokenExchangerContract:
     """What every token exchanger must do. Subclass it and override ``exchanger`` and ``inbound``.
 
-    Deliberately not named ``Test*``: pytest collects it only through a subclass that supplies the fixtures.
+    Override ``agent`` as well for an exchanger that reads the agent's identity (its client): the default is an
+    agent that declares nothing but its subject. Deliberately not named ``Test*``: pytest collects it only
+    through a subclass that supplies the fixtures.
     """
 
     AUDIENCE = "https://api.contract.example"
@@ -180,22 +182,27 @@ class TokenExchangerContract:
     def actor(self) -> Principal:
         return Principal(kind="agent", subject="billing", provider="agentkernel")
 
+    @pytest.fixture
+    def agent(self) -> AgentIdentitySpec:
+        """How the run's agent identifies itself: here by its subject alone, with no client of its own."""
+        return AgentIdentitySpec(subject="billing")
+
     @pytest.mark.asyncio
-    async def test_an_exchange_issues_a_token(self, exchanger, inbound, actor):
-        issued = await exchanger.exchange(inbound, self.AUDIENCE, ["read"], actor)
+    async def test_an_exchange_issues_a_token(self, exchanger, inbound, actor, agent):
+        issued = await exchanger.exchange(inbound, self.AUDIENCE, ["read"], actor, agent)
 
         assert isinstance(issued, IssuedToken)
         assert issued.access_token and issued.token_type
 
     @pytest.mark.asyncio
-    async def test_the_issued_token_has_not_expired(self, exchanger, inbound, actor):
-        issued = await exchanger.exchange(inbound, self.AUDIENCE, [], actor)
+    async def test_the_issued_token_has_not_expired(self, exchanger, inbound, actor, agent):
+        issued = await exchanger.exchange(inbound, self.AUDIENCE, [], actor, agent)
 
         assert issued.expires_at > time.time()
 
     @pytest.mark.asyncio
-    async def test_an_exchange_without_an_actor_is_accepted(self, exchanger, inbound):
-        assert (await exchanger.exchange(inbound, self.AUDIENCE, [], None)).access_token
+    async def test_an_exchange_without_an_actor_is_accepted(self, exchanger, inbound, agent):
+        assert (await exchanger.exchange(inbound, self.AUDIENCE, [], None, agent)).access_token
 
     def test_the_issued_token_is_not_in_its_repr(self):
         issued = IssuedToken(access_token="secret-access-token", expires_at=time.time() + 60)

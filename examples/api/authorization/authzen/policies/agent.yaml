@@ -1,0 +1,44 @@
+# Who may do what to an agent, as Cerbos reads an AuthZEN question from Open Agent Kernel.
+#
+# The resource kind is the question's resource type (`agent`) and its id the agent's id. The action is
+# the level asked about: `read`, `write` or `admin`. Every caller holds the Cerbos role `user` (the
+# subject's type, since the question sends no `cerbos.roles`), and what it is travels as properties of
+# the subject, which Cerbos reads as `P.attr`: `P.attr.subjects` lists every name the caller goes by
+# (`user:alice`, `group:support`, ...), the names the static authorizer's grants are written in.
+#
+# A level is asked about as itself, so a rule that grants `write` also grants `read`: Open Agent Kernel
+# takes the highest level that is allowed.
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  version: default
+  resource: agent
+  rules:
+    - actions: [read, write]
+      effect: EFFECT_ALLOW
+      roles: [user]
+      condition:
+        match:
+          all:
+            of:
+              - expr: R.id == "triage"
+              - expr: '"group:support" in P.attr.subjects'
+
+    - actions: [read]
+      effect: EFFECT_ALLOW
+      roles: [user]
+      condition:
+        match:
+          all:
+            of:
+              - expr: R.id == "triage"
+              - expr: '"group:finance" in P.attr.subjects'
+
+    - actions: [read]
+      effect: EFFECT_ALLOW
+      roles: [user]
+      condition:
+        match:
+          all:
+            of:
+              - expr: R.id == "billing"
+              - expr: '"user:alice" in P.attr.subjects'

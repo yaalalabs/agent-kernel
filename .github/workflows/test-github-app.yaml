@@ -52,7 +52,7 @@ jobs:
         with:
           app-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
-          owner: yaalalabs
+          owner: ${{ github.repository_owner }}
           repositories: |
             agent-kernel
       
@@ -61,4 +61,4 @@ jobs:
           echo "✅ Token generated successfully!"
           # Test the token by making an API call
           curl -s -H "Authorization: token ${{ steps.app-token.outputs.token }}" \
-            https://api.github.com/repos/yaalalabs/agent-kernel | jq -r '.full_name'
+            https://api.github.com/repos/${{ github.repository }} | jq -r '.full_name'

@@ -7,7 +7,7 @@ sidebar_position: 6
 Deploy agents to Azure Container Apps for consistent, low-latency execution.
 
 :::note Supported execution modes
-Container Apps runs Open Agent Kernel's built-in REST server (`RESTAPI.run`), so it supports synchronous JSON REST **and SSE event streaming** (`execution.mode: rest_sync` with `execution.message_type: delta`) with streaming-capable frameworks (OpenAI Agents SDK, LangGraph, Google ADK, Pydantic AI, Microsoft Agent Framework, Claude Agent SDK). Queue-based execution and WebSocket delivery are currently AWS-only; see the [Deployment Overview](./overview#execution-modes).
+Container Apps runs Open Agent Kernel's built-in REST server (`RESTAPI.run`), so it supports synchronous JSON REST **and SSE event streaming** (`execution.mode: rest_sync` with `execution.message_type: delta`) with any built-in framework adapter (OpenAI Agents SDK, CrewAI, LangGraph, Google ADK, Smolagents, Pydantic AI, Microsoft Agent Framework, Claude Agent SDK). Queue-based execution and WebSocket delivery are currently AWS-only; see the [Deployment Overview](./overview#execution-modes).
 :::
 
 ## Architecture
@@ -314,6 +314,26 @@ module injects the queue URLs and the Redis URL. Supported modes are `rest_sync`
 delivery and scheduling are not supported yet (scheduling is tracked in #952). See the
 [Queue Mode Guide](../advanced/queue-mode-guide#running-queue-mode-on-azure-service-bus) and
 [examples/azure-containerized/openai-queue-mode](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/azure-containerized/openai-queue-mode).
+
+## Authentication (Entra ID)
+
+The Container App authenticates every request through the `identity` block of the `config.yaml` packaged
+with it; API Management passes the `Authorization` header through unchanged. For Microsoft Entra ID, the
+block is `type: entra`, and the module's `environment_variables` fill in the tenant and the API's
+application id:
+
+```hcl
+  environment_variables = {
+    AK_IDENTITY__PROVIDER__ENTRA__TENANT_ID = data.azuread_client_config.current.tenant_id
+    AK_IDENTITY__PROVIDER__AUDIENCE         = azuread_application.api.client_id
+  }
+```
+
+The provider accepts v2.0 tokens only, so the API's app registration sets
+`api { requested_access_token_version = 2 }`, and Entra ID issues tokens for it once it has a service
+principal in the tenant. See
+[examples/azure-containerized/openai-entra](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/azure-containerized/openai-entra) and
+[Identity and Access](../advanced/identity-and-access.md#microsoft-entra-id-entra).
 
 ## Monitoring
 

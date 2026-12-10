@@ -8,7 +8,7 @@ slug: /
 **The Operating System for Scalable & Compliant Enterprise AI Agents.**
 
 :::tip What's new
-Credentials for downstream calls, authorization and the agent registry are the latest additions.
+Policy engines for authorization (Casbin, OpenFGA, AuthZEN) and token exchange for downstream calls are the latest additions.
 [See everything that is new](./whats-new.md).
 :::
 
@@ -136,7 +136,7 @@ Easily extend OAK with custom framework adapters, memory back-ends, and deployme
   - AWS CloudWatch
 - **Multi-Agent Collaboration**: Leverage multi-agent hierarchies of supported agentic frameworks
 - **Multimodal Attachments**: Image and file support with pluggable attachment storage and on-demand vision analysis
-- **Sandbox**: Execute agent-generated code and shell commands in an isolated, permission-bounded environment, with pluggable providers (`local_subprocess`, `docker`, `kubernetes`, `e2b`, `daytona`, `ec2_ssm`), workload profiles, policy enforcement, per-profile language and package-install permissions, and per-user identity. [Learn more →](/docs/advanced/sandbox)
+- **Sandbox**: Execute agent-generated code and shell commands in an isolated, permission-bounded environment, with pluggable providers (`local_subprocess`, `docker`, `kubernetes`, `e2b`, `daytona`, `ec2_ssm`, `boxd`), workload profiles, policy enforcement, per-profile language and package-install permissions, and per-user identity. [Learn more →](/docs/advanced/sandbox)
 - **Conversation Threads**: Persistent, named threads with auto-naming and REST read APIs
 - **Secret Resolution**: Resolve API keys and passwords through `SecretManager` — environment first, then a managed store (`env`, AWS SSM Parameter Store, Kubernetes Secrets mounted into the pod, or your own provider) — with only `config.yaml` changing between laptop and production. [Learn more →](./advanced/secrets.md)
 - **Structured Output**: Typed/JSON agent replies (`AgentReplyAny`) across OpenAI, LangGraph, ADK, CrewAI, Smolagents, Pydantic AI, Microsoft Agent Framework, and the Claude Agent SDK

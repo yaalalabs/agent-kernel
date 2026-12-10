@@ -112,7 +112,8 @@ async def test_the_gated_tool_pauses_instead_of_running(http_client, executions)
 
 @pytest.mark.order(2)
 async def test_approving_it_runs_the_tool_once(http_client, executions):
-    paused = await http_client.ask("Refund order ORD-1002.")
+    prompt = "Refund order ORD-1002."
+    paused = await http_client.ask(prompt)
     assert paused["status"] == "PAUSED", paused
     assert executions("ORD-1002") == 0
 
@@ -120,16 +121,17 @@ async def test_approving_it_runs_the_tool_once(http_client, executions):
 
     assert body.get("status") != "PAUSED", body
     assert executions("ORD-1002") == 1
-    Test.compare(body["result"], ["The demo refund for ORD-1002 was recorded."], threshold=0.3)
+    Test.compare(body["result"], ["The demo refund for ORD-1002 was recorded."], threshold=0.3, user_input=prompt)
 
 
 @pytest.mark.order(3)
 async def test_denying_it_does_not_run_the_tool(http_client, executions):
-    paused = await http_client.ask("Refund order ORD-1003.")
+    prompt = "Refund order ORD-1003."
+    paused = await http_client.ask(prompt)
     assert paused["status"] == "PAUSED", paused
 
     body = await http_client.decide(paused["interruptions"][0]["id"], "denied", message="Refund not permitted")
 
     assert body.get("status") != "PAUSED", body
     assert executions("ORD-1003") == 0
-    Test.compare(body["result"], ["The refund for ORD-1003 was not recorded."], threshold=0.3)
+    Test.compare(body["result"], ["The refund for ORD-1003 was not recorded."], threshold=0.3, user_input=prompt)

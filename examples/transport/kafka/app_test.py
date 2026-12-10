@@ -101,10 +101,12 @@ def client(pipeline):
 @pytest.mark.asyncio
 async def test_support_agent_over_kafka(client):
     """A rest_sync request: enqueued on agent-input, answered from agent-output via Valkey."""
-    response = await client.send("I am Andy Dufresne. I did some deposits.")
+    prompt = "I am Andy Dufresne. I did some deposits."
+    response = await client.send(prompt)
     Test.compare(
         response,
         ["Hello Andy! I see you made a deposit of $250."],
+        user_input=prompt,
         threshold=0.1,
         criteria=(
             "The reply must greet Andy and mention the $250 deposit. "
@@ -117,14 +119,16 @@ async def test_support_agent_over_kafka(client):
 async def test_session_continues_across_turns(client):
     """The session id is the record key, so a session's turns stay ordered on one partition."""
     await client.send("I am Andy Dufresne. I did some deposits.")
-    response = await client.send("I was extremely happy")
+    prompt = "I was extremely happy"
+    response = await client.send(prompt)
     Test.compare(
         response,
-        ["That's great to hear!"],
-        threshold=0.1,
+        ["That's great to hear, Andy! What did you like most about your deposit?"],
+        user_input=prompt,  # the judge needs the turn it is grading: alone, the reply's "Andy" looks unprompted
         criteria=(
-            "The reply must warmly acknowledge that the customer was happy. "
-            "Any follow-up question about their experience is acceptable and must not be penalized."
+            "The input does not name the customer or the banking activity; only the earlier turn did. "
+            "The reply passes when it carries on that conversation: it refers to Andy or to the deposit. "
+            "Its exact wording, a thank-you and any follow-up question are all fine and must not be penalized."
         ),
     )
 

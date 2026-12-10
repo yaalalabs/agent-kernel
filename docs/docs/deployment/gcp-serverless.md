@@ -7,7 +7,7 @@ sidebar_position: 6
 Deploy Open Agent Kernel agents as serverless containers on **GCP Cloud Run** with scale-to-zero capability. Uses the [`yaalalabs/ak-serverless/google`](https://registry.terraform.io/modules/yaalalabs/ak-serverless/google) Terraform module.
 
 :::note Supported execution modes
-Cloud Run runs OAK's built-in REST server, so it supports synchronous JSON REST **and SSE event streaming** (`execution.mode: rest_sync` with `execution.message_type: delta`) with streaming-capable frameworks (OpenAI Agents SDK, LangGraph, Google ADK, Pydantic AI, Microsoft Agent Framework, Claude Agent SDK). [Queue mode](#queue-mode) (Pub/Sub, the module default) supports `rest_sync` (with SSE) and `rest_async`; WebSocket (`async`) and `realtime` delivery are AWS-only; see the [Deployment Overview](./overview#execution-modes). SSE through API Gateway needs a gateway created with streaming enabled, which Terraform can't do yet, so events may not arrive live.
+Cloud Run runs OAK's built-in REST server, so it supports synchronous JSON REST **and SSE event streaming** (`execution.mode: rest_sync` with `execution.message_type: delta`) with any built-in framework adapter (OpenAI Agents SDK, CrewAI, LangGraph, Google ADK, Smolagents, Pydantic AI, Microsoft Agent Framework, Claude Agent SDK). [Queue mode](#queue-mode) (Pub/Sub, the module default) supports `rest_sync` (with SSE) and `rest_async`; WebSocket (`async`) and `realtime` delivery are AWS-only; see the [Deployment Overview](./overview#execution-modes). SSE through API Gateway needs a gateway created with streaming enabled, which Terraform can't do yet, so events may not arrive live.
 :::
 
 ## Overview
@@ -184,7 +184,8 @@ module "serverless_agent" {
 ```
 
 `enable_jwt_auth` makes API Gateway verify Google-issued identity tokens for `jwt_audiences` before
-Cloud Run sees the request; the application itself runs every request as the anonymous principal.
+Cloud Run sees the request; without an identity provider that reads the forwarded header (below), the
+application runs every request as the anonymous principal.
 
 A built-in `identity` block does not recover that caller behind the gateway. API Gateway calls Cloud
 Run with its own Google-signed token in `Authorization`, copies the caller's original header to
@@ -195,9 +196,15 @@ make the caller visible to agents, tools and hooks as a `Principal`,
 its `authenticate` receives every request header in `context.headers`, so it can verify the caller's
 token from `X-Forwarded-Authorization` against the issuer and audience the gateway checks.
 `X-Apigateway-Api-Userinfo` carries no signature, so read it only with
-`allow_unauthenticated_invocation = false`, which leaves the gateway as the one caller Cloud Run
-accepts; with the default public Cloud Run URL a client can send that header directly. See
+`allow_unauthenticated_invocation = false`, which leaves only callers allowed to invoke the service (the
+gateway's service account, and whoever holds `run.routes.invoke` on it), any of whom can still send it;
+with the default public Cloud Run URL any client can send that header directly. See
 [Identity and Access](../advanced/identity-and-access.md).
+
+[`examples/gcp-serverless/openai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-auth) does this: `provider.py` subclasses
+`OIDCIdentityProvider` to verify the token in `X-Forwarded-Authorization` (Google's issuer, its JWK set
+and the gateway's audience, set in `config.yaml`), Cloud Run keeps
+`allow_unauthenticated_invocation = false`, and a `whoami` route returns the caller the app sees.
 
 ## Session Configuration
 
@@ -342,7 +349,7 @@ terraform apply
 See working examples in the repository:
 
 - [`examples/gcp-serverless/openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai): Basic deployment with Redis
-- [`examples/gcp-serverless/openai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-auth): With JWT authentication at the API Gateway
+- [`examples/gcp-serverless/openai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-auth): With JWT authentication at the API Gateway, and the caller recovered in the app from `X-Forwarded-Authorization`
 - [`examples/gcp-serverless/openai-firestore`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-firestore): With Firestore sessions
 - [`examples/gcp-serverless/openai-queue-mode`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-queue-mode): Queue mode, edge + push-driven agent runner over Pub/Sub
 

@@ -40,7 +40,7 @@ jobs:
         with:
           app-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
-          owner: yaalalabs
+          owner: ${{ github.repository_owner }}
           repositories: |
             agent-kernel
       
@@ -69,10 +69,15 @@ jobs:
           # here picks up the newly-published agentkernel version for the e2e harness.
           python scripts/update_examples_version.py --force-lock --examples-dir e2e/app
 
+      - name: Configure git
+        uses: ./.github/actions/bot-identity
+        with:
+          app-slug: ${{ steps.app-token.outputs.app-slug }}
+          token: ${{ steps.app-token.outputs.token }}
+          git-config: local
+
       - name: Commit and push changes
         run: |
-          git config --local user.email "agent-kernel-ci[bot]@users.noreply.github.com"
-          git config --local user.name "agent-kernel-ci[bot]"
           git add examples/**/uv.lock e2e/app/uv.lock
           if git diff --staged --quiet; then
             echo "No changes to commit"

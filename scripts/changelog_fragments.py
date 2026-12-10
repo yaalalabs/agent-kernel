@@ -176,7 +176,7 @@ class Messages:
             f"Add a file under `{self.config.directory}/` named `<issue>.<type>.md`, for example "
             f"`{self.config.directory}/664.added.md`, with one to three sentences on what changes for users. "
             f"Types: {types}. A second entry for the same issue and type is `<issue>.<type>.1.md`; "
-            f"a PR with no issue uses `{self.config.orphan_prefix}<short-slug>.<type>.md`. "
+            f"a PR opened by automation that has no issue uses `{self.config.orphan_prefix}<short-slug>.<type>.md`. "
             'Rules: CONTRIBUTING.md, "Changelog entries".'
         )
 
