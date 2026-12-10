@@ -15,6 +15,7 @@ from ...core.event import RunPaused
 from ...core.model import AgentDescriptor, Principal
 from ...core.registry import AgentNotFoundError
 from ...core.runtime import Runtime
+from ...core.util.error_util import ErrorUtil
 from .mapping import AGUIMapper
 from .run_input import AGUIRunInput
 from .state import AGUIState
@@ -378,7 +379,7 @@ class AGUIRequestHandler(AuthorisedRESTRequestHandler):
                     yield encoder.encode(agui_event)
         except Exception as e:
             self._log.exception(f"AG-UI run failed for agent '{agent_name}'")
-            yield encoder.encode(RunErrorEvent(message=str(e)))
+            yield encoder.encode(RunErrorEvent(message=ErrorUtil.error_text(e)))
             return
 
         if error is not None:

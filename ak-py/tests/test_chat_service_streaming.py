@@ -9,7 +9,7 @@ class _FakeService:
         self._chunks = chunks
         self.received_requests = None
 
-    async def stream_multi(self, requests, principal=None):
+    async def stream_multi(self, requests, principal=None, request_id=None):
         self.received_requests = requests
         for chunk in self._chunks:
             yield chunk
@@ -23,11 +23,11 @@ class _FakeHandler:
     def initialize(self, session_id, agent, surface=None, principal=None):
         self.initialized_with = (session_id, agent)
 
-    async def run_stream_async(self, requests, principal=None):
+    async def run_stream_async(self, requests, principal=None, request_id=None):
         async for chunk in self.service.stream_multi(requests, principal=principal):
             yield chunk
 
-    def run_stream_sync(self, requests, principal=None):
+    def run_stream_sync(self, requests, principal=None, request_id=None):
         from agentkernel.core.util.async_bridge import iterate_async_sync
 
         return iterate_async_sync(self.service.stream_multi(requests, principal=principal))
@@ -137,7 +137,7 @@ class _StreamingAgentService:
     def get_response_session_id(self, session_id):
         return session_id
 
-    def stream_multi(self, requests, principal=None):
+    def stream_multi(self, requests, principal=None, request_id=None):
         return self._stream_multi(requests, principal)
 
 
@@ -233,7 +233,7 @@ def test_execute_stream_sync_closes_its_inner_iterator_by_contract(monkeypatch):
 
     monkeypatch.setattr(
         "agentkernel.core.chat_service.AgentHandler.run_stream_sync",
-        lambda self, requests, principal=None: held,
+        lambda self, requests, principal=None, request_id=None: held,
     )
     _install_agent_service(monkeypatch, None)
     monkeypatch.setattr(

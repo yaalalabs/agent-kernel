@@ -12,6 +12,7 @@ from agentkernel.core.base import Agent, Runner
 from agentkernel.core.config import AKConfig, _ThreadStoreConfig
 from agentkernel.core.model import AgentReplyAny, AgentReplyText, AgentRequestText, BaseRunRequest, Principal, ScheduleSpec, StreamChunk
 from agentkernel.core.runtime import Runtime
+from agentkernel.core.util.error_util import GatewayError
 from agentkernel.core.util.factory import AKConfigError
 from agentkernel.identity import AuthenticationError, IdentityProvider, IdentityProviderFactory, RequestAuthenticator
 from agentkernel.integration.thread import (
@@ -235,6 +236,24 @@ class TestAgentThreadRequestHandler:
         assert body == {"result": "agent says hi", "session_id": "s1"}
         messages = thread_enabled.get_messages("s1").messages
         assert [(m.role, m.content) for m in messages] == [("user", "hi there"), ("assistant", "agent says hi")]
+
+    @pytest.mark.asyncio
+    async def test_a_gateway_refusal_keeps_its_status_and_records_no_assistant_message(self, thread_enabled, registered_agent):
+        """#954: the gateway's status and message reach the caller; nothing the agent never said is recorded."""
+
+        class RefusingChatService(FakeChatService):
+            async def execute(self, req, requests=None):
+                raise GatewayError(429, "Budget exceeded for this key")
+
+        handler = AgentThreadRequestHandler()
+        handler.chat_service = RefusingChatService()
+
+        with pytest.raises(HTTPException) as exc:
+            await handler._run_with_recording(BaseRunRequest(prompt="hi", session_id="s1", principal=U1, agent=registered_agent.name))
+
+        assert exc.value.status_code == 429
+        assert exc.value.detail["error"] == "Budget exceeded for this key"
+        assert [m.role for m in thread_enabled.get_messages("s1").messages] == ["user"]
 
     @pytest.mark.asyncio
     async def test_another_users_thread_is_refused_with_403_and_left_untouched(self, thread_enabled, registered_agent):

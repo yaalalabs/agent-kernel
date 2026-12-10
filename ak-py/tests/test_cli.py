@@ -73,7 +73,7 @@ class StubService:
             raise self.error
         return self.reply
 
-    async def run_multi(self, requests, principal=None):
+    async def run_multi(self, requests, principal=None, request_id=None):
         self.calls.append(("run_multi", requests[0].prompt, principal))
         if self.error:
             raise self.error

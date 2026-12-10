@@ -28,6 +28,7 @@ from .model import (
 from .registry import AgentNotFoundError
 from .service import AgentService
 from .util.async_bridge import iterate_async_sync, run_async_sync
+from .util.error_util import ErrorUtil, GatewayError
 from .util.payload import PayloadCodec
 
 
@@ -299,25 +300,27 @@ class AgentHandler:
         """
         return iterate_async_sync(agen)
 
-    def run_sync(self, requests: list[Any], principal: Principal | None = None) -> Any:
+    def run_sync(self, requests: list[Any], principal: Principal | None = None, request_id: str | None = None) -> Any:
         """Run agent requests synchronously.
 
         :param requests: List of AgentRequest objects to process
         :param principal: The principal the surface authenticated, published for the run (see Runtime.run)
+        :param request_id: The id of the request the run serves (see Runtime.run); None mints one
         :return: Agent execution result
         """
-        return AgentHandler._run_async_sync(self.service.run_multi(requests=requests, principal=principal))
+        return AgentHandler._run_async_sync(self.service.run_multi(requests=requests, principal=principal, request_id=request_id))
 
-    async def run_async(self, requests: list[Any], principal: Principal | None = None) -> Any:
+    async def run_async(self, requests: list[Any], principal: Principal | None = None, request_id: str | None = None) -> Any:
         """Run agent requests asynchronously.
 
         :param requests: List of AgentRequest objects to process
         :param principal: The principal the surface authenticated, published for the run (see Runtime.run)
+        :param request_id: The id of the request the run serves (see Runtime.run); None mints one
         :return: Agent execution result
         """
-        return await self.service.run_multi(requests=requests, principal=principal)
+        return await self.service.run_multi(requests=requests, principal=principal, request_id=request_id)
 
-    def run_stream_sync(self, requests: list[Any], principal: Principal | None = None) -> Iterator[Any]:
+    def run_stream_sync(self, requests: list[Any], principal: Principal | None = None, request_id: str | None = None) -> Iterator[Any]:
         """Run agent streaming requests synchronously.
 
         Manages event loop lifecycle internally and hands over each chunk as the run produces
@@ -325,18 +328,22 @@ class AgentHandler:
 
         :param requests: List of AgentRequest objects to process
         :param principal: The principal the surface authenticated, published for the run (see Runtime.stream)
+        :param request_id: The id of the request the run serves (see Runtime.stream); None mints one
         :return: Iterator of StreamChunk objects
         """
-        return AgentHandler._iterate_async_sync(self.service.stream_multi(requests=requests, principal=principal))
+        return AgentHandler._iterate_async_sync(self.service.stream_multi(requests=requests, principal=principal, request_id=request_id))
 
-    async def run_stream_async(self, requests: list[Any], principal: Principal | None = None) -> AsyncGenerator[Any, None]:
+    async def run_stream_async(
+        self, requests: list[Any], principal: Principal | None = None, request_id: str | None = None
+    ) -> AsyncGenerator[Any, None]:
         """Run agent streaming requests asynchronously.
 
         :param requests: List of AgentRequest objects to process
         :param principal: The principal the surface authenticated, published for the run (see Runtime.stream)
+        :param request_id: The id of the request the run serves (see Runtime.stream); None mints one
         :return: AsyncGenerator yielding StreamChunk objects
         """
-        async for chunk in self.service.stream_multi(requests=requests, principal=principal):
+        async for chunk in self.service.stream_multi(requests=requests, principal=principal, request_id=request_id):
             yield chunk
 
     def get_response_session_id(self, session_id: str | None) -> str | None:
@@ -517,7 +524,7 @@ class ChatService:
             return skipped, req.session_id
         requests = await self._prepare_async(req, requests)
         handler = self.prepare_agent_handler(req.session_id, req.agent, surface=req.surface, principal=req.principal)
-        result = await handler.run_async(requests, principal=req.principal)
+        result = await handler.run_async(requests, principal=req.principal, request_id=getattr(req, "request_id", None))
         return result, handler.get_response_session_id(req.session_id)
 
     def execute_sync(self, req: BaseRunRequest, requests: list[AgentRequest] | None = None) -> tuple[AgentReply, str | None]:
@@ -540,7 +547,7 @@ class ChatService:
             return skipped, req.session_id
         requests = self._prepare_sync(req, requests)
         handler = self.prepare_agent_handler(req.session_id, req.agent, surface=req.surface, principal=req.principal)
-        result = handler.run_sync(requests, principal=req.principal)
+        result = handler.run_sync(requests, principal=req.principal, request_id=getattr(req, "request_id", None))
         return result, handler.get_response_session_id(req.session_id)
 
     async def execute_stream(self, req: BaseChatRequest, requests: list[AgentRequest] | None = None) -> AsyncGenerator[StreamChunk, None]:
@@ -570,10 +577,10 @@ class ChatService:
 
         async def _stream() -> AsyncGenerator[StreamChunk, None]:
             try:
-                async for chunk in handler.run_stream_async(requests, principal=req.principal):
+                async for chunk in handler.run_stream_async(requests, principal=req.principal, request_id=getattr(req, "request_id", None)):
                     yield chunk
             except Exception as e:
-                yield StreamChunk(error=str(e), done=True)
+                yield StreamChunk(error=ErrorUtil.error_text(e), done=True)
 
         return _stream()
 
@@ -603,12 +610,14 @@ class ChatService:
         handler = self.prepare_agent_handler(req.session_id, req.agent, surface=req.surface, principal=req.principal)
 
         def _stream() -> Generator[StreamChunk, None, None]:
-            with contextlib.closing(handler.run_stream_sync(requests, principal=req.principal)) as chunks:
+            with contextlib.closing(
+                handler.run_stream_sync(requests, principal=req.principal, request_id=getattr(req, "request_id", None))
+            ) as chunks:
                 try:
                     for chunk in chunks:
                         yield chunk
                 except Exception as e:
-                    yield StreamChunk(error=str(e), done=True)
+                    yield StreamChunk(error=ErrorUtil.error_text(e), done=True)
 
         return _stream()
 
@@ -823,6 +832,10 @@ class ChatService:
         try:
             result, session_id = self.execute_sync(req, requests)
             return ResponseBuilder.build_response(self.success_status(req, result), session_id, self.rest_api_mode, result=result)
+        except GatewayError as ge:
+            # The gateway refused the model call: its status and its own message reach the caller (#954).
+            self._log.warning(f"LLM gateway refused the request: {ge.status_code} {ge}")
+            return ResponseBuilder.build_response(ge.http_status, req.session_id, self.rest_api_mode, error=ge)
         except ValueError as ve:
             self._log.error(f"ValueError processing request: {ve}")
             return ResponseBuilder.build_response(400, req.session_id, self.rest_api_mode, error=ve)
@@ -849,6 +862,10 @@ class ChatService:
         try:
             result, session_id = await self.execute(req)
             return ResponseBuilder.build_response(self.success_status(req, result), session_id, self.rest_api_mode, result=result)
+        except GatewayError as ge:
+            # The gateway refused the model call: its status and its own message reach the caller (#954).
+            self._log.warning(f"LLM gateway refused the request: {ge.status_code} {ge}")
+            return ResponseBuilder.build_response(ge.http_status, req.session_id, self.rest_api_mode, error=ge)
         except ValueError as ve:
             self._log.error(f"ValueError processing request: {ve}")
             return ResponseBuilder.build_response(400, req.session_id, self.rest_api_mode, error=ve)
@@ -888,7 +905,7 @@ class ChatService:
                 async for chunk in chunks:
                     yield ResponseBuilder.stream_chunk(chunk, session_id, sse_format=sse_format)
             except Exception as e:
-                error_chunk = StreamChunk(error=str(e), done=True)
+                error_chunk = StreamChunk(error=ErrorUtil.error_text(e), done=True)
                 yield ResponseBuilder.stream_chunk(error_chunk, session_id, sse_format=sse_format)
 
         return _stream()
@@ -924,7 +941,7 @@ class ChatService:
                     for chunk in raw_chunks:
                         yield ResponseBuilder.stream_chunk(chunk, session_id, sse_format=sse_format)
                 except Exception as e:
-                    error_chunk = StreamChunk(error=str(e), done=True)
+                    error_chunk = StreamChunk(error=ErrorUtil.error_text(e), done=True)
                     yield ResponseBuilder.stream_chunk(error_chunk, session_id, sse_format=sse_format)
 
         return _stream()

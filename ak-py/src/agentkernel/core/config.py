@@ -1598,16 +1598,19 @@ class _CredentialStoreBackendConfig(BaseModel):
     """
 
     STORE: ClassVar[str]
+    # A store reusing these blocks elsewhere (cost.key_store) names its own section and reason.
+    SECTION: ClassVar[str] = "identity.credentials.store"
+    TTL_REASON: ClassVar[str] = (
+        "each credential expires with the token it holds. Remove the setting; identity.credentials.inbound_ttl caps how "
+        "long an inbound credential is kept"
+    )
 
     @field_validator("ttl", check_fields=False)
     @classmethod
     def _reject_ttl(cls, value: int) -> int:
-        """Fail a configured TTL with why the credential store takes none."""
+        """Fail a configured TTL with why the store takes none."""
         if value:
-            raise AKConfigError(
-                f"identity.credentials.store.{cls.STORE}.ttl is not supported: each credential expires with the token it "
-                "holds. Remove the setting; identity.credentials.inbound_ttl caps how long an inbound credential is kept"
-            )
+            raise AKConfigError(f"{cls.SECTION}.{cls.STORE}.ttl is not supported: {cls.TTL_REASON}")
         return value
 
 
@@ -2303,6 +2306,92 @@ class _AGUIConfig(_SurfaceConfig):
     client_context: _AGUIClientContextConfig = Field(default_factory=_AGUIClientContextConfig)
 
 
+class _CostGatewayConfig(BaseModel):
+    """The LLM gateway every model call goes through, and its admin API (#954)."""
+
+    # A dotted-path gateway reads its own settings from ``model_extra``.
+    model_config = ConfigDict(extra="allow")
+
+    type: str = Field(description="LLM gateway: litellm, agentgateway, or a dotted path to an LLMGateway subclass")
+    base_url: str = Field(description="The gateway's model endpoint")
+    admin_url: str = Field(
+        default="",
+        description="The gateway's admin API; empty uses base_url. Agentgateway: its admin port, e.g. http://agentgateway:15000",
+    )
+    admin_key: str = Field(default="", description="Admin credential; empty reads the secret named by admin_key_key. Agentgateway takes none")
+    admin_key_key: str = Field(default="LLM_GATEWAY_ADMIN_KEY", description="Secret name the admin credential is read from when admin_key is empty")
+
+
+class _CostBudgetDefaultConfig(BaseModel):
+    """The budget each new user is given."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_budget: float = Field(gt=0, description="Spend limit in the gateway's currency (USD for both built-ins)")
+    duration: str = Field(description="Budget period in the gateway's own format (LiteLLM: 30d, 1mo; Agentgateway: 720h, 30d)")
+
+
+class _CostBudgetConfig(BaseModel):
+    """The default budget, and who may change a user's budget."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    default: _CostBudgetDefaultConfig | None = Field(default=None, description="Budget given to each new user; absent = new users have no budget")
+    authorizer: str | None = Field(default=None, description="Dotted path to a BudgetChangeAuthorizer; absent = every budget change is refused")
+
+
+class _CostKeyStoreBackendConfig(_CredentialStoreBackendConfig):
+    """What the user-key store's backend blocks share: a user's gateway key is kept until it is replaced."""
+
+    SECTION: ClassVar[str] = "cost.key_store"
+    TTL_REASON: ClassVar[str] = "a user's gateway key does not expire. Remove the setting"
+
+
+class _CostKeyRedisConfig(_CostKeyStoreBackendConfig, _CredentialRedisConfig):
+    ttl: int = Field(default=0, description="Not supported for the user-key store: a user's gateway key does not expire. Must stay 0")
+    prefix: str = Field(default="ak:cost:key:", description="Key prefix for Redis user-key storage")
+
+
+class _CostKeyValkeyConfig(_CostKeyStoreBackendConfig, _CredentialValkeyConfig):
+    ttl: int = Field(default=0, description="Not supported for the user-key store: a user's gateway key does not expire. Must stay 0")
+    prefix: str = Field(default="ak:cost:key:", description="Key prefix for Valkey user-key storage")
+
+
+class _CostKeyDynamoDBConfig(_CostKeyStoreBackendConfig, _CredentialDynamoDBConfig):
+    table_name: str = Field(default="ak-cost-keys", description="DynamoDB table for user keys: partition key 'user_key' (S), no sort key")
+    ttl: int = Field(default=0, description="Not supported for the user-key store: a user's gateway key does not expire. Must stay 0")
+
+
+class _CostKeyStoreConfig(BaseModel):
+    """Where each user's gateway key is kept, encrypted."""
+
+    # A bring-your-own store (a dotted-path type) reads its own settings from ``model_extra``.
+    model_config = ConfigDict(extra="allow")
+
+    type: str = Field(default="in_memory", description="User-key store: in_memory, redis, valkey, dynamodb, or a dotted path to a UserKeyStore")
+    encryption_key: str | None = Field(
+        default=None,
+        description="Secret name holding the base64url 32-byte key user keys are encrypted with; required by shared stores",
+    )
+    redis: _CostKeyRedisConfig | None = None
+    valkey: _CostKeyValkeyConfig | None = None
+    dynamodb: _CostKeyDynamoDBConfig | None = None
+
+
+class _CostConfig(BaseModel):
+    """Cost management through an LLM gateway (#954): per-user gateway keys, budgets and usage.
+
+    The gateway meters, prices and enforces budgets; Agent Kernel provisions each user's key, sets the default
+    budget, and reads usage back.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    gateway: _CostGatewayConfig = Field(description="The LLM gateway every model call goes through")
+    budget: _CostBudgetConfig = Field(default_factory=_CostBudgetConfig, description="Default budget and who may change budgets")
+    key_store: _CostKeyStoreConfig = Field(default_factory=_CostKeyStoreConfig, description="Where per-user gateway keys are kept, encrypted")
+
+
 class AKConfig(YamlBaseSettingsModified):
     """Root configuration, loaded from config.yaml and `AK_`-prefixed environment variables."""
 
@@ -2357,6 +2446,10 @@ class AKConfig(YamlBaseSettingsModified):
     registry: _RegistryConfig | None = Field(
         default=None,
         description="Agent registry configurations (the backend that keeps agent descriptors, the per-agent catalog overlay). Absent = an in-memory registry with no overlay.",
+    )
+    cost: _CostConfig | None = Field(
+        default=None,
+        description="Cost management through an LLM gateway: per-user gateway keys, budgets, usage. Absent = the capability is disabled.",
     )
     a2ui: _A2UIConfig = Field(description="A2UI labelling capability configurations", default_factory=_A2UIConfig)
     execution: _ExecutionConfig = Field(description="Execution mode and queue related configurations", default_factory=_ExecutionConfig)
