@@ -29,6 +29,18 @@ Review stops: none | each step
 - [ ] **D1:**
 - [ ] **Standard items:** tests; `make lint-check-all`; docs; dev skills; bundled skills; changelog; example; migration note
 
+## Estimate
+<!-- Proposed story points with the size: 1 (XS), 2 (S), 3 (M), 5 (L) or 8 (XL). Work above 8 is split into several issues. Size the work itself, never hours or who does it. -->
+Story points:
+- **Complexity:**
+- **Uncertainty:**
+- **Volume:**
+- **Risk:**
+
+## Dependencies
+<!-- Issues this one cannot be finished without, also linked on GitHub as "blocked by". -->
+- Blocked by #:
+
 ## Out of scope
 
 ## Open questions
