@@ -2,6 +2,8 @@
 
 # Framework bindings for the gateway client
 
+openai-agents 0.20.0, google-adk 2.13.0 and agent-framework-core 1.26.0 were re-verified at the `uv.lock` versions in iteration 4.4; spec.md's binding table has the current seams.
+
 Where each framework lets Agent Kernel add attribution headers to each LLM call, and whether Python contextvars (`Session.current()`, `Agent.current()`) reach the code that makes the call.
 
 This was checked on 2026-11-17 by a delegated pass that read the source of the `ak-py/uv.lock` versions, from the uv cache and `ak-py/.venv`. **V** = read in source. **U** = not read in source.

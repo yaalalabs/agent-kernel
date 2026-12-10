@@ -5,4 +5,10 @@ try:
 except importlib.metadata.PackageNotFoundError:
     __version__ = "0.1.0"
 
+from .framework import adk as _framework
 from .framework.adk import *
+
+
+def __getattr__(name):
+    """Delegate to the framework package's lazy exports (the cost binding)."""
+    return getattr(_framework, name)
