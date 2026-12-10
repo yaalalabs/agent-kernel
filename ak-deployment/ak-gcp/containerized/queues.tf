@@ -49,6 +49,13 @@ module "pubsub" {
   input_push_service_account_email = module.agent_runner.push_service_account_email
 }
 
+# Optional (count) before direct mode was removed (#959): move existing deployments' instance [0] here
+# instead of destroying it and recreating the same names, which collide.
+moved {
+  from = module.pubsub[0]
+  to   = module.pubsub
+}
+
 # The runner's own image, when it is packaged separately. Its own prefix: the Artifact Registry
 # repository is named after the prefix.
 module "agent_runner_docker_image" {
@@ -85,6 +92,13 @@ module "agent_runner" {
     topics             = module.pubsub.topics
     dead_letter_topics = module.pubsub.dead_letter_topics
   }
+}
+
+# Optional (count) before direct mode was removed (#959): move existing deployments' instance [0] here
+# instead of destroying it and recreating the same names, which collide.
+moved {
+  from = module.agent_runner[0]
+  to   = module.agent_runner
 }
 
 # The edge publishes requests, and copies permanently failed replies to the output dead-letter

@@ -487,7 +487,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install uv
-        run: pip install uv
+        run: pip install uv pyyaml
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v6

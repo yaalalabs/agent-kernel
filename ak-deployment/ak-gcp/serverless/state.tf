@@ -175,6 +175,13 @@ module "redis" {
   ]
 }
 
+# Optional (count) before direct mode was removed (#959): move existing deployments' instance [0] here
+# instead of destroying it and recreating the same names, which collide.
+moved {
+  from = module.redis[0]
+  to   = module.redis
+}
+
 # Firestore — optional session storage (GCP equivalent of DynamoDB)
 module "firestore" {
   source = "yaalalabs/ak-common/google//modules/firestore"

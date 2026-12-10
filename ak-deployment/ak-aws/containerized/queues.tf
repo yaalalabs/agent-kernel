@@ -17,6 +17,13 @@ module "queues" {
   tags = var.tags
 }
 
+# Optional (count) before direct mode was removed (#959): move existing deployments' instance [0] here
+# instead of destroying it and recreating the same names, which collide.
+moved {
+  from = module.queues[0]
+  to   = module.queues
+}
+
 # Agent Runner Module
 
 module "agent_runner" {
@@ -73,4 +80,11 @@ module "agent_runner" {
   account_id = data.aws_caller_identity.current.account_id
 
   tags = var.tags
+}
+
+# Optional (count) before direct mode was removed (#959): move existing deployments' instance [0] here
+# instead of destroying it and recreating the same names, which collide.
+moved {
+  from = module.agent_runner[0]
+  to   = module.agent_runner
 }

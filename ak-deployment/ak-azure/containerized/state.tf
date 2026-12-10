@@ -81,6 +81,13 @@ module "redis" {
   depends_on               = [module.vnet]
 }
 
+# Optional (count) before direct mode was removed (#959): move existing deployments' instance [0] here
+# instead of destroying it and recreating the same names, which collide.
+moved {
+  from = module.redis[0]
+  to   = module.redis
+}
+
 # CosmosDB Module
 module "cosmos" {
   count                          = var.create_cosmosdb_cluster == true ? 1 : 0

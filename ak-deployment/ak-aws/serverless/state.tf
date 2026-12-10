@@ -456,6 +456,13 @@ module "queues" {
   })
 }
 
+# Optional (count) before direct mode was removed (#959): move existing deployments' instance [0] here
+# instead of destroying it and recreating the same names, which collide.
+moved {
+  from = module.queues[0]
+  to   = module.queues
+}
+
 check "rest_requires_response_store" {
   assert {
     condition     = local.is_websocket_mode || var.create_dynamodb_response_store || var.create_redis_response_store || var.create_valkey_response_store
@@ -699,6 +706,13 @@ module "agent_runner" {
   depends_on = [module.queues]
 }
 
+# Optional (count) before direct mode was removed (#959): move existing deployments' instance [0] here
+# instead of destroying it and recreating the same names, which collide.
+moved {
+  from = module.agent_runner[0]
+  to   = module.agent_runner
+}
+
 module "response_handler" {
   source = "./modules/response-handler"
 
@@ -756,4 +770,11 @@ module "response_handler" {
   ssm_enabled                 = var.ssm_enabled # delivers integration replies, so it resolves the platform credentials
 
   depends_on = [module.websocket_api_gateway, module.queues, module.dynamodb_response_store]
+}
+
+# Optional (count) before direct mode was removed (#959): move existing deployments' instance [0] here
+# instead of destroying it and recreating the same names, which collide.
+moved {
+  from = module.response_handler[0]
+  to   = module.response_handler
 }
