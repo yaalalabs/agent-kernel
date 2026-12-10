@@ -519,14 +519,18 @@ class GatewayLiteLLM:
 
 `call_kwargs`, the one place per-call settings are built:
 
-1. `attribution = AttributionResolver.current(user_id=user_id, session_id=session_id)`
-2. `api_key = manager.keys.key_for(attribution.user_id)`; `acall_kwargs` uses `akey_for`
-3. `model_str, api_base = gateway.route(model)`
-4. `extra_headers = {**kwargs.pop("extra_headers", {}), **gateway.attribution_headers(attribution)}`. Agent Kernel's
-   keys are written last.
-5. `kwargs` is deep-merged with `gateway.attribution_body(attribution)`, Agent Kernel's keys written last.
-6. `stream_options.include_usage = True` when `stream=True`.
-7. `model`, `api_key` and `api_base` are set last, over anything the caller passed, and `base_url` is dropped from
+1. A non-empty `client`, `fallbacks` or `model_list` raises `ValueError` before anything is resolved: each would send
+   the call around the gateway (a provider SDK client of the caller's, another deployment's base and key, or a direct
+   fallback after a gateway refusal). `None` and empty values are ignored, so a framework forwarding defaults works.
+2. `attribution = AttributionResolver.current(user_id=user_id, session_id=session_id)`
+3. `api_key = manager.keys.key_for(attribution.user_id)`; `acall_kwargs` uses `akey_for`
+4. `model_str, api_base = gateway.route(model)`
+5. `extra_headers = {**kwargs.pop("extra_headers", {}), **gateway.attribution_headers(attribution)}`. Agent Kernel's
+   keys are written last. A caller's `Authorization`, `api-key` and `x-api-key` (any case) are dropped from
+   `extra_headers` and `headers` first: LiteLLM's request headers override the SDK's, so they would win over `api_key`.
+6. `kwargs` is deep-merged with `gateway.attribution_body(attribution)`, Agent Kernel's keys written last.
+7. `stream_options.include_usage = True` when `stream=True`.
+8. `model`, `api_key` and `api_base` are set last, over anything the caller passed, and `base_url` is dropped from
    the caller's kwargs.
 
 **Agent Kernel's values always win.** Bindings forward the framework's own kwargs. openai-agents 0.20.0, for example,
@@ -607,11 +611,15 @@ block, else `None` and the existing `litellm` call:
 - Gaps, where a framework calls LiteLLM outside the bound seam (those calls bypass the gateway and the user's budget):
   - ADK's file uploads for OpenAI and Azure models (`_get_upload_params`, `lite_llm.py:4091`) use the provider's or the
     environment's key.
-  - CrewAI's structured output (`Task(output_pydantic=...)`, `output_json`, an agent's `response_format`, and so
-    `CrewAIModule(output_pydantic=..., output_json=...)`) goes through `InternalInstructor`, which builds
-    `instructor.from_litellm(completion)` from `from litellm import completion`
-    (`crewai/utilities/internal_instructor.py:70-72`; reached from `llm.py:1016`, `:1221`, `:1380` and
-    `utilities/converter.py:167`).
+- Refused, where a framework would call LiteLLM outside the bound seam:
+  - CrewAI's structured output goes through `InternalInstructor`, which builds `instructor.from_litellm(completion)`
+    from `from litellm import completion` (`crewai/utilities/internal_instructor.py:70-72`; reached from `llm.py:1016`,
+    `:1221`, `:1380` and `utilities/converter.py:167`), so it cannot be rebound. `GatewayCrewLLM.call` / `acall` raise
+    `ValueError` for a `response_model` call before any request (this covers `Converter.to_pydantic`), and with a
+    `cost` block `CrewAIRunner._build_crew` raises it for `CrewAIModule(output_pydantic=..., output_json=...)` (this
+    covers `Converter.to_json`, which builds `InternalInstructor` itself). The run fails with the refusal's text.
+- smolagents' `GatewayLiteLLMModel(client=...)` raises `ValueError`: smolagents uses a given client instead of
+  `create_client()`.
 - A framework's own retry still applies to a refusal:
   - smolagents retries an error whose text says "429" or "rate limit", up to 3 attempts from a 60 s wait
     (`smolagents/models.py:1194`).
@@ -852,7 +860,9 @@ class _CostConfig(BaseModel):
 | Gateway unreachable on a model call | LiteLLM `APIConnectionError`, no gateway body | unchanged: `ErrorUtil`'s CONNECTION message (no `GatewayError` is made without a gateway answer) |
 | Key creation fails | `UserKeyManager` → `GatewayAdminError`, logged with the user id | 500 `Internal server error` on every surface; the record is left pending and sent again on the next call |
 | Key store down | backend raises the driver's error | the call fails (500 path); nothing created |
-| Tampered stored key | `CredentialError` from the cipher | the call fails; logged with the user id |
+| Tampered stored key | `CredentialError` from the cipher | the call fails; logged with the user id. On `PUT /api/v1/cost/budgets`: 500 `Internal server error`, logged by the handler |
+| Gateway refuses `analyze_attachments` | `GatewayError` caught in the tool | the tool's result names the gateway's status and message, so the model can say why; the attachment description hook keeps its generic fallback |
+| Caller passes `client`, `fallbacks` or `model_list` | `GatewayLiteLLM._build` | `ValueError`, nothing sent |
 | No context, no user | `GatewayAttributionError` | the call fails; thread naming falls back |
 | Missing `cost` extra | `require_extra("cost", ...)` | `ImportError` naming `pip install agentkernel[cost]` at `CostManager.get()` |
 | Bad config | factory and validators | `AKConfigError` at startup |

@@ -24,6 +24,11 @@ from ...core.util.error_util import user_facing_error_message
 from ...trace import Trace
 
 FRAMEWORK = "crewai"
+# CrewAI sends structured output through instructor over litellm.completion itself, around the LLM gateway (#954).
+STRUCTURED_OUTPUT_REFUSED = (
+    "CrewAI structured output can't be used with cost management: CrewAI sends it through instructor, around the LLM "
+    "gateway. Remove output_pydantic / output_json / response_model, or parse the text reply yourself."
+)
 
 
 class CrewAISession(Storage):
@@ -441,6 +446,10 @@ class CrewAIRunner(Runner):
         :param stream: Whether the crew is being built for streaming.
         :return: The Crew and the transcript it was built from.
         """
+        output_pydantic = getattr(agent, "output_pydantic", None)
+        output_json = getattr(agent, "output_json", None)
+        if (output_pydantic or output_json) is not None and AKConfig.get().cost is not None:
+            raise ValueError(STRUCTURED_OUTPUT_REFUSED)
         # Resolved once per run: the static options with a declared factory's result merged over them.
         options = await agent.resolve_run_options(session, requests)
         memory = self._memory(session)
@@ -454,8 +463,6 @@ class CrewAIRunner(Runner):
                 memory = None
 
         transcript = self._transcript(session)
-        output_pydantic = getattr(agent, "output_pydantic", None)
-        output_json = getattr(agent, "output_json", None)
         schema = output_pydantic or output_json
         expected_output = f"A structured response conforming to the {schema.__name__} schema" if schema is not None else "An answer is plain text"
         task = Task(

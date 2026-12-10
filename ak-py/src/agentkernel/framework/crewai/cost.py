@@ -3,11 +3,13 @@
 ``GatewayCrewLLM`` is CrewAI's ``LLM`` held on its LiteLLM path, with the four methods that call ``litellm`` rebuilt over
 the gateway's stand-in, so each call goes through ``GatewayLiteLLM`` per call.
 
-Not covered: CrewAI's structured output (``Task(output_pydantic=...)``, ``output_json``, an agent's ``response_format``)
-goes through instructor over ``litellm.completion`` itself (``crewai/utilities/internal_instructor.py``), so those calls
-bypass the gateway.
+Refused: CrewAI's structured output (a ``response_model`` call, which ``Task(output_pydantic=...)`` makes) goes through
+instructor over ``litellm.completion`` itself (``crewai/utilities/internal_instructor.py``), which would bypass the
+gateway, so ``call`` / ``acall`` refuse it before any request. ``CrewAIRunner`` refuses ``output_pydantic`` /
+``output_json`` with cost on for the same reason.
 """
 
+import inspect
 from typing import Any
 
 from crewai import llm as crewai_llm
@@ -15,6 +17,7 @@ from crewai.llm import LLM
 
 from ...core.util.factory import require_extra
 from ...cost.client import GatewayLiteLLMModule
+from .crewai import STRUCTURED_OUTPUT_REFUSED
 
 # CrewAI loads litellm and its types into its module globals on first use; the rebuilt methods copy those globals, so
 # they are loaded first.
@@ -37,6 +40,18 @@ class GatewayCrewLLM(LLM):
 
     def __init__(self, model: str, is_litellm: bool = True, **kwargs: Any) -> None:
         super().__init__(model, True, **kwargs)
+
+    def call(self, *args: Any, **kwargs: Any) -> Any:
+        self._refuse_structured_output(LLM.call, args, kwargs)
+        return super().call(*args, **kwargs)
+
+    async def acall(self, *args: Any, **kwargs: Any) -> Any:
+        self._refuse_structured_output(LLM.acall, args, kwargs)
+        return await super().acall(*args, **kwargs)
+
+    def _refuse_structured_output(self, method: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
+        if inspect.signature(method).bind(self, *args, **kwargs).arguments.get("response_model") is not None:
+            raise ValueError(STRUCTURED_OUTPUT_REFUSED)
 
     _handle_streaming_response = GatewayLiteLLMModule.rebound(LLM._handle_streaming_response)
     _handle_non_streaming_response = GatewayLiteLLMModule.rebound(LLM._handle_non_streaming_response)

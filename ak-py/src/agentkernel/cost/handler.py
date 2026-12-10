@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from ..api.handler import AuthorisedRESTRequestHandler
 from ..core.util.error_util import GatewayAdminError
+from ..identity.errors import CredentialError
 from .attribution import AttributionResolver
 from .errors import UnsupportedCapabilityError
 from .manager import CostManager
@@ -76,6 +77,10 @@ class CostRESTRequestHandler(AuthorisedRESTRequestHandler):
             except ValueError as e:
                 raise HTTPException(status_code=400, detail=str(e))
             except GatewayAdminError:
+                return self._internal_error()
+            except CredentialError:
+                # A stored key that no longer decrypts (a wrong or rotated encryption key): logged, never shown.
+                self._log.exception(f"Budget change for user {change.user_id} failed: the stored key could not be read")
                 return self._internal_error()
             return {"user_id": change.user_id, "max_budget": updated.max_budget, "duration": updated.duration}
 

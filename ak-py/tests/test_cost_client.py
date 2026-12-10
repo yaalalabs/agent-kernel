@@ -155,6 +155,28 @@ class TestCallKwargs:
         assert call["extra_headers"] == {"x-ak-session-id": "s1", "x-trace": "keep", "x-ak-request-id": "req-1"}
         assert call["metadata"] == {"ak": {"agent": "assistant", "extra": 1}, "tags": ["t"]}
 
+    def test_a_callers_credential_header_is_dropped_and_its_other_headers_kept(self, client, in_run):
+        call = client.call_kwargs(
+            "m",
+            headers={"Authorization": "Bearer other", "X-Api-Key": "other", "x-trace": "keep"},
+            extra_headers={"authorization": "Bearer other", "API-KEY": "other", "x-trace": "keep"},
+        )
+        assert call["headers"] == {"x-trace": "keep"}
+        assert call["extra_headers"] == {"x-trace": "keep", "x-ak-session-id": "s1", "x-ak-request-id": "req-1"}
+
+    @pytest.mark.parametrize(
+        "name, value",
+        [("client", object()), ("fallbacks", [{"model": "openai/gpt-4o-mini", "api_key": "other"}]), ("model_list", [{"model_name": "m"}])],
+    )
+    def test_a_kwarg_that_would_route_around_the_gateway_is_refused(self, client, recorder, in_run, name, value):
+        with pytest.raises(ValueError, match=name):
+            client.completion("m", [], **{name: value})
+        assert recorder.calls == []
+
+    @pytest.mark.parametrize("name", ["client", "fallbacks", "model_list"])
+    def test_an_empty_routing_kwarg_is_ignored(self, client, in_run, name):
+        client.call_kwargs("m", **{name: None})
+
     def test_a_stream_asks_for_usage_and_keeps_the_callers_options(self, client, in_run):
         call = client.call_kwargs("m", stream=True, stream_options={"other": True})
         assert call["stream_options"] == {"other": True, "include_usage": True}

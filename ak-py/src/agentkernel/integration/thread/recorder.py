@@ -8,6 +8,7 @@ import logging
 from typing import Any
 
 from ...core.model import AgentPausedReplyAny, AgentReplyAny, AgentRequest, BaseChatRequest
+from ...core.multimodal.storage import AttachmentStorageManager
 from .manager import ConversationThreadManager
 from .model import HITL_MEDIA_TYPE, ThreadAttachment
 from .naming import ThreadNamingStrategy
@@ -57,14 +58,20 @@ class ThreadRecorder:
         from ...cost.attribution import AttributionResolver  # loads neither httpx nor litellm
 
         # Naming runs before the agent's run, so its LLM call is attributed here (with cost management on).
-        with ThreadNamingStrategy.attributed(AttributionResolver.user_id_of(principal), req.session_id):
-            self._manager.get_or_create_thread(
-                session_id=req.session_id,
-                user_id=principal.subject,
-                group_id=req.group_id,
-                name=req.thread_name,
-                first_prompt=req.prompt,
-            )
+        try:
+            with ThreadNamingStrategy.attributed(AttributionResolver.user_id_of(principal), req.session_id):
+                self._manager.get_or_create_thread(
+                    session_id=req.session_id,
+                    user_id=principal.subject,
+                    group_id=req.group_id,
+                    name=req.thread_name,
+                    first_prompt=req.prompt,
+                )
+        except PermissionError:
+            # Another user created this session's thread after the check above: this turn's files must not stay in it.
+            if attachments:
+                AttachmentStorageManager(req.session_id).delete_attachments([a.attachment_id for a in attachments])
+            raise
         content, media_type = self._as_user_message(req)
         self._manager.append_message(req.session_id, "user", content, attachments=attachments, media_type=media_type)
         return requests, attachments

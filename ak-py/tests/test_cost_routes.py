@@ -21,6 +21,7 @@ from agentkernel.cost import (
 )
 from agentkernel.cost.model import ModelUsage, UsageReport, UserKey
 from agentkernel.identity.authz.base import Decision
+from agentkernel.identity.errors import CredentialError
 
 ALICE = "static|alice"
 AUTH = {"Authorization": "Bearer alice-secret"}
@@ -164,6 +165,14 @@ class TestBudgets:
 
     def test_a_gateway_failure_is_a_bare_500(self, api, gateway):
         gateway.fail["update"] = GatewayAdminError("update budget", 502, "upstream said sk-secret")
+        response = _put(api)
+        assert (response.status_code, response.json()) == (500, {"error": "Internal server error"})
+
+    def test_a_stored_key_that_does_not_decrypt_is_a_bare_500(self, api, monkeypatch):
+        async def unreadable(*args, **kwargs):
+            raise CredentialError("stored credential could not be decrypted")
+
+        monkeypatch.setattr(CostManager.get().keys, "akey_for", unreadable)
         response = _put(api)
         assert (response.status_code, response.json()) == (500, {"error": "Internal server error"})
 

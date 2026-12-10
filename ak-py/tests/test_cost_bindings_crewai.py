@@ -123,18 +123,39 @@ class TestTheCallGoesThroughTheGateway:
         assert isinstance(GatewayCrewLLM._handle_non_streaming_response.__globals__["litellm"], GatewayLiteLLMModule)
 
 
-class TestStructuredOutputIsAGap:
-    def test_a_response_model_call_does_not_go_through_the_gateway(self, gateway_cost):
-        # Recorded gap (spec.md "Framework bindings"): CrewAI's structured output calls litellm.completion through
-        # instructor, outside the binding. Fails when a CrewAI change routes it through the gateway after all.
-        class Answer(BaseModel):
-            value: int
+class Answer(BaseModel):
+    value: int
 
-        with pytest.raises(Exception):
+
+class TestStructuredOutputIsRefused:
+    """CrewAI sends structured output through instructor over litellm.completion itself, around the gateway (#954)."""
+
+    def test_a_response_model_call_is_refused_before_any_request(self, gateway_cost):
+        with pytest.raises(ValueError, match="structured output"):
             _as(ALICE, lambda: _llm().call(MESSAGES, response_model=Answer))
+        assert gateway_cost.calls == [] and gateway_cost.key_of(ALICE_ID) is None
 
-        assert gateway_cost.calls and all(call.get("api_base") != gateway_cost.GATEWAY_BASE for call in gateway_cost.calls)
-        assert gateway_cost.key_of(ALICE_ID) is None
+    def test_the_async_call_too(self, gateway_cost):
+        with pytest.raises(ValueError, match="structured output"):
+            _as(ALICE, lambda: asyncio.run(_llm().acall(MESSAGES, response_model=Answer)))
+        assert gateway_cost.calls == []
+
+    def test_a_plain_call_still_goes_through(self, gateway_cost):
+        assert _as(ALICE, lambda: _llm().call(MESSAGES)) == "ok"
+
+    @pytest.mark.parametrize("option", ["output_pydantic", "output_json"])
+    def test_a_module_asking_for_structured_output_with_cost_on_is_refused(self, gateway_cost, monkeypatch, option):
+        from agentkernel.core.config import AKConfig, _CostConfig
+        from agentkernel.framework.crewai.crewai import CrewAIModule
+
+        cost = _CostConfig.model_validate({"gateway": {"type": "litellm", "base_url": "http://gateway.localhost:4000"}})
+        monkeypatch.setattr(AKConfig.get(), "cost", cost)
+        with Runtime(InMemorySessionStore()):
+            CrewAIModule([_native()], **{option: {"assistant": Answer}})
+            _, body = ChatService().process_chat_request(BaseRunRequest(prompt="hi", session_id="s1", principal=ALICE))
+
+        # The adapter's usual failed-run reply: the refusal's text, and nothing sent.
+        assert "structured output can't be used with cost management" in body["result"] and gateway_cost.calls == []
 
 
 class TestTheRefusalReachesTheCaller:

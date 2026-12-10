@@ -146,9 +146,13 @@ class GatewayChatClient(FunctionInvocationLayer, ChatMiddlewareLayer, ChatTeleme
                 tools.append(dict(tool))
             else:
                 raise ValueError(f"GatewayChatClient cannot send the tool {tool!r}")
+        choice = options.get("tool_choice")
+        allowed = choice.get("allowed_tools") if isinstance(choice, Mapping) else None
+        if allowed is not None:
+            # Chat Completions has no allowed_tools: the model is sent only the tools it may call.
+            tools = [tool for tool in tools if (tool.get("function") or tool).get("name") in allowed]
         if tools:
             kwargs["tools"] = tools
-            choice = options.get("tool_choice")
             if isinstance(choice, Mapping):
                 name = choice.get("required_function_name")
                 choice = {"type": "function", "function": {"name": name}} if name else choice.get("mode")
