@@ -1,0 +1,141 @@
+"""Agent Kernel's gateway-bound LiteLLM client (#954, spec.md "Gateway client").
+
+``GatewayLiteLLM`` is the only place a model call through the gateway is made. Every call gets the user's own key, the
+gateway's route and Agent Kernel's attribution, built per call and never stored on the client or the ``litellm``
+module; a gateway refusal comes back as ``GatewayError`` with the key redacted, and a brand-new key's first-call 401 is
+retried once.
+"""
+
+import asyncio
+import time
+from typing import TYPE_CHECKING, Any, ClassVar
+
+from ..core.util.error_util import GatewayError
+from ..core.util.factory import AKConfigError, require_extra
+from .attribution import AttributionResolver
+from .model import Attribution
+
+if TYPE_CHECKING:  # pragma: no cover
+    from .manager import CostManager
+
+
+class GatewayLiteLLM:
+    """LiteLLM's ``completion`` / ``acompletion``, sent through the configured gateway as the calling user."""
+
+    _REDACTED: ClassVar[str] = "[redacted]"
+    # Agentgateway applies writes asynchronously, so a key created a moment ago can get 401 on its first call.
+    _RETRY_AFTER: ClassVar[float] = 2.0
+    _NEW_KEY_WINDOW: ClassVar[float] = 10.0
+
+    def __init__(self, manager: "CostManager | None" = None):
+        """
+        :param manager: The cost manager; the process's own (``CostManager.get()``) when omitted.
+        :raises AKConfigError: If no manager is given and there is no ``cost`` block.
+        """
+        if manager is None:
+            from .manager import CostManager
+
+            manager = CostManager.get()
+        if manager is None:
+            raise AKConfigError("GatewayLiteLLM needs cost management: add a cost block to the configuration")
+        self._manager = manager
+
+    # per-call settings
+
+    def call_kwargs(self, model: str, *, user_id: str | None = None, session_id: str | None = None, **kwargs: Any) -> dict[str, Any]:
+        """
+        The LiteLLM kwargs for one call, built from the run in progress (or the user and session named).
+
+        :raises GatewayAttributionError: Outside a run, without an explicit ``user_id``.
+        """
+        attribution = AttributionResolver.current(user_id=user_id, session_id=session_id)
+        return self._build(attribution, self._manager.keys.key_for(attribution.user_id), model, kwargs)
+
+    async def acall_kwargs(self, model: str, *, user_id: str | None = None, session_id: str | None = None, **kwargs: Any) -> dict[str, Any]:
+        """``call_kwargs`` for async callers: a key not cached yet is provided on a worker thread."""
+        attribution = AttributionResolver.current(user_id=user_id, session_id=session_id)
+        return self._build(attribution, await self._manager.keys.akey_for(attribution.user_id), model, kwargs)
+
+    def _build(self, attribution: Attribution, key: str, model: str, kwargs: dict[str, Any]) -> dict[str, Any]:
+        gateway = self._manager.gateway
+        route, api_base = gateway.route(model)
+        built = self._merged(dict(kwargs), gateway.attribution_body(attribution))
+        built["extra_headers"] = {**(kwargs.get("extra_headers") or {}), **gateway.attribution_headers(attribution)}
+        if built.get("stream"):
+            built["stream_options"] = {**(built.get("stream_options") or {}), "include_usage": True}
+        # Agent Kernel's values always win: a framework forwards its own api_key and base_url, which would send the call
+        # under another key or past the gateway.
+        built.pop("base_url", None)
+        built.update(model=route, api_key=key, api_base=api_base)
+        return built
+
+    @classmethod
+    def _merged(cls, base: dict[str, Any], ours: dict[str, Any]) -> dict[str, Any]:
+        """``base`` with ``ours`` deep-merged in, ``ours`` winning."""
+        for name, value in ours.items():
+            held = base.get(name)
+            base[name] = cls._merged(dict(held), value) if isinstance(held, dict) and isinstance(value, dict) else value
+        return base
+
+    # the call
+
+    def completion(self, model: str, messages: list, *, user_id: str | None = None, session_id: str | None = None, **kwargs: Any) -> Any:
+        """
+        ``litellm.completion`` through the gateway.
+
+        :raises GatewayError: If the gateway refused the call: its status and its own message, the key redacted.
+        :raises GatewayAttributionError: Outside a run, without an explicit ``user_id``.
+        """
+        with require_extra("cost", "cost management"):
+            import litellm
+
+        attribution = AttributionResolver.current(user_id=user_id, session_id=session_id)
+        call = self._build(attribution, self._manager.keys.key_for(attribution.user_id), model, kwargs)
+        try:
+            return self._sent(litellm.completion, messages, call)
+        except Exception as e:
+            if not self._retries(e, attribution.user_id):
+                self._raise_converted(e, call)
+                raise
+        time.sleep(self._RETRY_AFTER)
+        try:
+            return self._sent(litellm.completion, messages, call)
+        except Exception as e:
+            self._raise_converted(e, call)
+            raise
+
+    async def acompletion(self, model: str, messages: list, *, user_id: str | None = None, session_id: str | None = None, **kwargs: Any) -> Any:
+        """``completion`` for async callers, through ``litellm.acompletion``."""
+        with require_extra("cost", "cost management"):
+            import litellm
+
+        attribution = AttributionResolver.current(user_id=user_id, session_id=session_id)
+        call = self._build(attribution, await self._manager.keys.akey_for(attribution.user_id), model, kwargs)
+        try:
+            return await self._sent(litellm.acompletion, messages, call)
+        except Exception as e:
+            if not self._retries(e, attribution.user_id):
+                self._raise_converted(e, call)
+                raise
+        await asyncio.sleep(self._RETRY_AFTER)
+        try:
+            return await self._sent(litellm.acompletion, messages, call)
+        except Exception as e:
+            self._raise_converted(e, call)
+            raise
+
+    @staticmethod
+    def _sent(send: Any, messages: list, call: dict[str, Any]) -> Any:
+        # shortcut: with stream=True, a refusal is raised here, before the stream opens; an error while iterating an
+        # open stream is not converted. Wrap the stream if a gateway ever fails mid-stream.
+        return send(messages=messages, **call)
+
+    def _retries(self, error: Exception, user_id: str) -> bool:
+        """A 401 on a key this process created (or found being created) a moment ago: the gateway may not have it yet."""
+        return getattr(error, "status_code", None) == 401 and self._manager.keys.created_within(user_id, self._NEW_KEY_WINDOW)
+
+    def _raise_converted(self, error: Exception, call: dict[str, Any]) -> None:
+        """Raises the gateway's own refusal as ``GatewayError``, the key redacted; returns for any other error."""
+        found = self._manager.gateway.error_from(error)
+        if found is not None:
+            raise GatewayError(found.status_code, found.message.replace(call["api_key"], self._REDACTED)) from error
