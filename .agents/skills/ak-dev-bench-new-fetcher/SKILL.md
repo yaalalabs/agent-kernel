@@ -77,7 +77,10 @@ it as a design change, not a fetcher.
 - The file name names the source (`ecs_api.py`, `cloudwatch_metric.py`), no `_scaling` suffix. The class name is full:
   `<Source><Family base>` (e.g. `EcsApiScalingInfoFetcher`, `SqsQueueDepthFetcher`, `CostExplorerCostFetcher`).
 - Create a folder (with an empty `__init__.py`) only when you add its first file. Helpers shared by several fetchers
-  of one platform (SDK session, a log-query helper) go in `<platform>/common/`, not in `core/`.
+  of one platform (SDK session, a log-query helper) go in `<platform>/common/`, not in `core/`. Maths with no SDK and no
+  I/O that any platform can use goes in `fetchers/common/`: a count of open spans (requests started, not yet ended,
+  from any platform's request logs) uses `OpenSpans.counts` in `fetchers/common/open_spans.py`; the fetcher only pairs
+  its own (start, end) spans.
 
 ## Step 3: Write the class
 
@@ -109,7 +112,9 @@ class AcaReplicasScalingInfoFetcher(ScalingInfoFetcher):
 
 Contract (`fetchers/core/base.py`):
 
-- **Write `fetch()` only.** It reads and returns; it never writes files. `store()`, `is_settled()`, `has_value()` and
+- **Write `fetch()` only.** It reads and returns; it never writes files. Fetchers don't log: a problem found in the
+  source data (e.g. a log line without its pair) goes in the result (`ScalingInfo.errors`, read by the family's
+  `errors()`), and `FetcherInvoker` logs each as an `ERROR` line; the data is still stored. `store()`, `is_settled()`, `has_value()` and
   `fetch_and_store()` come from the family base. Returning another type is refused with `FetcherTypeError`.
 - **`name`** is required and must be unique across the host: rows are keyed by it, so two fetchers with one name
   overwrite each other. `FetcherSchedule.validate` refuses a missing name and a duplicate one. Convention: `<platform>.<source>`, plus a suffix for a parameterised generic one
@@ -127,9 +132,12 @@ Contract (`fetchers/core/base.py`):
     the step start) and the graphs draw it flat across the whole period.
   - A fetcher that reads several workers in one read stamps them all with **one** `ts`, so they combine on one row
     (p0..p100, min / avg / max are taken over the values of one moment or period only).
+  - **`holds_value = True`** (a `BaseFetcher` class flag, point readings only): each reading is true until the next
+    one (a count of open spans, `aws.lambda_invocations`), so the graphs draw it as steps, not slopes, and without dots.
 - **Late data:** a source that publishes with a delay must not report a recent period as 0. Clip the read to
   `now - <delay>` (a constructor parameter with a measured default) so a missing recent period is left out, not zero
-  (use `TimeGrid`, never hand-written floor maths, for any period grid);
+  (`DelayedPeriods` in `fetchers/aws/common/periods.py` does this on an epoch `TimeGrid`; use `TimeGrid`, never
+  hand-written floor maths, for any period grid);
   a missing older period may be a real 0 if the source sends nothing when idle. When the clipped window is empty
   (the cool-down reads only the last `cooldown_lookback_s`), move `start` back so the latest known period is still
   returned; otherwise the check never gets a value. In `cooldown_checks`, the family's `has_data_after(result, t_load_down)`

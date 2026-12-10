@@ -53,9 +53,9 @@ class LoadGenerator:
     async def run(self, schedule: BurstSchedule | SteadySchedule, test_type: str) -> LoadResult:
         self._base_wall, self._base_mono = datetime.now(UTC), time.monotonic()
         plans: list[list[tuple[float, RequestRecord]]] = []
-        for i, user in enumerate(self.users):
+        for i, (user, offsets) in enumerate(zip(self.users, schedule.plans(len(self.users)), strict=True)):
             plan = []
-            for offset in schedule.offsets(i + 1):
+            for offset in offsets:
                 request_id = uuid4().hex
                 record = RequestRecord(request_id, self.sessions[i], user, self._wall(self._base_mono + offset))
                 self._records[request_id] = record
@@ -80,6 +80,17 @@ class LoadGenerator:
         t_load_up = self._wall(load_up_mono)
         # Late replies and timeouts keep updating the records until close().
         return LoadResult(list(self._records.values()), t_load_up, t_load_up + timedelta(seconds=schedule.load_time_s))
+
+    def summary(self) -> str:
+        """Request counts so far, for progress lines."""
+        records = self._records.values()
+        counts = {s: sum(r.status == s for r in records) for s in RequestStatus}
+        awaiting = sum(r.sent_mono is not None and r.status is None for r in records)
+        done = ", ".join(f"{n} {s.value}" for s, n in counts.items())
+        return f"{self.sent_count()} sent, {done}, {awaiting} awaiting a reply"
+
+    def sent_count(self) -> int:
+        return sum(r.sent_mono is not None for r in self._records.values())
 
     def all_settled(self) -> bool:
         return self._pending == 0

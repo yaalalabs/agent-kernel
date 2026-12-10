@@ -15,6 +15,9 @@ from ak_bench.results.common.percentiles import percentiles
 from ak_bench.results.csv.per_request import DURATION_STAGES
 from ak_bench.results.graphs.plots import AXIS, BOX_NOTE, DOT, INK2, MUTED, PCTS, SERIES, Plots
 
+# Tier panels top to bottom in the request's path; a tier not listed goes after these
+TIER_ORDER = ["request_handler", "runner", "response_handler"]
+
 
 class Timeline:
     """per-time-window.csv on one time axis, in seconds from the step start (the first window row)."""
@@ -128,13 +131,15 @@ class StepPlots(Plots):
         """One worker panel per tier: each count type of each scaling fetcher as its own line."""
         scaling = [(ct, f) for f in host.fetchers.in_step_lists(ScalingInfoFetcher) for ct in sorted(f.count_types)]
         periods = sorted({f.period_s for _, f in scaling if f.period_s})
-        for ax, tier in zip(axes, list(deployment.resources) or [""], strict=True):
+        for ax, tier in zip(axes, self._tiers(deployment), strict=True):
             lines = [tl.series(f"{tier}.{ct}.{f.name}", f.name) for ct, f in scaling]
             drawn = [y for _, y in lines]
             for i, ((ct, f), (xs, values)) in enumerate(zip(scaling, lines, strict=True)):
                 color = SERIES[i % len(SERIES)]
                 if f.period_s:  # flat across each period, no dots: one value per period, not per reading
                     ax.plot(xs, values, color=color, label=f"{ct} ({f.name}, one value per {f.period_s:g} s)")
+                elif f.holds_value:  # held until the next change, no dots: one dot per change would smear
+                    ax.plot(xs, values, color=color, label=f"{ct} ({f.name})", drawstyle="steps-post")
                 else:
                     ax.plot(xs, values, color=color, label=f"{ct} ({f.name})", **DOT)
             if self.has_data(*drawn):
@@ -148,6 +153,11 @@ class StepPlots(Plots):
                 ax.legend(loc="upper right", ncol=2)
 
     @staticmethod
+    def _tiers(deployment: Deployment) -> list[str]:
+        """The deployment's tiers in TIER_ORDER, or [""] when it has none."""
+        return sorted(deployment.resources, key=lambda t: TIER_ORDER.index(t) if t in TIER_ORDER else len(TIER_ORDER)) or [""]
+
+    @staticmethod
     def _period_edges(ax, tl: Timeline, period_s: float) -> None:
         """A dotted line at each period edge (the epoch grid the fetchers bin on), so a period's value reads as one number for all of it."""
         if tl.t0 is None:
@@ -157,12 +167,13 @@ class StepPlots(Plots):
 
     def _queue_panels(self, axes, tl: Timeline, host: Host, deployment: Deployment) -> None:
         """One panel per queue: waiting and in flight of each queue depth fetcher."""
-        transports = [f.name for f in host.fetchers.in_step_lists(QueueDepthFetcher)]
+        transports = host.fetchers.in_step_lists(QueueDepthFetcher)
         for ax, queue in zip(axes, deployment.queues, strict=True):
             drawn = []
-            for i, (fetcher, kind) in enumerate((f, k) for f in transports for k in ("waiting", "in_flight")):
-                xs, values = tl.series(f"{queue}.{kind}.{fetcher}", fetcher)
-                ax.plot(xs, values, color=SERIES[i % len(SERIES)], label=f"{kind} ({fetcher})", **DOT)
+            for i, (f, kind) in enumerate((f, k) for f in transports for k in ("waiting", "in_flight")):
+                xs, values = tl.series(f"{queue}.{kind}.{f.name}", f.name)
+                style = {"drawstyle": "steps-post"} if f.holds_value else DOT
+                ax.plot(xs, values, color=SERIES[i % len(SERIES)], label=f"{kind} ({f.name})", **style)
                 drawn.append(values)
             ax.set_ylabel(f"{queue} queue\n(messages)")
             self.no_data(ax, self.has_data(*drawn))
@@ -171,7 +182,7 @@ class StepPlots(Plots):
                 ax.legend(loc="upper right", ncol=2)
 
     def _steady_timeline(self, requests, windows, host: Host, deployment: Deployment, name: str) -> Figure:
-        queues, tiers = list(deployment.queues), list(deployment.resources) or [""]
+        queues, tiers = list(deployment.queues), self._tiers(deployment)
         fig, axes = plt.subplots(2 + len(queues) + len(tiers), 1, figsize=(9, 2 * (2 + len(queues) + len(tiers))), sharex=True, squeeze=False)
         axes = axes[:, 0]
         x = windows.wx
@@ -198,7 +209,7 @@ class StepPlots(Plots):
         return fig
 
     def _burst_timeline(self, requests, windows, host: Host, deployment: Deployment, name: str) -> Figure:
-        queues, tiers = list(deployment.queues), list(deployment.resources) or [""]
+        queues, tiers = list(deployment.queues), self._tiers(deployment)
         n = 1 + len(queues) + len(tiers)
         fig, axes = plt.subplots(n, 1, figsize=(9, 2.2 * n), sharex=True, squeeze=False)
         axes = axes[:, 0]
@@ -251,7 +262,7 @@ class StepPlots(Plots):
         return {p: numpy.array([numpy.nan if q[p] is None else q[p] for q in pcts], dtype=float) for p in PCTS}
 
     def _resource_usage(self, windows: Timeline, host: Host, deployment: Deployment, name: str) -> Figure:
-        fig, axes = self.resource_grid(list(deployment.resources), host, windows.series)
+        fig, axes = self.resource_grid(self._tiers(deployment), host, windows.series)
         self.shade_parts(list(axes.flat), windows.wx, [w["step_part"] for w in windows.windows])
         for ax in axes[-1]:
             ax.set_xlabel("time (s from step start)")

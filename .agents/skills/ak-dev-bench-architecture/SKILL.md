@@ -134,6 +134,7 @@ The numbered stage list (0 pre-checks → 6 post-run, with sub-stages and the co
 ak_bench/
   fetchers/                 the ONLY code that calls a cloud / platform SDK
     core/                   contracts: BaseFetcher + the five family bases and their result dataclasses, FetcherSchedule
+    common/                 maths any platform's fetchers share, no SDK and no I/O (OpenSpans: a count of open spans)
     <platform>/             aws/, later gcp/, azure/, kubernetes/: named after the system the code CALLS, not where AK runs
       common/               shared helpers that aren't contracts (SDK session, log-query helper); only when needed
       <family>/             scaling/, resources/, trace/, queue_depth/, cost/: one file per implementation
@@ -145,7 +146,7 @@ ak_bench/
     driver/                 ClientDriver (base.py), DriverFactory (factory.py), one file per mode x message type
   run/                      commands, state.json + lock, deployment-folder scripts, StepRunner, StepEndCheck; no SDK
   results/                  reads stored files, writes CSVs / graphs / metadata; no SDK
-  time_grid.py              TimeGrid: the one "which slot is time t in" maths, used by results/
+  time_grid.py              TimeGrid: the one "which slot is time t in" maths, used by results/ and fetchers/
 app/                        the benchmarked AK app (mock agent, token identity), its own uv project
   deploy/<platform>/<host>/<mode>-<message-type>/   deploy.sh, destroy.sh, Terraform, entry files
 tests/                      mirrors ak_bench/, plus mocks/ (mock fetchers, mock host, MockWsServer, mock deploy folder)

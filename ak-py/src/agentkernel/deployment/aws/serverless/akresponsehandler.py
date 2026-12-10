@@ -161,9 +161,10 @@ class ResponseHandler(LambdaSQSConsumer):
         execution = AKConfig.get().execution
         if execution.is_websocket:
             message_type = LambdaWSHandler.MessageType.STREAM_CHUNK if execution.is_delta else LambdaWSHandler.MessageType.CHAT_RESPONSE
+            cls._broadcast_via_websocket(record, message_type=message_type)
+            # after the send, so AK's send time isn't counted as the trip to the client
             if traced:
                 cls._log.log(TRACE, "[%s] request_id=%s", TraceStage.RESPONSE_DELIVERED, request_id)
-            cls._broadcast_via_websocket(record, message_type=message_type)
         else:
             message = cls._construct_message_for_store(record)
             if traced:

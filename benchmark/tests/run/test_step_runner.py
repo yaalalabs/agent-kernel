@@ -141,6 +141,29 @@ async def test_max_cooldown_ends_the_step(fast_config, run_info, run_log, tmp_pa
 
 
 @pytest.mark.asyncio
+async def test_progress_lines_in_order(fast_config, run_info, run_log, tmp_path, monkeypatch):
+    monkeypatch.setattr(StepRunner, "PROGRESS_INTERVAL_S", 0.1)
+    await run_step(fast_config, run_info, run_log, tmp_path, FetcherSchedule(cooldown_checks=[IdleTransport("transport")]))
+    lines = [line.split(" step ", 1)[1] for line in run_log.path.read_text().splitlines()]
+    wanted = [
+        "connecting 2 clients to",
+        "before window:",
+        "cool-down check transport: starting value read",
+        "load steady started for",
+        "load: ",
+        "load done: ",
+        "cool-down done: ",
+    ]
+    found = [next(i for i, line in enumerate(lines) if line.startswith(w)) for w in wanted]
+    assert found == sorted(found), lines
+    assert not any(line.startswith("waiting ") for line in lines)  # no after_step fetchers: no after-step wait
+    done = next(line for line in lines if line.startswith("cool-down done: "))
+    sent = int(done.removeprefix("cool-down done: ").split(" ", 1)[0])
+    assert sent > 0
+    assert done.startswith(f"cool-down done: {sent} sent, {sent} ok, 0 error, 0 timeout, 0 awaiting a reply; transport: settled")
+
+
+@pytest.mark.asyncio
 async def test_failed_poll_is_read_again(fast_config, run_info, run_log, tmp_path):
     tracker = MockResourceFetcher("resource", [RuntimeError("blip")])
     await run_step(fast_config, run_info, run_log, tmp_path, FetcherSchedule(during_step=[tracker]), test_type="burst")

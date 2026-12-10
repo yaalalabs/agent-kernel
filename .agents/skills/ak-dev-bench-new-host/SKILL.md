@@ -66,7 +66,7 @@ platform's official docs):
 | Where do the app's `TRACE` lines go? | trace | `after_all_steps` |
 | What is the transport, and how is queue depth read? | queue_depth | `during_step` + `cooldown_checks` |
 | How is cost read, and when is it final? | cost | `after_teardown` (billed later) or `after_all_steps` (whole run: `per_step = False`) |
-| Which fetcher tells the cool-down the workers are back to their starting count? | scaling with `"running"` | `cooldown_checks` |
+| Which fetcher tells the cool-down the workers are back to their starting count? Skip it when workers are idle as soon as the queues are empty (Lambda: an SQS-fed invocation keeps its message in flight until it returns) | scaling with `"running"` | `cooldown_checks` (and `after_all_steps` to record the counts) |
 
 Reuse before writing: fetchers are grouped by the system they call, so an EKS host reuses Kubernetes scaling
 fetchers, AWS cost and the SQS queue depth fetcher; a GKE host reuses the same Kubernetes fetchers with GCP cost. Write a new
@@ -143,7 +143,7 @@ Rules:
 ## Step 2: The deployment folder (`app/deploy/<platform>/<host>/<mode>-<message-type>/`)
 
 One folder per host × mode × message type, e.g. `aws/ecs/async-complete/` (`<platform>` is the `Host`'s `platform`). Files
-shared by a host's folders go in `<platform>/<host>/`, files shared by every
+shared by a host's folders go in `<platform>/<host>/` (e.g. `aws/lambda/modules/lambda_insights`), files shared by every
 host on a platform in `<platform>/modules/`. Without the folder, `deploy` is refused before
 anything runs. The full contract is `benchmark/app/deploy/README.md`; follow it exactly.
 
@@ -152,7 +152,7 @@ anything runs. The full contract is `benchmark/app/deploy/README.md`; follow it 
 | `deploy.sh` | Packages and deploys `benchmark/app/`, then writes `$AK_BENCH_OUTPUT/deployment.json` |
 | `destroy.sh` | Tears down everything `deploy.sh` created; must cope with a partial deployment and must not need `deployment.json` |
 | Terraform / manifests | Reuse `ak-deployment/` modules where they fit |
-| entry files | One per tier: `import agent`, then the host's entry point (Lambda `handler`, ECS `AgentRunner.run`, ...) |
+| entry files | One per tier: the host's entry point (Lambda `handler`, ECS `AgentRunner.run`, ...); only the agent runner's does `import agent` first. Each tier installs its own extra from `benchmark/app/pyproject.toml` (`uv export --extra <entry file>`) |
 
 Inputs (environment variables; any `AK_BENCH_*` from the caller's shell is removed first):
 
@@ -167,10 +167,10 @@ Inputs (environment variables; any `AK_BENCH_*` from the caller's shell is remov
 - `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` / `AK_BENCH_MOCK_AGENT_MAX_DELAY_S`: only with the mock agent; pass both to the
   app unchanged. Absent = real agent.
 - `AK_BENCH_OUTPUT`: where `deploy.sh` writes `deployment.json`.
-- `AK_BENCH_BUILD_AK_LOCAL`: `true` / `false`. Install agentkernel exactly as `benchmark/app/deploy/README.md` (Rules)
-  says: the PyPI release pinned in `benchmark/app/pyproject.toml` when `false`; when `true`, rebuild `ak-py/dist` first,
-  pin `agentkernel` to the built wheel's version, install with the examples' `local` flags and fail if the package's
-  `agentkernel` differs from `ak-py/src/agentkernel`. Never install from the app's path source.
+- `AK_BENCH_BUILD_AK_LOCAL`: `true` / `false`. Install agentkernel exactly as `aws/lambda/async-complete/deploy.sh`
+  does: the PyPI release pinned in `benchmark/app/pyproject.toml` when `false`; when `true`, rebuild `ak-py/dist` first, pin `agentkernel` to the built wheel's version,
+  install with the examples' `local` flags and fail
+  if the package's `agentkernel` differs from `ak-py/src/agentkernel`. Never install from the app's path source.
 
 `deployment.json` (read by `Deployment.from_json`; all five keys required):
 
@@ -233,7 +233,8 @@ and in `benchmark/ak-bench.example.yaml`. No harness change is needed.
 - [ ] Missing fetchers written (fetcher skill); shared ones reused, one object each
 - [ ] No fetcher in two storing lists; no two fetchers writing one CSV; at most one fetcher per family
 - [ ] Bundle in `hosts/<platform>.py`, name has no `-`, merged into `HostRegistry._BUILTINS`; import is offline
-- [ ] `cooldown_checks` has the queue depth fetcher and a `"running"` scaling fetcher
+- [ ] `cooldown_checks` has the queue depth fetcher, and a `"running"` scaling fetcher unless workers are idle as soon as
+      the queues are empty (Lambda has none)
 - [ ] Deployment folder per mode × message type: `deploy.sh` writes all five `deployment.json` keys; `destroy.sh`
       handles partial deploys; resources and Terraform state named / tagged by `AK_BENCH_DEPLOYMENT_ID`; auth secret
       only in the secret store

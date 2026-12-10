@@ -86,11 +86,13 @@ class Command:
             data.get("build_ak_local", False),
         )
         folder = DeploymentFolder(self.deploy_root, data["platform"], data["host"], data["mode"], data["message_type"])
+        run_log.info(f"running destroy.sh in {folder.path}")
         try:
             folder.destroy(env)
         except ScriptFailed as e:
             run_log.error(f"{e}: resources may be left running")
             raise
+        run_log.info("destroy.sh done")
         with state.update() as d:
             d["teardown_at"] = KeyedCsv.cell(self._now())
             d.pop("auth_secret", None)
@@ -145,6 +147,7 @@ class Deploy(Command):
             },
         )
         run_log = self._run_log(run_id, "deploy")
+        run_log.info(f"deploying {deployment_id} into {deployment_dir}")
         env = ScriptEnv(deployment_id, state.read()["auth_secret"], delays, host_settings, deployment_dir, build_ak_local)
         with DeploymentLock(state, run_log, "deploy"):
             self._deploy(state, folder, env, run_log, started, delays)
@@ -157,13 +160,16 @@ class Deploy(Command):
     ) -> None:
         try:
             git = RunMetadataWriter.git_state()  # before deploy.sh, which may change the tree
+            run_log.info(f"running deploy.sh in {folder.path} (agentkernel from {'the local ak-py build' if env.build_ak_local else 'PyPI'})")
             deployment = folder.deploy(env)
+            run_log.info(f"deploy.sh done in {(self._now() - started).total_seconds():.0f} s; endpoint {deployment.endpoint}")
             with state.update() as d:
                 d["deployment"] = deployment.to_json()
                 d["deploy_finished"] = KeyedCsv.cell(self._now())
             RunMetadataWriter().write(
                 state.path.parent, state.run_info(), started, deployment, delays, git, env.build_ak_local, self.config.step_run.after_all_steps_wait_s
             )
+            run_log.info(f"wrote run metadata to {state.path.parent}")
         except Exception as e:  # not on Ctrl-C: state.json already holds what `finish` needs to run destroy.sh
             run_log.error(f"deploy failed: {type(e).__name__}: {e}; running destroy.sh for what it may have created")
             try:
@@ -202,9 +208,14 @@ class Step(Command):
             if not replace:
                 raise StepRefused(f"{step_dir} already exists; use --replace to run the step again")
             shutil.rmtree(step_dir)
-        run_log.info(f"step {test_type} {step} of {run.deployment_id} started")
+            run_log.info(f"removed the existing {step_dir} (--replace)")
+        run_log.info(f"step {test_type} {step} of {run.deployment_id} started; results in {step_dir}")
         runner = StepRunner(self.config, host, FetcherInvoker(run, deployment, run_log), run_log)
-        record = asyncio.run(runner.run(run, deployment, data["auth_secret"], test_type, step, step_dir))
+        try:
+            record = asyncio.run(runner.run(run, deployment, data["auth_secret"], test_type, step, step_dir))
+        except Exception as e:  # Ctrl-C is logged by DeploymentLock
+            run_log.error(f"step {test_type} {step} of {run.deployment_id} failed: {type(e).__name__}: {e}")
+            raise
         with state.update() as d:
             d["steps"][f"{test_type}/{step}"] = {
                 "started": KeyedCsv.cell(record.started),
@@ -216,6 +227,7 @@ class Step(Command):
             }
         ClientRequests.write(step_dir, record.load.records)  # `plot` builds the step CSVs from it and the raw fetcher files
         StepMetadataWriter().write(step_dir, self.config, host, run, record)
+        run_log.info(f"wrote client-requests.csv ({len(record.load.records)} requests) and the step metadata of {step_dir}")
         run_log.info(f"step {test_type} {step} of {run.deployment_id} done")
 
     def force_unlock(self, deployment_id: str, yes: bool) -> None:
@@ -257,6 +269,7 @@ class AfterAllSteps(Command):
             if not (step_dir / ClientRequests.FILE).exists():
                 run_log.info(f"skipped step {key}: the step stopped before writing its files")
                 continue
+            run_log.info(f"step {key}: {len(per_step)} fetchers")
             for f in per_step:
                 invoker.fetch_and_store(f, "after_all_steps", self._time(times["started"]), self._time(times["ended"]), step_dir, replace=True)
         for f in fetchers:
@@ -291,6 +304,7 @@ class Plot(Command):
         for test_type in TestType:
             for step_dir in sorted((deployment_dir / test_type).glob("step-*")):
                 if (step_dir / ClientRequests.FILE).exists() and (step_dir / "step-metadata.json").exists():
+                    run_log.info(f"building the CSVs of {step_dir}")
                     try:
                         per_request.write(step_dir)
                         PerWindowWriter(host, deployment).write(step_dir)
@@ -300,8 +314,11 @@ class Plot(Command):
                 elif not (step_dir / "per-request.csv").exists():  # a folder made before `plot` built the CSVs is drawn as it is
                     run_log.info(f"skipped {step_dir}: the step stopped before writing its files")
                     continue
+                run_log.info(f"drawing the graphs of {step_dir}")
                 StepPlots(run_log).draw(step_dir, test_type, host, deployment)
+        run_log.info(f"drawing the cost graph of {deployment_dir} (if a cost CSV exists)")
         CostReport(run_log).draw(deployment_dir)
+        run_log.info(f"graphs of {data['deployment_id']} done")
 
 
 class Finish(Command):
@@ -316,6 +333,7 @@ class Finish(Command):
         data = state.read()
         if data["teardown_at"]:  # set only by a successful destroy, so a failed teardown can still be retried
             raise StepRefused(f"{data['deployment_id']} was torn down at {data['teardown_at']}")
+        run_log.info(f"tearing down {data['deployment_id']}")
         self._warn_not_read(state, HostRegistry.get(data["host"]), run_log, "teardown can delete what `after-all-steps` reads; tearing down anyway")
         self._destroy(state, run_log)
         return self._torn_down(data, HostRegistry.get(data["host"]), run_log)
@@ -344,6 +362,7 @@ class PostRun(Command):
         invoker = FetcherInvoker(state.run_info(), self._deployment(data), run_log)
         start, end = self._time(data["deploy_started"]), self._time(data["teardown_at"])
         fetchers = HostRegistry.get(data["host"]).fetchers.after_teardown
+        run_log.info(f"post-run of {data['deployment_id']}: after_teardown fetchers {', '.join(f.name for f in fetchers) or 'none'}")
         for f in fetchers:
             invoker.fetch_and_store(f, "after_teardown", start, end, state.path.parent, replace=True)
         FetcherGraphs(run_log).draw(fetchers, state.path.parent)
@@ -376,12 +395,18 @@ class Run(Command):
         run_id = self._new_run_id()
         run_log = self._run_log(run_id, "run")
         selected = [n for n in self.config.load_steps if not steps or n in steps]
-        for combination in combinations:
+        run_log.info(
+            f"run {run_id}: deployments {['-'.join(c) for c in combinations]}, "
+            f"steps {selected}, test types {[str(t) for t in self.config.test_types]}"
+        )
+        for i, combination in enumerate(combinations, 1):
+            run_log.info(f"deployment {i}/{len(combinations)}: {'-'.join(combination)}")
             deployment_id = self.deploy.execute(*combination, run_id, build_ak_local)
             try:
-                for n in selected:
-                    for test_type in self.config.test_types:
-                        self.step.execute(deployment_id, test_type, n, False)
+                planned = [(test_type, n) for n in selected for test_type in self.config.test_types]
+                for k, (test_type, n) in enumerate(planned, 1):
+                    run_log.info(f"step {k}/{len(planned)} of {deployment_id}: {test_type} {n}")
+                    self.step.execute(deployment_id, test_type, n, False)
                 self.after_all_steps.execute(deployment_id)
                 self.plot.execute(deployment_id, None)
             except Exception as e:  # Ctrl-C stops the run at once, also without this message
@@ -389,3 +414,4 @@ class Run(Command):
                 run_log.error(f"run stopped: {message}")
                 raise RunStopped(message) from e
             self.finish.execute(deployment_id)
+        run_log.info(f"run {run_id} done")

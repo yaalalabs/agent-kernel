@@ -108,6 +108,8 @@ def test_delta_websocket(caplog):
         "body": json.dumps({"request_id": "req-1", "body": {"prompt": "hi", "session_id": "s1"}}),
     }
 
+    sent_at = []
+
     def _stream(req, requests=None):
         yield json.dumps({"delta": "Hello", "done": False, "session_id": "s1"})
         yield json.dumps({"done": True, "session_id": "s1"})
@@ -121,8 +123,11 @@ def test_delta_websocket(caplog):
         patch.object(ServerlessStreamAgentRunner, "_get_chat_service", return_value=chat_service),
         patch(f"{RUNNER_MODULE}.SQSHandler.send_message_to_output_queue"),
         patch(f"{RESPONSE_MODULE}.AKConfig.get", return_value=_response_handler_config(ExecutionMode.ASYNC, "delta")),
-        patch.object(ResponseHandler, "_get_base_ws_handler", return_value=MagicMock()),
+        patch.object(ResponseHandler, "_get_base_ws_handler", return_value=MagicMock()) as base_ws,
     ):
+        base_ws.return_value.broadcast.side_effect = lambda **kwargs: sent_at.append(
+            [stage for stage, _ in _traces(caplog, "ak.aws.responsehandler")]
+        )
         assert ws_handler._handle_queue_mode(ws_event)[0] == 200
         ServerlessStreamAgentRunner.process_message(_input_record())
         ResponseHandler.process_message(_output_record({"delta": "Hello", "done": False, "session_id": "s1"}))
@@ -137,4 +142,8 @@ def test_delta_websocket(caplog):
         (TraceStage.OUTPUT_ENQUEUED, "req-1"),
     ]
     # One output message per chunk; only the last (done) chunk is traced (#911 L2).
-    assert _traces(caplog, "ak.aws.responsehandler") == [(TraceStage.OUTPUT_RECEIVED, "req-1"), (TraceStage.RESPONSE_DELIVERED, "req-1")]
+    assert _traces(caplog, "ak.aws.responsehandler") == [
+        (TraceStage.OUTPUT_RECEIVED, "req-1"),
+        (TraceStage.RESPONSE_DELIVERED, "req-1"),
+    ]
+    assert sent_at[-1][-1] == TraceStage.OUTPUT_RECEIVED  # RESPONSE_DELIVERED is written after the WebSocket send

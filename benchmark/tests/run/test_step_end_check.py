@@ -135,6 +135,30 @@ def test_max_cooldown_with_host_override(invoker, fast_config):
     assert c.poll(at(15), at(10)) == StepEnd(at(15), max_reached=True)
 
 
+def test_status_says_what_each_poll_saw(invoker, run_log):
+    transport = MockQueueDepthFetcher("transport", [queue(0), queue(3), queue(0), queue(0), queue(0)], settle_window_s=1)
+    scaling = MockScalingFetcher("scaling", [running(1), running(2), running(1)])
+    pending = [True]
+    c = check(invoker, [transport, scaling], settled=lambda: not pending[0])
+    log = run_log.path.read_text()
+    assert "cool-down check transport: starting value read" in log
+    assert "cool-down check scaling: starting value read" in log
+
+    c.poll(at(1), at(0))
+    assert c.status == "waiting for every request to settle; checks not read"
+    pending[0] = False
+    c.poll(at(2), at(0))
+    assert c.status == "transport: not settled; scaling: not read"
+    c.poll(at(3), at(0))
+    assert c.status == "transport: settled, held 0/1 s; scaling: not read"
+    c.poll(at(4), at(0))
+    assert c.status == "transport: settled, held 1/1 s; scaling: not settled"
+    assert c.poll(at(5), at(0)) == StepEnd(at(5), False)
+    assert c.status == "transport: settled, held 2/1 s; scaling: settled, held 0/0 s; all checks held"
+    assert c.poll(at(100), at(0)).max_reached
+    assert c.status == "max cool-down of 100 s reached"
+
+
 def test_scaling_read_from_before_the_load_end_does_not_pass(invoker):
     # CloudWatch minutes stamped at their end: the start and first poll read only minutes before the load (ends at 90 s)
     minute = lambda end_s, value: ScalingInfo([CountSample(at(end_s), "agent", "running", value)])
@@ -142,4 +166,5 @@ def test_scaling_read_from_before_the_load_end_does_not_pass(invoker):
     c = check(invoker, [scaling], max_cooldown_s=1000)
 
     assert c.poll(at(100), at(90)) is None  # 0 == 0, but the newest minute ended at 60 s, before the load end
+    assert "before the load ended" in c.status
     assert c.poll(at(200), at(90)) == StepEnd(at(200), False)  # the 60-120 s minute includes the load end

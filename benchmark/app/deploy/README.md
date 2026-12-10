@@ -3,13 +3,14 @@
 One folder per host × mode × message type, at `<platform>/<host>/<mode>-<message-type>/` (for example
 `aws/lambda/async-complete/`), where `<platform>` is the host's `platform` in its `HostRegistry` entry.
 `ak-bench deploy` picks the folder and runs its scripts; the harness does not check what a script does inside.
-There are none yet: they come with the host issues. The layout, with `aws/lambda/` as an example host:
 
 ```
 deploy/
 ├── aws/
 │   ├── modules/                 # Terraform modules shared by every AWS host (when one exists)
 │   └── lambda/
+│       ├── modules/
+│       │   └── lambda_insights/ # the Lambda Insights layer ARN per region, for every lambda folder
 │       └── async-complete/      # a deployment folder
 ├── gcp/
 └── azure/
@@ -24,7 +25,7 @@ Files a host's folders share go in that host's folder (`aws/lambda/`); files eve
 |---|---|---|
 | `deploy.sh` | yes | Packages and deploys [the app](../), then writes `deployment.json` |
 | `destroy.sh` | yes | Tears down everything `deploy.sh` created |
-| entry files | as the host needs | One per tier: `import agent` (registers the agent), then the host's entry point (Lambda: `handler = ServerlessAgentRunner.handle`, ...; ECS: `AgentRunner.run`, `AWSWebsocketAPI.run()`) |
+| entry files | as the host needs | One per tier: the host's entry point, and only the agent runner's does `import agent` (registers the agent) first (Lambda: `handler = ServerlessAgentRunner.handle`, ...; ECS: `AgentRunner.run`, `AWSWebsocketAPI.run()`) |
 
 Both run as `bash <script>` with the folder as the working directory, stdout / stderr shown to the user, and no
 timeout. A non-zero exit code is a failure. If `deploy.sh` fails, the harness runs `destroy.sh` to clean up. On

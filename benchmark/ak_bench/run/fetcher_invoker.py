@@ -1,3 +1,4 @@
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -18,8 +19,11 @@ class FetcherInvoker:
 
     def fetch_and_store(self, f: BaseFetcher, list_name: str, start: datetime, end: datetime, results: Path, replace: bool = False) -> bool:
         """`replace`: this read replaces the fetcher's rows from an earlier read of the folder (a re-run), not adds to them."""
+        began = time.monotonic()
         try:
-            f.fetch_and_store(self.run, self.deployment, start, end, results, replace)
+            result = f.fetch_and_store(self.run, self.deployment, start, end, results, replace)
+            self.run_log.info(f"fetcher {f.name} in {list_name}: stored {start:%H:%M:%S}-{end:%H:%M:%S} in {time.monotonic() - began:.1f} s")
+            self._log_errors(f, list_name, result)
             return True
         except Exception as e:  # noqa: BLE001 - any fetcher failure is logged, never stops the run
             self._log_failure(f, list_name, e)
@@ -31,10 +35,16 @@ class FetcherInvoker:
             # The caller reads the result (has_value / is_settled), so a wrong type is refused here, not left to crash there
             if not isinstance(result, f.result_type):
                 raise FetcherTypeError(f"fetcher '{f.name}': fetch() returned {type(result).__name__}, expected {f.result_type.__name__}")
+            self._log_errors(f, list_name, result)
             return True, result
         except Exception as e:  # noqa: BLE001 - any fetcher failure is logged, never stops the run
             self._log_failure(f, list_name, e)
             return False, None
+
+    def _log_errors(self, f: BaseFetcher, list_name: str, result: Any) -> None:
+        """Each problem the fetcher found in the source data, as its own error line."""
+        for message in f.errors(result):
+            self.run_log.error(f"fetcher {f.name} in {list_name}: {message}")
 
     def _log_failure(self, f: BaseFetcher, list_name: str, e: Exception) -> None:
         self.run_log.error(f"fetcher {f.name} in {list_name} failed: {type(e).__name__}: {e}")
