@@ -25,6 +25,7 @@ def _reset_state():
 def _cfg(mode=None, message_type=None):
     class _Cfg:
         execution = _ExecutionConfig(mode=mode, message_type=message_type)
+        cost = None
 
     return _Cfg
 
