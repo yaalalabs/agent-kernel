@@ -16,7 +16,7 @@ from ...core.runtime import Runtime
 from .auth import AKAccessToken, AKMCPAuthProvider
 
 if TYPE_CHECKING:  # pragma: no cover: annotation only; api reaches pipeline lazily
-    from ...pipeline.request_handler import RestHandler
+    from ...pipeline.client import PipelineClient
 
 
 class MCP:
@@ -57,9 +57,9 @@ class MCP:
     """
     Tool built flag
     """
-    _client: Optional["RestHandler"] = None
+    _client: Optional["PipelineClient"] = None
     """
-    The surface's one queue client (the pipeline's ``RestHandler``), built on first use
+    The surface's one queue client (the pipeline's ``PipelineClient``), built on first use
     """
     _log = logging.getLogger("ak.mcp")
 
@@ -111,7 +111,7 @@ class MCP:
             is deleted, which also covers a call refused before the queue; a call that timed out leaves
             it to the run, whose runner deletes it.
             """
-            from ...pipeline.request_handler import ReplyTimeoutError
+            from ...pipeline.client import ReplyTimeoutError
 
             self.log.debug(f"Executing agent '{self.agent_name}' for session_id={session_id}")
             # The principal the verifier put on this call's access token; a server built without
@@ -174,16 +174,16 @@ class MCP:
             await asyncio.to_thread(CredentialManager.release_for, principal)
 
     @classmethod
-    def get_client(cls) -> "RestHandler":
-        """The surface's one queue client, built on first use: a ``RestHandler``, whose ``request`` is
+    def get_client(cls) -> "PipelineClient":
+        """The surface's one queue client, built on first use: a ``PipelineClient``, whose ``request`` is
         the REST chat route's "enqueue, then wait" without the HTTP.
 
-        Imported here, not at module scope: ``api`` reaches ``pipeline`` lazily, as ``RESTAPI.run`` does.
+        Imported here, not at module scope: ``api`` reaches ``pipeline`` lazily.
         """
         if cls._client is None:
-            from ...pipeline.request_handler import RestHandler
+            from ...pipeline.client import PipelineClient
 
-            cls._client = RestHandler()
+            cls._client = PipelineClient()
         return cls._client
 
     @staticmethod
@@ -253,7 +253,7 @@ class MCP:
                 )
             if descriptors and not cls._executors:
                 # Agents exist and none became a tool: without this the tool list just has no agents in it.
-                # A registry that knows no agent at all is the host's to report (IOHandler).
+                # A registry that knows no agent at all is the host's to report (RESTGateway).
                 cls._log.warning(
                     f"MCP agent tools are enabled (mcp.expose_agents) but no agent became a tool: none of the {len(descriptors)} "
                     f"agents the registry knows is exposed on mcp. An agent is on every surface unless its descriptor's surfaces "

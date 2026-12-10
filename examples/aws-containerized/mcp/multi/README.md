@@ -13,11 +13,16 @@ Agents are exposed as MCP tools and can be accessed via both the **REST API** an
 * Agents automatically registered as MCP tools
 * Redis-backed state (optional)
 
-Each ECS task runs `RESTAPI.run()` with no queue configured, so it runs the queue pipeline inside
-the task on the in-memory queue: an MCP agent tool call is queued, run by the task's agent-runner
-thread, and its reply read back from the in-memory response store. Expect each reply to take at
-least about one second, since the reply is picked up by polling the store. `stateless_http: true`
-keeps every MCP request self-contained, so any task behind the load balancer can serve it.
+The deployment runs two ECS services over SQS:
+
+* the **rest service** (`server.py`) serves the REST API and the MCP server. Each chat request and each MCP
+  agent-tool call goes on the SQS input queue, and its reply is read back from the DynamoDB response store;
+* the **agent runner service** (`app_agent_runner.py`) takes each request off the queue and runs the agent.
+
+Both load the agents from `app_agents.py`: the agent runner runs them, and the rest service needs them because MCP
+builds one tool per agent from the agents its process knows. Expect each reply to take at least about one second,
+since the reply is picked up by polling the store. `stateless_http: true` keeps every MCP request self-contained,
+so any task behind the load balancer can serve it.
 
 ---
 
@@ -63,10 +68,20 @@ module "containered_agents" {
   # OPENAI_API_KEY is read from SSM (/ak/<prefix>/openai_api_key) via config.yaml's aws_ssm secret provider
   ssm_enabled = true
 
-  # REST service (container build and networking)
+  # Every request goes through SQS to the agent runner service
+  execution_mode = "rest_sync"
+
+  # REST service (container build and networking): the REST API and the MCP server
   rest_service = {
-    package_path   = "../dist"
+    package_path   = "../dist-rest-service"
     container_port = 8000
+    command        = ["python", "server.py"]
+  }
+
+  # Agent runner service: runs the agents
+  agent_runner = {
+    package_path = "../dist-agent-runner"
+    command      = ["python", "app_agent_runner.py"]
   }
 }
 ```
@@ -99,7 +114,7 @@ mcp:
 
 Every agent becomes an MCP tool unless its descriptor says otherwise. To keep one off MCP, list the surfaces it
 should be on under `registry.agents.<agent>.surfaces` (for example `[rest]`). Each tool is described by the
-description the agent declares, which `server.py` sets with `Module.describe`; an agent's instructions are never
+description the agent declares, which `app_agents.py` sets with `Module.describe`; an agent's instructions are never
 published.
 
 > **Both Terraform (`enable_mcp_server = true`) and `config.yaml` MCP settings are required** for MCP to work correctly.
@@ -168,6 +183,9 @@ mcp:
 ```bash
 export OPENAI_API_KEY=<OPENAI_API_KEY>
 export AK_SECRET__PROVIDER__TYPE=env  # config.yaml reads secrets from SSM on AWS; use the environment locally
+# config.yaml names SQS and DynamoDB for AWS. Locally, one process runs the whole pipeline on the in-memory queue.
+export AK_EXECUTION__QUEUES__TYPE=in_memory
+export AK_EXECUTION__RESPONSE_STORE__TYPE=in_memory
 python server.py
 ```
 

@@ -53,10 +53,10 @@ keep flags of its own.
 Run as a local API server:
 
 ```python
-from agentkernel.api import RESTAPI
+from agentkernel.pipeline import RESTGateway
 
 if __name__ == "__main__":
-    RESTAPI.run()
+    RESTGateway.run()
 ```
 
 Run:
@@ -79,7 +79,7 @@ curl -X POST http://localhost:8000/api/v1/chat \
 
 ### How it executes: the in-process queue pipeline
 
-`RESTAPI.run()` boots OAK's [queue execution
+`RESTGateway.run()` boots OAK's [queue execution
 pipeline](../architecture/overview#the-queue-execution-pipeline) with the default `in_memory`
 transport: all five pipeline components run as threads in this one process:
 

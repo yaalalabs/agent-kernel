@@ -10,7 +10,6 @@ module "serverless_agents" {
   memory               = "512Mi"
   timeout              = 120
   backend_deadline     = 110
-  create_redis_cluster = true
   product_display_name = "AK OpenAI Auth Serverless Example"
   region               = var.region
   container_port       = 8000

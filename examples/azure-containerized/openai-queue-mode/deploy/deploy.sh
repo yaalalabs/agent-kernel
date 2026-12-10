@@ -12,7 +12,7 @@ create_deployment_package() {
     else
       uv pip install -r requirements.txt --target=dist/data --find-links ../../../ak-py/dist --upgrade-package agentkernel --reinstall-package agentkernel
     fi
-    cp -r app_agents.py app_io_handler.py app_agent_runner.py config.yaml dist/data
+    cp -r app_agents.py app_rest_gateway.py app_agent_runner.py config.yaml dist/data
     popd || exit 1
     cp Dockerfile ../dist/
 }

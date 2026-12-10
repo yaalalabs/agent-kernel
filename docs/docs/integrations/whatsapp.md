@@ -100,7 +100,7 @@ Here's a simple example of setting up a WhatsApp integration:
 ```python
 from agents import Agent as OpenAIAgent
 from agentkernel.integration.adapter import WebhookRESTRequestHandler
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.openai import OpenAIModule
 from agentkernel.whatsapp import WhatsAppInboundAdapter
 
@@ -116,13 +116,13 @@ OpenAIModule([general_agent])
 
 # Create and run the server with WhatsApp handler
 if __name__ == "__main__":
-    IOHandler.run(handlers=[WebhookRESTRequestHandler(WhatsAppInboundAdapter())])
+    RESTGateway.run(handlers=[WebhookRESTRequestHandler(WhatsAppInboundAdapter())])
 ```
 
 
 :::note Mounting
-Integrations run on the queue execution pipeline, so they are mounted with `IOHandler.run(...)`
-rather than `RESTAPI.run(...)`. The webhook answers as soon as the message is queued; the agent
+Integrations run on the queue execution pipeline, so they are mounted with `RESTGateway.run(...)`.
+The webhook answers as soon as the message is queued; the agent
 runs behind it, so a slow model call can no longer become a platform delivery timeout.
 :::
 

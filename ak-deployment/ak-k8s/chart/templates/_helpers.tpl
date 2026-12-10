@@ -170,10 +170,21 @@ the volumeMounts cannot drift apart.
 */}}
 {{- define "agent-kernel.secretStoreMountPath" -}}/var/run/secrets/agentkernel{{- end }}
 
-{{/* "runner" | "io" | "": the one tier that executes agents in this release. */}}
+{{/* "runner" | "rest-gateway" | "": the one tier that executes agents in this release. */}}
 {{- define "agent-kernel.secretStoreTier" -}}
 {{- if .Values.agentRunner.enabled }}runner
-{{- else if and .Values.ioHandler.enabled (eq .Values.transport.type "in_memory") }}io
+{{- else if and .Values.restGateway.enabled (eq .Values.transport.type "in_memory") }}rest-gateway
+{{- end }}
+{{- end }}
+
+{{/*
+Fails the render on a values key that was renamed; renders nothing. Included from configmap-env.yaml.
+A renamed key would otherwise be ignored, and its tier would start with the defaults (image, command,
+replicas) without a word.
+*/}}
+{{- define "agent-kernel.renamedValuesValidate" -}}
+{{- if hasKey .Values "ioHandler" }}
+{{- fail "ioHandler was renamed restGateway: rename the key in your values file" }}
 {{- end }}
 {{- end }}
 
@@ -181,7 +192,7 @@ the volumeMounts cannot drift apart.
 {{- define "agent-kernel.secretStoreValidate" -}}
 {{- if .Values.secretStore.enabled }}
 {{- if not (include "agent-kernel.secretStoreTier" .) }}
-{{- fail "secretStore.enabled needs an agent-executing tier: agentRunner.enabled, or ioHandler.enabled with transport.type in_memory" }}
+{{- fail "secretStore.enabled needs an agent-executing tier: agentRunner.enabled, or restGateway.enabled with transport.type in_memory" }}
 {{- end }}
 {{- if empty .Values.secretStore.secrets }}
 {{- fail "secretStore.secrets must list at least one Secret when secretStore.enabled" }}

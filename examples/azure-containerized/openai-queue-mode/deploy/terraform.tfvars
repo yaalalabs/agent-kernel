@@ -1,6 +1,6 @@
 region = "eastus"
 # The Azure Resource Group you want to deploy into
-resource_group_name = "openai_cont_daily"
+resource_group_name = "openai_qm_daily"
 
 # Prefix applied to every resource name (ACR, Container Apps, Redis, the <prefix>-queues namespace)
 prefix = "ak-oai-qm-daily"

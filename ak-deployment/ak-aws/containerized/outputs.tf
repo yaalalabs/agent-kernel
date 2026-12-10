@@ -17,12 +17,12 @@ output "cluster_arn" {
 }
 
 output "api_gateway_id" {
-  description = "REST API Gateway ID (REST/queue modes only; null in WebSocket modes)"
+  description = "REST API Gateway ID (REST modes only; null in WebSocket mode)"
   value       = try(aws_api_gateway_rest_api.rest_api[0].id, null)
 }
 
 output "api_gateway_stage" {
-  description = "REST API Gateway stage name (REST/queue modes only; null in WebSocket modes)"
+  description = "REST API Gateway stage name (REST modes only; null in WebSocket mode)"
   value       = try(aws_api_gateway_stage.agents[0].stage_name, null)
 }
 
@@ -37,7 +37,7 @@ output "api_gateway_cloudwatch_log_group_name" {
 }
 
 output "agent_invoke_url" {
-  description = "HTTP agent invoke URL (REST/queue modes only; null in WebSocket modes)"
+  description = "HTTP agent invoke URL (REST modes only; null in WebSocket mode)"
   value       = local.is_websocket_mode ? null : "${aws_api_gateway_stage.agents[0].invoke_url}/api/${var.api_version}/${var.agent_endpoint}"
 }
 
@@ -62,28 +62,28 @@ output "ecs_service_security_group_id" {
 }
 
 output "agent_runner_security_group_id" {
-  description = "Agent Runner security group ID (queue mode only)"
-  value       = var.queue_mode ? module.agent_runner[0].security_group_id : null
+  description = "Agent Runner security group ID"
+  value       = module.agent_runner.security_group_id
 }
 
 output "input_queue_url" {
-  description = "URL of the SQS Input Queue (queue mode only)"
-  value       = var.queue_mode ? module.queues[0].input_queue_url : null
+  description = "URL of the SQS Input Queue"
+  value       = module.queues.input_queue_url
 }
 
 output "output_queue_url" {
-  description = "URL of the SQS Output Queue (queue mode only)"
-  value       = var.queue_mode ? module.queues[0].output_queue_url : null
+  description = "URL of the SQS Output Queue"
+  value       = module.queues.output_queue_url
 }
 
 output "response_store_table_name" {
-  description = "DynamoDB Response Store table name (REST queue modes only; null in WebSocket modes)"
-  value       = (var.queue_mode && !local.is_websocket_mode) ? aws_dynamodb_table.response_store[0].name : null
+  description = "DynamoDB Response Store table name (REST modes; null in WebSocket mode)"
+  value       = !local.is_websocket_mode ? aws_dynamodb_table.response_store[0].name : null
 }
 
 output "agent_runner_service_name" {
-  description = "ECS Agent Runner service name (queue mode only)"
-  value       = var.queue_mode ? module.agent_runner[0].service_name : null
+  description = "ECS Agent Runner service name"
+  value       = module.agent_runner.service_name
 }
 
 output "rest_service_image_uri" {

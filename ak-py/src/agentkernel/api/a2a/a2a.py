@@ -16,7 +16,7 @@ from ...core.runtime import Runtime
 from ...identity.provider.request import RequestAuthenticator
 
 if TYPE_CHECKING:  # pragma: no cover: annotation only; api reaches pipeline lazily
-    from ...pipeline.request_handler import QueuedReply, RestHandler
+    from ...pipeline.client import PipelineClient, QueuedReply
 
 
 class A2A:
@@ -54,9 +54,9 @@ class A2A:
     """
     Card built flag
     """
-    _client: Optional["RestHandler"] = None
+    _client: Optional["PipelineClient"] = None
     """
-    The surface's one queue client (the pipeline's ``RestHandler``), built on first use
+    The surface's one queue client (the pipeline's ``PipelineClient``), built on first use
     """
     _log = logging.getLogger("ak.a2a")
 
@@ -77,7 +77,7 @@ class A2A:
             self.log = logging.getLogger(f"ak.a2a.executor.{agent_name}")
 
         async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
-            from ...pipeline.request_handler import ReplyTimeoutError
+            from ...pipeline.client import ReplyTimeoutError
 
             if not context.task_id or not context.context_id:
                 raise ValueError("RequestContext must have task_id and context_id")
@@ -144,16 +144,16 @@ class A2A:
             return result if isinstance(result, str) else json.dumps(result)
 
     @classmethod
-    def get_client(cls) -> "RestHandler":
-        """The surface's one queue client, built on first use: a ``RestHandler``, whose ``request`` is
+    def get_client(cls) -> "PipelineClient":
+        """The surface's one queue client, built on first use: a ``PipelineClient``, whose ``request`` is
         the REST chat route's "enqueue, then wait" without the HTTP.
 
-        Imported here, not at module scope: ``api`` reaches ``pipeline`` lazily, as ``RESTAPI.run`` does.
+        Imported here, not at module scope: ``api`` reaches ``pipeline`` lazily.
         """
         if cls._client is None:
-            from ...pipeline.request_handler import RestHandler
+            from ...pipeline.client import PipelineClient
 
-            cls._client = RestHandler()
+            cls._client = PipelineClient()
         return cls._client
 
     @classmethod
@@ -192,7 +192,7 @@ class A2A:
             cls._descriptors[descriptor.id] = descriptor
         if descriptors and not cls._cards:
             # Agents exist and none is served: without this the catalog is simply empty and every agent
-            # route a 404. A registry that knows no agent at all is the host's to report (IOHandler).
+            # route a 404. A registry that knows no agent at all is the host's to report (RESTGateway).
             cls._log.warning(
                 f"A2A is enabled but serves no agent: none of the {len(descriptors)} agents the registry knows is exposed on a2a. "
                 f"An agent is on every surface unless its descriptor's surfaces leave one out; add a2a to "

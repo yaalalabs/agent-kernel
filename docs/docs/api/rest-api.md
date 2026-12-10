@@ -9,11 +9,15 @@ Open Agent Kernel (OAK) provides a built-in REST API server for agent interactio
 ## Starting the API Server
 
 ```python
-from agentkernel.api import RESTAPI
+from agentkernel.pipeline import RESTGateway
 
 if __name__ == "__main__":
-    RESTAPI.run()
+    RESTGateway.run()
 ```
+
+With no `execution.queues` block this runs the whole queue pipeline in one process on the in-memory
+queue. With a broker transport it starts only the web tier, and an agent runner runs the agents (see
+the [queue mode guide](../advanced/queue-mode-guide.md)).
 
 Or from CLI:
 
@@ -193,7 +197,7 @@ Health check endpoint.
 
 ### Conversation Thread Endpoints
 
-When [conversation threads](../advanced/threads.md) are enabled by mounting `AgentThreadRequestHandler` (which serves the standard chat routes with thread recording), it also serves two read-only routes:
+When [conversation threads](../advanced/threads.md) are enabled with `RESTGateway.run(request_handler=ThreadRequestHandler())` (which serves the standard chat routes with thread recording), it also serves two read-only routes:
 
 **`GET /api/v1/threads`** lists the caller's threads, filterable by `group_id`, cursor-paginated (`limit`, `cursor`):
 
@@ -219,7 +223,7 @@ A message's `content` is text, exactly as before, unless the reply was labelled 
 }
 ```
 
-Every thread route, the chat routes included, serves authenticated callers only: `AgentThreadRequestHandler` refuses to construct without an `identity` block (`AKConfigError`), the identity provider that block names turns the request's Bearer token into the caller's principal, and a request nothing authenticated is a `401 Authentication required`. A thread belongs to the principal that first used it, so another principal's request for it is a 403. A body carrying `user_id` is a 400: the acting user comes from the credential, not from the client. See [Identity and access](../advanced/identity-and-access.md).
+Every thread route, the chat routes included, serves authenticated callers only: `ThreadRequestHandler` refuses to construct without an `identity` block (`AKConfigError`), the identity provider that block names turns the request's Bearer token into the caller's principal, and a request nothing authenticated is a `401 Authentication required`. A thread belongs to the principal that first used it, so another principal's request for it is a 403. A body carrying `user_id` is a 400: the acting user comes from the credential, not from the client. See [Identity and access](../advanced/identity-and-access.md).
 
 ## Error Handling
 
@@ -476,6 +480,7 @@ Add a route directly
 
 ```python
 from agentkernel.api import RESTAPI
+from agentkernel.pipeline import RESTGateway
 from fastapi import APIRouter
 
 # Optional custom route to add your own endpoints
@@ -492,22 +497,24 @@ RESTAPI.add(router=router)
 # End of optional code block for REST API mode
 
 if __name__ == "__main__":
-    RESTAPI.run()
+    RESTGateway.run()
 ```
 
 ### Option 2
 
-Add the default Agent REST API handler
+Mount a handler of your own. `RESTGateway.run()` always serves the chat routes, so the handler serves
+only its own routes alongside them:
 
 ```python
-class CustomRESTRequestHandler(AgentRESTRequestHandler):
+from agentkernel.api import RESTRequestHandler
+from agentkernel.pipeline import RESTGateway
+from fastapi import APIRouter
 
-    def __init__(self):
-        super().__init__()
 
+class CustomRESTRequestHandler(RESTRequestHandler):
 
     def get_router(self) -> APIRouter:
-        router = super().get_router()
+        router = APIRouter()
 
         @router.get("/custom")
         def custom():
@@ -516,7 +523,7 @@ class CustomRESTRequestHandler(AgentRESTRequestHandler):
         return router
 
 if __name__ == "__main__":
-    RESTAPI.run([CustomRESTRequestHandler()])
+    RESTGateway.run(handlers=[CustomRESTRequestHandler()])
 ```
 
 

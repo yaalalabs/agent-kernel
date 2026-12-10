@@ -10,7 +10,7 @@ description: >-
   (unpacks the flavor values files), then
   helm install ak oci://ghcr.io/yaalalabs/charts/agent-kernel --version 0.10.2
   -f agent-kernel/values-<flavor>.yaml (flavors: dev, baremetal, eks).
-  Deploys an io-handler Deployment (Request + Response Handler), an agent-runner Deployment,
+  Deploys a rest-gateway Deployment (Request + Response Handler), an agent-runner Deployment,
   and an optional WebSocket gateway tier, with condition-gated Valkey and NATS backing
   services. Guide: https://kernel.yaala.ai/docs/deployment/onprem-kubernetes
 type: application

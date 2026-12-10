@@ -149,12 +149,6 @@ variable "private_subnet_cidr" {
 }
 
 # Storage backends
-variable "create_redis_cluster" {
-  type        = bool
-  description = "Create a Memorystore Redis instance for agent memory. Queue mode always creates it, as its response store"
-  default     = false
-}
-
 variable "create_firestore_database" {
   type        = bool
   description = "Create a Firestore database for agent session storage"
@@ -286,17 +280,11 @@ variable "authorizer" {
   default = null
 }
 
-# -- Queue mode ------------------------------------------------------------------------------------
-
-variable "queue_mode" {
-  type        = bool
-  description = "Split the deployment into an edge service (REST + response handler) and an agent-runner service that Pub/Sub pushes each request to, with a Memorystore response store (created automatically). The default. The app's config.yaml declares execution.queues.type: pubsub and execution.response_store.type: redis, and the runner needs agent_runner.command or its own image. Set false for the single-service deployment, where the agents run inside the service"
-  default     = true
-}
+# -- Queues and the agent runner ---------------------------------------------------------------------
 
 variable "execution_mode" {
   type        = string
-  description = "Invocation mode in queue mode (AK_EXECUTION__MODE): rest_sync (wait for the reply) or rest_async (submit, then poll GET on the chat endpoint)"
+  description = "Invocation mode (AK_EXECUTION__MODE): rest_sync (wait for the reply) or rest_async (submit, then poll GET on the chat endpoint)"
   default     = "rest_sync"
 
   validation {
@@ -307,7 +295,7 @@ variable "execution_mode" {
 
 variable "message_type" {
   type        = string
-  description = "Reply delivery in queue mode (AK_EXECUTION__MESSAGE_TYPE): complete, or delta for SSE under rest_sync. null leaves the app's own setting"
+  description = "Reply delivery (AK_EXECUTION__MESSAGE_TYPE): complete, or delta for SSE under rest_sync. null leaves the app's own setting"
   default     = null
 
   validation {
@@ -322,7 +310,7 @@ variable "queue_config" {
     output_queue_max_receive_count = optional(number, 5)
     batch_size                     = optional(number, 1)
   })
-  description = "Queue tuning in queue mode. A max_receive_count counts deliveries: the app permanently fails a message on that delivery, and the Pub/Sub dead-letter policy is the backstop. batch_size is messages per pull"
+  description = "Queue tuning. A max_receive_count counts deliveries: the app permanently fails a message on that delivery, and the Pub/Sub dead-letter policy is the backstop. batch_size is messages per pull"
   default     = {}
 
   validation {
@@ -349,12 +337,12 @@ variable "agent_runner" {
     args                  = optional(list(string))
     environment_variables = optional(map(string), {})
   })
-  description = "The agent-runner service in queue mode: Pub/Sub pushes each request to it, and Cloud Run scales it on those pushes between min_instance_count (0 scales to zero) and max_instance_count, each instance running up to concurrency agent runs. Its image is built from package_path, else image_uri, else the edge's image, which then needs its own command (e.g. [\"python\", \"-c\", \"from app import runner; runner()\"], where runner() calls CloudRunAgentRunner.run())"
+  description = "The agent-runner service: Pub/Sub pushes each request to it, and Cloud Run scales it on those pushes between min_instance_count (0 scales to zero) and max_instance_count, each instance running up to concurrency agent runs. Its image is built from package_path, else image_uri, else the edge's image, which then needs its own command (e.g. [\"python\", \"-c\", \"from app import runner; runner()\"], where runner() calls CloudRunAgentRunner.run())"
   default     = {}
 
   validation {
-    condition     = !var.queue_mode || var.agent_runner.package_path != null || var.agent_runner.image_uri != null || var.agent_runner.command != null
-    error_message = "In queue mode the agent runner needs its own image (agent_runner.package_path or image_uri) or a command: on the edge's image without one it would run the edge's CMD and serve REST instead of the push route."
+    condition     = var.agent_runner.package_path != null || var.agent_runner.image_uri != null || var.agent_runner.command != null
+    error_message = "The agent runner needs its own image (agent_runner.package_path or image_uri) or a command: on the edge's image without one it would run the edge's CMD and serve REST instead of the push route."
   }
 
   validation {

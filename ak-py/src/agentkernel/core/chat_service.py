@@ -1,11 +1,9 @@
-import base64
 import contextlib
 import json
 import logging
-from collections.abc import AsyncGenerator, Generator, Iterator
+from collections.abc import Generator, Iterator
 from typing import Any, ClassVar
 
-from .config import AKConfig
 from .model import (
     USER_ID_NOT_A_FIELD,
     AgentPausedReplyAny,
@@ -37,11 +35,6 @@ class RequestBuilder:
     _log = logging.getLogger("ak.chatservice.requestbuilder")
 
     @staticmethod
-    def _max_file_size() -> int:
-        # Read on demand: importing agentkernel must not load AKConfig
-        return AKConfig.get().api.max_file_size
-
-    @staticmethod
     def from_base_request_sync(req: BaseRunRequest) -> list[Any]:
         """Build agent request list from BaseRunRequest synchronously.
 
@@ -56,30 +49,17 @@ class RequestBuilder:
         return requests
 
     @staticmethod
-    async def from_base_request_async(req: BaseChatRequest) -> list[Any]:
-        """Build agent request list from a BaseChatRequest asynchronously.
+    async def from_base_request_async(req: BaseRunRequest) -> list[Any]:
+        """Build agent request list from a BaseRunRequest, for a caller on the event loop.
 
-        :param req: Base chat request (may be a BaseRunRequest with FileData/ImageData
-                    or a multipart/upload-style request defined elsewhere)
+        :param req: Base run request whose files and images are FileData/ImageData (base64 or URLs)
         :return: List of AgentRequest objects for processing
         """
         requests = [AgentRequestText(prompt=req.prompt)] if req.prompt else []
-
-        # If this is a BaseRunRequest, it contains FileData/ImageData objects
-        # (base64 or URLs) — handle them synchronously. Otherwise, assume
-        # multipart/upload-style objects and attempt to process them
-        # via the async multipart handlers.
-        if isinstance(req, BaseRunRequest):
-            RequestBuilder._add_images(requests, req.images)
-            RequestBuilder._add_files(requests, req.files)
-            RequestBuilder._add_resume(requests, req)
-            RequestBuilder._attach_additional_context(req, requests)
-        else:
-            # For other subclasses (e.g., upload objects) try async multipart
-            await RequestBuilder._add_multipart_files(requests, getattr(req, "files", None))
-            await RequestBuilder._add_multipart_images(requests, getattr(req, "images", None))
-            RequestBuilder._add_resume(requests, req)
-
+        RequestBuilder._add_images(requests, req.images)
+        RequestBuilder._add_files(requests, req.files)
+        RequestBuilder._add_resume(requests, req)
+        RequestBuilder._attach_additional_context(req, requests)
         return requests
 
     @staticmethod
@@ -182,54 +162,6 @@ class RequestBuilder:
             RequestBuilder._log.info(f"Adding additional context: {key}={value}")
             requests.append(AgentRequestAny(name=key, content=value))
 
-    @staticmethod
-    async def _add_multipart_files(requests: list[Any], files: list[Any] | None):
-        """Process and add multipart uploaded files to request list.
-
-        :param requests: List to append file requests to
-        :param files: Optional list of uploaded file objects from multipart form
-        :return: None
-        """
-        if not files:
-            return
-        for file in files:
-            RequestBuilder._log.debug(f"Processing uploaded file: {file.filename}")
-            content = await file.read()
-            if len(content) > RequestBuilder._max_file_size():
-                raise ValueError(f"File {file.filename} exceeds maximum size ({len(content) / (1024 * 1024):.2f} MB)")
-            requests.append(
-                AgentRequestFile(
-                    file_data=base64.b64encode(content).decode("utf-8"),
-                    name=file.filename or "unknown",
-                    mime_type=file.content_type,
-                )
-            )
-
-    @staticmethod
-    async def _add_multipart_images(requests: list[Any], images: list[Any] | None):
-        """Process and add multipart uploaded images to request list.
-
-        :param requests: List to append image requests to
-        :param images: Optional list of uploaded image objects from multipart form
-        :return: None
-        """
-        if not images:
-            return
-        for image in images:
-            RequestBuilder._log.debug(f"Processing uploaded image: {image.filename}")
-            content = await image.read()
-            if len(content) > RequestBuilder._max_file_size():
-                raise ValueError(f"Image {image.filename} exceeds maximum size ({len(content) / (1024 * 1024):.2f} MB)")
-            if image.content_type and not image.content_type.startswith("image/"):
-                raise ValueError(f"Invalid image type: {image.content_type}")
-            requests.append(
-                AgentRequestImage(
-                    image_data=base64.b64encode(content).decode("utf-8"),
-                    name=image.filename or "unknown",
-                    mime_type=image.content_type,
-                )
-            )
-
 
 class AgentHandler:
     """Manages AgentService lifecycle: selection, validation, and execution."""
@@ -308,15 +240,6 @@ class AgentHandler:
         """
         return AgentHandler._run_async_sync(self.service.run_multi(requests=requests, principal=principal))
 
-    async def run_async(self, requests: list[Any], principal: Principal | None = None) -> Any:
-        """Run agent requests asynchronously.
-
-        :param requests: List of AgentRequest objects to process
-        :param principal: The principal the surface authenticated, published for the run (see Runtime.run)
-        :return: Agent execution result
-        """
-        return await self.service.run_multi(requests=requests, principal=principal)
-
     def run_stream_sync(self, requests: list[Any], principal: Principal | None = None) -> Iterator[Any]:
         """Run agent streaming requests synchronously.
 
@@ -328,16 +251,6 @@ class AgentHandler:
         :return: Iterator of StreamChunk objects
         """
         return AgentHandler._iterate_async_sync(self.service.stream_multi(requests=requests, principal=principal))
-
-    async def run_stream_async(self, requests: list[Any], principal: Principal | None = None) -> AsyncGenerator[Any, None]:
-        """Run agent streaming requests asynchronously.
-
-        :param requests: List of AgentRequest objects to process
-        :param principal: The principal the surface authenticated, published for the run (see Runtime.stream)
-        :return: AsyncGenerator yielding StreamChunk objects
-        """
-        async for chunk in self.service.stream_multi(requests=requests, principal=principal):
-            yield chunk
 
     def get_response_session_id(self, session_id: str | None) -> str | None:
         """Get the session ID for the response.
@@ -352,7 +265,7 @@ class ResponseBuilder:
     """Formats agent results and errors into response dicts."""
 
     @staticmethod
-    def build_response(status_code: int, session_id: str | None, rest_api_mode: bool, result: Any = None, error: Exception | None = None):
+    def build_response(status_code: int, session_id: str | None, result: Any = None, error: Exception | None = None) -> tuple[int, dict[str, Any]]:
         """Build response from agent result or error.
 
         A structured reply whose ``media_type`` is set puts its content in ``result`` as an object
@@ -384,10 +297,9 @@ class ResponseBuilder:
 
         :param status_code: HTTP status code
         :param session_id: Session identifier for the response
-        :param rest_api_mode: If True, return dict only on success or raise HTTPException on error; if False, return tuple
         :param result: Agent execution result (mutually exclusive with error)
         :param error: Exception that occurred (mutually exclusive with result)
-        :return: Response dict or (status_code, response_dict) tuple; raises HTTPException if error in rest_api_mode
+        :return: The (status_code, response_dict) pair
         """
         response_dict: dict[str, Any]
         if error:
@@ -411,19 +323,7 @@ class ResponseBuilder:
         if session_id:
             response_dict["session_id"] = session_id
 
-        if error and rest_api_mode:
-            from fastapi import HTTPException
-
-            raise HTTPException(status_code=status_code, detail=response_dict)
-
-        if rest_api_mode and status_code != 200:
-            # A success that is not a plain 200 — the 202 acknowledging a deferred request — has to
-            # reach the client with its status, which a returned dict cannot carry.
-            from fastapi.responses import JSONResponse
-
-            return JSONResponse(content=response_dict, status_code=status_code)
-
-        return response_dict if rest_api_mode else (status_code, response_dict)
+        return status_code, response_dict
 
     @staticmethod
     def stream_chunk(chunk: StreamChunk, session_id: str, sse_format: bool = False) -> str:
@@ -459,14 +359,9 @@ class SkippedOccurrenceReply(AgentReplyText):
 
 
 class ChatService:
-    def __init__(self, rest_api_mode: bool = False):
-        """Initialize ChatService.
-
-        :param rest_api_mode: If True, use FastAPI error handling; if False, use tuple responses
-        :return: None
-        """
+    def __init__(self):
+        """Initialize ChatService."""
         self._log = logging.getLogger("ak.chatservice")
-        self.rest_api_mode = rest_api_mode
 
     def prepare_agent_handler(
         self, session_id: str | None, agent: str | None, surface: AgentSurface | None = None, principal: Principal | None = None
@@ -493,38 +388,15 @@ class ChatService:
         handler.initialize(session_id, agent, surface=surface, principal=principal)
         return handler
 
-    async def execute(self, req: BaseChatRequest, requests: list[AgentRequest] | None = None) -> tuple[AgentReply, str | None]:
+    def execute_sync(self, req: BaseRunRequest, requests: list[AgentRequest] | None = None) -> tuple[AgentReply, str | None]:
         """Validate, build (unless prebuilt), select the agent, and run the request.
 
         Transport-neutral execution core: returns the typed reply and lets exceptions
         propagate, so callers own their response shaping and error handling.
 
-        :param req: Chat request carrying prompt, agent, and session_id
+        :param req: Run request carrying prompt, agent, and session_id
         :param requests: Optional prebuilt AgentRequest list. When given, RequestBuilder is
                          skipped and prompt is optional; the list must be non-empty.
-        :return: Tuple of (typed agent reply, response session id)
-        :raises ValueError: If validation fails, or the request names no agent and none is available
-        :raises AgentNotFoundError: If the request names an agent this process does not host, one kept off its surface,
-            or one its principal may not see
-        :raises PermissionError: If the access gate refuses the principal an agent it may see
-        """
-        self.reject_unprocessable(req)
-        scheduled = self._maybe_schedule(req)
-        if scheduled is not None:
-            return scheduled, req.session_id
-        skipped = self._record_trigger(req)
-        if skipped is not None:
-            return skipped, req.session_id
-        requests = await self._prepare_async(req, requests)
-        handler = self.prepare_agent_handler(req.session_id, req.agent, surface=req.surface, principal=req.principal)
-        result = await handler.run_async(requests, principal=req.principal)
-        return result, handler.get_response_session_id(req.session_id)
-
-    def execute_sync(self, req: BaseRunRequest, requests: list[AgentRequest] | None = None) -> tuple[AgentReply, str | None]:
-        """Synchronous counterpart of execute().
-
-        :param req: Run request carrying prompt, agent, and session_id
-        :param requests: Optional prebuilt AgentRequest list (see execute())
         :return: Tuple of (typed agent reply, response session id)
         :raises ValueError: If validation fails, or the request names no agent and none is available
         :raises AgentNotFoundError: If the request names an agent this process does not host, one kept off its surface,
@@ -543,49 +415,16 @@ class ChatService:
         result = handler.run_sync(requests, principal=req.principal)
         return result, handler.get_response_session_id(req.session_id)
 
-    async def execute_stream(self, req: BaseChatRequest, requests: list[AgentRequest] | None = None) -> AsyncGenerator[StreamChunk, None]:
-        """Streaming counterpart of execute(): yields raw StreamChunk objects, no framing.
-
-        Validates and selects the agent eagerly, so invalid input raises at call time,
-        before the generator is returned. A failure inside the stream is yielded as a
-        final StreamChunk carrying the error instead of raising.
-
-        :param req: Chat request carrying prompt, agent, and session_id
-        :param requests: Optional prebuilt AgentRequest list (see execute())
-        :return: Async generator yielding raw StreamChunk objects
-        :raises ValueError: If validation fails, or the request names no agent and none is available
-        :raises AgentNotFoundError: If the request names an agent this process does not host, one kept off its surface,
-            or one its principal may not see
-        :raises PermissionError: If the access gate refuses the principal an agent it may see
-        """
-        self.reject_unprocessable(req)
-        scheduled = self._maybe_schedule(req)
-        if scheduled is not None:
-            return self._acknowledgement_stream(scheduled)
-        skipped = self._record_trigger(req)
-        if skipped is not None:
-            return self._skipped_stream(skipped)
-        requests = await self._prepare_async(req, requests)
-        handler = self.prepare_agent_handler(req.session_id, req.agent, surface=req.surface, principal=req.principal)
-
-        async def _stream() -> AsyncGenerator[StreamChunk, None]:
-            try:
-                async for chunk in handler.run_stream_async(requests, principal=req.principal):
-                    yield chunk
-            except Exception as e:
-                yield StreamChunk(error=str(e), done=True)
-
-        return _stream()
-
     def execute_stream_sync(self, req: BaseRunRequest, requests: list[AgentRequest] | None = None) -> Generator[StreamChunk, None, None]:
-        """Synchronous counterpart of execute_stream().
+        """Streaming counterpart of execute_sync(): yields raw StreamChunk objects, no framing.
 
-        Chunks arrive as the run produces them: AgentHandler.run_stream_sync pumps the async
-        stream one chunk at a time, so an exception mid-run reaches the caller as an error
-        chunk after the chunks already yielded, exactly as on the async path.
+        Validates and selects the agent eagerly, so invalid input raises at call time, before
+        the generator is returned. Chunks arrive as the run produces them:
+        AgentHandler.run_stream_sync pumps the async stream one chunk at a time, so an exception
+        mid-run reaches the caller as a final error chunk after the chunks already yielded.
 
         :param req: Run request carrying prompt, agent, and session_id
-        :param requests: Optional prebuilt AgentRequest list (see execute())
+        :param requests: Optional prebuilt AgentRequest list (see execute_sync())
         :return: Generator yielding raw StreamChunk objects
         :raises ValueError: If validation fails, or the request names no agent and none is available
         :raises AgentNotFoundError: If the request names an agent this process does not host, one kept off its surface,
@@ -705,20 +544,8 @@ class ChatService:
         return False, None
 
     @staticmethod
-    async def _acknowledgement_stream(ack: AgentReplyAny) -> AsyncGenerator[StreamChunk, None]:
-        """Stream a deferred request's acknowledgement as the single terminal chunk.
-
-        Deliberately not an error chunk: deferring the request is the requested outcome, so a
-        streaming client sees one final delta carrying the acknowledgement.
-
-        :param ack: The acknowledgement built by :meth:`_maybe_schedule`.
-        :return: Async generator yielding exactly one done chunk.
-        """
-        yield StreamChunk(delta=str(ack), done=True)
-
-    @staticmethod
     def _acknowledgement_stream_sync(ack: AgentReplyAny) -> Generator[StreamChunk, None, None]:
-        """Synchronous counterpart of _acknowledgement_stream().
+        """Stream a scheduled request's acknowledgement as one done chunk.
 
         :param ack: The acknowledgement built by :meth:`_maybe_schedule`.
         :return: Generator yielding exactly one done chunk.
@@ -726,21 +553,8 @@ class ChatService:
         yield StreamChunk(delta=str(ack), done=True)
 
     @staticmethod
-    async def _skipped_stream(skipped: SkippedOccurrenceReply) -> AsyncGenerator[StreamChunk, None]:
-        """Stream a skipped occurrence as the single terminal chunk.
-
-        An error chunk, unlike a deferred request's acknowledgement: the occurrence was refused.
-        Raised instead, the refusal would reach a queue consumer as a failed message and be retried,
-        and recorded, once for each delivery.
-
-        :param skipped: The reply built by :meth:`_record_trigger`.
-        :return: Async generator yielding exactly one done chunk.
-        """
-        yield StreamChunk(error=str(skipped), done=True)
-
-    @staticmethod
     def _skipped_stream_sync(skipped: SkippedOccurrenceReply) -> Generator[StreamChunk, None, None]:
-        """Synchronous counterpart of _skipped_stream().
+        """Stream a skipped occurrence's reply as one done error chunk.
 
         :param skipped: The reply built by :meth:`_record_trigger`.
         :return: Generator yielding exactly one done chunk.
@@ -790,19 +604,8 @@ class ChatService:
             return 403
         return 200
 
-    async def _prepare_async(self, req: BaseChatRequest, requests: list[AgentRequest] | None) -> list[AgentRequest]:
-        """Validate the request and return the effective request list (built or prebuilt).
-
-        :param req: Chat request to validate
-        :param requests: Optional prebuilt AgentRequest list
-        :return: The request list to run the agent with
-        :raises ValueError: If validation fails
-        """
-        self._validate(req, requests)
-        return await RequestBuilder.from_base_request_async(req) if requests is None else requests
-
     def _prepare_sync(self, req: BaseRunRequest, requests: list[AgentRequest] | None) -> list[AgentRequest]:
-        """Synchronous counterpart of _prepare_async().
+        """Validate the request and build the list of requests to run the agent with.
 
         :param req: Run request to validate
         :param requests: Optional prebuilt AgentRequest list
@@ -812,86 +615,30 @@ class ChatService:
         self._validate(req, requests)
         return RequestBuilder.from_base_request_sync(req) if requests is None else requests
 
-    def process_chat_request(self, req: BaseRunRequest, requests: list[AgentRequest] | None = None) -> tuple[int, dict[str, Any]] | dict[str, Any]:
+    def process_chat_request(self, req: BaseRunRequest, requests: list[AgentRequest] | None = None) -> tuple[int, dict[str, Any]]:
         """Process a chat request synchronously.
 
         :param req: Base run request with prompt, session_id, agent, and attachments
         :param requests: Optional prebuilt AgentRequest list (see execute_sync())
-        :return: When rest_api_mode=False: tuple of (status_code, response_dict).
-                 When rest_api_mode=True: response_dict only.
+        :return: The (status_code, response_dict) pair.
         """
         try:
             result, session_id = self.execute_sync(req, requests)
-            return ResponseBuilder.build_response(self.success_status(req, result), session_id, self.rest_api_mode, result=result)
+            return ResponseBuilder.build_response(self.success_status(req, result), session_id, result=result)
         except ValueError as ve:
             self._log.error(f"ValueError processing request: {ve}")
-            return ResponseBuilder.build_response(400, req.session_id, self.rest_api_mode, error=ve)
+            return ResponseBuilder.build_response(400, req.session_id, error=ve)
         except PermissionError as pe:
             # Scheduling by an anonymous principal, and from the access gate onwards every refusal.
             self._log.warning(f"Refused request: {pe}")
-            return ResponseBuilder.build_response(403, req.session_id, self.rest_api_mode, error=pe)
+            return ResponseBuilder.build_response(403, req.session_id, error=pe)
         except AgentNotFoundError as nf:
             # An agent the request named and cannot have: unknown here, and from the access gate onwards hidden too.
             self._log.warning(f"Agent not found: {nf}")
-            return ResponseBuilder.build_response(404, req.session_id, self.rest_api_mode, error=nf)
+            return ResponseBuilder.build_response(404, req.session_id, error=nf)
         except Exception as e:
             self._log.error(f"Error processing request: {e}")
-            return ResponseBuilder.build_response(500, req.session_id, self.rest_api_mode, error=e)
-
-    async def process_async_chat_request(self, req: BaseChatRequest) -> tuple[int, dict[str, Any]] | dict[str, Any]:
-        """Process a chat request asynchronously.
-
-        :param req: Base chat request (could be a BaseRunRequest or another subclass
-                    that represents multipart/upload requests).
-        :return: When rest_api_mode=False: tuple of (status_code, response_dict).
-                 When rest_api_mode=True: response_dict only.
-        """
-        try:
-            result, session_id = await self.execute(req)
-            return ResponseBuilder.build_response(self.success_status(req, result), session_id, self.rest_api_mode, result=result)
-        except ValueError as ve:
-            self._log.error(f"ValueError processing request: {ve}")
-            return ResponseBuilder.build_response(400, req.session_id, self.rest_api_mode, error=ve)
-        except PermissionError as pe:
-            self._log.warning(f"Refused request: {pe}")
-            return ResponseBuilder.build_response(403, req.session_id, self.rest_api_mode, error=pe)
-        except AgentNotFoundError as nf:
-            self._log.warning(f"Agent not found: {nf}")
-            return ResponseBuilder.build_response(404, req.session_id, self.rest_api_mode, error=nf)
-        except Exception as e:
-            self._log.error(f"Error processing request: {e}")
-            return ResponseBuilder.build_response(500, req.session_id, self.rest_api_mode, error=e)
-
-    async def process_stream_chat_async(
-        self,
-        req: BaseChatRequest,
-        sse_format: bool = False,
-    ) -> AsyncGenerator[str, None]:
-        """Process a streaming chat request asynchronously.
-
-        Validate, initialize, and return a streaming chat response generator.
-
-        :param req: Base chat request with prompt, session_id, agent, and optional attachments
-        :param sse_format: When True, yield Server-Sent Events formatted frames.
-                           When False, yield raw StreamChunk JSON payloads.
-        :return: Async generator yielding StreamChunk payloads as JSON or SSE-formatted strings
-        :raises ValueError: If session_id or prompt is missing, or the request names no agent and none is available
-        :raises AgentNotFoundError: If the request names an agent this process does not host, one kept off its surface,
-            or one its principal may not see
-        :raises PermissionError: If the access gate refuses the principal an agent it may see
-        """
-        session_id = req.session_id
-        chunks = await self.execute_stream(req)
-
-        async def _stream() -> AsyncGenerator[str, None]:
-            try:
-                async for chunk in chunks:
-                    yield ResponseBuilder.stream_chunk(chunk, session_id, sse_format=sse_format)
-            except Exception as e:
-                error_chunk = StreamChunk(error=str(e), done=True)
-                yield ResponseBuilder.stream_chunk(error_chunk, session_id, sse_format=sse_format)
-
-        return _stream()
+            return ResponseBuilder.build_response(500, req.session_id, error=e)
 
     def process_stream_chat_sync(
         self,
@@ -902,8 +649,8 @@ class ChatService:
         """Process a streaming chat request synchronously.
 
         Validates and initializes eagerly (before returning the generator), then
-        yields formatted streaming chunks. Mirrors the async version's pattern so
-        ValueError is raised at call time, not deferred until the first iteration.
+        yields formatted streaming chunks, so ValueError is raised at call time, not
+        deferred until the first iteration.
 
         :param req: Base run request with prompt, session_id, agent, and attachments
         :param sse_format: When True, yield Server-Sent Events formatted frames.

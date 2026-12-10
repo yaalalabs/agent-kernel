@@ -1,8 +1,7 @@
 """WebSocket delivery for the pipeline (spec #495 §9).
 
 Exports are lazy (same pattern as ``agentkernel.pipeline``) so that Lambda-facing code reaching
-the ABCs through the ``deployment/common/websocket_service`` shim never drags in fastapi via
-the route handler or the push endpoint.
+the ABCs (``pipeline.ws.base``) never drags in fastapi via the route handler or the push endpoint.
 """
 
 import importlib

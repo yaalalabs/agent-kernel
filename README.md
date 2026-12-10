@@ -93,7 +93,7 @@ uv run python my_agent.py
 
 This opens an interactive CLI. Type a prompt to talk to the selected agent, `!list` to see the registered agents, `!select math` to switch, and `!quit` to exit.
 
-To serve the same agents over HTTP, add the `api` extra with `uv add "agentkernel[api]"`, import `RESTAPI` from `agentkernel.api`, and replace `CLI.main()` with `RESTAPI.run()`. The server listens on port 8000 by default:
+To serve the same agents over HTTP, add the `api` extra with `uv add "agentkernel[api]"`, import `RESTGateway` from `agentkernel.pipeline`, and replace `CLI.main()` with `RESTGateway.run()`. The server listens on port 8000 by default:
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/chat \
@@ -208,7 +208,7 @@ The chart is published as an OCI artifact at [`ghcr.io/yaalalabs/charts/agent-ke
 helm pull oci://ghcr.io/yaalalabs/charts/agent-kernel --version 0.10.2 --untar   # unpacks the flavor values files
 helm install ak oci://ghcr.io/yaalalabs/charts/agent-kernel --version 0.10.2 \
   -f agent-kernel/values-dev.yaml \
-  --set ioHandler.image.repository=<io image> \
+  --set restGateway.image.repository=<rest gateway image> \
   --set agentRunner.image.repository=<runner image> --set image.tag=<tag>
 ```
 

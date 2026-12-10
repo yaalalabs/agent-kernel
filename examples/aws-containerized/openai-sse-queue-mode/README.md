@@ -17,7 +17,6 @@ Related examples:
   streaming
 - `openai-stream-queue-mode` (queue mode, `async` + `delta`) — streams the same chunks over a
   WebSocket instead. Prefer it when clients are long-lived and bidirectional
-- `openai-stream` (non-queue, `async` + `delta`) — single ECS service, no Agent Runner to scale
 
 ## Why Redis is mandatory here
 
@@ -26,7 +25,7 @@ container's `ResponseHandler` writes them to the **response store**, and the cha
 back out of that store to build the SSE frames. So the store has to support chunk streaming:
 
 - **Redis or Valkey** — supported
-- **DynamoDB** — cannot stream chunks. `terraform plan` warns, and `IOHandler` then refuses to start
+- **DynamoDB** — cannot stream chunks. `terraform plan` warns, and `RESTGateway` then refuses to start
 
 This example points `execution.response_store.redis.url` in `config.yaml` at the long-lived shared
 examples cluster in the base VPC, the same one every other CI-tested example uses, and so sets
@@ -39,7 +38,7 @@ line: Terraform then injects `AK_EXECUTION__RESPONSE_STORE__REDIS__URL` for you.
 
 ## Architecture Overview
 
-- **REST/IO Service ECS Task** (`app_rest_service.py`, `IOHandler.run()`):
+- **REST/IO Service ECS Task** (`app_rest_service.py`, `RESTGateway.run()`):
   - Thread 1: serves `POST /api/v1/chat`, enqueues the request to the Input Queue, then holds the
     response open and streams chunks out of the response store as they appear (never runs the agent)
   - Thread 2 (`ResponseHandler`): polls the Output Queue and writes each chunk to the response store

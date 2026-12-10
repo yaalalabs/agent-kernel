@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import os
 import uuid
@@ -28,7 +29,12 @@ class APITestClient:
             payload["images"] = images
 
         async with httpx.AsyncClient(timeout=60.0) as client:
-            resp = await client.post(f"{self.url}/api/v1/chat", json=payload)
+            # A cold start can outlast the response-store wait: the router then answers 200 with no result, so retry it
+            for attempt in range(3):
+                resp = await client.post(f"{self.url}/api/v1/chat", json=payload)
+                if attempt == 2 or resp.status_code != 200 or "result" in resp.json():
+                    break
+                await asyncio.sleep(5)
             resp.raise_for_status()
             data = resp.json()
             return data.get("result", "")

@@ -406,7 +406,7 @@ class ScheduleManager:
 
         Its timers are a heap in one process's scheduler thread, so only threads of that process
         can amend them — and the ``in_memory`` store it pairs with holds records the same way. The
-        ``in_memory`` transport is what makes a deployment single-process (``IOHandler`` runs the
+        ``in_memory`` transport is what makes a deployment single-process (``RESTGateway`` runs the
         agent runner as a thread only then, and ``AgentRunner.run`` refuses that transport), so on
         a broker transport the management routes and the scheduler thread sit in different
         processes: a cancellation there would report success while the runner kept firing, and a
@@ -436,7 +436,7 @@ class ScheduleManager:
         Its records are a dict in one process's memory. A durable provider fires triggers into the
         queue whatever process created them, so on a broker transport the creation paths (chat
         interception and the ``create_schedule`` tool, both in the agent-runner process) and the
-        management routes (the IOHandler process) would each hold their own set of records: a
+        management routes (the RESTGateway process) would each hold their own set of records: a
         listing would not see what the runner created, and an amendment would report success
         against a record the firing process never had. Firing itself is unaffected, which is why
         this is a separate guard from the two above it.

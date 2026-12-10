@@ -1,6 +1,6 @@
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 
-runner = IOHandler.run
+runner = RESTGateway.run
 
 if __name__ == "__main__":
     runner()

@@ -2,15 +2,14 @@ module "serverless_agents" {
   source  = "yaalalabs/ak-serverless/aws"
   version = "0.10.2"
 
-  providers            = { aws = aws, docker = docker }
-  prefix               = var.prefix
-  product_display_name = "AK OpenAI Slack Serverless Example"
-  region               = var.region
-  is_production        = var.is_production
-  vpc_id               = var.vpc_id
-  private_subnet_ids   = var.private_subnet_ids
-  queue_mode     = true
-  execution_mode = "rest_async"
+  providers                      = { aws = aws, docker = docker }
+  prefix                         = var.prefix
+  product_display_name           = "AK OpenAI Slack Serverless Example"
+  region                         = var.region
+  is_production                  = var.is_production
+  vpc_id                         = var.vpc_id
+  private_subnet_ids             = var.private_subnet_ids
+  execution_mode                 = "rest_async"
   create_dynamodb_memory_table   = true
   create_dynamodb_response_store = true
 
@@ -35,11 +34,11 @@ module "serverless_agents" {
 
   # ---- Authorizer ----
   authorizer = {
-    description   = "Bearer-token auth for the chat route; lets Slack's webhook through"
-    function_name = "gtwy-auth"
-    handler_path  = "lambda_auth.handler"
-    package_path  = "../dist_auth.zip"
-    package_type  = "LocalZip"
+    description           = "Bearer-token auth for the chat route; lets Slack's webhook through"
+    function_name         = "gtwy-auth"
+    handler_path          = "lambda_auth.handler"
+    package_path          = "../dist_auth.zip"
+    package_type          = "LocalZip"
     result_ttl_in_seconds = 0
     environment_variables = {
       "DEMO_AUTH_TOKEN" = var.demo_auth_token

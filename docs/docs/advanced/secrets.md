@@ -315,12 +315,12 @@ Both the serverless and containerized Terraform modules take an `ssm_enabled` fl
 set, it grants `ssm:GetParameter` on `/ak/<prefix>/*` and injects `AK_SECRET__PREFIX = <prefix>` into every
 tier that resolves framework credentials:
 
-| Module | `queue_mode = false` | `queue_mode = true` |
-| --- | --- | --- |
-| Serverless | request handler | request handler (webhook verification), agent runner, response handler (integration delivery) |
-| Containerized | REST service | REST service (webhook verification and integration delivery), agent runner |
+| Module | Tiers |
+| --- | --- |
+| Serverless | request handler (webhook verification), agent runner, response handler (integration delivery) |
+| Containerized | REST service (webhook verification and integration delivery), agent runner |
 
-The WebSocket connection handler never receives SSM access. In queue mode the request and response tiers
+The WebSocket connection handler never receives SSM access. The request and response tiers
 need it only for messaging-integration credentials; an application without integrations reads nothing
 there.
 

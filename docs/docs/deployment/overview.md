@@ -55,7 +55,7 @@ graph TB
 
 ## Execution Modes
 
-Independently of *where* you deploy, `execution.mode` selects *how* requests are processed and replies delivered, and `execution.message_type` (`AK_EXECUTION__MESSAGE_TYPE`) selects whether a reply arrives whole (`complete`) or as one message per chunk (`delta`). Chat execution always runs on the [queue pipeline](../architecture/overview#the-queue-execution-pipeline): in-process with the default `in_memory` transport on every server flavor, over durable SQS queues on AWS Lambda/ECS, over Pub/Sub on GCP Cloud Run, over Service Bus on Azure Container Apps (`queue_mode`), or over Kafka/NATS on-prem or Kubernetes via the [Helm chart](./onprem-kubernetes). WebSocket delivery runs on API Gateway on AWS and on the pipeline's own [WebSocket gateway tier](../advanced/queue-mode-guide#websocket-delivery-on-the-pipeline-async) everywhere else.
+Independently of *where* you deploy, `execution.mode` selects *how* requests are processed and replies delivered, and `execution.message_type` (`AK_EXECUTION__MESSAGE_TYPE`) selects whether a reply arrives whole (`complete`) or as one message per chunk (`delta`). Chat execution always runs on the [queue pipeline](../architecture/overview#the-queue-execution-pipeline): in-process with the default `in_memory` transport on every server flavor, over durable SQS queues on AWS Lambda/ECS, over Pub/Sub on GCP Cloud Run, over Service Bus on Azure Container Apps, or over Kafka/NATS on-prem or Kubernetes via the [Helm chart](./onprem-kubernetes). WebSocket delivery runs on API Gateway on AWS and on the pipeline's own [WebSocket gateway tier](../advanced/queue-mode-guide#websocket-delivery-on-the-pipeline-async) everywhere else. Upgrading a deployment from an earlier release? See [Migrate to Queue Mode](./migrate-to-queue-mode).
 
 | Mode | Message type | Transport | How the client gets the reply | Queues | Response store | Supported on |
 |------|--------------|-----------|-------------------------------|--------|----------------|--------------|
@@ -67,10 +67,8 @@ Independently of *where* you deploy, `execution.mode` selects *how* requests are
 
 `rest_async` with `delta` is rejected when the configuration loads. `execution.mode: stream` was removed: for SSE over REST use `rest_sync` with `message_type: delta`; for chunks over WebSocket use `async` with `message_type: delta`. SSE on a broker transport (SQS, Kafka, NATS, Pub/Sub, Service Bus) needs a shared response store that can stream chunks: `redis` or `valkey` (DynamoDB cannot).
 
-Surfaces mounted with explicit handlers (the thread handler, messaging integrations, custom handlers) execute inline rather than through the pipeline.
-
 :::note
-AWS ECS supports `execution_mode = "async"` with `message_type = "delta"` for WebSocket streaming in both direct and queue-backed topologies: in direct mode the chat route broadcasts each chunk inline via `ChatService.process_stream_chat_async`; in queue mode `AgentRunner.run()` dispatches to `StreamAgentRunner`, which fans out one Output Queue message per chunk instead of one for the full reply. See [AWS Containerized](./aws-containerized) for details.
+AWS ECS supports `execution_mode = "async"` with `message_type = "delta"` for WebSocket streaming: `AgentRunner.run()` dispatches to `StreamAgentRunner`, which fans out one Output Queue message per chunk instead of one for the full reply. See [AWS Containerized](./aws-containerized) for details.
 :::
 
 **Protocol support by flavor:**
@@ -81,12 +79,12 @@ AWS ECS supports `execution_mode = "async"` with `message_type = "delta"` for We
 | AWS Lambda | ✅ | - (use WebSocket) | ✅ | ✅ SQS |
 | AWS ECS Fargate | ✅ | - | ✅ (`async`, `complete` or `delta`) | ✅ SQS |
 | Azure Functions | ✅ | - | - | - (per-invocation, inline) |
-| Azure Container Apps | ✅ | ✅ | - | ✅ in-process (`in_memory`) or Service Bus (`queue_mode`) |
-| GCP Cloud Run (both flavors) | ✅ | ✅ | - | ✅ Pub/Sub (the default; `queue_mode = false` runs it in-process) |
+| Azure Container Apps | ✅ | ✅ | - | ✅ Service Bus |
+| GCP Cloud Run (both flavors) | ✅ | ✅ | - | ✅ Pub/Sub |
 | Kubernetes (Helm chart) | ✅ | - | ✅ (`async`, `complete` or `delta`, ws-gateway tier) | ✅ NATS / Kafka / SQS |
 
 :::info
-SSE streaming is served by the built-in FastAPI `RESTAPI` server, so it is available anywhere that server runs (local, ECS single-container REST, Azure Container Apps, GCP Cloud Run). AWS Lambda delivers streaming over **WebSocket** instead, since API Gateway REST endpoints don't support SSE responses from standard Lambda integrations.
+SSE streaming is served by the built-in FastAPI server that `RESTGateway` runs, so it is available anywhere that server runs (local, Azure Container Apps, GCP Cloud Run). AWS Lambda delivers streaming over **WebSocket** instead, since API Gateway REST endpoints don't support SSE responses from standard Lambda integrations.
 :::
 
 ## Quick Comparison
@@ -95,8 +93,8 @@ SSE streaming is served by the built-in FastAPI `RESTAPI` server, so it is avail
 |------|----------|-------------|------------|------|-----------------|
 | **Local/CLI** | Development, testing | N/A | Instant | Free | Manual restart |
 | **REST API** | Web apps, APIs | Manual scaling | Instant | Server costs | Manual |
-| **AWS Lambda** | Variable load (AWS) | Auto-scaling | 1-3s | Pay per use | **High** - Auto-retry, multi-AZ, SQS retry/DLQ in queue mode |
-| **AWS ECS** | Consistent/high load (AWS) | Auto-scaling (backlog-based in queue mode) | Instant | Running containers | **Very High** - Multi-AZ, auto-recovery |
+| **AWS Lambda** | Variable load (AWS) | Auto-scaling | 1-3s | Pay per use | **High** - Auto-retry, multi-AZ, SQS retry/DLQ |
+| **AWS ECS** | Consistent/high load (AWS) | Auto-scaling (backlog-based) | Instant | Running containers | **Very High** - Multi-AZ, auto-recovery |
 | **Azure Functions** | Variable load (Azure) | Auto-scaling | 1-3s | Pay per use | **High** - Auto-retry, multi-region |
 | **Azure Container Apps** | Consistent load (Azure) | Auto-scaling (KEDA) | Instant | Running containers | **Very High** - Multi-zone, auto-recovery |
 | **GCP Cloud Run Serverless** | Variable load (GCP) | Auto-scaling (scale-to-zero) | 1-3s | Pay per use | **High** - Auto-retry, multi-zone |
@@ -132,9 +130,9 @@ graph LR
 
 | Role | Local / any server flavor (in-process) | AWS Lambda (serverless) | AWS ECS (containerized) | Kubernetes (Helm chart) |
 |------|----------------------------------------|------------------------|-------------------------|-------------------------|
-| Request handler | `RequestHandler` on the rest-api thread | Request Handler Lambda | `RequestHandler` thread in the IO container | `RequestHandler` thread in the io-handler Deployment |
+| Request handler | `RequestHandler` on the rest-api thread | Request Handler Lambda | `RequestHandler` thread in the IO container | `RequestHandler` thread in the rest-gateway Deployment |
 | Agent runner | `AgentRunner` worker threads (same process) | Agent Runner Lambda (SQS event source mapping) | `AgentRunner` service, a pool of long-poll consumer threads | `AgentRunner` consumer threads in the agent-runner Deployment |
-| Response handler | `ResponseHandler` worker thread (same process) | Response Handler Lambda | `ResponseHandler` thread pool in the IO container | `ResponseHandler` thread pool in the io-handler Deployment |
+| Response handler | `ResponseHandler` worker thread (same process) | Response Handler Lambda | `ResponseHandler` thread pool in the IO container | `ResponseHandler` thread pool in the rest-gateway Deployment |
 | Reply delivery | Response store (in-memory), or SSE bridging (`rest_sync` + `delta`) | Response store, or WebSocket push (`async`) | Response store, or WebSocket push (`async`) | Response store (Valkey/Redis), or ws-gateway push (`async`) |
 | Scaling | `no_of_consumers` threads | Automatic per SQS batch | Backlog-per-task target tracking | KEDA on queue depth (Kafka lag / NATS pending / SQS length) |
 
@@ -156,7 +154,7 @@ python my_agent.py
 
 ### REST API Server
 
-Uses the `agentkernel.api.RESTAPI` module.
+Uses `agentkernel.pipeline.RESTGateway`.
 
 ```bash
 python my_agent.py
@@ -258,7 +256,7 @@ Uses the OAK Helm chart.
 helm install ak oci://ghcr.io/yaalalabs/charts/agent-kernel --version 0.10.2 -f values-<flavor>.yaml
 ```
 
-- io-handler + agent-runner Deployments over Kafka/NATS JetStream (or SQS on EKS)
+- rest-gateway + agent-runner Deployments over Kafka/NATS JetStream (or SQS on EKS)
 - Optional WebSocket gateway tier (`async`, `complete` or `delta`), KEDA queue-depth autoscaling
 - Baremetal, EKS, and dev/micro-cluster flavors as values files
 
@@ -268,8 +266,8 @@ helm install ak oci://ghcr.io/yaalalabs/charts/agent-kernel --version 0.10.2 -f 
 
 - **Development** → **Local/CLI**: fast iteration, no setup
 - **Small web app** → **REST API**: simple, self-hosted
-- **Variable traffic on AWS** → **AWS Lambda**: auto-scales, pay per use; add queue mode for backpressure and retries
-- **High traffic / long-running agents on AWS** → **AWS ECS in queue mode**: consistent performance, backlog-based auto-scaling
+- **Variable traffic on AWS** → **AWS Lambda**: auto-scales, pay per use; the agent runs in its own Lambda behind SQS, which absorbs bursts and retries failures
+- **High traffic / long-running agents on AWS** → **AWS ECS**: consistent performance, backlog-based auto-scaling
 - **Real-time UX on AWS** → **WebSocket mode** (`async`): `message_type: complete` for push delivery, `delta` for token streaming: both on Lambda or ECS
 - **Variable traffic on Azure** → **Azure Functions**; **high traffic** → **Azure Container Apps** (KEDA scaling, SSE streaming)
 - **Variable traffic on GCP** → **Cloud Run scale-to-zero**; **high traffic** → **Cloud Run always-on**: both run queue mode over Pub/Sub by default, with the agents in their own push-driven service
@@ -295,7 +293,7 @@ OAK provides different levels of fault tolerance depending on your deployment mo
 **AWS ECS/Fargate** offers the highest level of fault tolerance on AWS:
 - Multi-AZ task distribution for zone-level failures
 - Automatic task replacement on failures; graceful in-container thread shutdown (`ThreadRunner`) so a crashed consumer restarts the whole task cleanly
-- In queue mode: SQS visibility-timeout retries, optional dead-letter queues, and error responses written to the response store so clients never hang
+- SQS visibility-timeout retries, optional dead-letter queues, and error responses written to the response store so clients never hang
 - Backlog-based auto-scaling of the agent-runner service
 - Rolling deployments with zero downtime behind an ALB
 
@@ -303,7 +301,7 @@ OAK provides different levels of fault tolerance depending on your deployment mo
 
 **AWS Lambda** provides built-in fault tolerance:
 - Serverless architecture with automatic scaling, multi-AZ execution by default
-- In queue mode: partial-batch failure reporting (`batchItemFailures`), visibility-timeout retries, optional DLQs
+- Partial-batch failure reporting (`batchItemFailures`), visibility-timeout retries, optional DLQs
 - Automatic retry on failures, no infrastructure management
 
 [Learn more about AWS serverless fault tolerance →](./aws-serverless#fault-tolerance)

@@ -2,13 +2,13 @@
 
 Deploys OpenAI Agents SDK based agents as the Open Agent Kernel two-process pipeline on a
 Kubernetes micro-cluster, using [the Helm chart](../../../ak-deployment/ak-k8s/): an
-`io-handler` Deployment (REST, A2A and MCP + Response Handler) and an `agent-runner` Deployment (the
+`rest-gateway` Deployment (REST, A2A and MCP + Response Handler) and an `agent-runner` Deployment (the
 consumers executing the agents), talking through in-cluster NATS JetStream with Valkey for
 sessions and responses. A Kafka variant is one values switch away.
 
 ```
-app_agents.py           the agents, shared by the io and runner images
-app_io_handler.py       OpenAIModule(agents) + IOHandler.run()    the io image's entry point
+app_agents.py           the agents, shared by the rest-gateway and agent-runner images
+app_rest_gateway.py     OpenAIModule(agents) + RESTGateway.run()  the rest-gateway image's entry point
 app_agent_runner.py     OpenAIModule(agents) + AgentRunner.run()  the runner image's entry point
 app_ws_gateway.py       WebSocketGateway.run()                    the gateway image's entry point
 ws_client.py            demo client for the WebSocket walkthrough (runs on your machine)
@@ -18,7 +18,7 @@ config.kafka.yaml       the Kafka variant
 deploy/Dockerfile.*     one image per component, python:3.12-slim + staged dependencies
 deploy/package.sh       stages dependencies and builds the three images
 deploy/deploy.sh        installs the chart release: the published chart, or "local" for this checkout's chart
-ak-values.yaml          chart overlay: the example images + the OpenAI credentials Secret mount + the demo credential for the io and gateway tiers
+ak-values.yaml          chart overlay: the example images + the OpenAI credentials Secret mount + the demo credential for the REST and WebSocket gateway tiers
 ```
 
 The same wire behavior can be exercised without Kubernetes:
@@ -43,7 +43,7 @@ cd ..
 
 `package.sh` stages each component's dependencies into `dist-<component>/data` (uv
 cross-installs Linux wheels, so the build works from macOS too), bakes the chosen config
-variant in as `config.yaml`, and builds all three images: `ak-example-io-handler:dev`,
+variant in as `config.yaml`, and builds all three images: `ak-example-rest-gateway:dev`,
 `ak-example-agent-runner:dev`, and `ak-example-ws-gateway:dev` (the last one is only deployed
 in the WebSocket walkthrough below).
 
@@ -51,7 +51,7 @@ in the WebSocket walkthrough below).
 
 ```bash
 k3d cluster create ak
-k3d image import -c ak ak-example-io-handler:dev ak-example-agent-runner:dev
+k3d image import -c ak ak-example-rest-gateway:dev ak-example-agent-runner:dev
 ```
 
 Give the pods the OpenAI key and the demo credential as Secrets, then install the chart release with
@@ -69,7 +69,7 @@ export DEMO_AUTH_TOKEN="$(openssl rand -hex 16)"
 kubectl create secret generic demo-credentials --from-literal=DEMO_AUTH_TOKEN="$DEMO_AUTH_TOKEN"
 
 deploy/deploy.sh            # or deploy/deploy.sh local to install this checkout's chart
-kubectl rollout status deployment/ak-agent-kernel-io deployment/ak-agent-kernel-agent-runner
+kubectl rollout status deployment/ak-agent-kernel-rest-gateway deployment/ak-agent-kernel-agent-runner
 ```
 
 `deploy.sh` installs the published chart (`oci://ghcr.io/yaalalabs/charts/agent-kernel`,
@@ -79,12 +79,12 @@ follows the same contract as `build.sh` and `package.sh`: `local` switches to th
 are what gets tested. Anything after that is passed to `helm upgrade --install`, which the
 variants below use for their `--set` overrides.
 
-The dev flavor has no gateway: port-forward to the io Service and talk to the agents. The
+The dev flavor has no gateway: port-forward to the REST gateway Service and talk to the agents. The
 first request also provisions the JetStream streams (`auto_provision: true` in the dev
 posture):
 
 ```bash
-kubectl port-forward service/ak-agent-kernel-io 8000:80 &
+kubectl port-forward service/ak-agent-kernel-rest-gateway 8000:80 &
 
 curl -s -X POST http://localhost:8000/api/v1/chat \
   -H 'Content-Type: application/json' \
@@ -106,7 +106,7 @@ helm uninstall ak
 k3d cluster delete ak
 ```
 
-kind differs only in the image step: `kind load docker-image ak-example-io-handler:dev
+kind differs only in the image step: `kind load docker-image ak-example-rest-gateway:dev
 ak-example-agent-runner:dev`. CI's kind smoke
 ([chart-test.yaml](../../../.github/workflows/chart-test.yaml)) runs this walkthrough with
 `deploy/deploy.sh local`, plus the chart's `chart/ci/kind-smoke-values.yaml` overlay to size
@@ -125,9 +125,9 @@ microk8s enable hostpath-storage registry metallb   # metallb prompts for an IP 
 Push the images to the built-in registry instead of importing them:
 
 ```bash
-docker tag ak-example-io-handler:dev localhost:32000/ak-example-io-handler:dev
+docker tag ak-example-rest-gateway:dev localhost:32000/ak-example-rest-gateway:dev
 docker tag ak-example-agent-runner:dev localhost:32000/ak-example-agent-runner:dev
-docker push localhost:32000/ak-example-io-handler:dev
+docker push localhost:32000/ak-example-rest-gateway:dev
 docker push localhost:32000/ak-example-agent-runner:dev
 ```
 
@@ -139,7 +139,7 @@ HELM="microk8s helm" deploy/deploy.sh \
   --set global.imageRegistry=localhost:32000 \
   --set image.pullPolicy=IfNotPresent \
   --set serviceLB.enabled=true
-microk8s kubectl get service ak-agent-kernel-io-lb   # EXTERNAL-IP from the MetalLB pool
+microk8s kubectl get service ak-agent-kernel-rest-gateway-lb   # EXTERNAL-IP from the MetalLB pool
 ```
 
 ## k3s
@@ -154,17 +154,17 @@ curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="--disable=traefik --disable=ser
 
 The chart install follows [ak-deployment/ak-k8s/README.md](../../../ak-deployment/ak-k8s/README.md)
 with `-f ./chart/values-baremetal.yaml` in place of the dev flavor, plus one step that install does
-not take: this example's images need the identity block's credential, and without it the io pod
+not take: this example's images need the identity block's credential, and without it the rest-gateway pod
 crash-loops (the `static` provider cannot resolve `DEMO_AUTH_TOKEN` at startup). Create the Secret
-as in the k3d walkthrough and hand it to the io handler (and to `wsGateway.extraEnv` too once the
+as in the k3d walkthrough and hand it to the REST gateway (and to `wsGateway.extraEnv` too once the
 gateway tier is on):
 
 ```bash
 kubectl create secret generic demo-credentials --from-literal=DEMO_AUTH_TOKEN="$DEMO_AUTH_TOKEN"
 helm install ak ./chart -f ./chart/values-baremetal.yaml <the image and OpenAI key flags> \
-  --set 'ioHandler.extraEnv[0].name=DEMO_AUTH_TOKEN' \
-  --set 'ioHandler.extraEnv[0].valueFrom.secretKeyRef.name=demo-credentials' \
-  --set 'ioHandler.extraEnv[0].valueFrom.secretKeyRef.key=DEMO_AUTH_TOKEN'
+  --set 'restGateway.extraEnv[0].name=DEMO_AUTH_TOKEN' \
+  --set 'restGateway.extraEnv[0].valueFrom.secretKeyRef.name=demo-credentials' \
+  --set 'restGateway.extraEnv[0].valueFrom.secretKeyRef.key=DEMO_AUTH_TOKEN'
 ```
 
 `FLAVOR=baremetal deploy/deploy.sh` does the same from this directory: it layers `ak-values.yaml`,
@@ -173,14 +173,14 @@ dev-flavor walkthrough above also works on k3s unchanged (k3s ships a local-path
 
 ## A2A and MCP
 
-The io handler also serves A2A (`/a2a/triage`) and MCP (`/mcp/`), both turned on by the `a2a`
+The REST gateway also serves A2A (`/a2a/triage`) and MCP (`/mcp/`), both turned on by the `a2a`
 and `mcp` blocks in the baked-in config. They go through the queue exactly like a REST chat
-request: the io handler enqueues, the agent runner executes, and the reply waits in Valkey until
+request: the REST gateway enqueues, the agent runner executes, and the reply waits in Valkey until
 the waiting caller reads it. Two consequences:
 
 - Both entry points register the same agents, defined once in `app_agents.py`. The runner
-  executes them; the io handler builds the A2A cards and the MCP agent tools from them.
-  An io handler without them logs a warning at startup and serves an empty A2A catalog and no
+  executes them; the REST gateway builds the A2A cards and the MCP agent tools from them.
+  A REST gateway without them logs a warning at startup and serves an empty A2A catalog and no
   MCP agent tools.
 - What each agent publishes comes from the `registry` block of the baked-in config. Every agent
   declares its description there (the A2A card and the MCP tool carry it; an agent's instructions
@@ -189,7 +189,7 @@ the waiting caller reads it. Two consequences:
 - A reply is picked up by polling the response store, so it takes at least about one
   `execution.response_store.delay` (1 s here), however fast the agent is.
 
-`mcp.stateless_http` is on because outside the dev flavor the chart runs two io-handler
+`mcp.stateless_http` is on because outside the dev flavor the chart runs two rest-gateway
 replicas, and a stateful MCP session would be pinned to one of them. A2A answers `message:send`
 only: the cards declare `streaming: false`, so `message:stream` is refused.
 
@@ -229,9 +229,9 @@ chart's `secretStore` in `ak-values.yaml` mounts each listed Secret read-only at
 - **Upgrading from the `extraEnv` version of this example:** create `openai-credentials` as above; the old `openai`
   Secret is no longer referenced.
 - **The demo credential is the exception.** `DEMO_AUTH_TOKEN`, the credential of the `identity` block, is read by
-  the io handler and the WebSocket gateway at startup, and neither of those tiers has the `secretStore` mount, so
+  the REST gateway and the WebSocket gateway at startup, and neither of those tiers has the `secretStore` mount, so
   `ak-values.yaml` injects it as an environment variable from the `demo-credentials` Secret through
-  `ioHandler.extraEnv` and `wsGateway.extraEnv`. The per-tier keys keep it off the agent runner, the tier that
+  `restGateway.extraEnv` and `wsGateway.extraEnv`. The per-tier keys keep it off the agent runner, the tier that
   runs the LLM's tools and never builds the provider; the top-level `extraEnv` would reach every tier.
 - **Published flow.** `deploy/deploy.sh` without `local` works only once a release publishes a chart and an
   `agentkernel` version that carry the Kubernetes provider and `secretStore`; `deploy/deploy.sh local` uses this
@@ -250,7 +250,7 @@ kubectl create -f 'https://strimzi.io/install/latest?namespace=kafka' -n kafka
 kubectl set env deployment/strimzi-cluster-operator -n kafka STRIMZI_NAMESPACE=default
 
 cd deploy && ./package.sh kafka && cd ..   # bake config.kafka.yaml in as config.yaml
-k3d image import -c ak ak-example-io-handler:dev ak-example-agent-runner:dev
+k3d image import -c ak ak-example-rest-gateway:dev ak-example-agent-runner:dev
 
 deploy/deploy.sh \
   --set transport.type=kafka --set kafka.enabled=true --set kafka.replicas=1 \

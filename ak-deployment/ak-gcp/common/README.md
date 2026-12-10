@@ -118,9 +118,8 @@ module "vpc" {
   prefix        = var.prefix
 }
 
-# Create Redis cache
+# Create Redis: the response store, and the session store when config.yaml selects redis
 module "redis" {
-  count  = var.create_redis_cluster ? 1 : 0
   source = "../common/modules/memorystore"
   # source = "yaalalabs/ak-common/google//modules/memorystore"  # uncomment for registry
 
@@ -177,9 +176,8 @@ module "docker_image" {
   source_path   = var.package_path
 }
 
-# Create Redis for caching
+# Create Redis: the response store, and the session store when config.yaml selects redis
 module "redis" {
-  count  = var.create_redis_cluster ? 1 : 0
   source = "../common/modules/memorystore"
   # source = "yaalalabs/ak-common/google//modules/memorystore"  # uncomment for registry
 

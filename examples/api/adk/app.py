@@ -1,5 +1,5 @@
 from agentkernel.adk import GoogleADKModule
-from agentkernel.api import RESTAPI
+from agentkernel.pipeline import RESTGateway
 from google.adk.agents import Agent, LlmAgent
 from google.adk.models.lite_llm import LiteLlm
 
@@ -41,4 +41,4 @@ triage_agent = LlmAgent(
 GoogleADKModule([triage_agent, math_agent, history_agent])
 
 if __name__ == "__main__":
-    RESTAPI.run()
+    RESTGateway.run()

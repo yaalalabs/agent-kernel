@@ -156,13 +156,13 @@ variable "create_dynamodb_schedule_table" {
 
 variable "enable_scheduling" {
   type        = bool
-  description = "Provision EventBridge Scheduler resources (schedule group + execution role) and inject their coordinates, so the application's `schedule.provider.type: eventbridge` has a group to register schedules in. Requires queue_mode: the schedules deliver their triggers to the Input Queue"
+  description = "Provision EventBridge Scheduler resources (schedule group + execution role) and inject their coordinates, so the application's `schedule.provider.type: eventbridge` has a group to register schedules in. The schedules deliver their triggers to the Input Queue"
   default     = false
 }
 
 variable "ssm_enabled" {
   type        = bool
-  description = "Grant the REST service task role (it runs the agent when `queue_mode = false`, and verifies messaging-integration webhooks and delivers their replies) and, when `queue_mode = true`, the agent runner task role read access to /ak/<prefix>/* in SSM Parameter Store and inject AK_SECRET__PREFIX there, so the application's `secret.provider.type: aws_ssm` can resolve secrets. Terraform does not create the parameters."
+  description = "Grant the REST service task role (it verifies messaging-integration webhooks and delivers their replies) and the agent runner task role read access to /ak/<prefix>/* in SSM Parameter Store and inject AK_SECRET__PREFIX there, so the application's `secret.provider.type: aws_ssm` can resolve secrets. Terraform does not create the parameters."
   default     = false
 }
 
@@ -286,23 +286,13 @@ data "aws_caller_identity" "current" {}
 # Queue Mode Configuration
 # -
 
-variable "queue_mode" {
-  type        = bool
-  description = "Enable SQS queue mode. Creates Input/Output queues, DynamoDB response store, and Agent Runner ECS service."
-  default     = false
-}
-
 variable "execution_mode" {
   type        = string
-  description = "Execution mode: 'rest_sync' (client waits on same HTTP connection), 'rest_async' (client polls a separate GET endpoint), 'async' (WebSocket only; message_type picks one message per reply or one per chunk), or 'realtime' (persistent model sockets behind a stateful edge such as the LiveKit gateway). Every mode supports queue_mode = true; all but 'rest_async' also support queue_mode = false, running the agent inline in the ingress service. 'rest_async' requires queue_mode = true (it needs the response store) and is rejected when queue_mode = false."
+  description = "Execution mode: 'rest_sync' (client waits on same HTTP connection), 'rest_async' (client polls a separate GET endpoint), 'async' (WebSocket only; message_type picks one message per reply or one per chunk), or 'realtime' (persistent model sockets behind a stateful edge such as the LiveKit gateway)."
   default     = "rest_sync"
   validation {
     condition     = contains(["rest_sync", "rest_async", "async", "realtime"], var.execution_mode)
     error_message = "execution_mode must be one of: rest_sync, rest_async, async, realtime. 'stream' was removed: use async with message_type = \"delta\"."
-  }
-  validation {
-    condition     = var.queue_mode || contains(["rest_sync", "async", "realtime"], var.execution_mode)
-    error_message = "execution_mode must be rest_sync, async, or realtime when queue_mode is false. (rest_async requires queue_mode = true.)"
   }
 }
 
@@ -418,7 +408,7 @@ variable "agent_runner" {
     image_uri             = optional(string, null) # Or provide pre-built image URI
     command               = optional(list(string), null)
     environment_variables = optional(map(string), {})
-    security_group_id     = optional(string, null) # Agent Runner security group ID (queue mode only). If not provided, a new one will be created
+    security_group_id     = optional(string, null) # Agent Runner security group ID. If not provided, a new one will be created
   })
   default = {
     cpu                   = 512
@@ -429,6 +419,11 @@ variable "agent_runner" {
     command               = null
     environment_variables = {}
     security_group_id     = null
+  }
+
+  validation {
+    condition     = var.agent_runner.package_path != null || var.agent_runner.image_uri != null || var.agent_runner.command != null
+    error_message = "The agent runner needs its own image (agent_runner.package_path or image_uri) or a command: on the REST service's image without one it would run the REST service's CMD and serve REST instead of reading the input queue."
   }
 }
 
@@ -451,13 +446,5 @@ variable "scaling_config" {
     backlog_target     = 10
     scale_in_cooldown  = 120
     scale_out_cooldown = 30
-  }
-
-  validation {
-    condition = (
-      !var.scaling_config.enabled ||
-      var.queue_mode
-    )
-    error_message = "scaling_config.enabled requires queue_mode = true."
   }
 }

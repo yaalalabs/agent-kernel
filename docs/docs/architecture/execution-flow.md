@@ -8,14 +8,14 @@ How requests flow through Open Agent Kernel (OAK) from user input to agent respo
 
 ## Request Lifecycle
 
-Every execution surface converges on the same runtime pipeline, but they enter through distinct service layers: HTTP-shaped surfaces call the **ChatService presentation wrappers** (`process_*`), channels that own their transport (messaging integrations, the thread handler) call the **ChatService execution core** (`execute`/`execute_stream`) with prebuilt request lists, the stateful CLI uses **AgentService** directly, and A2A and MCP enqueue through the queue pipeline and wait for the agent runner's reply in the response store. Everything then flows through `Runtime.run()` (or `Runtime.stream()`) → pre-hooks → `Runner` → framework → post-hooks → session persistence.
+Every execution surface converges on the same runtime pipeline: HTTP, WebSocket, webhook and protocol surfaces (A2A, MCP) put the request on the input queue, and the agent runner calls the **ChatService presentation wrappers** (`process_*`) on top of the **ChatService execution core** (`execute_sync`/`execute_stream_sync`), passing a prebuilt request list when the surface built one; the stateful CLI uses **AgentService** directly. Everything then flows through `Runtime.run()` (or `Runtime.stream()`) → pre-hooks → `Runner` → framework → post-hooks → session persistence.
 
 ```mermaid
 graph TD
     A[User Request] --> B{Entry Surface}
     B -->|Terminal| C[CLI]
     B -->|HTTP| D[REST API<br/>POST /api/v1/chat<br/>enqueues to the pipeline]
-    B -->|HTTP + threads| TH[Thread handler<br/>AgentThreadRequestHandler]
+    B -->|HTTP + threads| TH[Thread handler<br/>ThreadRequestHandler]
     B -->|Lambda event| E[AWS Lambda handler]
     B -->|queue message| Q[Queue consumer<br/>pipeline Agent Runner / Lambda / ECS]
     B -->|WebSocket message| F[WebSocket route<br/>AWS API Gateway]
@@ -27,13 +27,13 @@ graph TD
         CORE["Execution core<br/>execute / execute_stream:<br/>typed AgentReply, raw StreamChunks"]
     end
 
-    D --> PRES
-    E --> PRES
+    D --> Q
+    E --> Q
+    F --> Q
+    TH -->|"records the thread,<br/>then enqueues"| Q
+    MSG -->|"prebuilt AgentRequest list"| Q
     Q --> PRES
-    F --> PRES
     PRES --> CORE
-    TH -->|"prebuilt requests +<br/>thread recording"| CORE
-    MSG -->|"prebuilt AgentRequest list"| CORE
 
     AS["AgentService<br/>agent selection, session"]
     CORE --> AS
@@ -56,15 +56,13 @@ graph TD
 
 ### Which layer does new code call?
 
-- A new HTTP-shaped surface that returns JSON/SSE with the standard error shapes calls the
-  presentation wrappers (`process_*`).
-- A new channel or integration that owns its own transport, reply formatting, and error UX calls the
-  core (`execute`/`execute_stream`), passing a prebuilt request list when it builds its own
-  attachments.
+- A new HTTP-shaped surface or channel puts the request on the input queue (its routes are served by
+  `RESTGateway`), passing a prebuilt request list when it builds its own attachments; the agent runner
+  runs it through the presentation wrappers (`process_*`) and the core (`execute_sync`/`execute_stream_sync`).
 - An interactive or stateful client that manages agent and session lifecycle itself (REPL-like)
   uses `AgentService`.
 - A server-side protocol surface whose caller waits for one whole reply (A2A, MCP) enqueues
-  through `RestHandler.request` with its own `protocol` value, so the agent runs on the agent runner.
+  through `PipelineClient.request` with its own `protocol` value, so the agent runs on the agent runner.
 - Cross-cutting behavior that must apply to every run regardless of surface goes in a `Runtime`
   pre/post hook, not in a service layer.
 - Entry surfaces never call `Runtime` directly.
@@ -80,7 +78,7 @@ The request enters through one of the execution surfaces:
 
 - **CLI**: interactive terminal input
 - **REST API**: HTTP `POST /api/v1/chat` (JSON) or `POST /api/v1/chat-multipart` (file uploads)
-- **Thread handler**: the same REST routes served by `AgentThreadRequestHandler` with conversation-thread recording, plus the thread read routes
+- **Thread handler**: the same REST routes served by `ThreadRequestHandler` with conversation-thread recording, plus the thread read routes
 - **AWS Lambda**: API Gateway event routed by the `Lambda` handler
 - **SQS queue**: in queue mode, a request message consumed by the agent-runner Lambda or ECS consumer threads
 - **WebSocket**: a message on the configured chat route via AWS API Gateway WebSocket (`async` mode)
@@ -108,7 +106,7 @@ agent = runtime.agents().get("assistant")
 session = runtime.sessions().get("user-123") or runtime.sessions().new("user-123")
 ```
 
-When chat is served by the thread handler (`AgentThreadRequestHandler`), the request must be authenticated (the thread belongs to the caller's principal; see [Identity and Access](../advanced/identity-and-access.md)) and the user message (with any attachments) is recorded to the [conversation thread](../advanced/threads) before the run. Other surfaces do not record threads.
+When chat is served by the thread handler (`ThreadRequestHandler`), the request must be authenticated (the thread belongs to the caller's principal; see [Identity and Access](../advanced/identity-and-access.md)) and the user message (with any attachments) is recorded to the [conversation thread](../advanced/threads) before the request is enqueued. Other surfaces do not record threads.
 
 ### 3. Agent Execution
 
@@ -127,15 +125,15 @@ reply = await runtime.run(agent, session, requests, principal=principal)
 
 ### 4. Response Return
 
-The reply travels back through the surface it arrived on: JSON body for REST, Lambda response for API Gateway, a message on the output queue in queue mode, or a WebSocket push. The thread handler also appends the assistant reply to the conversation thread.
+The reply travels back through the surface it arrived on: JSON body for REST, Lambda response for API Gateway, a message on the output queue in queue mode, or a WebSocket push. For a thread request the agent runner also appends the assistant reply to the conversation thread.
 
 ## Synchronous Flow (Sequence)
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant User
-    participant API as REST API
+    participant Q as Input / Output Queue
+    participant API as Agent Runner
     participant CS as ChatService
     participant RT as Runtime
     participant Pre as PreHooks
@@ -144,8 +142,8 @@ sequenceDiagram
     participant Post as PostHooks
     participant Store as SessionStore
 
-    User->>API: POST /api/v1/chat {agent, prompt, session_id}
-    API->>CS: process_async_chat_request()
+    Q->>API: request {agent, prompt, session_id}
+    API->>CS: process_chat_request()
     CS->>CS: build AgentRequest list
     CS->>RT: run(agent, session, requests)
     RT->>RT: acquire session lock
@@ -160,12 +158,12 @@ sequenceDiagram
     RT->>Store: store(session)
     RT-->>CS: AgentReply
     CS-->>API: {"result": ..., "session_id": ...}
-    API-->>User: JSON response
+    API-->>Q: reply on the output queue
 ```
 
 ## Streaming Flow (`execution.message_type: delta`)
 
-With `execution.message_type: delta` (and `execution.mode` unset or `rest_sync`), the REST API switches `POST /api/v1/chat` (and `/chat-multipart`) to a Server-Sent Events response, driven by `Runtime.stream()`:
+With `execution.message_type: delta` (and `execution.mode` unset or `rest_sync`), the REST API switches `POST /api/v1/chat` (and `/chat-multipart`) to a Server-Sent Events response, driven by `Runtime.stream()` on the agent runner (the diagram leaves out the queue hops between the two):
 
 ```mermaid
 sequenceDiagram
@@ -274,7 +272,7 @@ What the abstraction fixes, and what it leaves open:
 ## Queue Pipeline Flow (default, in-process)
 
 Chat requests on the REST surface run through the queue execution pipeline above. With the
-default `in_memory` transport, a bare `RESTAPI.run()` boots all five components as threads in one
+default `in_memory` transport, `RESTGateway.run()` boots all five components as threads in one
 process: the flow below is identical to the AWS broker flow further down, with the queues living
 in process memory:
 
@@ -305,8 +303,8 @@ sequenceDiagram
   output-queue message and the request handler bridges them to the open SSE response.
 - Failed messages are redelivered up to `max_receive_count`, then a permanent-failure error is
   delivered so the caller never hangs. Duplicate `request_id`s are dropped within the dedup window.
-- Surfaces mounted with explicit handlers (the thread handler, messaging integrations, custom
-  handlers) do not enqueue: they keep their direct inline execution.
+- Custom handlers mounted with `RESTGateway.run(handlers=[...])` serve only their own routes; every
+  chat request, including the thread handler's and the messaging integrations', is enqueued.
 - Try it: [`examples/api/openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/openai)
   walks all three modes with curl.
 
@@ -372,7 +370,7 @@ sequenceDiagram
     CH->>CT: authenticate via the identity provider, store principal (user_id = subject) ↔ connection_id
     Client->>WSGW: {"route": "chat", "prompt": ..., "session_id": ...}
     WSGW->>RH: route event
-    RH->>AR: via Input Queue (or direct when queues disabled)
+    RH->>AR: via Input Queue
     alt message_type complete
         AR->>RSH: full reply via Output Queue
         RSH->>WSGW: PostToConnection CHAT_RESPONSE
@@ -425,12 +423,12 @@ shared session backend. See [Human in the Loop](../advanced/human-in-the-loop.md
 
 | `execution.mode` | `execution.message_type` | Transport | Reply delivery | Queues | Response store | Available on |
 |------------------|-------------------------|-----------|----------------|--------|----------------|--------------|
-| *(unset)* / default | `complete` (default) | HTTP | JSON on the same connection | - | - | Everywhere `RESTAPI`/CLI runs |
-| *(unset)* / `rest_sync` | `delta` | SSE (REST) | Event-level `StreamChunk`s — every frame carries `event`, `delta` only on `text_delta` | - | - | REST API surfaces (not AWS Lambda or AWS ECS) |
+| *(unset)* / default | `complete` (default) | HTTP | JSON on the same connection | `in_memory` by default | `in_memory` by default | Everywhere `RESTGateway`/CLI runs |
+| *(unset)* / `rest_sync` | `delta` | SSE (REST) | Event-level `StreamChunk`s — every frame carries `event`, `delta` only on `text_delta` | `in_memory` by default | `in_memory` by default; a chunk-streaming store on a broker | REST API surfaces (not AWS Lambda) |
 | `rest_sync` | `complete` | HTTP | JSON on the same connection (server polls store) | Required | Required | AWS Lambda, AWS ECS |
 | `rest_async` | `complete` only | HTTP | Client polls with `request_id` | Required | Required | AWS Lambda, AWS ECS |
-| `async` | `complete` | WebSocket | Single `CHAT_RESPONSE` push | Optional | Not used | AWS Lambda, AWS ECS |
-| `async` | `delta` | WebSocket | One `STREAM_CHUNK` per `StreamChunk`, ending with `done: true` | Optional | Not used | AWS Lambda, AWS ECS |
+| `async` | `complete` | WebSocket | Single `CHAT_RESPONSE` push | Required | Not used | AWS Lambda, AWS ECS |
+| `async` | `delta` | WebSocket | One `STREAM_CHUNK` per `StreamChunk`, ending with `done: true` | Required | Not used | AWS Lambda, AWS ECS |
 
 `rest_async` with `delta` and `realtime` with `complete` fail when the configuration loads.
 

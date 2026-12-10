@@ -2,11 +2,11 @@
 
 Reference file of `ak-dev-architecture`. Its `SKILL.md` says when to read this file.
 
-Chat surfaces enter through their layer first (see the chat execution layering diagram in `core-abstractions.md`): REST and
-deployment adapters via the ChatService presentation wrappers, the thread handler via the ChatService
-execution core with a prebuilt request list, messaging integrations via the pipeline queue (their
+Chat surfaces enter through their layer first (see the chat execution layering diagram in `core-abstractions.md`): every
+web-facing surface (REST, the thread handler, AG-UI, the WebSocket routes and the deployment adapters) enqueues, and the
+Agent Runner calls the ChatService presentation wrappers; messaging integrations via the pipeline queue (their
 adapter builds the request list at the edge and the Agent Runner executes it), A2A and MCP via the
-pipeline queue too (their executors enqueue through `RestHandler.request` with a `protocol` tag and
+pipeline queue too (their executors enqueue through `PipelineClient.request` with a `protocol` tag and
 poll the response store for the one whole reply, #780), and the CLI via AgentService directly. From
 AgentService down, the pipeline is identical everywhere:
 
@@ -42,9 +42,8 @@ User Input
             → clear volatile cache                   # cleanup
     → REST: SSE (`text/event-stream`) when execution.mode=rest_sync + execution.message_type=delta (`is_sse`)
     → AWS Lambda serverless (async + delta; the REST router refuses rest_sync + delta at init): each StreamChunk sent as a separate SQS/WebSocket `STREAM_CHUNK` message
-    → AWS ECS containerized (async + delta): queue mode: `StreamAgentRunner` fans out one SQS output message per
-      chunk, `ResponseHandler` broadcasts each as `STREAM_CHUNK`; direct mode: `ECSWebSocketRequestHandler`
-      broadcasts chunks inline via `ChatService.process_stream_chat_async`
+    → AWS ECS containerized (async + delta): `StreamAgentRunner` fans out one SQS output message per
+      chunk, and `ResponseHandler` broadcasts each as `STREAM_CHUNK`
 ```
 
 Every consumer above sees chunks **as the run produces them**, async and sync alike: the sync surfaces

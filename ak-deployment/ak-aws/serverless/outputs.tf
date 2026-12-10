@@ -47,13 +47,13 @@ output "request_handler_security_group_id" {
 }
 
 output "agent_runner_security_group_id" {
-  description = "Security group ID used for the agent runner Lambda (queue mode only; created or provided)"
-  value       = var.queue_mode ? local.agent_runner_security_group_id : null
+  description = "Security group ID used for the agent runner Lambda (created or provided)"
+  value       = local.agent_runner_security_group_id
 }
 
 output "response_handler_security_group_id" {
-  description = "Security group ID used for the response handler Lambda (queue mode only; created or provided)"
-  value       = var.queue_mode ? local.response_handler_security_group_id : null
+  description = "Security group ID used for the response handler Lambda (created or provided)"
+  value       = local.response_handler_security_group_id
 }
 
 output "api_gateway_id" {
@@ -81,59 +81,59 @@ output "api_gateway_cloudwatch_log_group_name" {
   value       = try(module.api_gateway[0].api_gateway_cloudwatch_log_group_name, null)
 }
 
-# Response Handler outputs (conditional based on queue_mode)
+# Response Handler outputs
 output "response_handler_lambda_function_arn" {
   description = "ARN of the response handler Lambda function"
-  value       = var.queue_mode ? module.response_handler[0].response_handler_lambda_function_arn : null
+  value       = module.response_handler.response_handler_lambda_function_arn
 }
 
 output "response_handler_lambda_function_name" {
   description = "Name of the response handler Lambda function"
-  value       = var.queue_mode ? module.response_handler[0].response_handler_lambda_function_name : null
+  value       = module.response_handler.response_handler_lambda_function_name
 }
 
 output "response_handler_lambda_function_invoke_arn" {
   description = "Invoke ARN of the response handler Lambda function"
-  value       = var.queue_mode ? module.response_handler[0].response_handler_lambda_function_invoke_arn : null
+  value       = module.response_handler.response_handler_lambda_function_invoke_arn
 }
 
 output "response_handler_lambda_role_arn" {
   description = "ARN of the response handler Lambda execution role"
-  value       = var.queue_mode ? module.response_handler[0].response_handler_lambda_role_arn : null
+  value       = module.response_handler.response_handler_lambda_role_arn
 }
 
 output "response_handler_lambda_role_name" {
   description = "Name of the response handler Lambda execution role"
-  value       = var.queue_mode ? module.response_handler[0].response_handler_lambda_role_name : null
+  value       = module.response_handler.response_handler_lambda_role_name
 }
 
-# Agent Runner outputs (conditional based on queue_mode)
+# Agent Runner outputs
 output "agent_runner_lambda_function_arn" {
   description = "ARN of the agent runner Lambda function"
-  value       = var.queue_mode ? module.agent_runner[0].agent_runner_lambda_function_arn : null
+  value       = module.agent_runner.agent_runner_lambda_function_arn
 }
 
 output "agent_runner_lambda_function_name" {
   description = "Name of the agent runner Lambda function"
-  value       = var.queue_mode ? module.agent_runner[0].agent_runner_lambda_function_name : null
+  value       = module.agent_runner.agent_runner_lambda_function_name
 }
 
 output "agent_runner_lambda_function_invoke_arn" {
   description = "Invoke ARN of the agent runner Lambda function"
-  value       = var.queue_mode ? module.agent_runner[0].agent_runner_lambda_function_invoke_arn : null
+  value       = module.agent_runner.agent_runner_lambda_function_invoke_arn
 }
 
 output "agent_runner_lambda_role_arn" {
   description = "ARN of the agent runner Lambda execution role"
-  value       = var.queue_mode ? module.agent_runner[0].agent_runner_lambda_role_arn : null
+  value       = module.agent_runner.agent_runner_lambda_role_arn
 }
 
 output "agent_runner_lambda_role_name" {
   description = "Name of the agent runner Lambda execution role"
-  value       = var.queue_mode ? module.agent_runner[0].agent_runner_lambda_role_name : null
+  value       = module.agent_runner.agent_runner_lambda_role_name
 }
 
-# SQS Queues outputs (conditional based on queue_mode)
+# SQS Queues outputs
 output "input_queue_arn" {
   description = "ARN of the input SQS queue"
   value       = local.input_queue_arn
@@ -146,17 +146,17 @@ output "input_queue_url" {
 
 output "input_queue_name" {
   description = "Name of the input SQS queue"
-  value       = var.queue_mode ? module.queues[0].input_queue_name : null
+  value       = module.queues.input_queue_name
 }
 
 output "input_dlq_arn" {
   description = "ARN of the input SQS dead-letter queue"
-  value       = var.queue_mode ? module.queues[0].input_dlq_arn : null
+  value       = module.queues.input_dlq_arn
 }
 
 output "input_dlq_url" {
   description = "URL of the input SQS dead-letter queue"
-  value       = var.queue_mode ? module.queues[0].input_dlq_url : null
+  value       = module.queues.input_dlq_url
 }
 
 output "output_queue_arn" {
@@ -171,17 +171,17 @@ output "output_queue_url" {
 
 output "output_queue_name" {
   description = "Name of the output SQS queue"
-  value       = var.queue_mode ? module.queues[0].output_queue_name : null
+  value       = module.queues.output_queue_name
 }
 
 output "output_dlq_arn" {
   description = "ARN of the output SQS dead-letter queue"
-  value       = var.queue_mode ? module.queues[0].output_dlq_arn : null
+  value       = module.queues.output_dlq_arn
 }
 
 output "output_dlq_url" {
   description = "URL of the output SQS dead-letter queue"
-  value       = var.queue_mode ? module.queues[0].output_dlq_url : null
+  value       = module.queues.output_dlq_url
 }
 
 # WebSocket API Gateway outputs (conditional based on execution_mode == "async")

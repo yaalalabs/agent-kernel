@@ -7,13 +7,12 @@ exposed over a **WebSocket API**, combining:
 - `openai-dynamodb-scalable` (queue-based REST mode) — see that example for the two-image /
   autoscaling pattern
 
-Instead of running the agent inline in the ingress container, chat frames are enqueued to SQS and
-processed by a separately-scalable Agent Runner service — so a burst of WebSocket traffic scales
-the agent workers independently of the number of open connections.
+Chat frames are enqueued to SQS and processed by a separately-scalable Agent Runner service — so a
+burst of WebSocket traffic scales the agent workers independently of the number of open connections.
 
 ## Architecture Overview
 
-- **REST/IO Service ECS Task** (`app_rest_service.py`, started via `AWSWebsocketAPI.run()`, which hands off to `IOHandler.run()`):
+- **REST/IO Service ECS Task** (`app_rest_service.py`, started via `AWSWebsocketAPI.run()`, which hands off to `RESTGateway.run()`):
   - Thread 1: authenticates `$connect`, on the `chat` route enqueues the request to the Input
     Queue (never runs the agent itself), and answers the custom `echo` route directly (registered
     via `@AWSWebsocketAPI.register("echo")`)

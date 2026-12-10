@@ -80,7 +80,7 @@ def main():
     )
     request_handler_security_group_id = result.stdout.strip()
 
-    # Retrieve agent_runner_security_group_id (base runs queue_mode, so this always resolves)
+    # Retrieve agent_runner_security_group_id (every serverless deployment has the agent runner tier)
     result = subprocess.run(
         ["terraform", "output", "-raw", "agent_runner_security_group_id"],
         cwd=str(deploy_path),
@@ -90,7 +90,7 @@ def main():
     )
     agent_runner_security_group_id = result.stdout.strip()
 
-    # Retrieve response_handler_security_group_id (base runs queue_mode, so this always resolves)
+    # Retrieve response_handler_security_group_id (every serverless deployment has the response handler tier)
     result = subprocess.run(
         ["terraform", "output", "-raw", "response_handler_security_group_id"],
         cwd=str(deploy_path),

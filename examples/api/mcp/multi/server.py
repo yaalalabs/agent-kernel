@@ -1,6 +1,6 @@
-from agentkernel.api import RESTAPI
 from agentkernel.mcp import MCP
 from agentkernel.openai import OpenAIModule
+from agentkernel.pipeline import RESTGateway
 from agentkernel.smolagents import SmolagentsModule
 from agents import Agent as OpenAIAgent
 from smolagents import LiteLLMModel, ToolCallingAgent
@@ -44,4 +44,4 @@ def agent_kernel_knowledge(prompt: str, session_id: str):
 
 
 if __name__ == "__main__":
-    RESTAPI.run()
+    RESTGateway.run()

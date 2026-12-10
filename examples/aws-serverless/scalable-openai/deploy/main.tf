@@ -13,7 +13,6 @@ module "serverless_agents" {
   private_subnet_ids   = var.private_subnet_ids
 
   # Execution mode - using for scalable processing
-  queue_mode     = true        # recommended for production
   execution_mode = "rest_sync" # rest_sync or rest_async
 
   # Memory DB Config - uses existing Redis cluster

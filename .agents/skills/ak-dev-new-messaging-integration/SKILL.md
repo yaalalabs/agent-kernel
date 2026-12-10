@@ -28,11 +28,11 @@ Hosting depends on how the platform delivers events:
 
 | Source | Host | Entry point |
 |---|---|---|
-| `Source.WEBHOOK` (pushed) | `WebhookRESTRequestHandler` | `IOHandler.run(handlers=[WebhookRESTRequestHandler(MyInboundAdapter())])` |
+| `Source.WEBHOOK` (pushed) | `WebhookRESTRequestHandler` | `RESTGateway.run(handlers=[WebhookRESTRequestHandler(MyInboundAdapter())])` |
 | `Source.WEBHOOK` on AWS Lambda | `WebhookRESTRequestHandler` via `LambdaWebhookHost` | `host = LambdaWebhookHost(WebhookRESTRequestHandler(MyInboundAdapter()))` at module scope in the request-handler Lambda, with `Lambda.register(<webhook_path>, method="POST")(host.handle)` (and `GET` → `host.challenge` when the adapter declares a `challenge_path`) (`rest_sync`/`rest_async`, `sqs`), with the route in `gateway_endpoints` and `handler = APIGatewayAuthorizer(bypass=WebhookRouteMatcher.for_integrations("<platform>")).handle` as the authorizer Lambda (`examples/aws-serverless/slack-openai/lambda_auth.py`): the chat route authenticates through the identity provider in the config packaged with that Lambda, the webhook route passes by method and path alone, and the adapter's signature check is its authentication |
-| `Source.POLLER` (pulled) | `PollerRunner` | `IOHandler.run(pollers=[PollerRunner(MyInboundAdapter())])` on `in_memory`, `PollerRunner.run(adapter)` as its own container on a broker |
+| `Source.POLLER` (pulled) | `PollerRunner` | `RESTGateway.run(pollers=[PollerRunner(MyInboundAdapter())])` on `in_memory`, `PollerRunner.run(adapter)` as its own container on a broker |
 
-**Adapters must be mounted inside the pipeline.** `WebhookRESTRequestHandler` sets `requires_pipeline = True`, so `RESTAPI.run([...])` refuses it with an `AKConfigError`: without a queue there would be no runner to drain what it enqueues, and the platform would get its 200 while the user never got a reply.
+**Adapters are mounted inside the pipeline.** `RESTGateway.run(handlers=[...])` is the one REST entry point (#959), and it starts the agent runner behind the handler on `in_memory`: the handler only enqueues, so without a runner the platform would get its 200 while the user never got a reply.
 
 ## Step-by-Step
 
@@ -295,7 +295,7 @@ class <Platform>InboundAdapter(PollingInboundAdapter):
 # server.py
 from agentkernel.integration.adapter import WebhookRESTRequestHandler
 from agentkernel.openai import OpenAIModule
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.<platform> import <Platform>InboundAdapter
 from agents import Agent
 
@@ -303,7 +303,7 @@ agent = Agent(name="general", instructions="You are a helpful assistant.")
 OpenAIModule([agent])
 
 if __name__ == "__main__":
-    IOHandler.run(handlers=[WebhookRESTRequestHandler(<Platform>InboundAdapter())])
+    RESTGateway.run(handlers=[WebhookRESTRequestHandler(<Platform>InboundAdapter())])
 ```
 
 ### 12. Add Example
@@ -327,7 +327,7 @@ Two files:
 Add `docs/docs/integrations/<platform>.md` covering:
 - Platform setup (creating a bot, getting tokens)
 - Configuration options, including `outbound_adapter`
-- Example code using `IOHandler.run(handlers=[...])`
+- Example code using `RESTGateway.run(handlers=[...])`
 - Webhook URL setup
 - The `multimodal.enabled` requirement if the platform accepts attachments
 
@@ -350,7 +350,7 @@ Then the features page: the **Messaging channels** capability under Connect in `
 - [ ] `missing_verification_settings()` overridden if `verify` skips its check for an unset secret
 - [ ] Configuration class in `config.py`, including `outbound_adapter`
 - [ ] Optional dependency group in `pyproject.toml`
-- [ ] Example in `examples/api/<platform>/` mounting through `IOHandler.run`
+- [ ] Example in `examples/api/<platform>/` mounting through `RESTGateway.run`
 - [ ] `IntegrationAdapterContract` subclass plus the per-platform test file
 - [ ] Documentation in `docs/docs/integrations/<platform>.md`
 - [ ] Landing page inventories: integration item (`HomeSections/integrations.data.tsx`), `pick()` chip on the Messaging channels card (`ArchitectureOverview/data.tsx`), the channel list in the Connect stage's points (`HomeSections/index.tsx`)

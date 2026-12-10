@@ -113,7 +113,7 @@ graph TB
 | Layer | Components | Responsibility |
 |-------|-----------|----------------|
 | Application | Your agents and tools | Domain logic, written with any supported framework |
-| Core | `Module`, `Agent`, `Runner`, `Session`, `Runtime`, hooks, `AgentService` (agent/session lifecycle for stateful clients), `ChatService` (execution core `execute`/`execute_stream` plus HTTP presentation wrappers `process_*`) | Framework-agnostic orchestration, state, and the run/stream pipeline |
+| Core | `Module`, `Agent`, `Runner`, `Session`, `Runtime`, hooks, `AgentService` (agent/session lifecycle for stateful clients), `ChatService` (execution core `execute_sync`/`execute_stream_sync` plus HTTP presentation wrappers `process_*`) | Framework-agnostic orchestration, state, and the run/stream pipeline |
 | Framework adapters | OpenAI Agents SDK, CrewAI, LangGraph, Google ADK, Smolagents | Wrap native agents behind the core abstractions |
 | System plugins | Guardrails, multimodal, conversation threads, knowledge bases, tracing | Cross-cutting features implemented as hooks, tools, and services |
 | State stores | In-memory, Redis, Valkey, DynamoDB, Cosmos DB, Firestore | Pluggable persistence for sessions, threads, attachments, and responses |
@@ -133,11 +133,11 @@ carries the full request envelope, and agent/session resolution happens fresh pe
 | Validation and building | None: the caller prepares everything | Validates the envelope; builds the request list from the payload, or accepts a prebuilt one |
 | Output | Typed `AgentReply` / raw `StreamChunk`s | Execution core: typed reply plus session id. Presentation wrappers: JSON dicts, SSE frames, `HTTPException` |
 | Error handling | Exceptions propagate | Core: exceptions propagate. Wrappers: `ValueError` maps to 400, anything else to 500 |
-| Callers today | CLI | REST handler and deployment adapters (wrappers), including the pipeline agent runner that executes A2A and MCP requests; messaging integrations and the thread handler (core) |
+| Callers today | CLI | The agent runners (pipeline, Lambda, ECS), which run every queued request through the wrappers |
 
 **Use `ChatService`** when handling chat traffic where each request arrives self-contained with its
 `session_id`: the presentation wrappers (`process_*`) if you want the standard HTTP shapes, or the
-execution core (`execute`/`execute_stream`) if your surface owns its own transport, reply formatting,
+execution core (`execute_sync`/`execute_stream_sync`) if your code owns its own reply formatting
 and error UX.
 
 **Use `AgentService`** when building an interactive or stateful client that owns a running
@@ -336,7 +336,7 @@ The queue transport is a pluggable backend (`execution.queues.type`):
 
 | Transport | Status | Durability | Typical use |
 |-----------|--------|------------|-------------|
-| `in_memory` | ✅ the default | In-process only | Local development, single-container deployments: full queue semantics (per-session FIFO, bounded retry, deduplication) with zero backing services |
+| `in_memory` | ✅ the default | In-process only | Local development and single-process apps: full queue semantics (per-session FIFO, bounded retry, deduplication) with zero backing services |
 | SQS | ✅ on AWS Lambda and ECS (via the deployment adapters) | Durable, FIFO | Production on AWS |
 | `kafka`, `nats` | ✅ (`kafka`/`nats` extras) | Durable | Production on-prem / Kubernetes |
 | `pubsub` | ✅ (`pubsub` extra) | Durable, ordered per session | Production on GCP Cloud Run (the GCP modules' queue mode) |
@@ -359,8 +359,8 @@ graph TB
     end
 ```
 
-- **Single-process**: a bare `RESTAPI.run()` boots all five components as threads in one process:
-  this is what local REST and single-container cloud deployments run. Sessions are processed in
+- **Single-process**: `RESTGateway.run()` on the `in_memory` transport boots all five components as
+  threads in one process: this is what local REST runs. Sessions are processed in
   order and in parallel across worker threads, failed messages retry up to `max_receive_count`,
   and duplicates are dropped: the same semantics as the broker transports, minus durability.
 - **Two-process**: the IO process (request handler + response handler) and the agent-runner
@@ -369,11 +369,8 @@ graph TB
 - **Three-way**: on AWS Lambda the three roles are three functions wired by SQS event source
   mappings; see [AWS Serverless](../deployment/aws-serverless).
 
-The activation rule: a bare `RESTAPI.run()` (no explicit handlers) runs the pipeline; surfaces
-constructed with explicit handlers (the thread handler, messaging integrations, custom handlers)
-and the `AgentService` client (the CLI) keep their direct execution paths. A2A and MCP always run
-through the pipeline: with A2A or agent-exposing MCP enabled, an entry point that starts no agent
-runner refuses to start. The client
+Every chat request runs through the pipeline, on every surface; only the `AgentService` client (the
+CLI) runs the agent in its own process. The client
 receives the reply either by **polling** the response store (`rest_sync` waits server-side,
 `rest_async` polls with a `request_id`), by **SSE** (`rest_sync` with `message_type: delta` on the REST
 surface), or by **WebSocket push** (`async`, with `message_type` `complete` or `delta`, on AWS today).

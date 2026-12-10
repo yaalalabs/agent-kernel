@@ -55,13 +55,13 @@ python nats_tester.py down        # stops both containers and deletes their stat
 
 | Process | Entrypoint | Responsibility |
 |---------|-----------|----------------|
-| `python app.py io` | `IOHandler.run()` | Serves `/api/v1/chat`, publishes to `AGENT_REQUESTS`, consumes `AGENT_REPLIES`, writes replies to the response store |
+| `python app.py io` | `RESTGateway.run()` | Serves `/api/v1/chat`, publishes to `AGENT_REQUESTS`, consumes `AGENT_REPLIES`, writes replies to the response store |
 | `python app.py runner` | `AgentRunner.run()` | Consumes `AGENT_REQUESTS`, runs the agent, publishes the reply to `AGENT_REPLIES` |
 
 Scale the runner by starting more of them (up to the partition count, see below). Note that
-`RESTAPI.run()` is *not* used here: it boots the whole pipeline in one process only when the
-transport resolves to `in_memory`, so on a broker transport the IO side starts explicitly through
-`IOHandler`.
+`RESTGateway.run()` boots the whole pipeline in one process only when the transport resolves to
+`in_memory`; on a broker transport it starts the REST side only, so the runner runs as a process of
+its own.
 
 ## The tester
 

@@ -48,7 +48,7 @@ current caseload, and acknowledge escalations to close them out.
 ### How it uses OAK
 
 - **WhatsApp integration** as the sole user interface, via
-  `WhatsAppInboundAdapter`, `WebhookRESTRequestHandler`, and `IOHandler`.
+  `WhatsAppInboundAdapter`, `WebhookRESTRequestHandler`, and `RESTGateway`.
   The default in-memory execution pipeline runs in the same local process.
 - **Multi-agent handoffs** through the OpenAI Agents module, with `OpenAIModule`
   registering every handoff target.

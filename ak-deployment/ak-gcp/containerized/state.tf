@@ -9,17 +9,14 @@ resource "random_id" "connector" {
 }
 
 locals {
-  # Queue mode always needs Memorystore: the edge and the agent runner exchange replies through it.
-  create_redis = var.create_redis_cluster || var.queue_mode
-
   network_id        = var.network_id != null ? var.network_id : module.vpc[0].network_id
   network_name      = var.network_id != null ? null : module.vpc[0].network_name
   private_subnet_id = var.network_id != null ? var.private_subnet_id : module.vpc[0].private_subnet_id
-  redis_url         = local.create_redis ? module.redis[0].full_redis_url : null
+  redis_url         = module.redis.full_redis_url
   firestore_db_name = var.create_firestore_database ? module.firestore[0].database_name : null
 
   # Session and thread connection settings, injected into every tier that runs agents (the
-  # service, and the agent runner in queue mode). Terraform injects only coordinates: the app's
+  # service and the agent runner). Terraform injects only coordinates: the app's
   # config.yaml declares session.type, except that the Firestore database implies it.
   session_env = merge(
     local.redis_url != null ? {
@@ -90,21 +87,21 @@ locals {
   }
 
   # Default endpoints map
-  # rest_async polling in queue mode: GET on the chat path reads a stored reply.
+  # rest_async polling: GET on the chat path reads a stored reply.
   poll_gateway_endpoint = {
     path           = local.default_endpoint_path
     method         = "GET"
     overwrite_path = "/api/v1/chat"
   }
 
-  # The multipart route is served in every mode (in queue mode the edge saves uploads and queues
-  # only their ids, #871); queue mode adds the poll route for rest_async.
+  # The multipart route is served in every mode (the edge saves uploads and queues only their ids,
+  # #871); rest_async adds the poll route.
   default_gateway_map = merge(
     {
       "${upper(local.default_gateway_endpoint.method)} ${local.default_gateway_endpoint.path}"     = local.default_gateway_endpoint
       "${upper(local.multipart_gateway_endpoint.method)} ${local.multipart_gateway_endpoint.path}" = local.multipart_gateway_endpoint
     },
-    var.queue_mode && var.execution_mode == "rest_async" ? {
+    var.execution_mode == "rest_async" ? {
       "GET ${local.poll_gateway_endpoint.path}" = local.poll_gateway_endpoint
     } : {},
   )
@@ -170,10 +167,10 @@ resource "time_sleep" "wait_for_network" {
   create_duration = "60s"
 }
 
-# Redis — optional session cache
+# Redis: the response store the edge and the agent runner exchange replies through, and the session
+# store when config.yaml selects redis
 module "redis" {
   source = "yaalalabs/ak-common/google//modules/memorystore"  # uncomment for registry
-  count = local.create_redis ? 1 : 0
 
   project_id    = var.project_id
   region        = var.region
@@ -183,6 +180,13 @@ module "redis" {
   depends_on = [
     time_sleep.wait_for_network
   ]
+}
+
+# Optional (count) before direct mode was removed (#959): move existing deployments' instance [0] here
+# instead of destroying it and recreating the same names, which collide.
+moved {
+  from = module.redis[0]
+  to   = module.redis
 }
 
 # Firestore — optional session storage

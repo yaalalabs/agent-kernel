@@ -10,7 +10,6 @@ module "serverless_agents" {
   is_production        = var.is_production
 
   # Execution mode - using for WebSocket processing
-  queue_mode     = true    # recommended for production
   execution_mode = "async" # rest_sync, rest_async, or async
 
   # Memory DB Config

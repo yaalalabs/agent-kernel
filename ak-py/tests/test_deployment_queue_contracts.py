@@ -2,7 +2,7 @@
 only public queue API. The deployment-side helpers are internal: RawQueueConsumer (raw provider
 records) lives under deployment/aws/core, and the chat-shaped send models are SQSHandler's own.
 The pre-cleanup public names (QueueHandler, QueueConsumer, deployment.common.queue_* modules)
-are intentionally removed."""
+are intentionally removed, and so is deployment.common itself (#959)."""
 
 import pytest
 
@@ -24,6 +24,8 @@ class TestInternalizedContracts:
         assert attributes.message_deduplication_id is None
 
     def test_removed_public_names_are_gone(self):
+        with pytest.raises(ModuleNotFoundError):
+            import agentkernel.deployment.common  # noqa: F401
         with pytest.raises(ImportError):
             from agentkernel.deployment.common import QueueConsumer  # noqa: F401
         with pytest.raises(ImportError):

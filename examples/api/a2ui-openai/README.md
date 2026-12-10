@@ -146,7 +146,7 @@ job, and it is mostly a prompting job.
 ## Reload
 
 Turning on history is two things: the `thread` block in [`config.yaml`](config.yaml) picks the
-store, and mounting `ThreadRequestHandler` (through `IOHandler.run`, so the agent runs behind the
+store, and mounting `ThreadRequestHandler` (through `RESTGateway.run`, so the agent runs behind the
 queue) is what actually enables recording. The handler records the user message before the request
 is enqueued and the runner records the reply, and it also serves `GET /api/v1/threads` and
 `GET /api/v1/threads/{session_id}`, the two routes the **History** rail in the UI reads. Every route

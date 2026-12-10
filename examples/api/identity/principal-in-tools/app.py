@@ -1,7 +1,7 @@
-from agentkernel.api import RESTAPI
 from agentkernel.core import AgentReplyText, PreHook, Session, ToolContext
 from agentkernel.core.model import AgentReply, AgentRequest
 from agentkernel.openai import OpenAIModule, OpenAIToolBuilder
+from agentkernel.pipeline import RESTGateway
 from agents import Agent, ModelSettings
 from openai.types.shared import Reasoning
 
@@ -82,4 +82,4 @@ OpenAIModule([assistant, support_desk]).pre_hook(support_desk, [SupportGroupOnly
 if __name__ == "__main__":
     # Every route runs the identity dependency: the `identity` block in config.yaml turns the
     # bearer token into the request's principal. Nothing here validates a credential.
-    RESTAPI.run()
+    RESTGateway.run()

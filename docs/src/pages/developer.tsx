@@ -30,12 +30,12 @@ Available agents:
 (assistant) >> What is 2 + 2?
 (assistant) >> 2 + 2 = 4.`;
 
-const REST_ENTRY = `from agentkernel.api import RESTAPI
+const REST_ENTRY = `from agentkernel.pipeline import RESTGateway
 
 # ... your agent and its module line, unchanged ...
 
 if __name__ == "__main__":
-    RESTAPI.run()`;
+    RESTGateway.run()`;
 
 const REST_CALL = `uv add "agentkernel[api]"
 uv run python my_agent.py
@@ -97,24 +97,35 @@ const TERRAFORM = `module "serverless_agents" {
     region               = var.region
     product_display_name = "AK Quick Start"
 
+    create_dynamodb_response_store = true
+
     request_handler = {
-        function_name = "ak-quickstart"
-        handler_path  = "lambda.handler"
-        package_path  = "../dist"
-        package_type  = "Image"
-        memory_size   = 256
-        timeout       = 45
+        handler_path = "lambda_request_handler.handler"
+        package_path = "../dist_request_handler"
+        package_type = "Image"
+    }
+
+    agent_runner = {
+        handler_path = "lambda_agent_runner.handler"
+        package_path = "../dist_agent_runner"
+        package_type = "Image"
+    }
+
+    response_handler = {
+        handler_path = "lambda_response_handler.handler"
+        package_path = "../dist_response_handler"
+        package_type = "Image"
     }
 }`;
 
 const HELM = `helm pull oci://ghcr.io/yaalalabs/charts/agent-kernel --untar
 helm install ak oci://ghcr.io/yaalalabs/charts/agent-kernel \\
   -f agent-kernel/values-dev.yaml \\
-  --set ioHandler.image.repository=<io image> \\
+  --set restGateway.image.repository=<gateway image> \\
   --set agentRunner.image.repository=<runner image> \\
   --set image.tag=<tag>
 
-kubectl port-forward service/ak-agent-kernel-io 8000:80`;
+kubectl port-forward service/ak-agent-kernel-rest-gateway 8000:80`;
 
 const TEST = `import pytest
 import pytest_asyncio
@@ -196,7 +207,7 @@ export default function DeveloperPage(): JSX.Element {
             <div className={styles.stack}>
               <h3 className="ak-h3">As a REST API</h3>
               <p className="ak-body">
-                Swap <code>CLI.main()</code> for <code>RESTAPI.run()</code> and the agent answers on{' '}
+                Swap <code>CLI.main()</code> for <code>RESTGateway.run()</code> and the agent answers on{' '}
                 <code>/api/v1/chat</code>, with sessions kept between calls.
               </p>
               <CodeSample title="my_agent.py" language="python">
@@ -259,8 +270,10 @@ export default function DeveloperPage(): JSX.Element {
             <div className={styles.stack}>
               <h3 className="ak-h3">On your cloud</h3>
               <p className="ak-body">
-                For AWS Lambda, end the file with <code>handler = Lambda.handler</code> in place of the CLI, point the
-                module at your package, then run <code>terraform init</code> and <code>terraform apply</code>.
+                For AWS Lambda, give the module three handlers: <code>Lambda.handler</code> for requests,{' '}
+                <code>ServerlessAgentRunner.handle</code> where your agents run, and <code>ResponseHandler.handle</code>{' '}
+                for replies. Point it at each package, then run <code>terraform init</code> and{' '}
+                <code>terraform apply</code>.
               </p>
               <CodeSample title="deploy/main.tf" language="hcl">
                 {TERRAFORM}
@@ -269,7 +282,7 @@ export default function DeveloperPage(): JSX.Element {
             <div className={styles.stack}>
               <h3 className="ak-h3">On your own cluster</h3>
               <p className="ak-body">
-                The chart runs the IO handler and the agent runner as separate deployments, so that each scales on
+                The chart runs the REST gateway and the agent runner as separate deployments, so that each scales on
                 its own.
               </p>
               <CodeSample title="Terminal" language="bash">

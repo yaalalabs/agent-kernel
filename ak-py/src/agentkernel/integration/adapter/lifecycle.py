@@ -122,10 +122,9 @@ class EdgeLifecycleRESTRequestHandler(RESTRequestHandler):
     process that hosts the Response Handler, so it is mounted inside a pipeline topology. At process shutdown it starts
     no new edges and stops every live one, through ``ThreadRunner.call_on_shutdown``, so no edge polls for it::
 
-        IOHandler.run(handlers=[EdgeLifecycleRESTRequestHandler(LiveKitLifecycleAdapter())])
+        RESTGateway.run(handlers=[EdgeLifecycleRESTRequestHandler(LiveKitLifecycleAdapter())])
     """
 
-    requires_pipeline = True
     # The adapter's ``parse`` verifies the platform's signature, as a messaging webhook's ``verify`` does; mounted behind
     # the identity dependency, the platform's own ``Authorization`` header would be refused before it is checked.
     authenticates_itself = True

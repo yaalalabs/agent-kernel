@@ -166,7 +166,7 @@ class ResponseHandler:
         """Run the blocking output-queue consumer loop.
 
         :param exit_on_shutdown: True for a standalone container main (drain then exit the
-            process); IOHandler passes False so its outer runner coordinates the exit after
+            process); RESTGateway passes False so its outer runner coordinates the exit after
             every pipeline loop has finished its in-flight work.
         """
         queues = AKConfig.get().execution.queues

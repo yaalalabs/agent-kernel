@@ -9,28 +9,16 @@ import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
-from agentkernel.api.handler import AgentRESTRequestHandler
 from agentkernel.core.config import AKConfig, _ThreadStoreConfig
 from agentkernel.core.model import ChatRunRequest, Principal
 from agentkernel.identity import IdentityProvider, IdentityProviderFactory, RequestAuthenticator
 from agentkernel.integration.thread.manager import ConversationThreadManager
-from agentkernel.integration.thread.thread_chat import AgentThreadRequestHandler, ThreadRequestHandler
-from agentkernel.pipeline.request_handler import RequestHandler, RestHandler
+from agentkernel.integration.thread.thread_chat import ThreadRequestHandler
+from agentkernel.pipeline.request_handler import RequestHandler
 from agentkernel.pipeline.transport.in_memory import InMemoryTransport
 
-
-class _QueuedRestHandler(RestHandler):
-    """RestHandler in queue mode, the shape the pipeline RequestHandler serves."""
-
-    def _is_queue_mode(self) -> bool:
-        return True
-
-
 HANDLERS = {
-    "direct": AgentRESTRequestHandler,
-    "rest-queue": _QueuedRestHandler,
     "pipeline": RequestHandler,
-    "thread-direct": AgentThreadRequestHandler,
     "thread-pipeline": ThreadRequestHandler,
 }
 
@@ -80,7 +68,7 @@ def _app(name: str) -> FastAPI:
 def test_the_chat_route_rejects_an_internal_field(name, field):
     body = {"prompt": "hi", "session_id": "s1", field: INTERNAL_VALUES[field]}
 
-    response = TestClient(_app(name)).post(AgentRESTRequestHandler.CHAT_PATH, json=body, headers=AUTH)
+    response = TestClient(_app(name)).post(RequestHandler.CHAT_PATH, json=body, headers=AUTH)
 
     assert response.status_code == 422
     assert field in response.text
@@ -89,7 +77,7 @@ def test_the_chat_route_rejects_an_internal_field(name, field):
 @pytest.mark.parametrize("name", HANDLERS)
 def test_the_chat_route_schema_does_not_advertise_them(name):
     spec = _app(name).openapi()
-    ref = spec["paths"][AgentRESTRequestHandler.CHAT_PATH]["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+    ref = spec["paths"][RequestHandler.CHAT_PATH]["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"]
     properties = spec["components"]["schemas"][ref.rsplit("/", 1)[-1]]["properties"]
 
     assert "prompt" in properties
@@ -101,7 +89,7 @@ def test_a_null_internal_field_reaches_the_route_unrejected(name):
     """Null means "not set": the body passes the model and gets the route's own answer (no prompt here)."""
     body = {"session_id": "s1", **dict.fromkeys(ChatRunRequest.INTERNAL_FIELDS)}
 
-    response = TestClient(_app(name)).post(AgentRESTRequestHandler.CHAT_PATH, json=body, headers=AUTH)
+    response = TestClient(_app(name)).post(RequestHandler.CHAT_PATH, json=body, headers=AUTH)
 
     assert response.status_code == 400
     assert "prompt" in response.text.lower()

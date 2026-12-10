@@ -10,7 +10,6 @@ module "serverless_agents" {
   is_production        = var.is_production
 
   # async + delta delivers each token chunk directly via WebSocket
-  queue_mode     = true
   execution_mode = "async"
   message_type   = "delta"
 

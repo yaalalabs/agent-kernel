@@ -66,8 +66,8 @@ Platform --poll-----> PollerRunner ---------------> (same adapter surface) -----
   attachment-bearing message requires `multimodal.enabled: true` and rejects
   `storage_type: session_cache`; a message with no attachments is never rejected. Shared with the
   thread path, which supplies its own two error messages.
-- **Hosting**: `WebhookRESTRequestHandler(adapter)` mounts the adapter's routes and sets
-  `requires_pipeline = True`; its read-only `adapter` property exposes the hosted adapter. When the
+- **Hosting**: `WebhookRESTRequestHandler(adapter)` mounts the adapter's routes, served by
+  `RESTGateway.run(handlers=[...])`; its read-only `adapter` property exposes the hosted adapter. When the
   adapter's `missing_verification_settings()` is non-empty (say `whatsapp.app_secret` unset), it
   logs a WARNING at construction and enqueues every delivery with `user_id` cleared, so it runs as
   the anonymous principal: a sender id the poster chose never becomes a `messaging:` principal the

@@ -5,9 +5,9 @@ through the ``create_schedule`` tool; this handler is the read-and-manage surfac
 list, read, amend and cancel. It is the only module of the capability that imports FastAPI, so a
 process that never serves HTTP never loads it.
 
-Mount it beside a chat handler on any REST surface::
+Mount it beside the chat routes::
 
-    RESTAPI.run(handlers=[AgentRESTRequestHandler(), ScheduleRESTRequestHandler()])
+    RESTGateway.run(handlers=[ScheduleRESTRequestHandler()])
 
 Nothing mounts it implicitly: an app that wants the management surface passes it to the REST
 entry point it already uses, exactly as it does for a Slack or thread handler. Mounting it also

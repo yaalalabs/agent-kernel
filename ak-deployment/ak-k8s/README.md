@@ -1,7 +1,7 @@
 # Open Agent Kernel on Kubernetes
 
 A Helm chart deploying the Open Agent Kernel queue-execution pipeline to any Kubernetes cluster:
-an `io-handler` Deployment (Request Handler REST API + Response Handler), an `agent-runner`
+a `rest-gateway` Deployment (Request Handler REST API + Response Handler), an `agent-runner`
 Deployment (the consumers executing your agents), and an optional `ws-gateway` Deployment for
 WebSocket delivery. Backing services (Valkey, NATS) ship as condition-gated dependencies of
 the official charts; flavors are values files over one set of templates.
@@ -9,7 +9,7 @@ the official charts; flavors are values files over one set of templates.
 ```mermaid
 flowchart LR
     C[Client] --> GW[Gateway API<br/>HTTPRoute]
-    GW -->|REST| IO[io-handler<br/>Request + Response Handler]
+    GW -->|REST| IO[rest-gateway<br/>Request + Response Handler]
     GW -->|WebSocket| WSG[ws-gateway]
     IO --> IN[(Input queue<br/>nats / kafka / sqs)]
     WSG --> IN
@@ -31,10 +31,10 @@ helm repo add valkey https://valkey-io.github.io/valkey-helm/
 helm repo add nats https://nats-io.github.io/k8s/helm/charts/
 helm dependency build ./chart
 helm install ak ./chart -f ./chart/values-dev.yaml \
-  --set ioHandler.image.repository=<io image> \
+  --set restGateway.image.repository=<rest gateway image> \
   --set agentRunner.image.repository=<runner image> --set image.tag=<tag> \
   --set extraEnv[0].name=OPENAI_API_KEY,extraEnv[0].value=<key>
-kubectl port-forward service/ak-agent-kernel-io 8000:80
+kubectl port-forward service/ak-agent-kernel-rest-gateway 8000:80
 curl -s -X POST http://localhost:8000/api/v1/chat \
   -H 'Content-Type: application/json' \
   -d '{"prompt": "Hello", "session_id": "s1", "agent": "triage"}'
@@ -47,7 +47,7 @@ queues, no backing services.
 
 ## What the chart installs, and what it expects
 
-First-party templates: the two (or three) Deployments, the io `Service` (ClusterIP) and the
+First-party templates: the two (or three) Deployments, the rest-gateway `Service` (ClusterIP) and the
 gateway's headless `Service`, `Gateway`/`HTTPRoute` objects (or a plain
 `Service type=LoadBalancer` fallback), the `AK_*` ConfigMap, the push-token Secret, a
 NetworkPolicy for the gateway pods, an optional KEDA `ScaledObject` and HPA, an optional
@@ -87,7 +87,7 @@ shared image whose per-Deployment `command` selects the entry file.
 
 | Deployment | Default command | Entry point |
 |---|---|---|
-| io-handler | `python app_io_handler.py` | `IOHandler.run()`; REST routes authenticate through the `identity` block in `config.yaml`, which the in_memory single-process profile's WebSocket co-hosting requires |
+| rest-gateway | `python app_rest_gateway.py` | `RESTGateway.run()`; REST routes authenticate through the `identity` block in `config.yaml`, which the in_memory single-process profile's WebSocket co-hosting requires |
 | agent-runner | `python app_agent_runner.py` | registers your agent modules, then `AgentRunner.run()` |
 | ws-gateway | `python app_ws_gateway.py` | `WebSocketGateway.run()`; authenticates each handshake's `?token=` through the `identity` block in `config.yaml` and refuses to start without one |
 
@@ -107,7 +107,7 @@ uses):
 | `AK_EXECUTION__QUEUES__BATCH_SIZE` | `transport.batchSize` |
 | `AK_EXECUTION__RESPONSE_STORE__*` | `responseStore.*` (in-cluster Valkey by default) |
 | `AK_SESSION__*` | `session.*` (in-cluster Valkey by default) |
-| `AK_WEBSOCKET_API__PUSH_AUTH_TOKEN` | the push-token Secret (io-handler and ws-gateway pods) |
+| `AK_WEBSOCKET_API__PUSH_AUTH_TOKEN` | the push-token Secret (rest-gateway and ws-gateway pods) |
 | `AK_POD_IP` | downward API, `status.podIP` (ws-gateway pods) |
 
 Model provider credentials (e.g. `OPENAI_API_KEY`) are yours to provide, either as an environment
@@ -131,7 +131,7 @@ secretStore:
   `/var/run/secrets/agentkernel/<name>`, one file per data key. The Secrets must exist in the release
   namespace, or the pod stays `ContainerCreating` (`FailedMount`).
 - **Placement.** Only the tier that executes agents mounts them: `agentRunner` or, in the
-  single-process profile (`agentRunner.enabled: false`, `transport.type: in_memory`), `ioHandler`.
+  single-process profile (`agentRunner.enabled: false`, `transport.type: in_memory`), `restGateway`.
   `wsGateway` and `sandboxWorker` never do. `secretStore.enabled` with no such tier, an empty list, a
   duplicate name, or an entry without a string `name` fails `helm template` / `install`.
 - **Mount path.** Leave the application's `secret.provider.kubernetes.mount_path` at its default
@@ -146,20 +146,20 @@ secretStore:
   a Secret change does not roll the pods. Values the app reads once at startup need a rollout restart.
 
 - **Identity credentials.** The keys of a `static` identity provider (`identity.provider.static.principals`)
-  name secrets too, never values. The io-handler and ws-gateway tiers build the provider, and the mount
+  name secrets too, never values. The rest-gateway and ws-gateway tiers build the provider, and the mount
   reaches only the agent-executing tier, so in the split topology deliver the credential through
-  `extraEnv` from a Secret: the per-tier `ioHandler.extraEnv` and `wsGateway.extraEnv` keep it off the
+  `extraEnv` from a Secret: the per-tier `restGateway.extraEnv` and `wsGateway.extraEnv` keep it off the
   agent runner, as [examples/k8s/openai-queue-mode](../../examples/k8s/openai-queue-mode/) does with its
-  `demo-credentials` Secret and `DEMO_AUTH_TOKEN`. In the single-process profile the io handler is that
+  `demo-credentials` Secret and `DEMO_AUTH_TOKEN`. In the single-process profile the REST gateway is that
   tier and can read the credential from its mount. An `oidc`, `cognito`, `entra` or `firebase`
   provider needs no secret, only the `auth` extra in the image.
 
 - **Credentials for downstream calls.** With an `identity.credentials` block, every tier builds the
-  capability when it starts: the io handler and the ws gateway keep each caller's token, and the agent
+  capability when it starts: the REST gateway and the ws gateway keep each caller's token, and the agent
   runner reads it. So the `encryption_key` secret, and the secret of an `rfc8693` exchanger's default
   client (`rfc8693.client_secret_key`), must reach all three, or the tier that lacks one stops at
-  startup. The mount reaches only the agent-executing tier: deliver both to the io handler and the
-  gateway through `ioHandler.extraEnv` and `wsGateway.extraEnv` from a Secret, as above. An agent's
+  startup. The mount reaches only the agent-executing tier: deliver both to the REST gateway and the
+  gateway through `restGateway.extraEnv` and `wsGateway.extraEnv` from a Secret, as above. An agent's
   own client secret (`registry.agents.<id>.identity.client_secret_key`) is read only where agents run.
   `rfc8693` needs the `auth` extra in the image.
 
@@ -207,17 +207,17 @@ The gateway owns client sockets and nothing else: it authenticates the handshake
 through the identity provider named by the `identity` block in your `config.yaml`, enqueues chat
 frames directly to the transport, and records each
 connection in the shared connection store (provided by the session backend, so `session.type`
-must be a shared store such as `valkey`). Response Handlers on the io pods resolve the user's
+must be a shared store such as `valkey`). Response Handlers on the rest-gateway pods resolve the user's
 current connections and POST each frame to the owning pod's `/internal/push`, authenticated
 by the shared token; replies reach all of a user's connections on whichever gateway pod holds
-them, and io/runner pods roll without dropping a single connection.
+them, and rest-gateway/runner pods roll without dropping a single connection.
 
 `execution.mode: stream` was removed. The chart validates neither `execution.mode` nor
 `execution.messageType`, so `--set execution.mode=stream` still renders, but the pods fail at
 config load with a migration message: use `mode: async` with `messageType: delta` for chunks over
 WebSocket. SSE (`mode: rest_sync` with `messageType: delta`) needs no gateway tier, but on a broker
 transport it needs a shared response store that can stream chunks (`redis` or `valkey`); with any
-other store the io-handler fails at startup.
+other store the rest-gateway fails at startup.
 
 The WebSocket HTTPRoute carries raised timeouts (`gateway.websocket.requestTimeout: 0s`
 disables them) and must never have request buffering enabled: Envoy Gateway deadlocks
@@ -303,7 +303,7 @@ agent side of OAK runs elsewhere (Lambda mode, ECS), this chart can deploy the
 worker tier alone; the two sides meet only on the sandbox queues and the response store:
 
 ```yaml
-ioHandler:
+restGateway:
   enabled: false          # no API tier in this cluster
 agentRunner:
   enabled: false          # no agent execution in this cluster
@@ -351,7 +351,7 @@ the completion from the shared store.
   queue length, selected by `transport.type`. `minReplicaCount: 1` because cold starts are
   slow (image pull + Python imports); `maxReplicaCount` defaults to
   `partitions / input.noOfConsumers`, past which a new replica finds no free partition.
-- **io-handler** scales on plain CPU (`ioHandler.autoscaling`), being request-bound.
+- **rest-gateway** scales on plain CPU (`restGateway.autoscaling`), being request-bound.
 - **sandbox-worker** (when enabled) scales on the sandbox input queue the same way; see the
   sandbox worker tier section above.
 - Drain: runner consumers observe SIGTERM, stop claiming work, and finish in-flight runs;

@@ -25,6 +25,7 @@
         "demo_test.py"
       ],
       "must_not_contain": [
+        "RESTGateway",
         "RESTAPI",
         "Lambda.handler",
         "AzureFunction"
@@ -35,9 +36,9 @@
       "name": "Scaffold OpenAI API project",
       "input": "Create a new Agent Kernel project using OpenAI Agents SDK with REST API mode",
       "expected_outputs": [
-        "from agentkernel.api import RESTAPI",
+        "from agentkernel.pipeline import RESTGateway",
         "from agentkernel.openai import OpenAIModule",
-        "RESTAPI.run()",
+        "RESTGateway.run()",
         "agentkernel[openai,api]"
       ],
       "expected_files": [
@@ -168,11 +169,16 @@
       "expected_outputs": [
         "from agentkernel.aws import Lambda",
         "handler = Lambda.handler",
+        "handler = ServerlessAgentRunner.handle",
+        "handler = ResponseHandler.handle",
+        "queues:",
         "deploy/main.tf",
         "deploy/Dockerfile"
       ],
       "expected_files": [
-        "lambda.py",
+        "lambda_request_handler.py",
+        "lambda_agent_runner.py",
+        "lambda_response_handler.py",
         "config.yaml",
         "deploy/main.tf",
         "deploy/variables.tf",

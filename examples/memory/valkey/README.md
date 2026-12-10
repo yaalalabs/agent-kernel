@@ -40,12 +40,17 @@ The session state (agent memory) is persisted in the local Valkey server between
 
 The AWS deployment provisions the following resources:
 
-- AWS Lambda function running the OAK implementation.
-- API Gateway endpoint for the Lambda function.
+- API Gateway endpoint for the request handler.
+- Three AWS Lambda functions:
+  - the request handler (`lambda_request_handler.py`), which puts each chat request on the SQS input queue,
+  - the agent runner (`lambda_agent_runner.py`), which runs the agents and sends each reply to the output queue,
+  - the response handler (`lambda_response_handler.py`), which stores each reply where the request handler waits for it.
+- The SQS input and output queues.
 - An ElastiCache for Valkey cluster (`create_valkey_cluster = true` in `deploy/main.tf`). The
   deployment injects the cluster endpoint as `AK_SESSION__VALKEY__URL`, overriding the URL in
   `config.yaml`. Set `create_valkey_cluster = false` to reuse an existing Valkey host configured
-  in `config.yaml` instead.
+  in `config.yaml` instead. The same cluster holds the replies the request handler waits for
+  (`create_valkey_response_store = true`).
 
 ## AWS Deployment Steps
 

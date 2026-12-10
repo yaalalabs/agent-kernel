@@ -91,7 +91,7 @@ jobs:
             --set sandboxWorker.sandboxPods.namespace=ak-sandboxes --set keda.enabled=true > /dev/null
           echo "--- standalone sandbox worker (agents outside the cluster)"
           helm template smoke "$CHART_DIR" \
-            --set sandboxWorker.enabled=true --set ioHandler.enabled=false \
+            --set sandboxWorker.enabled=true --set restGateway.enabled=false \
             --set agentRunner.enabled=false --set nats.enabled=false --set valkey.enabled=false \
             --set transport.type=kafka --set transport.kafka.bootstrapServers=kafka.shared:9092 \
             --set responseStore.type=redis --set responseStore.url=redis://shared:6379 \
@@ -100,21 +100,21 @@ jobs:
           STORE=(--set secretStore.enabled=true \
             --set 'secretStore.secrets[0].name=openai-credentials' --set 'secretStore.secrets[1].name=slack-credentials')
           runner=$(helm template smoke "$CHART_DIR" "${STORE[@]}" --show-only templates/deployment-agent-runner.yaml)
-          io=$(helm template smoke "$CHART_DIR" "${STORE[@]}" --show-only templates/deployment-io.yaml)
+          gateway=$(helm template smoke "$CHART_DIR" "${STORE[@]}" --show-only templates/deployment-rest-gateway.yaml)
           grep -q 'mountPath: /var/run/secrets/agentkernel/openai-credentials' <<<"$runner"
           grep -q 'mountPath: /var/run/secrets/agentkernel/slack-credentials' <<<"$runner"
           grep -q 'secretName: "slack-credentials"' <<<"$runner"
           # `! grep` is exempt from `set -e`, so absence is asserted with an explicit exit.
-          if grep -q '/var/run/secrets/agentkernel' <<<"$io"; then echo "io must not mount"; exit 1; fi
+          if grep -q '/var/run/secrets/agentkernel' <<<"$gateway"; then echo "rest-gateway must not mount"; exit 1; fi
           echo "--- secretStore: a name YAML would read as a boolean renders as a string"
           runner=$(helm template smoke "$CHART_DIR" --set secretStore.enabled=true \
             --set-string 'secretStore.secrets[0].name=true' --show-only templates/deployment-agent-runner.yaml)
           grep -q 'secretName: "true"' <<<"$runner"
-          echo "--- secretStore: single-process profile mounts on io"
+          echo "--- secretStore: single-process profile mounts on the rest-gateway"
           SINGLE=(--set agentRunner.enabled=false --set transport.type=in_memory)
-          io=$(helm template smoke "$CHART_DIR" "${STORE[@]}" "${SINGLE[@]}" --show-only templates/deployment-io.yaml)
-          grep -q 'mountPath: /var/run/secrets/agentkernel/openai-credentials' <<<"$io"
-          grep -q 'mountPath: /var/run/secrets/agentkernel/slack-credentials' <<<"$io"
+          gateway=$(helm template smoke "$CHART_DIR" "${STORE[@]}" "${SINGLE[@]}" --show-only templates/deployment-rest-gateway.yaml)
+          grep -q 'mountPath: /var/run/secrets/agentkernel/openai-credentials' <<<"$gateway"
+          grep -q 'mountPath: /var/run/secrets/agentkernel/slack-credentials' <<<"$gateway"
           echo "--- secretStore: websocket tier never mounts"
           ws=$(helm template smoke "$CHART_DIR" -f "$CHART_DIR/values-baremetal.yaml" "${STORE[@]}" \
             --set execution.mode=async --set wsGateway.enabled=true --set wsGateway.auth.token=render \
@@ -133,9 +133,11 @@ jobs:
           expect_fail "more than once" --set secretStore.enabled=true \
             --set 'secretStore.secrets[0].name=a' --set 'secretStore.secrets[1].name=a'
           expect_fail "needs an agent-executing tier" --set secretStore.enabled=true \
-            --set 'secretStore.secrets[0].name=a' --set agentRunner.enabled=false --set ioHandler.enabled=false
+            --set 'secretStore.secrets[0].name=a' --set agentRunner.enabled=false --set restGateway.enabled=false
           expect_fail "needs an agent-executing tier" --set secretStore.enabled=true \
             --set 'secretStore.secrets[0].name=a' --set agentRunner.enabled=false   # broker transport, runner elsewhere
+          echo "--- renamed values keys fail the render"
+          expect_fail "ioHandler was renamed restGateway" --set ioHandler.replicaCount=2
 
   kind-smoke:
     needs: lint
@@ -147,7 +149,7 @@ jobs:
       matrix:
         flavor: [dev, baremetal, eks]
     env:
-      # The one credential the example's identity block accepts: the io handler reads it from the
+      # The one credential the example's identity block accepts: the REST gateway reads it from the
       # demo-credentials Secret at startup and the chat and protocol requests below send it as
       # the bearer token. A throwaway value: the kind cluster lives for this job only.
       DEMO_AUTH_TOKEN: kind-smoke-demo-token
@@ -185,7 +187,7 @@ jobs:
           cluster_name: chart-smoke
 
       - name: Load images
-        run: kind load docker-image ak-example-io-handler:dev ak-example-agent-runner:dev --name chart-smoke
+        run: kind load docker-image ak-example-rest-gateway:dev ak-example-agent-runner:dev --name chart-smoke
 
       - name: Install Gateway API CRDs and NACK (production-posture flavors)
         if: matrix.flavor != 'dev'
@@ -201,8 +203,8 @@ jobs:
           # `openai` feeds the baremetal/eks extraEnv path; `openai-credentials` is the file the
           # dev flavor's secretStore mounts (the example's ak-values.yaml). `demo-credentials` is the
           # identity block's credential: the example's ak-values.yaml injects it through the
-          # ioHandler and wsGateway extraEnv (the tiers that build the identity provider, never the
-          # agent runner), and the production-posture flavors get the same ioHandler.extraEnv entry
+          # restGateway and wsGateway extraEnv (the tiers that build the identity provider, never the
+          # agent runner), and the production-posture flavors get the same restGateway.extraEnv entry
           # below (their gateway tier is off).
           kubectl create secret generic openai --from-literal=api-key="${{ secrets.OPENAI_API_KEY }}"
           kubectl create secret generic openai-credentials --from-literal=OPENAI_API_KEY="${{ secrets.OPENAI_API_KEY }}"
@@ -225,15 +227,15 @@ jobs:
               --set 'extraEnv[0].name=OPENAI_API_KEY' \
               --set 'extraEnv[0].valueFrom.secretKeyRef.name=openai' \
               --set 'extraEnv[0].valueFrom.secretKeyRef.key=api-key' \
-              --set 'ioHandler.extraEnv[0].name=DEMO_AUTH_TOKEN' \
-              --set 'ioHandler.extraEnv[0].valueFrom.secretKeyRef.name=demo-credentials' \
-              --set 'ioHandler.extraEnv[0].valueFrom.secretKeyRef.key=DEMO_AUTH_TOKEN' \
+              --set 'restGateway.extraEnv[0].name=DEMO_AUTH_TOKEN' \
+              --set 'restGateway.extraEnv[0].valueFrom.secretKeyRef.name=demo-credentials' \
+              --set 'restGateway.extraEnv[0].valueFrom.secretKeyRef.key=DEMO_AUTH_TOKEN' \
               --wait --timeout 600s
           fi
 
       - name: Chat request through NATS
         run: |
-          kubectl port-forward service/ak-agent-kernel-io 18000:80 &
+          kubectl port-forward service/ak-agent-kernel-rest-gateway 18000:80 &
           trap "kill %1" EXIT
           sleep 3
           RESPONSE=$(curl -sf -m 120 -X POST http://localhost:18000/api/v1/chat \
@@ -250,7 +252,7 @@ jobs:
       - name: A2A and MCP requests through NATS
         working-directory: examples/k8s/openai-queue-mode
         run: |
-          kubectl port-forward service/ak-agent-kernel-io 18000:80 &
+          kubectl port-forward service/ak-agent-kernel-rest-gateway 18000:80 &
           trap "kill %1" EXIT
           sleep 3
           # --no-sync keeps the local wheel that "Build example images" installed in this venv.
@@ -262,7 +264,7 @@ jobs:
         run: |
           kubectl get pods -A
           kubectl get events --sort-by=.lastTimestamp | tail -40
-          for deployment in ak-agent-kernel-io ak-agent-kernel-agent-runner; do
+          for deployment in ak-agent-kernel-rest-gateway ak-agent-kernel-agent-runner; do
             echo "--- logs: $deployment"
             kubectl logs "deployment/$deployment" --tail=60 || true
           done

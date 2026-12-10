@@ -3,13 +3,6 @@
 # `AKConfig.schedule.provider.type: eventbridge`); Terraform only provisions the group they live in
 # and the role Scheduler assumes to deliver each trigger to the Input Queue.
 
-check "scheduling_requires_queue_mode" {
-  assert {
-    condition     = var.enable_scheduling ? var.queue_mode : true
-    error_message = "[IMPORTANT] enable_scheduling requires queue_mode = true: EventBridge Scheduler delivers its triggers to the Input Queue, which only exists in queue mode."
-  }
-}
-
 resource "aws_scheduler_schedule_group" "schedules" {
   count = var.enable_scheduling ? 1 : 0
 
@@ -57,7 +50,7 @@ resource "aws_iam_role_policy" "scheduler_send_to_input_queue" {
     Statement = [{
       Effect   = "Allow"
       Action   = ["sqs:SendMessage"]
-      Resource = module.queues[0].input_queue_arn
+      Resource = module.queues.input_queue_arn
     }]
   })
 }

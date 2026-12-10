@@ -1,7 +1,7 @@
 """Request-handler Lambda: the chat route plus Slack's Events API webhook.
 
 LambdaWebhookHost hosts the same WebhookRESTRequestHandler an app passes to the pipeline's
-IOHandler.run. It verifies the Slack signature, acknowledges the message ("thinking..."), and
+RESTGateway.run. It verifies the Slack signature, acknowledges the message ("thinking..."), and
 enqueues it with its return address; the agent runs behind the Input Queue, so Slack gets its 200
 well inside its 3-second deadline.
 

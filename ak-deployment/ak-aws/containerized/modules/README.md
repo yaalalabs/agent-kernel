@@ -4,21 +4,6 @@ This directory contains reusable Terraform modules for the containerized Open Ag
 
 ## Architecture Overview
 
-### Non-Queue Mode (Direct Execution)
-
-```
-┌─────────────┐      ┌─────┐      ┌──────────────┐
-│ API Gateway │─────▶│ ALB │─────▶│ REST Service │
-│   (HTTP)    │      │     │      │  (ECS Task)  │
-└─────────────┘      └─────┘      │              │
-                                   │ • Request    │
-                                   │ • Agent      │
-                                   │ • Response   │
-                                   └──────────────┘
-```
-
-### Queue Mode (Async Execution)
-
 ```
 ┌─────────────┐      ┌─────┐      ┌──────────────┐
 │ API Gateway │─────▶│ ALB │─────▶│ REST Service │
@@ -60,7 +45,7 @@ This directory contains reusable Terraform modules for the containerized Open Ag
 
 ### 1. `queues/`
 
-**Purpose**: Manages SQS queues for queue-based execution mode
+**Purpose**: Manages the SQS queues every deployment runs on
 
 **Resources Created**:
 
@@ -153,10 +138,10 @@ skips creating that SG. Independent of each other.
 
 - `AK_SESSION__REDIS__URL` (if Redis enabled)
 - `AK_SESSION__DYNAMODB__TABLE_NAME` (if DynamoDB memory table enabled)
-- `AK_EXECUTION__QUEUES__INPUT__URL` (if queue mode enabled)
-- `AK_EXECUTION__QUEUES__OUTPUT__URL` (if queue mode enabled)
-- `AK_EXECUTION__RESPONSE_STORE__DYNAMODB__TABLE_NAME` (if queue mode enabled, not in WebSocket mode)
-- `AK_EXECUTION__QUEUES__BATCH_SIZE` (if queue mode enabled, from root `queue_config.batch_size`)
+- `AK_EXECUTION__QUEUES__INPUT__URL`
+- `AK_EXECUTION__QUEUES__OUTPUT__URL`
+- `AK_EXECUTION__RESPONSE_STORE__DYNAMODB__TABLE_NAME` (not in WebSocket mode)
+- `AK_EXECUTION__QUEUES__BATCH_SIZE` (from root `queue_config.batch_size`)
 - `AK_EXECUTION__MODE` (`async`, WebSocket mode only)
 - `AK_EXECUTION__MESSAGE_TYPE` (whenever root `message_type` is non-null, in every mode, so the REST
   service and the agent runner always agree)
@@ -287,30 +272,7 @@ When `scaling_config.enabled = true`:
 
 ## Usage Examples
 
-### Basic (Non-Queue Mode)
-
-```hcl
-module "containerized_agents" {
-  source = "yaalalabs/ak-containerized/aws"
-
-  prefix        = "my-agent-dev-chatbot"
-  region        = "us-east-1"
-
-  package_path = "./dist"
-
-  rest_service = {
-    cpu    = 256
-    memory = 512
-    environment_variables = {
-      OPENAI_API_KEY = var.api_key
-    }
-  }
-
-  create_redis_cluster = true
-}
-```
-
-### With Queue Mode and Auto Scaling
+### With Auto Scaling
 
 ```hcl
 module "containerized_agents" {
@@ -332,8 +294,6 @@ module "containerized_agents" {
     }
   }
 
-  # Queue mode for async processing
-  queue_mode     = true
   execution_mode = "rest_async"  # rest_sync | rest_async | async | realtime
 
   queue_config = {

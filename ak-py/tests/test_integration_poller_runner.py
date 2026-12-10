@@ -141,7 +141,7 @@ class TestTopology:
         monkeypatch.setattr(QueueTransportFactory, "resolve_type", staticmethod(lambda: "in_memory"))
         with pytest.raises(AKConfigError) as excinfo:
             PollerRunner.run(FakePollingAdapter())
-        assert "IOHandler" in str(excinfo.value)
+        assert "RESTGateway" in str(excinfo.value)
 
     def test_a_webhook_adapter_cannot_be_hosted_here(self):
         adapter = FakePollingAdapter()

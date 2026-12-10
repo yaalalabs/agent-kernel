@@ -3,7 +3,7 @@
 Demonstrates Open Agent Kernel's Conversation Thread Support combined with multimodal (image/file) support, using the
 native OpenAI Agent SDK.
 
-The app mounts `AgentThreadRequestHandler` (see `app.py`), which is what enables threads; the `thread` block
+The app passes `ThreadRequestHandler` to `RESTGateway.run(request_handler=...)` (see `app.py`), which is what enables threads; the `thread` block
 in `config.yaml` selects the store backend, and `multimodal.enabled: true` turns on attachment support. Every
 chat request must carry a bearer token (all chat routes here are the thread handler's, and a thread belongs to
 the caller), a thread is auto-created per `session_id`, and uploaded attachments are saved to the multimodal

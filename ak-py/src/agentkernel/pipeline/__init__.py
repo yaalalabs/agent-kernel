@@ -20,11 +20,11 @@ _LAZY_EXPORTS = {
     "QueueMessage": ".envelope",
     "QueueName": ".envelope",
     "RequestProducer": ".producer",
-    "QueuedReply": ".request_handler",
-    "ReplyTimeoutError": ".request_handler",
-    "IOHandler": ".io_handler",
+    "PipelineClient": ".client",
+    "QueuedReply": ".client",
+    "ReplyTimeoutError": ".client",
+    "RESTGateway": ".rest_gateway",
     "RequestHandler": ".request_handler",
-    "RestHandler": ".request_handler",
     "ResponseHandler": ".response_handler",
     "ThreadRunner": ".thread_runner",
     "InMemoryTransport": ".transport.in_memory",
@@ -42,12 +42,13 @@ __all__ = sorted(_LAZY_EXPORTS)
 
 if TYPE_CHECKING:  # pragma: no cover: static resolution only, preserves laziness at runtime
     from .agent_runner import AgentRunner, RealtimeAgentRunner, StreamAgentRunner
+    from .client import PipelineClient, QueuedReply, ReplyTimeoutError
     from .consumer import ConsumerLoop
     from .envelope import QueueMessage, QueueName
-    from .io_handler import IOHandler
     from .producer import RequestProducer
-    from .request_handler import QueuedReply, ReplyTimeoutError, RequestHandler, RestHandler
+    from .request_handler import RequestHandler
     from .response_handler import ResponseHandler
+    from .rest_gateway import RESTGateway
     from .thread_runner import ThreadRunner
     from .transport.base import QueueTransport, QueueTransportFactory, TransportConsumer
     from .transport.in_memory import InMemoryTransport

@@ -57,7 +57,7 @@ class AgentRunner:
     def process(self, message: QueueMessage) -> None:
         """Dispatch one input message on its markers. **Not an override point.**
 
-        Marker dispatch belongs above the runner class, not inside one: ``IOHandler`` picks
+        Marker dispatch belongs above the runner class, not inside one: ``RESTGateway`` picks
         ``AgentRunner`` or ``StreamAgentRunner`` from the configured execution mode, and an AG-UI
         message must take the AG-UI branch either way. A subclass that needs different run
         behaviour overrides :meth:`_process_run`; overriding this method would silently drop
@@ -134,8 +134,8 @@ class AgentRunner:
 
         self._log.info(f"Agent start: request_id={request_id}, session_id={body.session_id}, agent={body.agent}")
 
-        # ChatService(rest_api_mode=False) returns (status_code, response_dict); unlike ECS,
-        # the status travels to the output message as the STATUS_CODE attribute (spec §12.6).
+        # ChatService returns (status_code, response_dict); the status travels to the output message
+        # as the STATUS_CODE attribute (spec §12.6).
         self._log.log(TRACE, "[%s] request_id=%s", TraceStage.AGENT_START, request_id)
         status_code, agent_response = self._chat_service.process_chat_request(req=body, requests=body.requests)
         self._log.log(TRACE, "[%s] request_id=%s", TraceStage.AGENT_DONE, request_id)
@@ -150,7 +150,7 @@ class AgentRunner:
     def _process_agui(self, message: QueueMessage) -> None:
         """Run one AG-UI request, fanning each event out as its own output message.
 
-        Streams because of the marker, not because of ``execution.mode``: IOHandler picks the
+        Streams because of the marker, not because of ``execution.mode``: RESTGateway picks the
         runner class once from the configured mode, so an app on the default ``rest_sync`` would
         otherwise produce a single non-streamed reply for a surface that is always a stream.
 
@@ -230,7 +230,7 @@ class AgentRunner:
         """Run the blocking input-queue consumer loop (the container main loop).
 
         :param exit_on_shutdown: True for a standalone container main (drain then exit the
-            process); IOHandler passes False so its outer runner coordinates the exit after
+            process); RESTGateway passes False so its outer runner coordinates the exit after
             every pipeline loop has finished its in-flight work.
         """
         queues = AKConfig.get().execution.queues
@@ -258,7 +258,7 @@ class AgentRunner:
         """Two-process container entry point. Dispatches to StreamAgentRunner for delta replies."""
         transport_type = QueueTransportFactory.resolve_type()
         if transport_type == "in_memory":
-            raise AKConfigError("the in_memory transport runs in-process: start IOHandler (single-process topology) instead of AgentRunner")
+            raise AKConfigError("the in_memory transport runs in-process: start RESTGateway (single-process topology) instead of AgentRunner")
         cls._validate_credential_store(transport_type, AKConfig.get())
         cls._build_credentials()
         # cls check avoids redirect loops when StreamAgentRunner.run() is reached via inheritance.

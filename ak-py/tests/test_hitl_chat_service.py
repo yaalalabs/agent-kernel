@@ -114,7 +114,7 @@ class TestAmbiguousCombinations:
         with pytest.raises(ValueError, match="cannot carry both 'schedule' and 'resume'"):
             ChatService.reject_unprocessable(req)
 
-    @pytest.mark.parametrize("entry_point", ["execute", "execute_sync", "execute_stream", "execute_stream_sync"])
+    @pytest.mark.parametrize("entry_point", ["execute_sync", "execute_stream_sync"])
     def test_the_guard_runs_before_scheduling_on_every_entry_point(self, entry_point):
         """A guard placed in _validate never fires: _maybe_schedule has already returned its 202.
 
@@ -143,7 +143,7 @@ class TestPausedResponse:
         assert ChatService.success_status(req) == 202
 
     def test_the_body_carries_a_top_level_discriminator(self):
-        body = ResponseBuilder.build_response(202, "sess-1", rest_api_mode=False, result=_paused_reply())[1]
+        body = ResponseBuilder.build_response(202, "sess-1", result=_paused_reply())[1]
 
         assert body["status"] == "PAUSED"
         assert body["run_id"] == "run-1"
@@ -151,17 +151,17 @@ class TestPausedResponse:
 
     def test_the_body_names_the_agent_that_paused(self):
         """A resume must name that agent, and a request that named none was served by the default."""
-        body = ResponseBuilder.build_response(202, "sess-1", rest_api_mode=False, result=_paused_reply())[1]
+        body = ResponseBuilder.build_response(202, "sess-1", result=_paused_reply())[1]
 
         assert body["agent"] == "refunds"
 
     def test_the_result_key_still_renders_the_reply(self):
-        body = ResponseBuilder.build_response(202, "sess-1", rest_api_mode=False, result=_paused_reply())[1]
+        body = ResponseBuilder.build_response(202, "sess-1", result=_paused_reply())[1]
 
         assert json.loads(body["result"])["agent"] == "refunds"
 
     def test_an_ordinary_reply_gains_no_discriminator(self):
-        body = ResponseBuilder.build_response(200, "sess-1", rest_api_mode=False, result=AgentReplyText(response="hi"))[1]
+        body = ResponseBuilder.build_response(200, "sess-1", result=AgentReplyText(response="hi"))[1]
 
         assert "status" not in body
 
@@ -169,10 +169,8 @@ class TestPausedResponse:
         """202 now means two things; the body key is what separates them."""
         from agentkernel.core.model import AgentReplyAny
 
-        scheduled = ResponseBuilder.build_response(
-            202, "sess-1", rest_api_mode=False, result=AgentReplyAny(content={"status": "SCHEDULED", "scheduled_task_id": "t1"})
-        )[1]
-        paused = ResponseBuilder.build_response(202, "sess-1", rest_api_mode=False, result=_paused_reply())[1]
+        scheduled = ResponseBuilder.build_response(202, "sess-1", result=AgentReplyAny(content={"status": "SCHEDULED", "scheduled_task_id": "t1"}))[1]
+        paused = ResponseBuilder.build_response(202, "sess-1", result=_paused_reply())[1]
 
         assert "status" not in scheduled
         assert paused["status"] == "PAUSED"
@@ -196,13 +194,6 @@ class TestAsyncRequestBuilding:
         assert requests[0].decisions[0].id == "i1"
 
     @pytest.mark.asyncio
-    async def test_a_multipart_style_request_also_carries_the_decisions(self):
-        """The other branch: a request that is not a BaseRunRequest takes the async attachment path."""
-        requests = await RequestBuilder.from_base_request_async(BaseChatRequest(session_id="s1", resume=_resume()))
-
-        assert [type(r) for r in requests] == [AgentResumeRequestAny]
-
-    @pytest.mark.asyncio
     async def test_a_prompt_sent_alongside_a_decision_stays_first(self):
         requests = await RequestBuilder.from_base_request_async(BaseRunRequest(session_id="s1", prompt="and the weather?", resume=_resume()))
 
@@ -215,17 +206,16 @@ class TestAsyncRequestBuilding:
 
         assert [type(r) for r in requests] == [AgentRequestText]
 
-    @pytest.mark.asyncio
-    async def test_a_resume_only_request_survives_the_whole_chat_service(self):
+    def test_a_resume_only_request_survives_the_whole_chat_service(self):
         """End to end past validation, which is where the empty list actually failed."""
-        from unittest.mock import AsyncMock, MagicMock, patch
+        from unittest.mock import MagicMock, patch
 
         handler = MagicMock()
         handler.get_response_session_id.side_effect = lambda sid: sid
-        handler.run_async = AsyncMock(return_value=AgentReplyText(response="resumed"))
+        handler.run_sync.return_value = AgentReplyText(response="resumed")
 
         with patch("agentkernel.core.chat_service.AgentHandler", return_value=handler):
-            result, _ = await ChatService().execute(BaseRunRequest(session_id="s1", agent="a1", resume=_resume()))
+            result, _ = ChatService().execute_sync(BaseRunRequest(session_id="s1", agent="a1", resume=_resume()))
 
         assert result.response == "resumed"
-        assert any(isinstance(r, AgentResumeRequestAny) for r in handler.run_async.call_args.args[0])
+        assert any(isinstance(r, AgentResumeRequestAny) for r in handler.run_sync.call_args.args[0])

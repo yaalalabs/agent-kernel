@@ -13,7 +13,7 @@ resource "azurerm_container_app_environment" "env" {
   tags                       = var.tags
 
   lifecycle {
-    ignore_changes = [ infrastructure_resource_group_name ]
+    ignore_changes = [infrastructure_resource_group_name]
   }
 }
 
@@ -40,12 +40,12 @@ resource "azurerm_application_insights" "container_insights" {
 }
 
 locals {
-  # Env shared by the edge and, in queue mode, the agent runner. Module values override environment_variables.
+  # Env shared by the edge and the agent runner. Module values override environment_variables.
   app_env = merge(
     var.environment_variables,
-    local.redis_url != null ? {
-      "AK_SESSION__REDIS__URL" = var.queue_mode ? "" : local.full_redis_url
-    } : {},
+    {
+      "AK_SESSION__REDIS__URL" = "" # filled from the redis-url secret
+    },
     local.cosmosdb_table_name != null ? {
       "AK_SESSION__COSMOSDB__TABLE_NAME"        = local.cosmosdb_table_name
       "AK_SESSION__COSMOSDB__TABLE_ENDPOINT"    = local.cosmosdb_table_endpoint
@@ -60,17 +60,17 @@ locals {
   # Env vars set to "" above are read from these Container Apps secrets.
   env_secret_refs = merge(
     { "AK_SESSION__COSMOSDB__CONNECTION_STRING" = "cosmosdb-connection-string" },
-    var.queue_mode ? {
+    {
       "AK_SESSION__REDIS__URL"                   = "redis-url"
       "AK_EXECUTION__RESPONSE_STORE__REDIS__URL" = "redis-url"
-    } : {}
+    }
   )
 
   # Secrets the agent runner needs (the edge declares its own below).
   app_secrets = merge(
     { "acr-password" = module.docker_image.admin_password },
     var.create_cosmosdb_cluster ? { "cosmosdb-connection-string" = local.cosmosdb_connection_string } : {},
-    var.queue_mode ? { "redis-url" = local.full_redis_url } : {}
+    { "redis-url" = local.full_redis_url }
   )
 }
 
@@ -94,13 +94,10 @@ resource "azurerm_container_app" "app" {
     value = module.docker_image.admin_password
   }
 
-  # Add Redis password secret if Redis is enabled
-  dynamic "secret" {
-    for_each = var.create_redis_cluster ? [1] : []
-    content {
-      name  = "redis-password"
-      value = local.redis_password
-    }
+  # Redis password secret
+  secret {
+    name  = "redis-password"
+    value = local.redis_password
   }
 
   # Add CosmosDB connection string secret if CosmosDB is enabled
@@ -112,13 +109,10 @@ resource "azurerm_container_app" "app" {
     }
   }
 
-  # Redis URL (embeds the access key) as a secret: queue mode adds the response store as a second reader
-  dynamic "secret" {
-    for_each = var.queue_mode ? [1] : []
-    content {
-      name  = "redis-url"
-      value = local.full_redis_url
-    }
+  # Redis URL (embeds the access key) as a secret, read by the session store and the response store
+  secret {
+    name  = "redis-url"
+    value = local.full_redis_url
   }
 
   # Add CosmosDB primary key secret if CosmosDB is enabled
@@ -133,8 +127,8 @@ resource "azurerm_container_app" "app" {
   template {
     min_replicas = var.container_min_replicas
     max_replicas = var.container_max_replicas
-    # queue mode: one 20 s fetch slice plus in-flight reply handling; 0 is the provider default
-    termination_grace_period_seconds = var.queue_mode ? 60 : 0
+    # One 20 s fetch slice plus in-flight reply handling
+    termination_grace_period_seconds = 60
 
     container {
       name   = "${var.prefix}-container"

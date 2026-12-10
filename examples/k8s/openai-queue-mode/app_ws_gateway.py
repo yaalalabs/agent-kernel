@@ -5,7 +5,7 @@ either message type). It authenticates each /ws handshake through the identity p
 config.yaml (the `identity` block; the static provider here, its one credential resolved from the
 DEMO_AUTH_TOKEN environment variable the chart injects from a Secret), enqueues chat frames
 directly to the transport, and receives reply pushes from the Response Handler on
-/internal/push; agents run in app_agent_runner.py and REST stays on app_io_handler.py.
+/internal/push; agents run in app_agent_runner.py and REST stays on app_rest_gateway.py.
 """
 
 from agentkernel.pipeline import WebSocketGateway

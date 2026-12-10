@@ -14,7 +14,7 @@ Subscriptions. Point both at the same ``/slack/events`` URL or they will render 
 """
 
 from agentkernel.integration.adapter import WebhookRESTRequestHandler
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.pydanticai import PydanticAIModule, PydanticAIToolBuilder
 from agentkernel.slack import SlackInboundAdapter
 from pydantic_ai import Agent, DeferredToolRequests
@@ -51,4 +51,4 @@ PydanticAIModule([general_agent])
 
 
 if __name__ == "__main__":
-    IOHandler.run(handlers=[WebhookRESTRequestHandler(SlackInboundAdapter())])
+    RESTGateway.run(handlers=[WebhookRESTRequestHandler(SlackInboundAdapter())])

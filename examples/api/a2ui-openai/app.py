@@ -22,7 +22,7 @@ There is no post-hook here. That is the point: handling what comes back is two c
 """
 
 from agentkernel.openai import OpenAIModule
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.thread import ThreadRequestHandler
 from agents import Agent, ModelSettings
 from openai.types.shared import Reasoning
@@ -89,4 +89,4 @@ expenses_agent = Agent(
 OpenAIModule([expenses_agent])
 
 if __name__ == "__main__":
-    IOHandler.run(request_handler=ThreadRequestHandler())
+    RESTGateway.run(request_handler=ThreadRequestHandler())

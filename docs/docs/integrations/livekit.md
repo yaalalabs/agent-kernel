@@ -7,7 +7,7 @@ LiveKit is a realtime voice integration for OpenAI Agents SDK and Google ADK age
 The edge runs in `realtime` execution mode. It works on every queue transport:
 
 - **`in_memory` (single process)**: the edges, the Agent Runner and the Response Handler run in one process. This is the simplest setup and the recommended first run.
-- **A broker (`kafka`, `nats`, `sqs`)**: the edge (IOHandler process) and the Agent Runner run as two processes that share the queues.
+- **A broker (`kafka`, `nats`, `sqs`)**: the edge (the `RESTGateway` process) and the Agent Runner run as two processes that share the queues.
 
 Only OpenAI Agents SDK and Google ADK agents can run in realtime mode. They are the only adapters with a realtime runner (`OpenAIRealtimeRunner`, `GoogleADKRealtimeRunner`). Use a native `RealtimeAgent` for OpenAI, or a live ADK `LlmAgent` for Gemini.
 
@@ -61,16 +61,16 @@ execution:
 
 v0.9.5 hosted one fixed room named at start-up. That API is removed, with no alias:
 
-- `IOHandler.run(gateways=[...])` is gone: mount a handler with `handlers=[...]`.
+- `run(gateways=[...])` is gone: mount a handler with `handlers=[...]` on `RESTGateway.run` (see [Migrate to queue mode](../deployment/migrate-to-queue-mode.md) for the class rename).
 - `GatewayRunner` is no longer exported.
 - `LiveKitEdgeGateway` is now `LiveKitEdgeAdapter`, built for you per room.
 
 ```python
 # before (v0.9.5)
-IOHandler.run(gateways=[GatewayRunner(LiveKitEdgeGateway(session_id="room_01"))])
+run(gateways=[GatewayRunner(LiveKitEdgeGateway(session_id="room_01"))])
 
 # after
-IOHandler.run(handlers=[EdgeLifecycleRESTRequestHandler(LiveKitLifecycleAdapter())])
+RESTGateway.run(handlers=[EdgeLifecycleRESTRequestHandler(LiveKitLifecycleAdapter())])
 ```
 
 Then point your LiveKit project's webhook at `/livekit/webhook` (see below). Every room now gets its own edge and session, and the first agent comes from `livekit.agent`.
@@ -90,7 +90,7 @@ from agents.realtime import RealtimeAgent
 from agentkernel.framework.openai import OpenAIModule
 from agentkernel.integration.adapter import EdgeLifecycleRESTRequestHandler
 from agentkernel.integration.livekit import LiveKitLifecycleAdapter
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 
 agent = RealtimeAgent(
     name="voice_assistant",
@@ -105,28 +105,28 @@ class CallRooms(LiveKitLifecycleAdapter):
 
 
 if __name__ == "__main__":
-    IOHandler.run(handlers=[EdgeLifecycleRESTRequestHandler(CallRooms())])
+    RESTGateway.run(handlers=[EdgeLifecycleRESTRequestHandler(CallRooms())])
 ```
 
 In LiveKit Cloud, add a webhook (**Settings → Webhooks**) that calls `https://<your-host>/livekit/webhook`. On a laptop, expose the port with a tunnel (for example ngrok) first. LiveKit signs the webhook with your API key; `LiveKitLifecycleAdapter` checks the signature with `AK_LIVEKIT__API_KEY` and `AK_LIVEKIT__API_SECRET` (or the keys you pass it) and answers 401 to anything else. There is no new configuration. Override `should_start(session_id)` to choose the rooms (every room by default), and `create_edge(session_id)` to build the edge yourself. Webhook retries are safe: a room that already has an edge is left alone. When the process shuts down, it starts no new edge and the live calls are closed with it.
 
 ### Two processes (broker transport)
 
-With `execution.queues.type` set to `kafka`, `nats` or `sqs`, start the same module in two roles: the IOHandler, which serves the webhook and hosts the edges, and the Agent Runner.
+With `execution.queues.type` set to `kafka`, `nats` or `sqs`, start the same module in two roles: the `RESTGateway`, which serves the webhook and hosts the edges, and the Agent Runner.
 
 ```python
 from agentkernel.integration.adapter import EdgeLifecycleRESTRequestHandler
 from agentkernel.integration.livekit import LiveKitLifecycleAdapter
-from agentkernel.pipeline import AgentRunner, IOHandler
+from agentkernel.pipeline import AgentRunner, RESTGateway
 
 # Process 1: the edges and the Response Handler
-IOHandler.run(handlers=[EdgeLifecycleRESTRequestHandler(LiveKitLifecycleAdapter())])
+RESTGateway.run(handlers=[EdgeLifecycleRESTRequestHandler(LiveKitLifecycleAdapter())])
 
 # Process 2: the Agent Runner, which holds native live sessions
 AgentRunner.run()
 ```
 
-Run the Agent Runner as a single replica: its connection pool is local to the process. Run one IOHandler process that hosts the edge for every room, because replies are routed to the edge registered in that process.
+Run the Agent Runner as a single replica: its connection pool is local to the process. Run one `RESTGateway` process that hosts the edge for every room, because replies are routed to the edge registered in that process.
 
 :::note Execution Mode
 LiveKit requires the OAK execution mode to be set to `realtime`. Standard async/sync text modes will not work. Ensure you have `execution.mode: realtime` set in your `config.yaml`.
@@ -197,7 +197,7 @@ from agents.realtime import RealtimeAgent
 from agentkernel.framework.openai import OpenAIModule
 from agentkernel.integration.adapter import EdgeLifecycleRESTRequestHandler
 from agentkernel.integration.livekit import LiveKitLifecycleAdapter
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 
 supervisor = RealtimeAgent(name="supervisor", instructions="Route the caller to billing or tech support.")
 billing = RealtimeAgent(name="billing", instructions="Answer billing questions.", handoffs=[supervisor])
@@ -207,7 +207,7 @@ supervisor.handoffs = [billing, tech_support]
 OpenAIModule([supervisor]).run_options(supervisor, model_config={"initial_model_settings": {"model_name": "gpt-realtime", "voice": "alloy"}})
 
 if __name__ == "__main__":
-    IOHandler.run(handlers=[EdgeLifecycleRESTRequestHandler(LiveKitLifecycleAdapter())])
+    RESTGateway.run(handlers=[EdgeLifecycleRESTRequestHandler(LiveKitLifecycleAdapter())])
 ```
 
 With `livekit.agent: supervisor` in `config.yaml`, the supervisor answers every call (the same field Slack has as `slack.agent`). The conversation, and the context the caller has given, carries over to the agent that takes the call.
@@ -245,7 +245,7 @@ Complete working examples (with In-Memory, Kafka, NATS, and AWS SQS architecture
 - **Human approval** has no decision path in this LiveKit edge. Approval-requiring OpenAI tools and ADK confirmation requests fail the connection clearly.
 - **No session lock around tools.** The SDK runs the tools; OAK sets the tool context when the call opens but does not hold the session lock while a tool runs.
 - **One room per edge**: each `LiveKitEdgeAdapter` joins one room, and the room uses one OAK session. Everyone in the room shares that conversation: the model hears one audio stream and cannot tell speakers apart. Give each caller their own room for a private call.
-- **A webhook is required**: LiveKit must reach the IOHandler process. On a laptop, expose it with a tunnel, as for Slack.
+- **A webhook is required**: LiveKit must reach the `RESTGateway` process. On a laptop, expose it with a tunnel, as for Slack.
 - **Connection lifetime**: a failed or expired native session is closed. A later input can start a fresh session; OAK does not replay the old transcript.
 - **One LiveKit connection per agent**: with handoffs, every listed agent is a participant, and LiveKit bills connection minutes for each.
-- **Single replicas**: one Agent Runner replica and one IOHandler process, as described above.
+- **Single replicas**: one Agent Runner replica and one `RESTGateway` process, as described above.

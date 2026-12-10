@@ -7,7 +7,7 @@ whichever pod's Response Handler consumed them. The IO handler's API stays plain
 
 This entry point is broker-only: on the ``in_memory`` transport a separate gateway process
 cannot share the in-process queue, so it fails fast and points at the single-process topology
-(``IOHandler.run()``), which co-hosts these same handlers alongside the REST API, runner, and
+(``RESTGateway.run()``), which co-hosts these same handlers alongside the REST API, runner, and
 Response Handler for local testing. Both require an ``identity`` block: the connection is keyed
 by the subject the configured provider authenticates.
 """
@@ -80,7 +80,7 @@ class WebSocketGateway:
         if transport_type == "in_memory":
             raise AKConfigError(
                 "a standalone WebSocket gateway cannot run on the in_memory transport (the queue is "
-                "process-local): run the single-process topology instead, IOHandler.run()"
+                "process-local): run the single-process topology instead, RESTGateway.run()"
             )
         if not config.execution.is_websocket:
             raise AKConfigError(

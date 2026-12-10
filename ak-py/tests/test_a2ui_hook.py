@@ -299,7 +299,7 @@ class TestEndToEnd:
         labelled = await _run(
             A2UIPostHookFactory.get(), AgentReplyText(response='{"version": "v1.0", "createSurface": {"surfaceId": "expense_form"}}')
         )
-        response = ResponseBuilder.build_response(200, "s1", rest_api_mode=True, result=labelled)
+        response = ResponseBuilder.build_response(200, "s1", result=labelled)[1]
 
         assert response["result"] == content
         assert response["media_type"] == "application/a2ui+json"

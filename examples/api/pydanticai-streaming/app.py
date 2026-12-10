@@ -1,4 +1,4 @@
-from agentkernel.api import RESTAPI
+from agentkernel.pipeline import RESTGateway
 from agentkernel.pydanticai import PydanticAIModule
 from pydantic_ai import Agent
 from pydantic_ai.settings import ModelSettings
@@ -19,7 +19,7 @@ storyteller_agent = Agent(
 PydanticAIModule([storyteller_agent])
 
 # Entry point referenced by the Dockerfile (from app import runner; runner()).
-runner = RESTAPI.run
+runner = RESTGateway.run
 
 if __name__ == "__main__":
     runner()

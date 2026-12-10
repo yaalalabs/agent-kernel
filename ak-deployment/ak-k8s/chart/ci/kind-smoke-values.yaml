@@ -7,11 +7,11 @@ image:
   tag: dev
   pullPolicy: Never
 
-ioHandler:
+restGateway:
   replicaCount: 1
   port: 8000
   image:
-    repository: ak-example-io-handler
+    repository: ak-example-rest-gateway
 
 agentRunner:
   replicaCount: 1

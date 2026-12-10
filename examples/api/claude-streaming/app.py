@@ -1,7 +1,7 @@
 """A Claude Agent SDK agent token-streamed over SSE through the Agent Kernel REST API."""
 
-from agentkernel.api import RESTAPI
 from agentkernel.claude import ClaudeAgentSpec, ClaudeModule, ClaudeToolBuilder
+from agentkernel.pipeline import RESTGateway
 from claude_agent_sdk import ClaudeAgentOptions
 
 
@@ -36,7 +36,7 @@ weather_agent = ClaudeAgentSpec(
 ClaudeModule([weather_agent])
 
 # Entry point referenced by the Dockerfile (from app import runner; runner()).
-runner = RESTAPI.run
+runner = RESTGateway.run
 
 if __name__ == "__main__":
     runner()

@@ -9,6 +9,9 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
+# The client's own helpers: the protocol path these edge cases share with A2A and MCP. knows_triage is a fixture.
+from test_pipeline_client import FakeStore, _protocol_body, _protocol_client, knows_triage  # noqa: F401
+
 from agentkernel.core.base import Agent, Runner
 from agentkernel.core.config import AKConfig
 from agentkernel.core.event import MessageEnd, MessageStart, TextDelta
@@ -18,11 +21,10 @@ from agentkernel.core.multimodal.hooks import MultimodalPreHook
 from agentkernel.core.multimodal.storage import AttachmentStorageManager
 from agentkernel.core.runtime import Runtime
 from agentkernel.core.session.in_memory import InMemorySessionStore
-from agentkernel.pipeline import request_handler
 from agentkernel.pipeline.agent_runner import AgentRunner, StreamAgentRunner
 from agentkernel.pipeline.consumer import ConsumerLoop
-from agentkernel.pipeline.envelope import ATTR_PROTOCOL, QueueName
-from agentkernel.pipeline.request_handler import QueuedReply, ReplyTimeoutError, RequestHandler, RestHandler
+from agentkernel.pipeline.envelope import QueueName
+from agentkernel.pipeline.request_handler import RequestHandler
 from agentkernel.pipeline.response_handler import ResponseHandler
 from agentkernel.pipeline.response_store.factory import ResponseStoreFactory
 from agentkernel.pipeline.response_store.in_memory import InMemoryResponseStore
@@ -167,14 +169,14 @@ class TestRestSyncParity:
         assert response.status_code == 200
         assert response.json() == {"result": "ok:hello", "session_id": "s1"}
 
-    def test_agent_error_maps_to_http_500_with_direct_mode_shape(self, monkeypatch, dummy_agent, workers):
+    def test_agent_error_maps_to_http_500_with_the_session_id(self, monkeypatch, dummy_agent, workers):
         _configure(monkeypatch, mode="rest_sync")
         workers()
         response = _client().post(CHAT, json={"prompt": "boom", "session_id": "s1", "agent": AGENT_NAME})
         assert response.status_code == 500
         assert response.json()["detail"] == {"error": "agent exploded", "session_id": "s1"}
 
-    def test_missing_session_id_maps_to_direct_mode_400(self, monkeypatch, dummy_agent):
+    def test_missing_session_id_maps_to_400(self, monkeypatch, dummy_agent):
         _configure(monkeypatch, mode="rest_sync")
         response = _client().post(CHAT, json={"prompt": "hello"})
         assert response.status_code == 400
@@ -204,7 +206,7 @@ class TestRestAsync:
         assert client.get(CHAT, params={"request_id": request_id}).status_code == 404
 
     def test_resume_without_prompt_is_enqueued(self, monkeypatch, dummy_agent):
-        """A human-in-the-loop decision carries no prompt; direct mode accepts it, so the pipeline must too."""
+        """A human-in-the-loop decision carries no prompt, so the pipeline accepts a body without one."""
         _configure(monkeypatch, mode="rest_async")
         resume = {"decisions": [{"id": "call_1", "status": "approved"}]}
 
@@ -216,7 +218,7 @@ class TestRestAsync:
         assert json.loads(message.body)["resume"]["decisions"][0] == {"id": "call_1", "status": "approved"}
 
     def test_a_user_id_in_the_body_is_refused_before_the_queue(self, monkeypatch, dummy_agent):
-        """Direct-mode parity: ChatService refuses it with a 400 before anything runs, so the edge does too."""
+        """ChatService refuses it with a 400 before anything runs, so the edge does too, before the queue."""
         _configure(monkeypatch, mode="rest_async")
 
         response = _client().post(CHAT, json={"prompt": "hello", "session_id": "s1", "agent": AGENT_NAME, "user_id": "u-1"})
@@ -267,13 +269,6 @@ class TestRestAsync:
         assert "principal" not in json.loads(message.body)
 
 
-class _QueuedRestHandler(RestHandler):
-    """RestHandler in queue mode: its own enqueue-and-wait route, the one the pipeline handler builds on."""
-
-    def _is_queue_mode(self) -> bool:
-        return True
-
-
 class TestAnAgentKeptOffRest:
     """The queued chat routes say the request entered by the REST API, and the runner serves it only the agents on
     `rest` (#603, design refinement 13). The `kept_off_rest` runtime hosts `internal` (on `a2a` only, registered
@@ -284,17 +279,6 @@ class TestAnAgentKeptOffRest:
 
         with kept_off_rest:
             _client().post(CHAT, json={"prompt": "hello", "session_id": "s1", "agent": "public"})
-
-        [message] = InMemoryTransport().create_consumer(QueueName.INPUT).fetch(1, 0.5)
-        assert json.loads(message.body)["surface"] == "rest"
-
-    def test_the_base_handlers_own_queue_route_marks_it_too(self, monkeypatch, kept_off_rest):
-        _configure(monkeypatch, mode="rest_async")
-        app = FastAPI()
-        app.include_router(_QueuedRestHandler().get_router())
-
-        with kept_off_rest:
-            TestClient(app).post(CHAT, json={"prompt": "hello", "session_id": "s1", "agent": "public"})
 
         [message] = InMemoryTransport().create_consumer(QueueName.INPUT).fetch(1, 0.5)
         assert json.loads(message.body)["surface"] == "rest"
@@ -359,8 +343,8 @@ class TestAnAgentKeptOffRest:
         store = FakeStore(record={"status_code": 200, "body": {"result": "ok"}})
 
         # A session each: the queue hands out one message of a session at a time.
-        asyncio.run(_protocol_handler(store, transport).request(_protocol_body(session_id="s1", surface="a2a"), protocol="a2a"))
-        asyncio.run(_protocol_handler(store, transport).request(_protocol_body(session_id="s2"), protocol="mcp"))
+        asyncio.run(_protocol_client(store, transport).request(_protocol_body(session_id="s1", surface="a2a"), protocol="a2a"))
+        asyncio.run(_protocol_client(store, transport).request(_protocol_body(session_id="s2"), protocol="mcp"))
 
         bodies = {body["session_id"]: body for body in (json.loads(m.body) for m in transport.create_consumer(QueueName.INPUT).fetch(2, 0.5))}
         assert (bodies["s1"]["surface"], "surface" in bodies["s2"]) == ("a2a", False)
@@ -392,7 +376,7 @@ class TestStreamSSE:
             assert response.headers["content-type"].startswith("text/event-stream")
             frames = [json.loads(line[len("data: ") :]) for line in response.iter_lines() if line.startswith("data: ")]
 
-        # Exact direct-mode wire shape (ResponseBuilder.stream_chunk with exclude_none):
+        # Exact wire shape (ResponseBuilder.stream_chunk with exclude_none):
         # delta frames carry done=False, the terminal frame done=True. Each also carries the event
         # it was projected from, and the assistant message is bracketed by boundary frames that
         # carry no delta at all. Here Runtime.stream synthesises the boundaries because DummyRunner
@@ -521,10 +505,6 @@ class TestStatusHonoringResponses:
     (#629 Phase 2): >= 400 raises, a 2xx-non-200 (the 202 of a deferred chat) is preserved, and a
     record without a status_code stays 200.
     """
-
-    def test_status_honoring_lives_in_the_shared_base(self):
-        """The behavior is inherited from RestHandler, not re-implemented on the pipeline handler."""
-        assert RequestHandler._build_sync_response is RestHandler._build_sync_response
 
     def test_2xx_non_200_is_preserved(self, monkeypatch):
         _configure(monkeypatch, mode="rest_sync")
@@ -997,295 +977,6 @@ class TestEnqueueSeam:
         assert len(injected.create_consumer(QueueName.INPUT).fetch(1, 0.5)) == 1
 
 
-class TestResponseWaitSeam:
-    """The wait budget and loop REST, A2A and MCP share (#780)."""
-
-    def test_no_response_store_block_waits_sixty_reads_one_second_apart(self, monkeypatch):
-        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
-        monkeypatch.delenv("AK_EXECUTION__RESPONSE_STORE__RETRY_COUNT", raising=False)
-        monkeypatch.delenv("AK_EXECUTION__RESPONSE_STORE__DELAY", raising=False)
-        AKConfig._reset()
-
-        assert RestHandler()._response_retry_config() == (60, 1.0)
-
-    def test_a_response_store_block_supplies_the_budget(self, monkeypatch):
-        _configure(monkeypatch)
-
-        assert RestHandler()._response_retry_config() == (100, 0.05)
-
-    @pytest.mark.asyncio
-    async def test_the_wait_uses_the_handlers_own_store_and_budget(self, monkeypatch, sleeps):
-        _configure(monkeypatch)
-        store = FakeStore()
-
-        assert await _protocol_handler(store, budget=(2, 0.3))._await_response_record("r1") is None
-        assert store.reads == [("r1", True), ("r1", True)]
-        assert sleeps == [0.3]
-
-
-class FakeStore:
-    """Answers ``get_record`` with None until read ``ready_after`` times, then with ``record``."""
-
-    def __init__(self, record=None, ready_after: int = 0, events: list | None = None):
-        self.record = record
-        self.ready_after = ready_after
-        self.reads: list[tuple[str, bool]] = []
-        self.events = events if events is not None else []
-
-    def get_record(self, request_id, get_and_delete=False):
-        self.reads.append((request_id, get_and_delete))
-        self.events.append("read")
-        if self.record is not None and len(self.reads) > self.ready_after:
-            return {"request_id": request_id, **self.record}
-        return None
-
-
-class _InjectedHandler(RestHandler):
-    """A RestHandler on a given transport, store and budget, through the override seams subclasses use."""
-
-    def __init__(self, store, transport, budget):
-        super().__init__()
-        self._injected = (store, transport, budget)
-
-    def get_response_store(self):
-        return self._injected[0]
-
-    def get_transport(self):
-        return self._injected[1]
-
-    def _response_retry_config(self):
-        return self._injected[2]
-
-
-@pytest.fixture
-def sleeps(monkeypatch):
-    """Record every sleep instead of sleeping."""
-    recorded: list[float] = []
-
-    async def _sleep(delay):
-        recorded.append(delay)
-
-    monkeypatch.setattr(request_handler.asyncio, "sleep", _sleep)
-    return recorded
-
-
-def _protocol_body(**overrides) -> BaseRunRequest:
-    return BaseRunRequest(**{"prompt": "hi", "session_id": "s1", "agent": "triage", **overrides})
-
-
-def _protocol_handler(store, transport=None, budget=(3, 0.5)) -> RestHandler:
-    return _InjectedHandler(store, transport or InMemoryTransport(), budget)
-
-
-@pytest.fixture
-def knows_triage(descriptor_only_registry):
-    """A runtime of the test's own whose registry knows `triage`, the agent the protocol bodies name.
-
-    `request` asks whether the agent is available before it enqueues (#603). Under the shared global runtime the
-    answer would depend on what an earlier test module left registered there.
-    """
-    with Runtime(InMemorySessionStore(), registry=descriptor_only_registry([AgentDescriptor(id="triage", name="triage")])):
-        yield
-
-
-class TestProtocolRequest:
-    """``RestHandler.request`` (#780): the "enqueue, then wait for the whole reply" A2A and MCP share with REST."""
-
-    @pytest.fixture(autouse=True)
-    def _defaults(self, monkeypatch, knows_triage):
-        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
-        AKConfig._reset()
-
-    @pytest.mark.asyncio
-    async def test_the_message_is_the_rest_envelope_plus_the_protocol(self):
-        transport = InMemoryTransport()
-        store = FakeStore(record={"status_code": 200, "body": {"result": "ok"}})
-
-        reply = await _protocol_handler(store, transport).request(_protocol_body(), protocol="a2a")
-
-        [message] = transport.create_consumer(QueueName.INPUT).fetch(1, 0.5)
-        assert json.loads(message.body) == {"prompt": "hi", "session_id": "s1", "agent": "triage"}
-        assert message.attributes == {"request_id": reply.request_id, ATTR_PROTOCOL: "a2a"}
-        assert message.group_id == "s1"
-        assert message.dedup_id == reply.request_id
-
-    @pytest.mark.asyncio
-    async def test_each_request_gets_a_fresh_request_id(self):
-        store = FakeStore(record={"body": {"result": "ok"}})
-        handler = _protocol_handler(store)
-
-        first = await handler.request(_protocol_body(), protocol="mcp")
-        second = await handler.request(_protocol_body(), protocol="mcp")
-
-        assert first.request_id != second.request_id
-        assert [request_id for request_id, _ in store.reads] == [first.request_id, second.request_id]
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        "overrides, protocol, message",
-        [
-            ({"session_id": None}, "a2a", "No session_id is provided in the request"),
-            ({"session_id": ""}, "a2a", "No session_id is provided in the request"),
-            ({"prompt": ""}, "a2a", "No prompt provided in the request"),
-            ({}, "", "protocol is required"),
-        ],
-    )
-    async def test_rejects_before_anything_is_sent(self, overrides, protocol, message):
-        transport = InMemoryTransport()
-        store = FakeStore(record={"body": {}})
-
-        with pytest.raises(ValueError, match=message):
-            await _protocol_handler(store, transport).request(_protocol_body(**overrides), protocol=protocol)
-
-        assert transport.create_consumer(QueueName.INPUT).fetch(1, 0.05) == []
-        assert store.reads == []
-
-    @pytest.mark.asyncio
-    async def test_the_first_read_comes_before_any_sleep(self, sleeps):
-        store = FakeStore(record={"body": {"result": "ok"}})
-
-        await _protocol_handler(store).request(_protocol_body(), protocol="a2a")
-
-        assert len(store.reads) == 1
-        assert sleeps == []
-
-    @pytest.mark.asyncio
-    async def test_reads_until_the_record_is_there(self, sleeps):
-        store = FakeStore(record={"body": {"result": "ok"}}, ready_after=2)
-
-        reply = await _protocol_handler(store, budget=(5, 0.25)).request(_protocol_body(), protocol="a2a")
-
-        assert reply.result == "ok"
-        assert len(store.reads) == 3
-        assert sleeps == [0.25, 0.25]
-
-    @pytest.mark.asyncio
-    async def test_a_spent_budget_is_retry_count_reads_and_one_sleep_fewer(self, monkeypatch):
-        events: list = []
-        store = FakeStore(events=events)
-
-        async def _sleep(delay):
-            events.append(("sleep", delay))
-
-        monkeypatch.setattr(request_handler.asyncio, "sleep", _sleep)
-
-        with pytest.raises(ReplyTimeoutError) as excinfo:
-            await _protocol_handler(store, budget=(3, 0.5)).request(_protocol_body(), protocol="mcp")
-
-        assert events == ["read", ("sleep", 0.5), "read", ("sleep", 0.5), "read"]
-        assert excinfo.value.request_id == store.reads[0][0]
-        assert (excinfo.value.retry_count, excinfo.value.delay) == (3, 0.5)
-        assert isinstance(excinfo.value, TimeoutError)
-
-    @pytest.mark.asyncio
-    async def test_every_read_deletes_the_record_it_returns(self, sleeps):
-        store = FakeStore(record={"body": {}}, ready_after=1)
-
-        await _protocol_handler(store).request(_protocol_body(), protocol="a2a")
-
-        assert all(get_and_delete is True for _, get_and_delete in store.reads)
-
-    @pytest.mark.asyncio
-    async def test_an_error_status_is_returned_not_raised(self):
-        store = FakeStore(record={"status_code": 500, "body": {"error": "agent exploded"}})
-
-        reply = await _protocol_handler(store).request(_protocol_body(), protocol="a2a")
-
-        assert reply.is_error
-        assert reply.error == "agent exploded"
-
-    @pytest.mark.asyncio
-    async def test_transport_and_store_errors_reach_the_caller_unchanged(self):
-        class BrokenStore:
-            def get_record(self, request_id, get_and_delete=False):
-                raise ConnectionError("store down")
-
-        with pytest.raises(ConnectionError, match="store down"):
-            await _protocol_handler(BrokenStore()).request(_protocol_body(), protocol="a2a")
-
-    @pytest.mark.asyncio
-    async def test_execution_mode_never_skips_the_wait(self, monkeypatch):
-        """REST_ASYNC answers the REST route with a request id; a protocol caller still gets the reply."""
-        _configure(monkeypatch, mode="rest_async")
-        store = FakeStore(record={"body": {"result": "ok"}})
-
-        reply = await _protocol_handler(store).request(_protocol_body(), protocol="a2a")
-
-        assert reply.result == "ok"
-
-    @pytest.mark.asyncio
-    async def test_the_default_budget_is_read_from_config(self, monkeypatch, sleeps):
-        monkeypatch.setenv("AK_EXECUTION__RESPONSE_STORE__RETRY_COUNT", "2")
-        monkeypatch.setenv("AK_EXECUTION__RESPONSE_STORE__DELAY", "0.125")
-        AKConfig._reset()
-        store = FakeStore()
-        transport = InMemoryTransport()
-
-        class _StoreOnly(RestHandler):
-            def get_response_store(self):
-                return store
-
-            def get_transport(self):
-                return transport
-
-        with pytest.raises(ReplyTimeoutError):
-            await _StoreOnly().request(_protocol_body(), protocol="a2a")
-
-        assert len(store.reads) == 2
-        assert sleeps == [0.125]
-
-    @pytest.mark.asyncio
-    async def test_the_factories_build_the_transport_and_store_once(self, monkeypatch):
-        transport = InMemoryTransport()
-        store = FakeStore(record={"body": {"result": "ok"}})
-        built = []
-
-        def _build(made):
-            def _create(*args, **kwargs):
-                built.append(made)
-                return made
-
-            return _create
-
-        monkeypatch.setattr(QueueTransportFactory, "create", _build(transport))
-        monkeypatch.setattr(ResponseStoreFactory, "create", _build(store))
-        handler = RestHandler()
-
-        await handler.request(_protocol_body(session_id="s1"), protocol="a2a")
-        await handler.request(_protocol_body(session_id="s2"), protocol="a2a")
-
-        # Built once on first use, then reused.
-        assert built == [transport, store]
-        assert len(transport.create_consumer(QueueName.INPUT).fetch(10, 0.5)) == 2
-        assert len(store.reads) == 2
-
-
-class TestQueuedReply:
-    def test_a_missing_status_counts_as_200(self):
-        assert QueuedReply.from_record({"request_id": "r1", "body": {}}).status_code == 200
-        assert QueuedReply.from_record({"request_id": "r1", "status_code": None, "body": {}}).status_code == 200
-
-    @pytest.mark.parametrize("status_code, is_error", [(200, False), (202, False), (399, False), (400, True), (500, True)])
-    def test_is_error_from_400(self, status_code, is_error):
-        assert QueuedReply(request_id="r1", status_code=status_code).is_error is is_error
-
-    def test_a_dict_body_exposes_its_fields(self):
-        reply = QueuedReply.from_record(
-            {"request_id": "r1", "status_code": "200", "body": {"result": {"a": 1}, "media_type": "application/json", "error": "e"}}
-        )
-
-        assert reply.request_id == "r1"
-        assert reply.status_code == 200
-        assert (reply.result, reply.media_type, reply.error) == ({"a": 1}, "application/json", "e")
-
-    @pytest.mark.parametrize("body", [None, "text", ["a"]])
-    def test_a_non_dict_body_exposes_nothing(self, body):
-        reply = QueuedReply(request_id="r1", body=body)
-
-        assert (reply.result, reply.media_type, reply.error) == (None, None, None)
-        assert reply.body == body
-
-
 class TestStreamErrorFrames:
     """SSE error frames are handler-owned text: a store/driver exception must never reach the client
     (CodeQL py/stack-trace-exposure), only the log."""
@@ -1453,7 +1144,7 @@ class TestARequestNoRunTookOverKeepsNoCredential:
         AKConfig._reset()
         kept = await credential_manager.retain(ALICE, "alice-token")
 
-        reply = await _protocol_handler(FakeStore()).request(_protocol_body(agent="nobody", principal=kept), protocol="a2a")
+        reply = await _protocol_client(FakeStore()).request(_protocol_body(agent="nobody", principal=kept), protocol="a2a")
 
         assert reply.status_code == 404
         assert credential_manager.store.get(kept.credential_ref) is None
@@ -1481,6 +1172,15 @@ class TestThePrecheckBeforeTheQueue:
         assert response.json() == {"detail": {"error": "Agent 'ghost' not found", "session_id": "s1"}}
         assert _queued_bodies() == []
 
+    def test_the_404_is_sent_before_an_sse_stream_opens(self, monkeypatch, edge):
+        _configure(monkeypatch, mode="rest_sync", message_type="delta")
+
+        response = _edge_client().post(CHAT, json={"prompt": "hello", "session_id": "s1", "agent": "ghost"})
+
+        assert response.status_code == 404
+        assert not response.headers["content-type"].startswith("text/event-stream")
+        assert _queued_bodies() == []
+
     def test_the_edges_own_view_of_surfaces_holds_for_a_queued_request(self, monkeypatch, edge):
         # Iteration 17b left this to the runner's descriptor. An agent the edge's registry keeps off `rest` is refused here.
         _configure(monkeypatch, mode="rest_async")
@@ -1490,17 +1190,27 @@ class TestThePrecheckBeforeTheQueue:
         assert (response.status_code, response.json()["detail"]["error"]) == (404, "Agent 'internal' not found")
         assert _queued_bodies() == []
 
-    def test_with_authorization_a_hidden_agent_and_an_unknown_one_are_one_answer(self, monkeypatch, edge, authorization):
-        _configure(monkeypatch, mode="rest_async")
+    @pytest.mark.parametrize("route", ["sse", "multipart", "json"])
+    def test_with_authorization_a_hidden_agent_and_an_unknown_one_are_one_answer(self, monkeypatch, edge, authorization, route):
+        if route == "sse":
+            _configure(monkeypatch, mode="rest_sync", message_type="delta")
+        else:
+            _configure(monkeypatch, mode="rest_async")
         authorization(grants=GRANTS)
         client = _edge_client(principal=BOB)
 
-        hidden = client.post(CHAT, json={"prompt": "hello", "session_id": "s1", "agent": "assistant"})
-        unknown = client.post(CHAT, json={"prompt": "hello", "session_id": "s1", "agent": "ghost"})
+        def post(agent: str):
+            fields = {"prompt": "hello", "session_id": "s1", "agent": agent}
+            return client.post(RequestHandler.CHAT_MULTIPART_PATH, data=fields) if route == "multipart" else client.post(CHAT, json=fields)
+
+        hidden, unknown = post("assistant"), post("ghost")
 
         assert hidden.status_code == unknown.status_code == 404
         assert hidden.json() == {"detail": {"error": "Agent 'assistant' not found", "session_id": "s1"}}
         assert unknown.json() == {"detail": {"error": "Agent 'ghost' not found", "session_id": "s1"}}
+        # The two answers differ in nothing but the name the caller itself sent.
+        assert hidden.text.replace("assistant", "ghost") == unknown.text
+        assert dict(hidden.headers) == {**dict(unknown.headers), "content-length": hidden.headers["content-length"]}
         assert _queued_bodies() == []
 
     def test_with_authorization_an_agent_the_caller_sees_and_may_not_use_is_a_403(self, monkeypatch, edge, authorization):
@@ -1513,7 +1223,7 @@ class TestThePrecheckBeforeTheQueue:
         assert response.json() == {"detail": {"error": "Principal 'bob' holds no level on agent 'status'", "session_id": "s1"}}
         assert _queued_bodies() == []
 
-    @pytest.mark.parametrize("route", ["sse", "multipart", "base"])
+    @pytest.mark.parametrize("route", ["sse", "multipart", "json"])
     def test_the_403_is_answered_on_every_queue_route_with_nothing_enqueued(self, monkeypatch, edge, authorization, route):
         if route == "sse":
             _configure(monkeypatch, mode="rest_sync", message_type="delta")
@@ -1524,8 +1234,6 @@ class TestThePrecheckBeforeTheQueue:
 
         if route == "multipart":
             response = _edge_client(principal=BOB).post(RequestHandler.CHAT_MULTIPART_PATH, data=fields)
-        elif route == "base":
-            response = _edge_client(_QueuedRestHandler(), principal=BOB).post(CHAT, json=fields)
         else:
             response = _edge_client(principal=BOB).post(CHAT, json=fields)
 
@@ -1563,15 +1271,27 @@ class TestThePrecheckBeforeTheQueue:
         assert response.status_code == 404
         assert _queued_bodies() == []
 
-    def test_it_is_refused_on_the_sse_path_before_the_stream_opens(self, monkeypatch, edge):
+    @pytest.mark.parametrize("agent", ["ghost", "internal"], ids=["unknown", "kept-off-rest"])
+    def test_it_is_refused_on_the_sse_path_before_the_stream_opens(self, monkeypatch, edge, agent):
         _configure(monkeypatch, mode="rest_sync", message_type="delta")
 
-        response = _edge_client().post(CHAT, json={"prompt": "hello", "session_id": "s1", "agent": "ghost"})
+        response = _edge_client().post(CHAT, json={"prompt": "hello", "session_id": "s1", "agent": agent})
 
         assert response.status_code == 404
-        assert response.json() == {"detail": {"error": "Agent 'ghost' not found", "session_id": "s1"}}
+        assert response.json() == {"detail": {"error": f"Agent '{agent}' not found", "session_id": "s1"}}
         assert not response.headers["content-type"].startswith("text/event-stream")
         assert _queued_bodies() == []
+
+    @pytest.mark.parametrize("message_type", [None, "delta"], ids=["json", "sse"])
+    def test_a_body_carrying_user_id_is_a_400_before_the_agent_is_looked_up(self, monkeypatch, edge, message_type):
+        _configure(monkeypatch, mode="rest_sync", message_type=message_type)
+
+        response = _edge_client().post(CHAT, json={"prompt": "hello", "session_id": "s1", "agent": "ghost", "user_id": "u-1"})
+
+        assert response.status_code == 400
+        assert "user_id is not a request field" in response.text
+        assert not response.headers["content-type"].startswith("text/event-stream")
+        assert (edge.reads, _queued_bodies()) == ([], [])
 
     def test_the_multipart_route_refuses_it_too(self, monkeypatch, edge):
         _configure(monkeypatch, mode="rest_async")
@@ -1581,13 +1301,14 @@ class TestThePrecheckBeforeTheQueue:
         assert (response.status_code, response.json()["detail"]["error"]) == (404, "Agent 'ghost' not found")
         assert _queued_bodies() == []
 
-    def test_the_base_handlers_own_queue_route_refuses_it_too(self, monkeypatch, edge):
+    def test_a_surface_form_field_changes_nothing(self, monkeypatch, edge):
+        # FastAPI drops a form field the route does not declare; the route's own `rest` stands.
         _configure(monkeypatch, mode="rest_async")
+        fields = {"prompt": "hello", "session_id": "s1", "agent": "internal", "surface": "a2a"}
 
-        response = _edge_client(_QueuedRestHandler()).post(CHAT, json={"prompt": "hello", "session_id": "s1", "agent": "ghost"})
+        response = _edge_client().post(RequestHandler.CHAT_MULTIPART_PATH, data=fields)
 
-        assert response.status_code == 404
-        assert response.json() == {"detail": {"error": "Agent 'ghost' not found", "session_id": "s1"}}
+        assert (response.status_code, response.json()["detail"]["error"]) == (404, "Agent 'internal' not found")
         assert _queued_bodies() == []
 
     def test_no_file_is_saved_for_a_request_that_is_refused(self, monkeypatch, edge):
@@ -1665,7 +1386,7 @@ class TestThePrecheckBeforeTheQueue:
 
 
 class TestThePrecheckOnAProtocolRequest:
-    """`RestHandler.request`, the path A2A and MCP enqueue by, asks the same question with the principal and the
+    """`PipelineClient.request`, the path A2A and MCP enqueue by, asks the same question with the principal and the
     surface its executor put on the body. A refusal comes back as the reply the runner would have stored: this
     path raises no HTTP error, and its callers already read `is_error`."""
 
@@ -1679,7 +1400,7 @@ class TestThePrecheckOnAProtocolRequest:
         transport = InMemoryTransport()
         store = FakeStore(record={"status_code": 200, "body": {"result": "ok"}})
 
-        reply = await _protocol_handler(store, transport).request(_protocol_body(agent="ghost"), protocol="a2a")
+        reply = await _protocol_client(store, transport).request(_protocol_body(agent="ghost"), protocol="a2a")
 
         assert (reply.status_code, reply.is_error) == (404, True)
         assert reply.body == {"error": "Agent 'ghost' not found", "session_id": "s1"}
@@ -1692,8 +1413,8 @@ class TestThePrecheckOnAProtocolRequest:
     async def test_the_surface_the_executor_named_is_the_one_applied(self, edge):
         store = FakeStore(record={"status_code": 200, "body": {"result": "ok"}})
 
-        on_a2a = await _protocol_handler(store).request(_protocol_body(agent="internal", surface="a2a"), protocol="a2a")
-        on_mcp = await _protocol_handler(store).request(_protocol_body(agent="internal", session_id="s2", surface="mcp"), protocol="mcp")
+        on_a2a = await _protocol_client(store).request(_protocol_body(agent="internal", surface="a2a"), protocol="a2a")
+        on_mcp = await _protocol_client(store).request(_protocol_body(agent="internal", session_id="s2", surface="mcp"), protocol="mcp")
 
         assert (on_a2a.status_code, on_mcp.status_code) == (200, 404)
 
@@ -1701,7 +1422,7 @@ class TestThePrecheckOnAProtocolRequest:
     async def test_with_authorization_the_principal_on_the_body_is_who_is_asked_about(self, edge, authorization):
         authorization(grants=GRANTS)
         store = FakeStore(record={"status_code": 200, "body": {"result": "ok"}})
-        handler = _protocol_handler(store)
+        handler = _protocol_client(store)
 
         granted = await handler.request(_protocol_body(agent="assistant", principal=ALICE), protocol="mcp")
         hidden = await handler.request(_protocol_body(agent="assistant", session_id="s2", principal=BOB), protocol="mcp")
@@ -1717,7 +1438,7 @@ class TestThePrecheckOnAProtocolRequest:
         store = FakeStore(record={"status_code": 200, "body": {"result": "ok"}})
 
         with Runtime(InMemorySessionStore(), registry=descriptor_only_registry([])):
-            reply = await _protocol_handler(store, transport).request(_protocol_body(), protocol="a2a")
+            reply = await _protocol_client(store, transport).request(_protocol_body(), protocol="a2a")
 
         assert reply.status_code == 200
         assert len(transport.create_consumer(QueueName.INPUT).fetch(1, 0.1)) == 1

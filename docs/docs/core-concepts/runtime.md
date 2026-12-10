@@ -178,10 +178,10 @@ CLI.main()
 ### REST API Mode
 
 ```python
-from agentkernel.api import RESTAPI
+from agentkernel.pipeline import RESTGateway
 
-# API server uses Runtime to route requests
-RESTAPI.run()
+# API server queues each request; the agent runner uses Runtime to execute it
+RESTGateway.run()
 ```
 
 ### AWS Lambda Mode

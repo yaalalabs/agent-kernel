@@ -6,16 +6,16 @@ A second Container App, the agent runner, takes requests off that queue, runs th
 reply back on an output queue. Agent runner replicas are added as the input queue grows.
 
 ```
-client -> APIM -> edge app (app_io_handler.py) -> Service Bus "input" -> agent runner app (app_agent_runner.py)
+client -> APIM -> edge app (app_rest_gateway.py) -> Service Bus "input" -> agent runner app (app_agent_runner.py)
                      ^                                                         |
                      +------ Redis response store <- edge <- Service Bus "output" <-+
 ```
 
 ## Deployed Resources
 
-The `ak-containerized/azurerm` module with `queue_mode = true` deploys:
+The `ak-containerized/azurerm` module deploys:
 
-- **Edge Container App**: REST (`IOHandler.run()`), the image's default command
+- **Edge Container App**: REST (`RESTGateway.run()`), the image's default command
 - **Agent runner Container App**: `AgentRunner.run()` in the same image, no ingress, scaled by a KEDA
   `azure-servicebus` rule on the input queue
 - **Azure Service Bus** (Standard): namespace `<prefix>-queues` with session-enabled `input` and `output`
@@ -32,7 +32,7 @@ namespace. Only `servicebus_contract_test.py` needs it; drop that resource if yo
 | File | What it is |
 |---|---|
 | `app_agents.py` | The triage, math and history agents, shared by both apps |
-| `app_io_handler.py` | Edge entry point |
+| `app_rest_gateway.py` | Edge entry point |
 | `app_agent_runner.py` | Agent runner entry point (the module's `agent_runner_command`) |
 | `config.yaml` | Transport (`servicebus`), response store and session store types; the module injects the addresses |
 | `app_test.py` | Two `rest_sync` turns on one session through APIM |

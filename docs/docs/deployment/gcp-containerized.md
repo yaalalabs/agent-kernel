@@ -119,8 +119,6 @@ module "containerized_agent" {
   min_instance_count = 1    # always-on
   container_port     = 8000
 
-  create_redis_cluster = true
-
   environment_variables = {
     OPENAI_API_KEY = var.openai_api_key
   }
@@ -151,8 +149,6 @@ module "containerized_agent" {
 
   enable_jwt_auth  = true
   jwt_audiences    = ["https://your-api-gateway-url"]
-
-  create_redis_cluster = true
 
   environment_variables = {
     OPENAI_API_KEY = var.openai_api_key
@@ -199,8 +195,8 @@ session:
 
 ## Queue Mode
 
-Queue mode is the module's default (`queue_mode = true`). The deployment becomes two Cloud Run services
-built from one image, connected by Pub/Sub:
+Every deployment of the module runs in queue mode: two Cloud Run services built from one image, connected
+by Pub/Sub:
 
 ```
 client → API Gateway → edge service ──publish──▶ agent-input ──push──▶ agent-runner service (private)
@@ -263,8 +259,8 @@ module "agents" {
 }
 ```
 
-Enable the `pubsub.googleapis.com` API first. Set `queue_mode = false` for the single-service deployment,
-where each instance runs the whole pipeline in one process. See the
+Enable the `pubsub.googleapis.com` API first. A deployment that ran as a single Cloud Run service migrates as
+[Migrate to queue mode](migrate-to-queue-mode) describes. See the
 [Queue Mode Guide](../advanced/queue-mode-guide#running-queue-mode-on-google-cloud-pubsub) for the transport itself.
 
 ## Deployment
@@ -289,11 +285,9 @@ terraform apply
 | `prefix` | ✅ | - | Prefix applied to every resource name (e.g. `myapp-dev-chat`) |
 | `package_path` | ✅ | - | Path to Docker build context |
 | `container_port` | ❌ | `8000` | Port the container listens on |
-| `create_redis_cluster` | ❌ | `false` | Create Memorystore Redis (queue mode always creates it) |
-| `queue_mode` | ❌ | `true` | Edge service + agent-runner service over Pub/Sub; creates Memorystore. `false` deploys the single service |
-| `execution_mode` | ❌ | `"rest_sync"` | Queue mode: `rest_sync` or `rest_async` |
-| `agent_runner` | ❌ | `{}` | Queue mode: the runner's `command` (or `package_path` / `image_uri`), `cpu`, `memory`, `min_instance_count`, `max_instance_count`, `concurrency` |
-| `queue_config` | ❌ | `{}` | Queue mode: `input_queue_max_receive_count` / `output_queue_max_receive_count` (deliveries before dead-lettering, default 5), `batch_size` |
+| `execution_mode` | ❌ | `"rest_sync"` | `rest_sync` or `rest_async` |
+| `agent_runner` | ❌ | `{}` | The agent runner's `command` (or `package_path` / `image_uri`), `cpu`, `memory`, `min_instance_count`, `max_instance_count`, `concurrency` |
+| `queue_config` | ❌ | `{}` | `input_queue_max_receive_count` / `output_queue_max_receive_count` (deliveries before dead-lettering, default 5), `batch_size` |
 | `create_firestore_db` | ❌ | `false` | Create Firestore database |
 | `enable_jwt_auth` | ❌ | `false` | Enable JWT auth on API Gateway |
 | `min_instance_count` | ❌ | `1` | Min Cloud Run instances (always-on) |
@@ -324,7 +318,7 @@ See working examples in the repository:
 - [`examples/gcp-containerized/openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-containerized/openai): Basic deployment with Redis
 - [`examples/gcp-containerized/openai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-containerized/openai-auth): With JWT authentication at the API Gateway, and the caller recovered in the app from `X-Forwarded-Authorization`
 - [`examples/gcp-containerized/openai-firebase`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-containerized/openai-firebase): Firebase Authentication (Identity Platform) in queue mode, the service called on its Cloud Run URL
-- [`examples/gcp-serverless/openai-queue-mode`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-queue-mode): Queue mode on the serverless module; the containerized module takes the same `queue_mode` and `agent_runner` inputs
+- [`examples/gcp-serverless/openai-queue-mode`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-queue-mode): Queue mode on the serverless module; the containerized module takes the same `agent_runner` input
 
 ## Teardown
 

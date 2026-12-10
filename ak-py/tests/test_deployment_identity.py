@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from agentkernel.api.http import RESTAPI
-from agentkernel.core.config import _ExecutionConfig
+from agentkernel.core.config import _ExecutionConfig, _MultimodalConfig
 from agentkernel.core.model import ExecutionMode, Principal
 from agentkernel.core.util.factory import AKConfigError
 from agentkernel.deployment.aws.containerized.core.api.websocket_api import (
@@ -52,6 +52,7 @@ def config(monkeypatch):
         ),
         execution=_ExecutionConfig(mode=ExecutionMode.ASYNC),
         identity=None,
+        multimodal=_MultimodalConfig(),
     )
     monkeypatch.setattr("agentkernel.core.config.AKConfig.get", classmethod(lambda cls: cfg))
     return cfg
@@ -87,8 +88,7 @@ def _rest_event(policy_context: dict | None, body: dict | None = None) -> dict:
 
 
 def _endpoints_handler() -> DefaultEndpointsHandler:
-    with patch(f"{REST_LAMBDA_MODULE}.ChatService"):
-        return DefaultEndpointsHandler()
+    return DefaultEndpointsHandler()
 
 
 class TestAuthorizerToRESTRouter:
@@ -118,16 +118,6 @@ class TestAuthorizerToRESTRouter:
         request = _endpoints_handler()._parse_body(_rest_event(policy["context"], body={**CHAT_BODY, "principal": FORGED}))
 
         assert request.body.principal == ALICE
-
-    def test_the_direct_chat_route_runs_as_the_principal(self, static_identity):
-        handler = _endpoints_handler()
-        handler._chat_service.process_chat_request.return_value = (200, {"ok": True})
-        policy = APIGatewayAuthorizer().handle(_authorizer_event("Bearer alice-secret"))
-
-        response = handler._handle_agent_chat(_rest_event(policy["context"]), None)
-
-        assert response["statusCode"] == 200
-        assert handler._chat_service.process_chat_request.call_args.args[0].principal == ALICE
 
     def test_the_queued_body_carries_the_principal(self, static_identity):
         handler = _endpoints_handler()
@@ -246,18 +236,6 @@ class TestECSFrames:
         assert (sent["message_body"]["principal"]["subject"], sent["user_id"]) == ("alice", "alice")
 
     @pytest.mark.asyncio
-    async def test_a_direct_chat_frame_runs_as_the_principal(self, static_identity):
-        handler, _ = _app_handler()
-        chat = MagicMock()
-        chat.process_async_chat_request = AsyncMock(return_value=(200, {"ok": True}))
-        handler.get_chat_service = lambda: chat
-
-        response = await handler._handle_chat(_ecs_request(body={"request_id": "r1", "body": CHAT_BODY}))
-
-        assert response.status_code == 200
-        assert chat.process_async_chat_request.call_args.args[0].principal == ALICE
-
-    @pytest.mark.asyncio
     async def test_a_custom_route_receives_the_message_and_the_principal(self, static_identity):
         handler, _ = _app_handler()
         received = {}
@@ -287,7 +265,11 @@ def _connection_handler() -> ConnectionRoutesHandler:
 
 
 def _system_routes_handler(principal: Principal | None = ALICE) -> SystemRoutesHandler:
-    with patch(f"{WS_LAMBDA_MODULE}.WebSocketConnectionStore"), patch(f"{WS_LAMBDA_MODULE}.ChatService"):
+    from agentkernel.core.config import AKConfig
+
+    # The router refuses to start without an input queue (#959); a test that sends sets its own URL as well.
+    queue = AKConfig.get().execution.queues.input
+    with patch(f"{WS_LAMBDA_MODULE}.WebSocketConnectionStore"), patch.object(queue, "url", queue.url or "https://sqs.test/input"):
         handler = SystemRoutesHandler()
     handler.get_principal = MagicMock(return_value=principal)
     handler.broadcast = MagicMock()
@@ -343,22 +325,13 @@ class TestLambdaFrames:
         with pytest.raises(ValueError, match="No principal found for connection_id: conn-1"):
             handler._parse_event_to_wsmessage(_ws_event(body={"request_id": "r1", "body": CHAT_BODY}))
 
-    def test_a_direct_chat_runs_as_the_principal(self, static_identity):
-        handler = _system_routes_handler()
-        handler._chat_service.process_chat_request.return_value = (200, {"ok": True})
-
-        status, _ = handler._handle_direct_chat(_ws_event(body={"request_id": "r1", "body": {**CHAT_BODY, "principal": FORGED}}))
-
-        assert status == 200
-        assert handler._chat_service.process_chat_request.call_args.args[0].principal == ALICE
-
     def test_a_queued_chat_body_carries_the_principal(self, static_identity, config):
         config.execution.queues.input.url = "https://sqs.test/input"
         handler = _system_routes_handler()
 
         with patch(f"{WS_LAMBDA_MODULE}.SQSHandler") as sqs:
             sqs.CustomAttribute = MagicMock(side_effect=lambda **kwargs: kwargs)
-            status, _ = handler._handle_queue_mode(_ws_event(body={"request_id": "r1", "body": CHAT_BODY}))
+            status, _ = handler._handle_chat(_ws_event(body={"request_id": "r1", "body": CHAT_BODY}))
 
         assert status == 200
         sent = sqs.send_message_to_input_queue.call_args.kwargs
@@ -487,14 +460,6 @@ class TestEntryPointsNameTheSurface:
 
         assert request.body.surface == "rest"
 
-    def test_the_rest_lambda_direct_route_runs_it_as_a_rest_request(self, static_identity):
-        handler = _endpoints_handler()
-        handler._chat_service.process_chat_request.return_value = (200, {"ok": True})
-
-        handler._handle_agent_chat(_rest_event(None), None)
-
-        assert handler._chat_service.process_chat_request.call_args.args[0].surface == "rest"
-
     def test_the_rest_lambda_queued_body_carries_it(self, static_identity):
         handler = _endpoints_handler()
         request = handler._parse_body(_rest_event(None, body={**CHAT_BODY, "request_id": "r1"}))
@@ -507,11 +472,12 @@ class TestEntryPointsNameTheSurface:
     def test_a_surface_the_client_put_in_a_lambda_body_is_refused(self, static_identity):
         handler = _endpoints_handler()
 
-        response = handler._handle_agent_chat(_rest_event(None, body={**CHAT_BODY, "surface": "a2a"}), None)
+        with patch(f"{REST_LAMBDA_MODULE}.SQSHandler.send_message_to_input_queue") as send:
+            status, body = handler._handle_rest_sync(_rest_event(None, body={**CHAT_BODY, "surface": "a2a"}), None)
 
-        assert response["statusCode"] == 400
-        assert "surface" in response["body"]
-        handler._chat_service.process_chat_request.assert_not_called()
+        assert status == 400
+        assert "surface" in json.dumps(body)
+        send.assert_not_called()
 
     def test_a_lambda_websocket_frame_is_marked(self, static_identity):
         info = _system_routes_handler()._parse_event_to_wsmessage(_ws_event(body={"request_id": "r1", "body": CHAT_BODY}))
@@ -527,17 +493,6 @@ class TestEntryPointsNameTheSurface:
             await handler._handle_chat(_ecs_request(body={"request_id": "r1", "body": CHAT_BODY}))
 
         assert sqs.send_message_to_input_queue.call_args.kwargs["message_body"]["surface"] == "rest"
-
-    @pytest.mark.asyncio
-    async def test_an_ecs_direct_chat_frame_runs_as_a_rest_request(self, static_identity):
-        handler, _ = _app_handler()
-        chat = MagicMock()
-        chat.process_async_chat_request = AsyncMock(return_value=(200, {"ok": True}))
-        handler.get_chat_service = lambda: chat
-
-        await handler._handle_chat(_ecs_request(body={"request_id": "r1", "body": CHAT_BODY}))
-
-        assert chat.process_async_chat_request.call_args.args[0].surface == "rest"
 
 
 # --- credentials on the AWS deployments (#603, iteration 25b) ---------------------------------------
@@ -629,18 +584,6 @@ class TestTheLambdaRESTRouterKeepsTheRequestsCredential:
         ref = send.call_args.kwargs["message_body"]["principal"]["credential_ref"]
         assert credentials_on_aws.store.get(ref) == b"alice-secret"
 
-    def test_the_direct_chat_route_runs_with_the_requests_credential(self, static_identity, credentials_on_aws):
-        handler = _endpoints_handler()
-        seen = []
-        handler._chat_service.process_chat_request.side_effect = lambda body: seen.append(
-            credentials_on_aws.store.get(body.principal.credential_ref)
-        ) or (200, {})
-        policy = APIGatewayAuthorizer().handle(_authorizer_event("Bearer alice-secret"))
-
-        handler._handle_agent_chat(_rest_event_with_header(policy["context"]), None)
-
-        assert seen == [b"alice-secret"]
-
     def test_parsing_a_request_keeps_nothing(self, static_identity, credentials_on_aws):
         # A poll for a reply parses the request too and runs nothing.
         policy = APIGatewayAuthorizer().handle(_authorizer_event("Bearer alice-secret"))
@@ -676,17 +619,6 @@ class TestTheLambdaRESTRouterKeepsTheRequestsCredential:
             handler._send_to_queue(handler._parse_body(event), event)
 
         assert "credential_ref" not in send.call_args.kwargs["message_body"]["principal"]
-        assert credentials_on_aws.store._entries == {}
-
-    def test_a_direct_request_refused_before_its_run_leaves_no_credential(self, static_identity, credentials_on_aws):
-        # An unknown agent is answered before Runtime starts, so Runtime's release never runs.
-        handler = _endpoints_handler()
-        handler._chat_service.process_chat_request.return_value = (404, {"error": "agent not found"})
-        policy = APIGatewayAuthorizer().handle(_authorizer_event("Bearer alice-secret"))
-
-        response = handler._handle_agent_chat(_rest_event_with_header(policy["context"]), None)
-
-        assert response["statusCode"] == 404
         assert credentials_on_aws.store._entries == {}
 
     def test_an_anonymous_request_keeps_nothing(self, static_identity, credentials_on_aws):

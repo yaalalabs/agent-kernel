@@ -89,7 +89,7 @@ instagram:
 
 ```python
 from agentkernel.integration.adapter import WebhookRESTRequestHandler
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.instagram import InstagramInboundAdapter
 from agentkernel.openai import OpenAIModule
 from agents import Agent as OpenAIAgent
@@ -105,7 +105,7 @@ agent = OpenAIAgent(
 OpenAIModule([agent])
 
 # Start server
-IOHandler.run(handlers=[WebhookRESTRequestHandler(InstagramInboundAdapter())])
+RESTGateway.run(handlers=[WebhookRESTRequestHandler(InstagramInboundAdapter())])
 ```
 
 ## Webhook Events Handled

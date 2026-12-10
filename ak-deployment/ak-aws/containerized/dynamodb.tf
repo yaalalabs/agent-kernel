@@ -2,7 +2,7 @@
 # Not used in WebSocket modes (responses are pushed over the connection).
 
 resource "aws_dynamodb_table" "response_store" {
-  count = var.queue_mode && !local.is_websocket_mode ? 1 : 0
+  count = !local.is_websocket_mode ? 1 : 0
 
   name         = "${var.prefix}-response-store"
   billing_mode = "PAY_PER_REQUEST"

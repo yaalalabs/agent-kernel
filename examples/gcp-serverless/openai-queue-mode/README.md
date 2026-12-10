@@ -58,7 +58,7 @@ curl -X POST "$(terraform output -raw agent_invoke_url)" \
 - **`deploy/main.tf`** gives the runner its own entry point:
   `agent_runner = { command = ["python", "-c", "from app import runner; runner()"] }`. Without it,
   the runner would start the edge's `CMD` instead.
-- `queue_mode = true` is the module's default. It also creates Memorystore as the reply store.
+- The module always creates Memorystore as the reply store.
 
 ## Tests
 

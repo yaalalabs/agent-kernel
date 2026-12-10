@@ -5,7 +5,7 @@ sidebar_position: 9
 # On-Prem / Kubernetes Deployment
 
 Deploy Open Agent Kernel's queue-execution pipeline to any Kubernetes cluster with the official
-Helm chart: an `io-handler` Deployment (REST API + Response Handler), an `agent-runner`
+Helm chart: an `rest-gateway` Deployment (REST API + Response Handler), an `agent-runner`
 Deployment (the consumers executing your agents), and an optional `ws-gateway` Deployment for
 WebSocket delivery. Backing services (Valkey, NATS JetStream) ship as condition-gated
 dependencies of their official charts, and deployment flavors (dev, baremetal, AWS EKS) are
@@ -20,7 +20,7 @@ and is published as an OCI artifact.
 ```mermaid
 flowchart LR
     C[Client] --> GW[Gateway API<br/>HTTPRoute]
-    GW -->|REST| IO[io-handler<br/>Request + Response Handler]
+    GW -->|REST| IO[rest-gateway<br/>Request + Response Handler]
     GW -->|WebSocket| WSG[ws-gateway]
     IO --> IN[(Input queue<br/>nats / kafka / sqs)]
     WSG --> IN
@@ -40,9 +40,9 @@ This is the same five-component [queue pipeline](../advanced/queue-mode-guide) t
 in-process locally and over SQS on AWS, split into the two-process topology: the transport is
 configuration, not code.
 
-A2A and MCP are served by the io-handler and executed by the agent-runner through the same queues;
+A2A and MCP are served by the rest-gateway and executed by the agent-runner through the same queues;
 see the example's [A2A and MCP section](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/k8s/openai-queue-mode#a2a-and-mcp)
-for the setup (agents loaded in both images, `mcp.stateless_http` for older 2025-11-25 MCP clients when several io-handler replicas run).
+for the setup (agents loaded in both images, `mcp.stateless_http` for older 2025-11-25 MCP clients when several rest-gateway replicas run).
 
 ## Quick Start
 
@@ -54,10 +54,10 @@ example walks this end to end on k3d, microk8s, and k3s), load them into your cl
 helm pull oci://ghcr.io/yaalalabs/charts/agent-kernel --version 0.10.2 --untar   # unpacks the flavor values files
 helm install ak oci://ghcr.io/yaalalabs/charts/agent-kernel --version 0.10.2 \
   -f agent-kernel/values-dev.yaml \
-  --set ioHandler.image.repository=<io image> \
+  --set restGateway.image.repository=<gateway image> \
   --set agentRunner.image.repository=<runner image> --set image.tag=<tag>
 
-kubectl port-forward service/ak-agent-kernel-io 8000:80
+kubectl port-forward service/ak-agent-kernel-rest-gateway 8000:80
 curl -s -X POST http://localhost:8000/api/v1/chat \
   -H 'Content-Type: application/json' \
   -d '{"prompt": "Hello", "session_id": "s1", "agent": "triage"}'
@@ -81,7 +81,7 @@ the ECS Terraform deployment uses.
 
 | Deployment | Entry point |
 |---|---|
-| io-handler | `IOHandler.run()`, or `IOHandler.run(handlers=[WebhookRESTRequestHandler(...)])` to serve messaging webhooks alongside the chat route; REST routes authenticate through the `identity` block in your `config.yaml`, and the single-process profile's co-hosted WebSocket route needs that block |
+| rest-gateway | `RESTGateway.run()`, or `RESTGateway.run(handlers=[WebhookRESTRequestHandler(...)])` to serve messaging webhooks alongside the chat route; REST routes authenticate through the `identity` block in your `config.yaml`, and the single-process profile's co-hosted WebSocket route needs that block |
 | agent-runner | registers your agent modules, then `AgentRunner.run()` |
 | ws-gateway | `WebSocketGateway.run()`; it authenticates each handshake's `?token=` through the identity provider named by the `identity` block in your `config.yaml` and refuses to start without one |
 
@@ -89,13 +89,13 @@ the ECS Terraform deployment uses.
 
 A *polled* integration has no webhook, so it runs as its own workload calling
 `PollerRunner.run(GmailInboundAdapter())`, at **one replica**. It serves no HTTP, so it must not
-ride the io tier's CPU autoscaler: scaling the webhook tier for Slack load would otherwise
+ride the rest-gateway tier's CPU autoscaler: scaling the webhook tier for Slack load would otherwise
 multiply the poll rate for no reason, and the poller's already-handled record is per process.
 
 The chart does not template this Deployment yet; run it as your own workload (a copy of the
 `agent-runner` Deployment with `replicas: 1` and your poller entry point is enough). On the
 `in_memory` transport there is no separate container at all: pass
-`IOHandler.run(pollers=[PollerRunner(adapter)])` and it runs as a peer thread.
+`RESTGateway.run(pollers=[PollerRunner(adapter)])` and it runs as a peer thread.
 
 ## Secret Resolution (Kubernetes Secrets)
 
@@ -111,7 +111,7 @@ secretStore:
 ```
 
 Each listed Secret is mounted read-only at `/var/run/secrets/agentkernel/<name>` into the tier that
-executes agents only (`agent-runner`, or `io-handler` in the single-process profile), with no RBAC.
+executes agents only (`agent-runner`, or `rest-gateway` in the single-process profile), with no RBAC.
 `SecretManager.current().get("OPENAI_API_KEY")` then reads the file, and a set environment variable
 still wins. New keys and rotated values reach the mount without a restart. For the lookup rules,
 key naming, rotation and security notes, see the
@@ -119,12 +119,12 @@ key naming, rotation and security notes, see the
 [chart README](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-k8s).
 
 The credentials of a `static` identity provider resolve the same way: each key under
-`identity.provider.static.principals` names a secret, never a value. The io-handler and ws-gateway
+`identity.provider.static.principals` names a secret, never a value. The rest-gateway and ws-gateway
 tiers build the provider, and the mount reaches only the agent-executing tier, so in the split
-topology deliver the credential through `extraEnv` from a Secret: the per-tier `ioHandler.extraEnv`
+topology deliver the credential through `extraEnv` from a Secret: the per-tier `restGateway.extraEnv`
 and `wsGateway.extraEnv` keep it off the agent runner, as [examples/k8s/openai-queue-mode](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/k8s/openai-queue-mode)
 does with its `demo-credentials` Secret and `DEMO_AUTH_TOKEN`. In the single-process profile the
-io handler is that tier and can read the credential from its mount. An `oidc`, `cognito`, `entra` or
+REST gateway is that tier and can read the credential from its mount. An `oidc`, `cognito`, `entra` or
 `firebase` provider needs no secret, only the `auth` extra in the image; see
 [Identity and Access](../advanced/identity-and-access.md).
 
@@ -162,7 +162,7 @@ type (the chart's `execution.messageType` value, injected as `AK_EXECUTION__MESS
 pods own the client sockets, enqueue chat frames directly to the transport, and receive each
 reply or token chunk from the Response Handler on an authenticated internal push endpoint,
 addressed through a shared connection store on the session backend. Replies reach all of a
-user's connections on whichever gateway pod holds them, and io/runner pods roll without
+user's connections on whichever gateway pod holds them, and rest-gateway/runner pods roll without
 dropping a single connection. See the
 [WebSocket delivery section of the Queue Mode Guide](../advanced/queue-mode-guide#websocket-delivery-on-the-pipeline-async)
 for the mechanism and the
@@ -180,7 +180,7 @@ backlog, and values-gated namespace hardening (Pod Security Admission, default-d
 quotas).
 
 The tier also installs **standalone**: when the rest of OAK runs outside the cluster
-(Lambda mode, ECS), disable `ioHandler` and `agentRunner` and this chart deploys only the
+(Lambda mode, ECS), disable `restGateway` and `agentRunner` and this chart deploys only the
 sandbox worker; the agent side and the worker then meet solely on the shared sandbox queues
 and response store. See the
 [chart README's sandbox worker section](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-k8s)
@@ -194,7 +194,7 @@ worker would ignore them. See [Sandbox → The `queue` flavor](../advanced/sandb
 
 The `agent-runner` tier scales on queue depth via KEDA (Kafka consumer lag, NATS JetStream
 pending, or SQS queue length, selected by the transport), because LLM-bound work idles the CPU
-while requests back up. The `io-handler` tier scales on plain CPU. Runners drain gracefully on
+while requests back up. The `rest-gateway` tier scales on plain CPU. Runners drain gracefully on
 SIGTERM: consumers stop claiming work and finish in-flight turns within
 `terminationGracePeriodSeconds`.
 

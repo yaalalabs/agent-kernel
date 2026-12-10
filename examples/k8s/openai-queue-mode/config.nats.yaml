@@ -45,14 +45,14 @@ session:
     url: "valkey://ak-valkey:6379"
     prefix: "ak:sessions:"
 
-# A2A and MCP run through the queue like REST chat: the io handler enqueues, the agent runner
+# A2A and MCP run through the queue like REST chat: the REST gateway enqueues, the agent runner
 # executes, and the caller's reply waits in the response store above.
 a2a:
   enabled: true
 mcp:
   enabled: true
   expose_agents: true
-  stateless_http: true         # the chart runs 2 io-handler replicas outside dev; a stateful MCP session is pinned to one
+  stateless_http: true         # the chart runs 2 rest-gateway replicas outside dev; a stateful MCP session is pinned to one
 
 # What each agent publishes about itself. The description is its catalog text: the A2A card and
 # the MCP tool carry it, never the agent's instructions. Both processes read this file, so it is
@@ -80,10 +80,10 @@ secret:
   provider:
     type: kubernetes
 
-# Who may call. Every tier loads this file, and the io handler (REST) and the WebSocket gateway build
+# Who may call. Every tier loads this file, and the REST gateway and the WebSocket gateway build
 # the identity provider at startup, so its credential must resolve in those pods: the chart injects
 # DEMO_AUTH_TOKEN from the demo-credentials Secret as an environment variable of those two tiers only
-# (ioHandler.extraEnv and wsGateway.extraEnv in ak-values.yaml), which the secret capability reads
+# (restGateway.extraEnv and wsGateway.extraEnv in ak-values.yaml), which the secret capability reads
 # before the mounted files. The static provider maps that one credential to the `demo-user`
 # principal; REST requests may also carry it as a bearer token, and the WebSocket handshake must
 # (`?token=`).

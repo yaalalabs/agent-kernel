@@ -4,14 +4,14 @@ import traceback
 from collections.abc import Callable
 from typing import Any
 
-from ......core.chat_service import ChatService
 from ......core.config import AKConfig
 from ......core.logger import TRACE, TraceStage
 from ......core.model import BaseRequest, ExecutionMode, Principal
 from ......core.util.async_bridge import run_async_sync
 from ......core.util.factory import AKConfigError
 from ......identity.provider.request import RequestAuthenticator
-from ....core.response_store import ResponseStoreFactory
+from ......pipeline.attachments import AttachmentOffloader
+from ......pipeline.response_store.factory import ResponseStoreFactory
 from ....core.sqs_handler import SQSHandler
 from .common import BaseLambdaRouter
 
@@ -29,7 +29,10 @@ class DefaultEndpointsHandler:
         self._default_chat_method = "POST"
         self._config = AKConfig.get()
         self._response_store = ResponseStoreFactory.create() if self._config.execution.response_store is not None else None
-        self._chat_service = ChatService()
+        # Every chat request crosses SQS, whose message limit is far below api.max_file_size: file bytes are saved
+        # to the attachment store and only their ids are queued.
+        self._attachments = AttachmentOffloader(transport_type="sqs")
+        self._attachments.warn_if_uploads_refused(self._log)
 
     def get_default_endpoint_info(self):
         """
@@ -47,7 +50,8 @@ class DefaultEndpointsHandler:
         """
         Return route mappings based on execution mode.
         :return: Dictionary mapping paths → HTTP methods → handler functions
-        :raises AKConfigError: For rest_sync + delta (SSE), which this router does not serve
+        :raises AKConfigError: Without an input queue URL or ``execution.response_store`` (every request goes
+            through the queue), or for rest_sync + delta (SSE), which this router does not serve
         """
         if self._config.execution.is_sse:
             raise AKConfigError(
@@ -58,13 +62,10 @@ class DefaultEndpointsHandler:
         input_queue_url = SQSHandler.get_input_queue_url()
         exec_mode = self._config.execution.mode
 
-        if not input_queue_url:
-            self._log.info("Queues not configured. Therefore, using Request Handler lambda for chat processing")
-            return {self._default_chat_path: {self._default_chat_method: self._handle_agent_chat}}
-
-        if self._config.execution.response_store is None:
-            raise ValueError(
-                "execution.response_store is required when using queue-based execution. " "Please configure a response store in your configuration."
+        if not input_queue_url or self._config.execution.response_store is None:
+            raise AKConfigError(
+                "the Lambda REST router needs execution.queues (an input queue URL) and execution.response_store: "
+                f"Agent Kernel runs every request through the queue. See https://kernel.yaala.ai/docs/deployment/migrate-to-queue-mode"
             )
         # The request Lambda keeps a request's credential and the agent runner Lambda reads it.
         self._require_shared_credential_store()
@@ -206,10 +207,15 @@ class DefaultEndpointsHandler:
         """
         Send request payload to SQS queue, the request's credential kept for its run first.
 
+        File bytes do not ride the queue: they are saved to the attachment store and the queued body carries their
+        ids, which ``MultimodalPreHook`` resolves in the agent runner Lambda.
+
         :param payload: Request payload containing a request_id and nested run body
         :param event: The API Gateway event, whose ``Authorization`` header carries the credential to keep
         :return: Queue submission status
-        :raises ValueError: If body, request_id, or session_id is missing
+        :raises ValueError: If body, request_id, or session_id is missing, or its files cannot be saved where the
+            agent runner reads them (multimodal disabled, a store the runner cannot read, a file over
+            ``api.max_file_size`` or the store's item limit)
         """
         if payload.request_id:
             # Here, not in _handle_request: that also serves the async status polls, which reuse the request_id.
@@ -224,6 +230,8 @@ class DefaultEndpointsHandler:
         if not session_id:
             raise ValueError("session_id is required")
 
+        # Before the credential is kept, so a refused file leaves nothing behind.
+        self._attachments.offload(request_body)
         self._retain_credential(payload, event)
         self._log.log(TRACE, "[%s] request_id=%s", TraceStage.INPUT_ENQUEUED, payload.request_id)
         response = SQSHandler.send_message_to_input_queue(
@@ -253,10 +261,9 @@ class DefaultEndpointsHandler:
         """
         Map a stored response record to its (statusCode, body).
 
-        Keeps queue mode's contract identical to direct mode: the status the chat service
-        produced — 202 for a request deferred to a schedule, 4xx for one it rejected — reaches the
-        client instead of collapsing to 200. A record stored without a status_code, or a store
-        that hands back the body alone, keeps the previous 200.
+        The status the chat service produced (202 for a request deferred to a schedule, 4xx for one
+        it rejected) reaches the client instead of collapsing to 200. A record stored without a
+        status_code, or a store that hands back the body alone, keeps the previous 200.
 
         :param record: Record returned by the response store
         :return: Tuple of (status_code, body)
@@ -354,51 +361,6 @@ class DefaultEndpointsHandler:
             return (status_code, response_body)
 
         return self._handle_request(event, poll_operation)
-
-    def _handle_agent_chat(self, event: dict[str, Any], context: Any) -> dict[str, Any]:
-        """
-        Process chat request directly without queue.
-
-        :param event: API Gateway event
-        :param context: Lambda context
-        :return: API Gateway formatted response with statusCode and body
-        """
-
-        # A body the parser refuses (a ``user_id``, unreadable JSON) is the caller's error, answered
-        # with its reason as on the queued routes; only failures past parsing hide behind the 500.
-        try:
-            request = self._parse_body(event)
-            if request.body is None:
-                raise ValueError("body is required")
-        except ValueError as e:
-            self._log.warning(f"Rejected request: {e}")
-            return {
-                "statusCode": 400,
-                "body": json.dumps({"error": str(e), "session_id": None}),
-            }
-
-        try:
-            self._retain_credential(request, event)
-            status_code, res_body = self._chat_service.process_chat_request(request.body)
-
-            return {
-                "statusCode": status_code,
-                "body": json.dumps(res_body),
-            }
-
-        except Exception as e:
-            self._log.error(f"Chat error: {e}\n{traceback.format_exc()}")
-
-            return {
-                "statusCode": 500,
-                "body": json.dumps({"error": "Error processing request", "session_id": None}),
-            }
-        finally:
-            # The run is over when the reply is in. A request refused before its run started (an unknown agent)
-            # never reached the release in Runtime; for one that ran, the entry is already gone.
-            from ......identity.credential.manager import CredentialManager
-
-            CredentialManager.release_for(request.body.principal)
 
 
 class RESTLambdaRouter(BaseLambdaRouter):

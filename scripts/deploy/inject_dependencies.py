@@ -13,7 +13,9 @@ DEPLOYMENT_ROOTS = [
     'ak-deployment/ak-aws',
     'ak-deployment/ak-azure',
     'ak-deployment/ak-gcp',
-    'examples'
+    'examples',
+    # The messaging harness: its provisioning job deploys it against this checkout's modules too.
+    'e2e',
 ]
 
 BACKEND_TEMPLATES = {

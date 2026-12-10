@@ -43,7 +43,7 @@ The `deploy.sh` script handles building and uploading all three artifacts before
 
 ## Execution Mode
 
-This example defaults to `rest_sync` execution mode with queue mode enabled (`queue_mode = true`).
+This example defaults to the `rest_sync` execution mode.
 
 You can switch to `rest_async` by updating `deploy/main.tf`:
 

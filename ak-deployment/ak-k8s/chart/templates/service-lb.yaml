@@ -7,9 +7,9 @@ gateway tier is enabled, since the two tiers are different pods.
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "agent-kernel.fullname" . }}-io-lb
+  name: {{ include "agent-kernel.fullname" . }}-rest-gateway-lb
   labels:
-    {{- include "agent-kernel.labels" (dict "root" . "component" "io-handler") | nindent 4 }}
+    {{- include "agent-kernel.labels" (dict "root" . "component" "rest-gateway") | nindent 4 }}
   {{- with .Values.serviceLB.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
@@ -22,7 +22,7 @@ spec:
       targetPort: http
       protocol: TCP
   selector:
-    {{- include "agent-kernel.selectorLabels" (dict "root" . "component" "io-handler") | nindent 4 }}
+    {{- include "agent-kernel.selectorLabels" (dict "root" . "component" "rest-gateway") | nindent 4 }}
 {{- if .Values.wsGateway.enabled }}
 ---
 apiVersion: v1

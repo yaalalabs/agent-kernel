@@ -764,7 +764,7 @@ class TestWebSocketGateway:
         """The standalone gateway is broker-only (an in_memory queue cannot reach a separate
         gateway process); the error points at the co-hosted single-process topology."""
         config = _use_config(monkeypatch, mode=ExecutionMode.ASYNC, push_auth_token="s3cret", identity=True)
-        with pytest.raises(AKConfigError, match="in_memory.*IOHandler"):
+        with pytest.raises(AKConfigError, match="in_memory.*RESTGateway"):
             WebSocketGateway._validate("in_memory", config)
 
     def test_rest_modes_are_rejected(self, monkeypatch):

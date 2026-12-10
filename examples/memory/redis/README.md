@@ -6,9 +6,14 @@ This package contains a demo of Open Agent Kernel running agents built with Open
 
 This demo deploys the following AWS resources:
 
-- AWS Lambda function running the OAK implementation.
-- API Gateway endpoint for the Lambda function.
-- Configuration changes to enable redis as agent memory (Refer to `config.yaml` for details).
+- API Gateway endpoint for the request handler.
+- Three AWS Lambda functions:
+  - the request handler (`lambda_request_handler.py`), which puts each chat request on the SQS input queue,
+  - the agent runner (`lambda_agent_runner.py`), which runs the agents and sends each reply to the output queue,
+  - the response handler (`lambda_response_handler.py`), which stores each reply where the request handler waits for it.
+- The SQS input and output queues.
+- Configuration changes to enable redis as agent memory (Refer to `config.yaml` for details). The same Redis also holds
+  the replies the request handler waits for (`execution.response_store`).
 
 ## Prerequisites
 

@@ -15,8 +15,8 @@ Terraform creates the user pool next to the app: an app client, a group `ops`, a
 | `identity.provider.type: cognito` | [`config.yaml`](config.yaml) | Validates a Cognito access token: its signature against the pool's public keys, issuer, expiry, `token_use` and `client_id` |
 | The pool's coordinates as environment variables | `local.identity_env` in [`deploy/main.tf`](deploy/main.tf) | Fill in the identity block for every Lambda, so `config.yaml` names no pool |
 | The authorizer Lambda | [`lambda_auth.py`](lambda_auth.py) | `APIGatewayAuthorizer().handle`: no code of its own |
-| `ToolContext.get().principal` | the `whoami` tool in [`lambda.py`](lambda.py) | The signed-in user, inside a tool the agent calls |
-| `Lambda.principal(event)` | the `whoami` route in [`lambda.py`](lambda.py) | The same user, in a route of the app's own |
+| `ToolContext.get().principal` | the `whoami` tool in [`lambda_agent_runner.py`](lambda_agent_runner.py) | The signed-in user, inside a tool the agent calls |
+| `Lambda.principal(event)` | the `whoami` route in [`lambda_request_handler.py`](lambda_request_handler.py) | The same user, in a route of the app's own |
 
 ## The configuration
 
@@ -57,9 +57,12 @@ the authorizer package carries.
 - The Cognito user pool `<prefix>-users`, its app client `<prefix>-api` (a public client with the
   `USER_PASSWORD_AUTH` flow), the group `ops`, and the user `test-user` in it with a generated
   password.
-- The request-handler Lambda running the app, and the authorizer Lambda.
+- Four Lambdas: the request handler, which puts each chat request on the SQS input queue; the agent runner,
+  which runs the agent; the response handler, which stores each reply where the request handler waits for it;
+  and the authorizer.
+- The SQS input and output queues.
 - An API Gateway with the chat route and `GET /api/v1/whoami`.
-- The Redis cluster and the VPC of the `openai` example, shared.
+- The Redis cluster and the VPC of the `openai` example, shared: it holds the sessions and the replies.
 
 ## Prerequisites
 

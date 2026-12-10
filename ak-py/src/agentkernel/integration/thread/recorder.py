@@ -86,7 +86,7 @@ class ThreadRecorder:
 
         ``media_type`` is how the queue runner hands over a label it holds *beside* the result
         rather than on it: ``ResponseBuilder`` put both in the response body, and the runner has
-        only that body. The direct handler holds the reply itself and passes nothing.
+        only that body. A caller that holds the reply itself passes nothing.
 
         :param req: The originating chat request
         :param result: The agent's reply, in whichever form the caller holds it
@@ -103,12 +103,10 @@ class ThreadRecorder:
         A paused run is checked first: ``AgentPausedReplyAny`` subclasses ``AgentReplyAny`` and carries
         no label of its own, so the branches below would store the question as a string of itself.
 
-        The callers pass three different things, which is what makes a single ``str()`` wrong. The
-        direct handlers pass an ``AgentReply``, whose ``__str__`` already yields JSON, and the
-        streaming one passes the accumulated text; but the queue runner has only the response body
-        it just built, so for a labelled reply it passes a dict with the label in a sibling key —
-        and ``str()`` on a dict is a Python repr, not JSON. Left alone, the same agent would record
-        one encoding in single-process mode and another through the queue, permanently.
+        A caller may pass an ``AgentReply``, whose ``__str__`` already yields JSON, or accumulated
+        streamed text; but the queue runner has only the response body it just built, so for a
+        labelled reply it passes a dict with the label in a sibling key — and ``str()`` on a dict is
+        a Python repr, not JSON, which is what makes a single ``str()`` wrong.
 
         **A labelled reply is stored as the object**, so replayed history has the shape the live
         reply had. Everything else keeps the encoding it had, byte for byte: the label is the

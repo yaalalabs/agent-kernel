@@ -10,7 +10,7 @@ import logging
 from agentkernel.integration.adapter import WebhookRESTRequestHandler
 from agentkernel.integration.adapter.base import InboundRequest
 from agentkernel.openai import OpenAIModule
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.whatsapp import WhatsAppInboundAdapter
 from agents import Agent as OpenAIAgent
 from agents import ModelSettings
@@ -88,4 +88,4 @@ OpenAIModule([general_agent])
 
 
 if __name__ == "__main__":
-    IOHandler.run(handlers=[WebhookRESTRequestHandler(CustomWhatsAppInboundAdapter())])
+    RESTGateway.run(handlers=[WebhookRESTRequestHandler(CustomWhatsAppInboundAdapter())])

@@ -4,8 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from agentkernel.api.http import RESTAPI
-from agentkernel.core.config import _ExecutionConfig
+from agentkernel.core.config import _ExecutionConfig, _MultimodalConfig
 from agentkernel.core.model import BaseRequest, ExecutionMode, Principal
 from agentkernel.core.util.factory import AKConfigError
 from agentkernel.deployment.aws.containerized.core.api.websocket_api import (
@@ -30,6 +29,7 @@ def _fake_config(mode=ExecutionMode.REST_SYNC, message_type=None):
         identity=None,
         registry=None,
         authorization=None,
+        multimodal=_MultimodalConfig(),
     )
 
 
@@ -326,133 +326,9 @@ def test_get_default_handlers_builds_two_carrying_all_routes(static_identity):
     assert set(app._custom_routes) == {"status", "ping"}
 
 
-def test_run_builds_default_handlers(monkeypatch, static_identity):
-    captured = {}
-
-    def fake_run(cls, handlers=None):
-        captured["handlers"] = handlers
-
-    monkeypatch.setattr(RESTAPI, "run", classmethod(fake_run))
-
-    @AWSWebsocketAPI.register("status")
-    def status(ctx):
-        return {}
-
-    AWSWebsocketAPI.run()
-
-    assert len(captured["handlers"]) == 2
-    _, app = captured["handlers"]
-    assert isinstance(app, ECSWebSocketRequestHandler)
-    assert "status" in app._custom_routes
-
-
-# --------------------------------------------------------------------------------------------------
-# async + delta: direct (non-queue) chat path
-# --------------------------------------------------------------------------------------------------
-
-
-def _make_async_gen(items):
-    async def _stream():
-        for item in items:
-            yield item
-
-    async def _gen(req, sse_format=False):
-        return _stream()
-
-    return _gen
-
-
 @pytest.mark.asyncio
-async def test_process_chat_direct_stream_broadcasts_each_chunk():
-    handler = _make_handler()
-    ws_mock = MagicMock()
-    handler.get_websocket_handler = lambda: ws_mock
-
-    chunks = [
-        json.dumps({"delta": "Hello", "done": False}),
-        json.dumps({"delta": " world", "done": False}),
-        json.dumps({"done": True}),
-    ]
-    mock_chat_service = MagicMock()
-    mock_chat_service.process_stream_chat_async = _make_async_gen(chunks)
-    handler.get_chat_service = lambda: mock_chat_service
-
-    from agentkernel.core.model import BaseRunRequest
-
-    body = BaseRunRequest(session_id="s1", prompt="hi")
-    response = await handler._process_chat_direct_stream(body, "u1", "https://abc.execute-api.us-east-1.amazonaws.com/prod")
-
-    assert response.status_code == 200
-    assert ws_mock.broadcast.call_count == 3
-    for call in ws_mock.broadcast.call_args_list:
-        assert call.kwargs["message_type"] == AWSWebSocketHandler.MessageType.STREAM_CHUNK
-    assert ws_mock.broadcast.call_args_list[0].kwargs["message"] == {"delta": "Hello", "done": False}
-
-
-@pytest.mark.asyncio
-async def test_process_chat_direct_stream_broadcasts_error_chunk_on_exception():
-    handler = _make_handler()
-    ws_mock = MagicMock()
-    handler.get_websocket_handler = lambda: ws_mock
-
-    async def _stream():
-        yield json.dumps({"delta": "partial", "done": False})
-        raise RuntimeError("boom")
-
-    async def _failing_gen(req, sse_format=False):
-        return _stream()
-
-    mock_chat_service = MagicMock()
-    mock_chat_service.process_stream_chat_async = _failing_gen
-    handler.get_chat_service = lambda: mock_chat_service
-
-    from agentkernel.core.model import BaseRunRequest
-
-    body = BaseRunRequest(session_id="s1", prompt="hi")
-    response = await handler._process_chat_direct_stream(body, "u1", "https://abc.execute-api.us-east-1.amazonaws.com/prod")
-
-    assert response.status_code == 500
-    assert ws_mock.broadcast.call_count == 2
-    error_call = ws_mock.broadcast.call_args_list[-1]
-    assert error_call.kwargs["message_type"] == AWSWebSocketHandler.MessageType.STREAM_CHUNK
-    assert error_call.kwargs["message"]["error"] == "boom"
-    assert error_call.kwargs["message"]["done"] is True
-    assert error_call.kwargs["message"]["session_id"] == "s1"
-
-
-@pytest.mark.asyncio
-async def test_handle_chat_async_delta_routes_to_direct_stream(monkeypatch):
-    monkeypatch.setattr("agentkernel.core.config.AKConfig.get", classmethod(lambda cls: _fake_config(mode=ExecutionMode.ASYNC, message_type="delta")))
-    handler = _make_handler()
-    ws_mock = MagicMock()
-    handler.get_websocket_handler = lambda: ws_mock
-
-    handler.build_route_context = AsyncMock(
-        return_value=handler.WSRouteContext(
-            message=BaseRequest.from_payload({"request_id": "r1", "body": {"session_id": "s1", "prompt": "hi"}}),
-            principal=U1,
-            connection_id="c1",
-            endpoint_url="https://abc.execute-api.us-east-1.amazonaws.com/prod",
-        )
-    )
-
-    called = {}
-
-    async def _fake_stream(body, user_id, endpoint_url):
-        called["principal"] = body.principal
-        return handler.build_success_http_response("ok", user_id=user_id)
-
-    handler._process_chat_direct_stream = _fake_stream
-
-    response = await handler._handle_chat(request=MagicMock())
-
-    assert called["principal"] == U1
-    assert response.status_code == 200
-
-
-@pytest.mark.asyncio
-async def test_handle_chat_queue_mode_unaffected_by_delta_setting(monkeypatch):
-    """Regression: queue mode must still enqueue, even when execution.message_type is delta."""
+async def test_handle_chat_enqueues_under_delta_too(monkeypatch):
+    """The chat route enqueues whatever execution.message_type is; the Response Handler pushes the chunks."""
 
     def _fake_config_queue_stream():
         cfg = _fake_config(mode=ExecutionMode.ASYNC, message_type="delta")
@@ -471,33 +347,29 @@ async def test_handle_chat_queue_mode_unaffected_by_delta_setting(monkeypatch):
         )
     )
 
-    stream_called = {}
-    handler._process_chat_direct_stream = lambda *a, **k: stream_called.setdefault("invoked", True)
-
     with patch("agentkernel.deployment.aws.containerized.core.api.websocket_api.SQSHandler") as mock_sqs:
         response = await handler._handle_chat(request=MagicMock())
 
     mock_sqs.send_message_to_input_queue.assert_called_once()
-    assert "invoked" not in stream_called
     assert response.status_code == 200
 
 
 class TestQueueHandOff:
-    """With a queue configured, AWSWebsocketAPI.run hands off to IOHandler (#870), so the Response
-    Handler runs beside the API and pushes replies through API Gateway."""
+    """AWSWebsocketAPI.run hands off to RESTGateway (#870), so the Response Handler runs beside the API
+    and pushes replies through API Gateway."""
 
     @pytest.fixture
     def io_run(self, monkeypatch):
-        from agentkernel.pipeline.io_handler import IOHandler
+        from agentkernel.pipeline.rest_gateway import RESTGateway
         from agentkernel.pipeline.transport.base import QueueTransportFactory
 
         monkeypatch.setattr(QueueTransportFactory, "resolve_type", staticmethod(lambda: "sqs"))
         monkeypatch.setattr("agentkernel.deployment.aws.core.websocket_service.boto3", MagicMock())
         run = MagicMock()
-        monkeypatch.setattr(IOHandler, "run", run)
+        monkeypatch.setattr(RESTGateway, "run", run)
         return run
 
-    def test_io_handler_serves_the_ws_routes_and_pushes_through_api_gateway(self, io_run, static_identity):
+    def test_rest_gateway_serves_the_ws_routes_and_pushes_through_api_gateway(self, io_run, static_identity):
         extra = MagicMock()
 
         AWSWebsocketAPI.run(handlers=[extra])
@@ -511,18 +383,22 @@ class TestQueueHandOff:
         assert isinstance(ws_handler, AWSWebSocketHandler)
         assert ws_handler is system.get_websocket_handler()  # the same push client $connect's store backs
 
-    def test_no_identity_block_fails_before_io_handler_starts(self, io_run):
+    def test_no_identity_block_fails_before_rest_gateway_starts(self, io_run):
         with pytest.raises(AKConfigError, match="identity block"):
             AWSWebsocketAPI.run()
         io_run.assert_not_called()
 
-    def test_direct_mode_never_reaches_io_handler(self, monkeypatch, static_identity):
-        from agentkernel.pipeline.io_handler import IOHandler
+    @pytest.mark.parametrize("transport", ["in_memory", "kafka"])
+    def test_a_transport_other_than_sqs_is_refused_before_anything_starts(self, monkeypatch, static_identity, transport):
+        """The chat route sends each frame with SQSHandler: on another transport it would go nowhere (#959)."""
+        from agentkernel.pipeline.rest_gateway import RESTGateway
+        from agentkernel.pipeline.transport.base import QueueTransportFactory
 
         io_run = MagicMock()
-        monkeypatch.setattr(IOHandler, "run", io_run)
-        monkeypatch.setattr(RESTAPI, "run", classmethod(lambda cls, handlers=None: None))
+        monkeypatch.setattr(RESTGateway, "run", io_run)
+        monkeypatch.setattr(QueueTransportFactory, "resolve_type", staticmethod(lambda: transport))
 
-        AWSWebsocketAPI.run()  # the module's stub config declares no queues: in_memory
+        with pytest.raises(AKConfigError, match="needs execution.queues.type sqs"):
+            AWSWebsocketAPI.run()
 
         io_run.assert_not_called()

@@ -142,8 +142,8 @@ deleted).
   (with `WWW-Authenticate: Bearer`) to the anonymous principal, and refuses to construct without an
   `identity` block (`AKConfigError`):
   it is the base of `ThreadRESTRequestHandler`, `ScheduleRESTRequestHandler` and
-  `AGUIRequestHandler`, and `AgentThreadRequestHandler` and `ThreadRequestHandler` apply the same
-  rule in their own `__init__`. The chat routes run an anonymous caller as the anonymous
+  `AGUIPipelineRequestHandler`, and `ThreadRequestHandler` applies the same rule in its own
+  `__init__`. The chat routes run an anonymous caller as the anonymous
   principal. A `user_id` in a request body is a 400 (`user_id is not a request field; the acting
   user comes from the credential`).
 - **The other surfaces**: WebSocket handshakes (`pipeline/ws/handler.py`, the ECS
@@ -505,11 +505,11 @@ deleted).
   follows the same three rules: ask the gate before committing anything, answer a hidden agent
   exactly as an agent it does not serve, and decide among the agents it serves
   (`visible_agents(principal, descriptors)`) when that set is fixed.
-- **The precheck before the queue** (`pipeline/request_handler.py`, iteration 19):
-  `RestHandler._availability_refusal(body)` asks `ensure_agent_available(body.agent,
+- **The precheck before the queue** (`pipeline/client.py`, iteration 19):
+  `PipelineClient._availability_refusal(body)` asks `ensure_agent_available(body.agent,
   body.principal, surface=body.surface)` in the registry-wide form, off the event loop, and
   returns the status and message the runner would have answered; `_reject_unavailable` raises it
-  as `HTTPException(status, detail={"error", "session_id"})`, and `RestHandler.request` (the A2A
+  as `HTTPException(status, detail={"error", "session_id"})`, and `PipelineClient.request` (the A2A
   and MCP path) returns it as a `QueuedReply`. It runs once per request, before a file is
   offloaded or anything is enqueued (`RequestHandler.run_chat`, and `_enqueue_and_wait` unless
   its caller asked: `admitted=True`). Two requests are left to the runner, which asks in any
@@ -558,9 +558,7 @@ deleted).
   `conn:` one (a failed delete logs the error's type only), `release_for` is the never-raising
   classmethod, and `release_unclaimed` (async) and `released_on_error` (an async context manager) are
   what a surface uses for a request it answers without a run: the pipeline router wraps everything
-  before the send to the queue, the direct REST and thread routes release once the in-process reply is
-  in (`AgentRESTRequestHandler._reply`) or the stream never starts (`_stream_reply`), and AG-UI's
-  `_run` (direct and queued) before its hand-off. Only a `422` (FastAPI refuses the body after the
+  before the send to the queue, and so do the thread route and AG-UI's `_run` before their hand-off. Only a `422` (FastAPI refuses the body after the
   dependency ran) or a request that changes a record without a run leaves an entry to its TTL. **Retention is explicit at each surface**, never inside authentication: the identity
   dependency (HTTP requests that can start a run: REST, A2A, AG-UI, threads), the MCP
   executor (each tool call, from the verified access token's token, deleted once the reply is in and
@@ -583,7 +581,7 @@ deleted).
   **Release**: `Runtime.run` / `Runtime.stream` call `release_for` off the loop in their `finally`
   (after a gate refusal too); `AgentRunner.process` in its `finally`, reading the body principal only
   when it names a `credential_ref`, so a redelivered message finds none. `AgentRunner._validate_credential_store`
-  (from `AgentRunner.run` and `IOHandler._validate_topology`) refuses an `in_memory` store on a broker,
+  (from `AgentRunner.run` and `RESTGateway._validate_topology`) refuses an `in_memory` store on a broker,
   through `require_shared_store`. `AgentRunner._build_credentials()` then builds the capability
   (`CredentialManager.get()`) before the worker takes a message, so a missing encryption key or
   default client secret stops it at startup; the GCP agent runner calls both too.

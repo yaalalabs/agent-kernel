@@ -3,7 +3,7 @@
 This is the entry point behind the chart's agent-runner Deployment. The sandbox capability is
 enabled in config.yaml, so Agent Kernel attaches the sandbox tools and their usage guidance
 automatically; sandbox executions leave this pod as queue messages (the 'queue' broker
-flavor) and run in pods the sandbox worker creates. The REST side lives in app_io_handler.py.
+flavor) and run in pods the sandbox worker creates. The REST side lives in app_rest_gateway.py.
 """
 
 from agentkernel.openai import OpenAIModule

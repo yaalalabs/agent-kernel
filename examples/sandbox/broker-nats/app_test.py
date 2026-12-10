@@ -23,7 +23,7 @@ import pytest
 HERE = Path(__file__).parent
 KIND_CLUSTER = "ak-sandbox-nats"
 KUBE_CONTEXT = f"kind-{KIND_CLUSTER}"
-IMAGES = ["ak-sbx-io-handler:dev", "ak-sbx-agent-runner:dev", "ak-sbx-sandbox-worker:dev"]
+IMAGES = ["ak-sbx-rest-gateway:dev", "ak-sbx-agent-runner:dev", "ak-sbx-sandbox-worker:dev"]
 API_PORT = 18080
 API_URL = f"http://localhost:{API_PORT}"
 # Separate sessions so no test can pass on conversation memory: the sandbox pod's hostname
@@ -98,7 +98,14 @@ def deployment():
         )  # fmt: skip
 
         port_forward = subprocess.Popen(
-            ["kubectl", "--context", KUBE_CONTEXT, "port-forward", "service/ak-agent-kernel-io", f"{API_PORT}:80"],
+            [
+                "kubectl",
+                "--context",
+                KUBE_CONTEXT,
+                "port-forward",
+                "service/ak-agent-kernel-rest-gateway",
+                f"{API_PORT}:80",
+            ],
             stdout=sys.stdout,
             stderr=sys.stderr,
         )

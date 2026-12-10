@@ -1,6 +1,6 @@
-from agentkernel.api import RESTAPI
 from agentkernel.core import ToolContext
 from agentkernel.openai import OpenAIModule, OpenAIToolBuilder
+from agentkernel.pipeline import RESTGateway
 from agents import Agent, ModelSettings
 from openai.types.shared import Reasoning
 
@@ -39,4 +39,4 @@ billing = Agent(
 OpenAIModule([billing])
 
 if __name__ == "__main__":
-    RESTAPI.run()
+    RESTGateway.run()

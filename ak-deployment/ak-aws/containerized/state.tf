@@ -42,8 +42,8 @@ locals {
     {
       "${upper(local.default_gateway_endpoint.method)} ${local.default_gateway_endpoint.path}" = local.default_gateway_endpoint
     },
-    # Multipart chat is only served in DIRECT (non-queue) REST mode; skip in queue/WebSocket modes (would 404).
-    (!var.queue_mode && !local.is_websocket_mode) ? {
+    # Multipart chat: the REST service saves the uploads and queues only their ids (#871). Not in WebSocket mode.
+    !local.is_websocket_mode ? {
       "${upper(local.multipart_gateway_endpoint.method)} ${local.multipart_gateway_endpoint.path}" = local.multipart_gateway_endpoint
     } : {}
   )
@@ -83,7 +83,7 @@ locals {
 
   rest_endpoints_map = merge(
     local.gateway_endpoints_map,
-    var.queue_mode && var.execution_mode == "rest_async" ? {
+    var.execution_mode == "rest_async" ? {
       "GET ${local.default_endpoint_path}" = local.poll_gateway_endpoint
     } : {},
   )
@@ -102,7 +102,7 @@ module "vpc" {
 
 check "sse_requires_streaming_response_store" {
   assert {
-    condition = !(var.queue_mode && var.execution_mode == "rest_sync" && var.message_type == "delta") || (
+    condition = !(var.execution_mode == "rest_sync" && var.message_type == "delta") || (
       var.create_redis_cluster || var.create_valkey_cluster
     )
     error_message = "[IMPORTANT] SSE (execution_mode = \"rest_sync\" with message_type = \"delta\") needs a response store that can stream chunks. This deployment creates neither a Redis nor a Valkey cluster, so unless execution.response_store in config.yaml points at an external Redis or Valkey, the service will fail at startup. Set create_redis_cluster = true or create_valkey_cluster = true."
@@ -139,7 +139,7 @@ module "docker_image" {
 
 # Agent Runner Docker Image (optional - only if package_path is provided)
 module "agent_runner_docker_image" {
-  count       = var.queue_mode && var.agent_runner.package_path != null ? 1 : 0
+  count       = var.agent_runner.package_path != null ? 1 : 0
   source      = "yaalalabs/ak-common/aws//modules/ecr"
   version     = "0.10.2"
   prefix      = "${var.prefix}-runner"

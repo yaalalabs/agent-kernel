@@ -1,6 +1,6 @@
 """REST service entrypoint: chat ingress plus the scheduled-task management routes.
 
-`IOHandler.run()` starts the two peer threads this container needs — the REST API and the
+`RESTGateway.run()` starts the two peer threads this container needs — the REST API and the
 output-queue consumer. The schedule routes are not mounted from config, so they are passed as
 `handlers` and served alongside the API's own chat route.
 
@@ -14,8 +14,8 @@ request created it, and the management routes serve the caller's own tasks. The 
 build without the block.
 """
 
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.schedule import ScheduleRESTRequestHandler
 
 if __name__ == "__main__":
-    IOHandler.run(handlers=[ScheduleRESTRequestHandler()])
+    RESTGateway.run(handlers=[ScheduleRESTRequestHandler()])

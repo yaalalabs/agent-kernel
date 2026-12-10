@@ -28,16 +28,16 @@ locals {
     var.ssm_enabled ? {
       AK_SECRET__PREFIX = var.prefix
     } : {},
-    # Queue mode — inject queue URLs and batch size
-    var.queue_mode ? {
+    # The queue URLs and batch size
+    {
       AK_EXECUTION__QUEUES__INPUT__URL  = var.input_queue_url
       AK_EXECUTION__QUEUES__OUTPUT__URL = var.output_queue_url
       AK_EXECUTION__QUEUES__BATCH_SIZE  = tostring(var.queue_config.batch_size)
-    } : {},
-    # Response store is only used in REST queue modes (not WebSocket). Connection detail only:
+    },
+    # The response store is only used in REST modes (not WebSocket). Connection detail only:
     # AK_EXECUTION__RESPONSE_STORE__TYPE is never injected, so config.yaml picks the backend, exactly
     # like thread.type and schedule.store.type above.
-    (var.queue_mode && !var.websocket_mode) ? merge(
+    !var.websocket_mode ? merge(
       {
         AK_EXECUTION__RESPONSE_STORE__DYNAMODB__TABLE_NAME = var.response_store_table_name
       },

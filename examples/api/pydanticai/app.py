@@ -2,6 +2,7 @@ from agentkernel import Agent as AKAgent
 from agentkernel import PreHook, Session
 from agentkernel.api import RESTAPI
 from agentkernel.core.model import AgentReply, AgentRequest, AgentRequestAny, AgentRequestText
+from agentkernel.pipeline import RESTGateway
 from agentkernel.pydanticai import PydanticAIModule, PydanticAIToolBuilder
 from fastapi import APIRouter
 from pydantic_ai import Agent
@@ -122,7 +123,7 @@ class RAGPreHook(PreHook):
 PydanticAIModule([triage_agent, general_agent, support_agent]).pre_hook(support_agent, [RAGPreHook()])
 
 # Entry point referenced by the Dockerfile (from app import runner; runner()).
-runner = RESTAPI.run
+runner = RESTGateway.run
 
 if __name__ == "__main__":
     runner()

@@ -1,7 +1,7 @@
+dist-rest-service
+dist-agent-runner
 .terraform
 requirements.txt
-dist
-dist.zip
 *.tfstate
 *.tfstate.backup
 .venv

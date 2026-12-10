@@ -21,8 +21,8 @@ from agentkernel.integration.adapter.webhook import WebhookRESTRequestHandler
 from agentkernel.integration.agui.queue_handler import AGUIPipelineRequestHandler
 from agentkernel.integration.thread import ConversationThreadManager, ThreadRequestHandler
 from agentkernel.pipeline.agent_runner import StreamAgentRunner
-from agentkernel.pipeline.io_handler import IOHandler
 from agentkernel.pipeline.response_handler import ResponseHandler
+from agentkernel.pipeline.rest_gateway import RESTGateway
 from agentkernel.pipeline.thread_runner import ThreadRunner
 from agentkernel.pipeline.transport.sqs import SQSTransport, SQSTransportConsumer
 from agentkernel.pipeline.ws.base import WebSocketHandlerABC
@@ -179,7 +179,7 @@ class _WebhookAdapter(InboundAdapter):
 
 
 class TestMount:
-    """Surfaces the old ECS IO container could not host now mount on it through IOHandler."""
+    """Surfaces the old ECS IO container could not host now mount on it through RESTGateway."""
 
     @pytest.fixture
     def ecs_config(self, monkeypatch):
@@ -202,12 +202,12 @@ class TestMount:
 
     def test_webhook_agui_and_thread_handlers_mount(self, monkeypatch, ecs_config):
         server_config = MagicMock()
-        monkeypatch.setattr("agentkernel.pipeline.io_handler.uvicorn.Config", server_config)
-        monkeypatch.setattr("agentkernel.pipeline.io_handler.uvicorn.Server", MagicMock())
-        monkeypatch.setattr(IOHandler, "_install_signal_handlers", classmethod(lambda cls, server: None))
+        monkeypatch.setattr("agentkernel.pipeline.rest_gateway.uvicorn.Config", server_config)
+        monkeypatch.setattr("agentkernel.pipeline.rest_gateway.uvicorn.Server", MagicMock())
+        monkeypatch.setattr(RESTGateway, "_install_signal_handlers", classmethod(lambda cls, server: None))
         monkeypatch.setattr(ThreadRunner, "run", staticmethod(lambda tasks, max_workers=None, exit_on_shutdown=True: None))
 
-        IOHandler.run(
+        RESTGateway.run(
             handlers=[WebhookRESTRequestHandler(_WebhookAdapter(), producer=MagicMock()), AGUIPipelineRequestHandler()],
             request_handler=ThreadRequestHandler(),
         )

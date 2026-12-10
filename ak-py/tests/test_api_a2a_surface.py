@@ -321,7 +321,7 @@ class TestCardsFromTheRegistry:
         assert [record.getMessage() for record in caplog.records if record.name == "ak.a2a"] == []
 
     def test_no_empty_surface_warning_when_the_registry_knows_no_agent(self, _fresh_a2a, descriptor_only_registry, caplog):
-        """That case is the host's to report (IOHandler names the fix for it); the surface does not say it twice."""
+        """That case is the host's to report (RESTGateway names the fix for it); the surface does not say it twice."""
         with caplog.at_level("WARNING", logger="ak.a2a"):
             with Runtime(InMemorySessionStore(), registry=descriptor_only_registry([])):
                 assert A2A.get_agent_names() == []
@@ -387,9 +387,9 @@ class TestReset:
             assert A2A.get_descriptor("first") is None
 
     def test_the_executors_and_the_queue_client_are_built_again(self, _fresh_a2a, monkeypatch):
-        from agentkernel.pipeline import request_handler
+        from agentkernel.pipeline import client
 
-        monkeypatch.setattr(request_handler, "RestHandler", type("_Client", (), {}))
+        monkeypatch.setattr(client, "PipelineClient", type("_Client", (), {}))
         A2A.reset()
         executor, client = A2A.get_executor(AGENT), A2A.get_client()
 

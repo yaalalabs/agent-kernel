@@ -2,8 +2,8 @@
 {{/*
 Queue-depth autoscaling for the runner tier (KEDA is a documented prerequisite). The trigger
 follows the transport: Kafka consumer lag, NATS JetStream stream pending, or SQS queue length.
-LLM-bound work idles the CPU while requests back up, so queue depth is the signal here; the io
-tier scales on plain CPU (ioHandler.autoscaling).
+LLM-bound work idles the CPU while requests back up, so queue depth is the signal here; the REST gateway
+tier scales on plain CPU (restGateway.autoscaling).
 */}}
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject

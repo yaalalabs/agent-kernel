@@ -1,7 +1,7 @@
 # Open Agent Kernel over the AG-UI protocol
 
 This package contains a demo of an Open Agent Kernel agent driven over [AG-UI](https://github.com/ag-ui-protocol/ag-ui),
-an event-based protocol for talking to a user-facing frontend. The app mounts `AGUIRequestHandler`
+an event-based protocol for talking to a user-facing frontend. The app mounts `AGUIPipelineRequestHandler`
 (see `app.py`), which is what enables the AG-UI surface; the `agui` block in `config.yaml` only
 parameterizes it.
 
@@ -109,7 +109,7 @@ type.
 
 ## Authorization
 
-AG-UI has no open mode: `AGUIRequestHandler` refuses to construct without an `identity` block in
+AG-UI has no open mode: `AGUIPipelineRequestHandler` refuses to construct without an `identity` block in
 `config.yaml`, because its routes run agents on a caller's behalf. The block names the identity
 provider that turns the bearer token into the run's principal. Here it is the `static` provider with
 one credential mapped to the principal `demo-user`; the credential's value is not in the file but
@@ -198,8 +198,7 @@ if the 📎 button does nothing at all, the frontend was not rebuilt — run `./
 ## Two ways to run it
 
 The agent runs on the **queue pipeline** either way — `app.py` mounts `AGUIPipelineRequestHandler`,
-not the direct `AGUIRequestHandler`, so a slow model never holds the web connection and a failed run
-can be redelivered. What changes between the two modes is how many processes that takes.
+so a slow model never holds the web connection and a failed run can be redelivered. What changes between the two modes is how many processes that takes.
 
 **The frontend is identical in both.** That is the point worth noticing: same routes, same events,
 same order. Nothing in `frontend/` knows where the agent ran.
@@ -212,7 +211,7 @@ same order. Nothing in `frontend/` knows where the agent ran.
 | To run | `python app.py` | two terminals + Docker |
 | Shows | the wiring | the topology the design is for |
 
-Mode A is the default because it costs nothing: `IOHandler` runs the API, the response handler and
+Mode A is the default because it costs nothing: `RESTGateway` runs the API, the response handler and
 the agent runner as threads in one process, so there is nothing to install and **no Docker**. Mode B
 needs a broker and a Redis-compatible store; the example ships a compose file for them.
 
@@ -247,28 +246,13 @@ Three terminals, all from `examples/api/agui`:
     # terminal 3 — the UI, unchanged from mode A
     cd frontend && npm run dev            # http://localhost:5173
 
-Wait for terminal 1 to log `IOHandler starting: … topology=multi-process` and terminal 2 to log
+Wait for terminal 1 to log `RESTGateway starting: … topology=multi-process` and terminal 2 to log
 `Stream AGUI_REQUESTS provisioned` before sending anything.
 
 Then use the UI exactly as in mode A — same URL, same events. What to watch for is in
 [Checking mode B by hand](#checking-mode-b-by-hand).
 
 Stop the containers with `docker compose down -v`.
-
-### Using the direct handler instead
-
-`AGUIRequestHandler` runs the agent inside the SSE request. It needs no queue and no store, which
-makes it the smaller thing to reason about for a demo or low traffic:
-
-```python
-from agentkernel.agui import AGUIRequestHandler
-from agentkernel.api import RESTAPI
-
-RESTAPI.run(handlers=[AGUIRequestHandler()])
-```
-
-The routes and the events are the same; what you give up is retries and scaling the agent apart
-from the web tier.
 
 `./build.sh` also builds the frontend when it is run locally, so `GET /` on :8000 serves the UI. It
 skips that step in CI (`$CI` is set there): the `/agui` routes and `app_test.py` do not need the built
@@ -291,7 +275,7 @@ Install local dependencies in development mode using:
 **On a branch where the `agui` extra is not yet released, use `./build.sh local`.** The plain form
 resolves `agentkernel` from PyPI, where the version matches but the `agui` extra does not exist yet —
 and uv drops an unknown extra silently rather than failing, so the install appears to succeed and then
-`AGUIRequestHandler` raises `ValueError: AG-UI support requires the 'ag-ui-protocol' package`.
+`AGUIPipelineRequestHandler` raises `ValueError: AG-UI support requires the 'ag-ui-protocol' package`.
 `./build.sh local` resolves against `../../../ak-py/dist`, so run `ak-py/build.sh` first if that
 directory is empty or stale.
 
@@ -391,8 +375,7 @@ something mode A structurally cannot show you:
 2. **The conversation survives the hop.** Add a task, then ask how many are left. Terminal 2 reads
    the history from Valkey, not from the process that took the request.
 3. **A failed run is retried.** Kill terminal 2 mid-answer and restart it. The queue redelivers and
-   the answer still arrives — watch `receive_count` climb. Under the direct handler that run is
-   simply lost with the connection.
+   the answer still arrives — watch `receive_count` climb.
 4. **A bad topology is refused at boot.** Set `execution.response_store.type: dynamodb` in
    `config.broker.yaml` and restart terminal 1: it exits naming the store, rather than accepting a
    request whose answer could never come back. DynamoDB has no blocking read, so it cannot carry a

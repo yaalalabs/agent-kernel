@@ -67,11 +67,11 @@ class CloudRun:
     @classmethod
     def run(cls, handlers: list[RESTRequestHandler] | None = None) -> None:
         """
-        Start the Cloud Run HTTP server through the pipeline's ``IOHandler``.
+        Start the Cloud Run HTTP server through the pipeline's ``RESTGateway``.
 
         Registers any custom routes added via :meth:`register`, then starts the pipeline's IO
-        process. With no arguments on the default ``in_memory`` transport this is exactly the
-        single-process topology ``RESTAPI.run()`` started before. On a broker transport it is the
+        process. With no arguments on the default ``in_memory`` transport this is the whole
+        single-process pipeline. On a broker transport it is the
         queue-mode edge (REST API plus response handler), which needs a shared response store.
         This is the entry point equivalent of ``Lambda.handler()`` for AWS.
 
@@ -91,12 +91,12 @@ class CloudRun:
         cls.reject_undeliverable_modes()
 
         from ...api.http import RESTAPI
-        from ...pipeline.io_handler import IOHandler
+        from ...pipeline.rest_gateway import RESTGateway
 
         cls._log.info("Agent Kernel Cloud Run service starting")
         if cls._router.routes:
             RESTAPI.add(cls._router)
-        IOHandler.run(handlers=handlers)
+        RESTGateway.run(handlers=handlers)
 
     @classmethod
     def reject_undeliverable_modes(cls) -> None:
@@ -105,7 +105,7 @@ class CloudRun:
         In ``async`` and ``realtime`` modes a reply is pushed to the instance that holds the
         client's socket, by that instance's address. Cloud Run instances are not individually
         addressable, so on a broker transport, where the runner is another instance, the reply
-        could never arrive. On ``in_memory`` everything is one process and ``IOHandler`` applies
+        could never arrive. On ``in_memory`` everything is one process and ``RESTGateway`` applies
         its own checks.
 
         :raises AKConfigError: If the configured mode cannot be delivered.

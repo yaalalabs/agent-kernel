@@ -1,14 +1,14 @@
-{{- if .Values.ioHandler.enabled }}
+{{- if .Values.restGateway.enabled }}
 {{/*
-ClusterIP in front of the io tier: the backend for the Gateway API route (or the LB fallback)
+ClusterIP in front of the REST gateway tier: the backend for the Gateway API route (or the LB fallback)
 and the in-cluster REST address.
 */}}
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "agent-kernel.fullname" . }}-io
+  name: {{ include "agent-kernel.fullname" . }}-rest-gateway
   labels:
-    {{- include "agent-kernel.labels" (dict "root" . "component" "io-handler") | nindent 4 }}
+    {{- include "agent-kernel.labels" (dict "root" . "component" "rest-gateway") | nindent 4 }}
 spec:
   type: ClusterIP
   ports:
@@ -17,7 +17,7 @@ spec:
       targetPort: http
       protocol: TCP
   selector:
-    {{- include "agent-kernel.selectorLabels" (dict "root" . "component" "io-handler") | nindent 4 }}
+    {{- include "agent-kernel.selectorLabels" (dict "root" . "component" "rest-gateway") | nindent 4 }}
 {{- end }}
 {{- if .Values.wsGateway.enabled }}
 ---

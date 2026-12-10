@@ -1,6 +1,6 @@
 """The agents, shared by both Container Apps.
 
-The agent runner (app_agent_runner.py) executes them. The edge (app_io_handler.py) registers them
+The agent runner (app_agent_runner.py) executes them. The edge (app_rest_gateway.py) registers them
 too, so its agent list and request checks see the same names. Named app_agents rather than agents so
 it does not shadow the openai-agents ``agents`` package it imports.
 """

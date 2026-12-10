@@ -31,7 +31,7 @@ from agentkernel.core.config import AKConfig
 from agentkernel.core.model import AgentDescriptor, AgentReplyText, AgentSkillDescriptor, Principal
 from agentkernel.core.runtime import Runtime
 from agentkernel.identity import IdentityProviderFactory, RequestAuthenticator
-from agentkernel.pipeline.request_handler import QueuedReply
+from agentkernel.pipeline.client import QueuedReply
 from agentkernel.secret import SecretManager
 
 AGENT = "triage"
@@ -57,7 +57,7 @@ class RecordingEventQueue(EventQueue):
 
 
 def _reply(text="hi") -> QueuedReply:
-    _status, body = ResponseBuilder.build_response(200, "ctx-1", rest_api_mode=False, result=AgentReplyText(response=text))
+    _status, body = ResponseBuilder.build_response(200, "ctx-1", result=AgentReplyText(response=text))
     return QueuedReply(request_id="r1", status_code=200, body=body)
 
 

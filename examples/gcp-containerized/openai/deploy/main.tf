@@ -19,7 +19,6 @@ module "containerized_agents" {
   region               = var.region
   product_display_name = "AK OpenAI Containerized Example"
   container_port       = 8000
-  create_redis_cluster = true
   gateway_endpoints = [
     {
       path           = "app",

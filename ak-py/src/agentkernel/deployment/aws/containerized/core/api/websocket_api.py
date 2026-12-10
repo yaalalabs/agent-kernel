@@ -14,14 +14,14 @@ from pydantic import BaseModel
 
 from ......api.handler import RESTRequestHandler
 from ......api.http import RESTAPI
-from ......core.chat_service import ChatService
 from ......core.config import AKConfig
 from ......core.logger import TRACE, TraceStage
-from ......core.model import BaseRequest, BaseRunRequest, Principal, StreamChunk
+from ......core.model import BaseRequest, BaseRunRequest, Principal
 from ......core.util.factory import AKConfigError
 from ......identity.errors import AuthenticationError
 from ......identity.provider.base import RequestContext
 from ......identity.provider.request import RequestAuthenticator
+from ......pipeline.attachments import AttachmentOffloader
 from ......pipeline.transport.base import QueueTransportFactory
 from ....core.sqs_handler import SQSHandler
 from ....core.websocket_service import AWSWebSocketHandler, WebSocketConnectionStore
@@ -218,8 +218,8 @@ class ECSWebSocketRequestHandler(ECSWebSocketHandlerBase):
     """ECS + API Gateway WebSocket application handler (async mode): the built-in chat route plus custom routes.
 
     Framework-managed (not a subclassing extension point); the principal is resolved from the connection store, not
-    re-authenticated per frame. Chat has two paths by config: queue mode enqueues to SQS (never touches ChatService),
-    direct mode runs ChatService inline and broadcasts the reply. Custom routes are registered via
+    re-authenticated per frame. Chat enqueues each frame to SQS; the Response Handler pushes the reply back over the
+    connection. Custom routes are registered via
     ``@AWSWebsocketAPI.register`` and must also be declared in Terraform ``ws_routes``.
     """
 
@@ -267,17 +267,10 @@ class ECSWebSocketRequestHandler(ECSWebSocketHandlerBase):
         self._log = logging.getLogger("ak.ecs.ws_handler")
 
         self._custom_routes: dict[str, Callable] = dict(custom_routes or {})
-        self._chat_service: ChatService | None = None
-
-    def _is_queue_mode(self) -> bool:
-        """True when an input queue is configured (enqueue mode); False for direct mode."""
-        return self._config.execution.queues.input.url is not None
-
-    def get_chat_service(self) -> ChatService:
-        """Lazily create the ChatService used for direct (non-queue) mode."""
-        if self._chat_service is None:
-            self._chat_service = ChatService()
-        return self._chat_service
+        # Every chat frame crosses SQS, whose message limit is far below api.max_file_size: file bytes are saved to
+        # the attachment store and only their ids are queued.
+        self._attachments = AttachmentOffloader(transport_type="sqs")
+        self._attachments.warn_if_uploads_refused(self._log)
 
     def get_router(self) -> APIRouter:
         """Return an APIRouter: chat at ``POST /ws/chat`` plus each registered custom route at ``POST /ws/<route>``."""
@@ -373,7 +366,7 @@ class ECSWebSocketRequestHandler(ECSWebSocketHandlerBase):
         )
 
     async def _enqueue_chat(self, body: BaseRunRequest, user_id: str, request_id: str | None, session_id: str, endpoint_url: str) -> JSONResponse:
-        """Queue mode: send to the input queue; the shared ResponseHandler pushes the reply."""
+        """Send the frame to the input queue; the shared ResponseHandler pushes the reply."""
         self._log.info(f"Enqueuing WS chat request: request_id={request_id}, session_id={session_id}, user_id={user_id}")
 
         self._log.log(TRACE, "[%s] request_id=%s", TraceStage.INPUT_ENQUEUED, request_id)
@@ -392,58 +385,12 @@ class ECSWebSocketRequestHandler(ECSWebSocketHandlerBase):
         response["request_id"] = request_id
         return JSONResponse(status_code=200, content=response)
 
-    async def _process_chat_direct(self, body: BaseRunRequest, user_id: str, endpoint_url: str) -> JSONResponse:
-        """Direct (non-queue) mode: run the agent inline and broadcast the reply over the connection."""
-        self._log.info(f"Processing WS chat request inline (direct mode) for user_id={user_id}")
-
-        # ChatService(rest_api_mode=False) returns (status_code, response_dict)
-        status_code, res_body = await self.get_chat_service().process_async_chat_request(body)
-        message = res_body if isinstance(res_body, dict) else {"response": res_body}
-
-        await self._offload(
-            self.get_websocket_handler().broadcast,
-            endpoint_url=endpoint_url,
-            message=message,
-            user_id=user_id,
-            message_type=AWSWebSocketHandler.MessageType.CHAT_RESPONSE,
-        )
-        return self.build_success_http_response("Request processed successfully", user_id=user_id, status_code=status_code)
-
-    async def _process_chat_direct_stream(self, body: BaseRunRequest, user_id: str, endpoint_url: str) -> JSONResponse:
-        """Direct (non-queue) mode, async + delta: run the agent inline and broadcast each chunk as it's produced."""
-        self._log.info(f"Streaming WS chat request inline (direct mode) for user_id={user_id}")
-        session_id = body.session_id
-        try:
-            stream = await self.get_chat_service().process_stream_chat_async(req=body, sse_format=False)
-            async for raw_chunk in stream:
-                chunk_dict = json.loads(raw_chunk)
-                await self._offload(
-                    self.get_websocket_handler().broadcast,
-                    endpoint_url=endpoint_url,
-                    message=chunk_dict,
-                    user_id=user_id,
-                    message_type=AWSWebSocketHandler.MessageType.STREAM_CHUNK,
-                )
-            return self.build_success_http_response("Stream completed successfully", user_id=user_id)
-        except Exception as e:
-            self._log.exception(f"Stream direct request failed: {e}")
-            try:
-                error_chunk = StreamChunk(error=str(e), done=True).model_dump(exclude_none=True)
-                if session_id:
-                    error_chunk["session_id"] = session_id
-                await self._offload(
-                    self.get_websocket_handler().broadcast,
-                    endpoint_url=endpoint_url,
-                    message=error_chunk,
-                    user_id=user_id,
-                    message_type=AWSWebSocketHandler.MessageType.STREAM_CHUNK,
-                )
-            except Exception:
-                self._log.warning("Failed to broadcast stream error chunk")
-            return self.build_error_http_response(500, "Stream request processing failed", user_id=user_id)
-
     async def _handle_chat(self, request: Request) -> JSONResponse:
-        """Handle a chat frame: enqueue it (queue mode) or run the agent inline (direct mode)."""
+        """Handle a chat frame: enqueue it; the shared Response Handler pushes the reply over the connection.
+
+        File bytes are saved to the attachment store first and only their ids ride the queue; files that cannot be
+        saved where the agent runner reads them are answered with a 400 naming the reason.
+        """
         try:
             ctx = await self.build_route_context(request, is_chat_request=True)
 
@@ -459,11 +406,13 @@ class ECSWebSocketRequestHandler(ECSWebSocketHandlerBase):
             body.principal = ctx.principal
             # A chat frame is a REST-family request: only an agent on `rest` is served to it.
             body.surface = "rest"
-            if self._is_queue_mode():
-                return await self._enqueue_chat(body, ctx.user_id, ctx.message.request_id, session_id, ctx.endpoint_url)
-            if self._config.execution.is_delta:
-                return await self._process_chat_direct_stream(body, ctx.user_id, ctx.endpoint_url)
-            return await self._process_chat_direct(body, ctx.user_id, ctx.endpoint_url)
+            try:
+                # Saving waits on the store, so it runs off the event loop as the enqueue does.
+                await self._offload(self._attachments.offload, body)
+            except ValueError as e:
+                self._log.warning(f"Refused WebSocket chat frame: request_id={ctx.message.request_id}: {e}")
+                return self.build_error_http_response(400, str(e), user_id=ctx.user_id)
+            return await self._enqueue_chat(body, ctx.user_id, ctx.message.request_id, session_id, ctx.endpoint_url)
         except self.WSRouteError as e:
             return self.build_error_http_response(e.status_code, e.message)
         except Exception as e:
@@ -549,19 +498,24 @@ class AWSWebsocketAPI(RESTAPI):
     def run(cls, handlers: list[RESTRequestHandler] | None = None) -> None:
         """Start the WebSocket API server with the system handler plus the chat/custom-route application handler.
 
-        With a queue transport configured, this process is the pipeline's IO tier: ``IOHandler`` serves
-        the same routes and runs the Response Handler beside them, pushing replies through API Gateway
-        to each message's ``endpoint_url``. Without one (direct mode), the API alone is served.
+        This process is the pipeline's web tier: ``RESTGateway`` serves the routes and runs the Response
+        Handler beside them, pushing replies through API Gateway to each message's ``endpoint_url``.
 
         :param handlers: Optional REST handlers mounted alongside the defaults, which are always served.
-        :raises AKConfigError: If no identity block is configured (raised before any thread starts).
+        :raises AKConfigError: If the transport is not ``sqs``, or no identity block is configured (both
+            raised before any thread starts).
         """
+        transport = QueueTransportFactory.resolve_type()
+        if transport != "sqs":
+            # The chat route sends each frame with SQSHandler (`_enqueue_chat`): on any other transport it would go nowhere.
+            raise AKConfigError(
+                f"AWSWebsocketAPI serves API Gateway WebSocket on ECS and needs execution.queues.type sqs, not '{transport}'; "
+                "for WebSocket on one machine use RESTGateway.run() with execution.mode async"
+            )
         system_handler, app_handler = cls.get_default_handlers()
         all_handlers = [system_handler, app_handler, *(handlers or [])]
-        if QueueTransportFactory.resolve_type() == "in_memory":
-            return super().run(handlers=all_handlers)
 
-        from ......pipeline.io_handler import IOHandler  # local import, as RESTAPI.run hands off
+        from ......pipeline.rest_gateway import RESTGateway  # local import: the pipeline is reached lazily
 
         # The system handler's own push client: built over the same connection table $connect writes.
-        IOHandler.run(handlers=all_handlers, ws_handler=system_handler.get_websocket_handler())
+        RESTGateway.run(handlers=all_handlers, ws_handler=system_handler.get_websocket_handler())

@@ -3,9 +3,8 @@ import logging
 from agentkernel.framework.openai import OpenAIModule, OpenAIToolBuilder
 from agentkernel.integration.adapter import EdgeLifecycleRESTRequestHandler
 from agentkernel.integration.livekit import LiveKitLifecycleAdapter
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agents.realtime import RealtimeAgent
-
 from voice_guardrails import TypedChatPIIRedactor, VoiceOutputGuardrail
 
 logging.basicConfig(level=logging.INFO)
@@ -37,4 +36,4 @@ support_agent = RealtimeAgent(
 
 
 if __name__ == "__main__":
-    IOHandler.run(handlers=[EdgeLifecycleRESTRequestHandler(LiveKitLifecycleAdapter())])
+    RESTGateway.run(handlers=[EdgeLifecycleRESTRequestHandler(LiveKitLifecycleAdapter())])

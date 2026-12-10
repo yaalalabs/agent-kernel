@@ -161,38 +161,32 @@ variable "rest_service" {
   })
 }
 
-variable "queue_mode" {
-  type        = bool
-  description = "Whether queue mode is enabled"
-  default     = false
-}
-
 variable "input_queue_arn" {
   type        = string
-  description = "SQS Input Queue ARN (queue mode only) — the target EventBridge Scheduler delivers scheduled triggers to"
+  description = "SQS Input Queue ARN — the target EventBridge Scheduler delivers scheduled triggers to"
   default     = null
 }
 
 variable "input_queue_url" {
   type        = string
-  description = "Input queue URL (for queue mode)"
+  description = "Input queue URL"
   default     = null
 }
 
 variable "output_queue_url" {
   type        = string
-  description = "Output queue URL (for queue mode)"
+  description = "Output queue URL"
   default     = null
 }
 
 variable "response_store_table_name" {
   type        = string
-  description = "Response store DynamoDB table name (for queue mode)"
+  description = "Response store DynamoDB table name (null in WebSocket mode)"
   default     = null
 }
 
 variable "queue_config" {
-  description = "Queue configuration for SQS batch size (for queue mode)"
+  description = "Queue configuration for SQS batch size"
   type = object({
     batch_size = number
   })

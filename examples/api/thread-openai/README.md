@@ -1,7 +1,7 @@
 # Open Agent Kernel Conversation Threads with OpenAI Agent SDK Agents on a REST API
 
 This package contains a demo of Open Agent Kernel Conversation Thread Support with an agent built using the OpenAI
-Agents SDK. The app mounts `AgentThreadRequestHandler` (see `app.py`), which is what enables persistent
+Agents SDK. The app passes `ThreadRequestHandler` to `RESTGateway.run(request_handler=...)` (see `app.py`), which is what enables persistent
 conversation threads; the `thread` block in `config.yaml` selects the store backend. Every chat request must
 carry a bearer token (all chat routes here are the thread handler's, and a thread belongs to the caller), a
 thread is auto-created for each new `session_id`, and the full conversation history is readable over REST.

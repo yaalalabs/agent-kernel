@@ -50,51 +50,47 @@ ak-py/src/agentkernel/
 │   └── hook.py
 ├── api/                     # API layers
 │   ├── handler.py           # REST API handler
-│   ├── http.py              # RESTAPI class (run() delegates to pipeline IOHandler: see activation rule)
+│   ├── http.py              # RESTAPI: assembles the app (build_app, add); RESTGateway serves it (#959)
 │   ├── a2a/                 # Agent-to-Agent server on a2a-sdk 1.2.3, A2A 1.0 only (#762): the SDK's
 │   │                        #   create_rest_routes + create_agent_card_routes per agent (no /v1, no
-│   │                        #   /{tenant}); executor enqueues via RestHandler.request (#780), sends a
+│   │                        #   /{tenant}); executor enqueues via PipelineClient.request (#780), sends a
 │   │                        #   labelled reply as a data part (media_type + metadata.mimeType), raises
 │   │                        #   InternalError on failure; one card per registry descriptor exposed on a2a,
 │   │                        #   built by A2ACardBuilder, whichever process hosts the agent
-│   └── mcp/                 # MCP server (agent tools enqueue via RestHandler.request, #780)
+│   └── mcp/                 # MCP server (agent tools enqueue via PipelineClient.request, #780)
 ├── pipeline/                # Queue execution pipeline (#495): see `pipeline.md`
 │   ├── envelope.py           # QueueMessage + attribute constants, QueueName
 │   ├── consumer.py           # ConsumerLoop: generic batch/retry/permanent-failure machinery
 │   ├── agent_runner.py       # AgentRunner, StreamAgentRunner
 │   ├── response_handler.py   # ResponseHandler
-│   ├── request_handler.py    # RestHandler (relocated; request() is enqueue + wait for A2A/MCP, #780) + pipeline RequestHandler
-│   ├── io_handler.py         # IOHandler: single-/two-process topologies + fail-fasts
-│   ├── thread_runner.py      # ThreadRunner (relocated)
+│   ├── client.py             # PipelineClient: request() is enqueue + wait for A2A/MCP (#780, #959); QueuedReply, ReplyTimeoutError
+│   ├── request_handler.py    # RequestHandler: the REST chat surface (extends PipelineClient)
+│   ├── rest_gateway.py       # RESTGateway: single-/two-process topologies + fail-fasts
+│   ├── thread_runner.py      # ThreadRunner
 │   ├── testing.py            # QueueTransportContract (BYO/conformance test suite)
 │   ├── transport/            # base.py (ABCs + factory), in_memory.py, sqs.py, kafka.py, nats.py, pubsub.py, servicebus.py, bookkeeping.py
 │   ├── response_store/       # base, factory (ResponseStoreFactory), in_memory, redis, valkey, dynamodb
 │   └── ws/                   # gateway tier: base.py (WS ABCs), registry.py, handler.py (/ws), endpoint.py (/internal/push), push.py, gateway.py (entry point)
 ├── deployment/              # Cloud deployment adapters
-│   ├── common/              # Shared across Lambda + ECS
-│   │   ├── thread_runner.py     # SHIM → pipeline/thread_runner.py (keeps os._exit patch target)
-│   │   ├── response_store.py    # SHIM → pipeline/response_store/base.py
-│   │   ├── rest_handler.py      # SHIM → pipeline/request_handler.py (keeps AKConfig patch target)
-│   │   └── websocket_service.py # SHIM → pipeline/ws/base.py
 │   ├── aws/
 │   │   ├── serverless/      # Lambda handlers: Lambda, ResponseHandler, ServerlessAgentRunner, etc.
 │   │   │   └── core/router/ws_lambda.py  # LambdaWSHandler (renamed from BaseWSHandler): subclasses AWSWebSocketHandler, adds Lambda-event parsing only
-│   │   ├── containerized/   # ECS Fargate WebSocket API (queue mode runs the shared pipeline IOHandler/AgentRunner)
+│   │   ├── containerized/   # ECS Fargate WebSocket API (runs the shared pipeline RESTGateway/AgentRunner)
 │   │   │   ├── core/
 │   │   │   │   ├── sqs_consumer.py      # ECSSQSConsumer: extends RawQueueConsumer: SQS poll loop
 │   │   │   │   └── api/
-│   │   │   │       └── websocket_api.py # ECSWebSocketHandlerBase, ECSWebSocketSystemRequestHandler, ECSWebSocketRequestHandler, AWSWebsocketAPI (extends RESTAPI; queue mode hands off to IOHandler)
-│   │   └── core/            # Shared AWS-only: SQSHandler, ResponseStore, websocket_service.py (WebSocketConnectionStore, DynamoDB, AWSWebSocketHandler, API Gateway Management API push, extends WebSocketHandlerABC)
+│   │   │   │       └── websocket_api.py # ECSWebSocketHandlerBase, ECSWebSocketSystemRequestHandler, ECSWebSocketRequestHandler, AWSWebsocketAPI (extends RESTAPI; needs sqs, hands off to RESTGateway)
+│   │   └── core/            # Shared AWS-only: SQSHandler, websocket_service.py (WebSocketConnectionStore, DynamoDB, AWSWebSocketHandler, API Gateway Management API push, extends WebSocketHandlerABC)
 │   ├── azure/               # Azure Functions handler
-│   └── gcp/                 # Cloud Run: CloudRun (akcloudrun.py: run() always starts IOHandler, so the edge in queue mode),
+│   └── gcp/                 # Cloud Run: CloudRun (akcloudrun.py: run() always starts RESTGateway, so the edge on Pub/Sub),
 │                            #   CloudRunAgentRunner (akagentrunner.py: serves Pub/Sub push deliveries on POST /pubsub/push
 │                            #   through PubSubPushReceiver), GCPAuthorizer (akauthorizer.py)
 ├── integration/             # Integrations (messaging platforms + conversation threads + AG-UI)
-│   ├── thread/              # Conversation Thread Support: AgentThreadRequestHandler (direct) and
-│   │                        #   ThreadRequestHandler (queue pipeline), ThreadRecorder,
+│   ├── thread/              # Conversation Thread Support: ThreadRequestHandler (queue pipeline),
+│   │                        #   ThreadRESTRequestHandler (read routes), ThreadRecorder,
 │   │                        #   ConversationThreadManager, models, naming, store/ backends (alias: agentkernel.thread)
-│   ├── agui/                # AG-UI protocol surface: AGUIRequestHandler (routes), queue_handler.py
-│   │                        #   (AGUIPipelineRequestHandler, queue mode), mapping.py
+│   ├── agui/                # AG-UI protocol surface: queue_handler.py (AGUIPipelineRequestHandler,
+│   │                        #   the routes and the run over the queue), mapping.py
 │   │                        #   (StreamEvent -> AG-UI events), run_input.py (RunAgentInput parsing),
 │   │                        #   state.py (shared-state accessors + the state/client-context tools)
 │   │                        #   (alias: agentkernel.agui)

@@ -26,22 +26,8 @@ This deployment uses AWS ECS Fargate to run containerized OAK applications with:
 
 ## Architecture
 
-### Non-Queue Mode (Direct Execution)
-
-```
-┌─────────────┐      ┌─────┐      ┌──────────────┐
-│ API Gateway │─────▶│ ALB │─────▶│ REST Service │
-│   (HTTP)    │      │     │      │  (ECS Task)  │
-└─────────────┘      └─────┘      │              │
-                                   │ • Request    │
-                                   │ • Agent      │
-                                   │ • Response   │
-                                   └──────────────┘
-```
-
-The REST service contains both request handling and agent execution in a single container.
-
-### Queue Mode (Async Execution)
+Every deployment runs a REST service and an agent runner service over SQS. Moving from a single-container
+deployment? See [Migrate to queue mode](https://kernel.yaala.ai/docs/deployment/migrate-to-queue-mode).
 
 ```
 ┌─────────────┐      ┌─────┐      ┌──────────────┐
@@ -109,6 +95,12 @@ module "containerized_agents" {
     package_path = "./dist"
     cpu          = 256
     memory       = 512
+    command      = ["python", "app_rest_service.py"]
+  }
+
+  # Agent Runner (runs the agents; uses the REST service image when it has no package_path or image_uri)
+  agent_runner = {
+    command = ["python", "app_agent_runner.py"]
     environment_variables = {
       OPENAI_API_KEY = var.api_key
     }
@@ -144,8 +136,6 @@ module "containerized_agents" {
     }
   }
 
-  # Enable queue mode
-  queue_mode     = true
   execution_mode = "rest_async"  # rest_sync | rest_async | async | realtime
 
   # Queue configuration
@@ -221,7 +211,7 @@ agent_runner = {
   image_uri             = null         # Or provide pre-built image URI
   command               = null         # Override Docker CMD
   environment_variables = {}           # Service-specific env vars
-  security_group_id     = null         # Agent Runner security group ID (queue mode only). If not provided, a new one will be created
+  security_group_id     = null         # Agent Runner security group ID. If not provided, a new one will be created
 }
 ```
 
@@ -287,9 +277,9 @@ enable_api_gateway_logs = true
 ```
 
 - Off by default, matching the AWS serverless deployment. When `false`:
-  - **REST/queue modes:** no `/aws/apigateway/{prefix}-http-api` log group is created and the REST API stage carries no `access_log_settings`; the `api_gateway_cloudwatch_log_group_arn` / `api_gateway_cloudwatch_log_group_name` outputs return `null`.
+  - **REST modes:** no `/aws/apigateway/{prefix}-http-api` log group is created and the REST API stage carries no `access_log_settings`; the `api_gateway_cloudwatch_log_group_arn` / `api_gateway_cloudwatch_log_group_name` outputs return `null`.
   - **WebSocket modes:** no `/aws/apigateway/{prefix}-ws-api` log group is created, the WebSocket API stage carries no `access_log_settings`, and the account-level CloudWatch role (`aws_iam_role.apigw_cloudwatch` / `aws_api_gateway_account.this`) is not created; the `websocket_api_cloudwatch_log_group_arn` / `websocket_api_cloudwatch_log_group_name` outputs return `null`.
-- When `true`, the relevant log group is created with 90-day retention (tagged with `var.tags`). REST/queue modes log request ID, source IP, request time, protocol, HTTP method, route key, status, response length, and integration error message; WebSocket modes log the same fields plus `connectionId` in place of HTTP method.
+- When `true`, the relevant log group is created with 90-day retention (tagged with `var.tags`). REST modes log request ID, source IP, request time, protocol, HTTP method, route key, status, response length, and integration error message; WebSocket modes log the same fields plus `connectionId` in place of HTTP method.
 - **Both** the REST API and the WebSocket API require the account-level `aws_api_gateway_account` CloudWatch role for access logging. It is created whenever `enable_api_gateway_logs = true`, in any mode, and it is a region-wide singleton shared with every other API Gateway in the account that enables access logging: concurrent deployments contend over it, and setting the toggle back to `false` **destroys** it, which can stop access logging for other APIs in the same account and region. Earlier releases served these modes through an HTTP API, which needed no such role, so REST/queue deployments did not meet this hazard; they do now.
 - **Upgrade note:** deployments created before this toggle existed always had logging on. Applying with the new default (`false`) removes the stage's access log settings and destroys the log group (and, in WebSocket modes, the account-level CloudWatch role resources). Set `enable_api_gateway_logs = true` to keep the existing behaviour.
 - **Upgrade note (keeping logging on):** the log groups (and, in WebSocket modes, the IAM role/policy attachment/account resources) are now gated by `count`, so their state addresses gained a `[0]` index. Before the first apply with `enable_api_gateway_logs = true`, move each affected resource, e.g.:
@@ -359,7 +349,7 @@ standalone top-level variables:
 |---|---|---|---|---|---|
 | `alb_security_group_id` | `rest_service` | ALB security group ID. If not provided, a new one will be created | `string` | `null` | no |
 | `ecs_service_security_group_id` | `rest_service` | ECS service security group ID. If not provided, a new one will be created | `string` | `null` | no |
-| `security_group_id` | `agent_runner` | Agent Runner security group ID (queue mode only). If not provided, a new one will be created | `string` | `null` | no |
+| `security_group_id` | `agent_runner` | Agent Runner security group ID. If not provided, a new one will be created | `string` | `null` | no |
 
 ```hcl
 rest_service = {
@@ -377,7 +367,7 @@ Each of the three is independent: you may provide any subset of them and let the
 rest. Useful when the deploying pipeline can't create security groups (no `ec2:CreateSecurityGroup`),
 when org policy disallows the default `0.0.0.0/0` egress these modules create, or when a downstream
 resource (e.g. RDS, ElastiCache) already has ingress rules referencing a specific, pre-approved
-security group. `agent_runner.security_group_id` only has an effect when `queue_mode = true`.
+security group.
 
 A provided security group must reproduce the rules the module would otherwise create for it, since
 traffic fails at runtime (not at plan/apply) if it doesn't:
@@ -399,12 +389,11 @@ time.
 
 | Variable | Description | Type | Default | Required |
 |---|---|---|---|---|
-| `enable_scheduling` | Create the EventBridge Scheduler schedule group and the execution role Scheduler assumes to deliver triggers to the Input Queue, grant both ECS task roles `scheduler:*Schedule` + `iam:PassRole` on them, and inject their coordinates. **Requires `queue_mode = true`.** | `bool` | `false` | no |
-| `ssm_enabled` | Grant the ECS task roles that resolve framework credentials (the REST service, which runs the agent when `queue_mode = false` and verifies messaging-integration webhooks and delivers their replies, and, when `queue_mode = true`, the agent runner) `ssm:GetParameter` on `arn:aws:ssm:<region>:<account>:parameter/ak/<prefix>/*` and inject `AK_SECRET__PREFIX = <prefix>`. The capability is enabled by the application declaring `secret.provider.type: aws_ssm` in `config.yaml`, which then resolves a key such as `OPENAI_API_KEY` from `/ak/<prefix>/openai_api_key` whenever the environment variable of that name is unset or empty. **Terraform does not create the parameters**: create them yourself as `SecureString` (AWS-managed `alias/aws/ssm` key). | `bool` | `false` | no |
+| `enable_scheduling` | Create the EventBridge Scheduler schedule group and the execution role Scheduler assumes to deliver triggers to the Input Queue, grant both ECS task roles `scheduler:*Schedule` + `iam:PassRole` on them, and inject their coordinates. | `bool` | `false` | no |
+| `ssm_enabled` | Grant the ECS task roles that resolve framework credentials (the REST service, which verifies messaging-integration webhooks and delivers their replies, and the agent runner) `ssm:GetParameter` on `arn:aws:ssm:<region>:<account>:parameter/ak/<prefix>/*` and inject `AK_SECRET__PREFIX = <prefix>`. The capability is enabled by the application declaring `secret.provider.type: aws_ssm` in `config.yaml`, which then resolves a key such as `OPENAI_API_KEY` from `/ak/<prefix>/openai_api_key` whenever the environment variable of that name is unset or empty. **Terraform does not create the parameters**: create them yourself as `SecureString` (AWS-managed `alias/aws/ssm` key). | `bool` | `false` | no |
 | `create_dynamodb_schedule_table` | Create the DynamoDB schedule store table (partition `task_id`, no sort key, no GSI, TTL on `expiry_time`) and inject its generated name as `AK_SCHEDULE__STORE__DYNAMODB__TABLE_NAME` | `bool` | `false` | no |
 
 ```hcl
-queue_mode                     = true
 enable_scheduling              = true
 create_dynamodb_schedule_table = true
 ```
@@ -440,43 +429,25 @@ create_dynamodb_schedule_table = true
 
 | Name | Description | Type | Default | Required |
 |------|-------------|------|---------|:--------:|
-| `execution_mode` | Execution mode: `rest_sync` (client waits on the same HTTP connection), `rest_async` (client polls a separate GET endpoint; requires `queue_mode = true`), `async` (WebSocket only; `message_type` picks one message per reply or one per chunk), or `realtime` (persistent model sockets behind a stateful edge such as the LiveKit gateway). `stream` was removed and fails at `terraform plan`: use `async` with `message_type = "delta"`. | `string` | `"rest_sync"` | no |
+| `execution_mode` | Execution mode: `rest_sync` (client waits on the same HTTP connection), `rest_async` (client polls a separate GET endpoint), `async` (WebSocket only; `message_type` picks one message per reply or one per chunk), or `realtime` (persistent model sockets behind a stateful edge such as the LiveKit gateway). `stream` was removed and fails at `terraform plan`: use `async` with `message_type = "delta"`. | `string` | `"rest_sync"` | no |
 | `message_type` | Reply delivery: `complete` (whole reply) or `delta` (one message per chunk). `null` leaves OAK's default (`delta` for `realtime`, `complete` otherwise). Injected as `AK_EXECUTION__MESSAGE_TYPE` into both the REST service and the agent runner whenever non-null, in every mode, so the two containers always agree. For chunked replies use `delta` with either `async` (WebSocket chunks) or `rest_sync` (SSE); SSE needs a Redis or Valkey response store, since DynamoDB cannot stream chunks. OAK rejects `rest_async` + `delta` and `realtime` + `complete` at config load. | `string` | `null` | no |
 
-### Non-Queue Mode (Default)
-
-Direct synchronous execution. The REST service contains both request handling and agent logic.
-
-**Use when:**
-
-- Simple, low-volume workloads
-- Quick response times required
-- No need for background processing
-
-**Configuration:**
-
-```hcl
-queue_mode = false  # This is the default
-```
-
-### Queue Mode - REST Sync (`rest_sync`)
+### REST Sync (`rest_sync`, default)
 
 Requests use queues but the client HTTP connection stays open until the response is ready.
 
 **Use when:**
 
-- Need queue benefits (reliability, retry)
 - Can tolerate slightly longer response times
 - Want to keep simple client code
 
 **Configuration:**
 
 ```hcl
-queue_mode     = true
 execution_mode = "rest_sync"
 ```
 
-### Queue Mode - REST Async (`rest_async`)
+### REST Async (`rest_async`)
 
 Requests return immediately with a request ID. Client polls a separate GET endpoint for results.
 
@@ -489,7 +460,6 @@ Requests return immediately with a request ID. Client polls a separate GET endpo
 **Configuration:**
 
 ```hcl
-queue_mode     = true
 execution_mode = "rest_async"
 ```
 
@@ -507,11 +477,10 @@ curl -X GET ".../chat?request_id=..."
 
 ### File Uploads
 
-Non-queue mode exposes `POST {agent_endpoint}-multipart` for file uploads. Queue mode does not expose it
-yet: the ECS queue-mode REST container still serves the older ECS handler, which has no upload route. It
-is added once ECS moves onto the shared queue pipeline (#870). From then on, queue-mode uploads need
-`multimodal.enabled: true` with a shared store (`storage_type: redis`, which `create_redis_cluster` can
-provide, or `dynamodb`, which holds files up to about 300 KB), with identical settings in both containers.
+Every REST mode exposes `POST {agent_endpoint}-multipart` for file uploads. The REST service saves the files
+and queues only their ids, so uploads need `multimodal.enabled: true` with a shared store
+(`storage_type: redis`, which `create_redis_cluster` can provide, or `dynamodb`, which holds files up to
+about 300 KB), with identical settings in both containers.
 
 API Gateway caps a request body at 10 MB, multipart overhead included, so a file just under the
 default 10 MB `api.max_file_size` is refused at the gateway with a 413.
@@ -524,12 +493,8 @@ private integrations require a V1, NLB-backed link, so the REST API's V2 link is
 in these modes. The ingress service handles the connection lifecycle
 (`$connect`/`$disconnect`) and pushes replies back to the client via `PostToConnection`.
 
-Both `queue_mode` settings are supported:
-
-- `queue_mode = true`: chat frames are forwarded to the input queue, and the output-queue
-  consumer pushes the reply over the socket. Adds the agent-runner service and queues.
-- `queue_mode = false`: the ingress service runs the agent inline and pushes the reply
-  itself. No queues and no agent-runner service.
+Chat frames are forwarded to the input queue, and the output-queue consumer pushes the reply
+over the socket. The ingress service refuses to start on any transport but `sqs`.
 
 Message types (`message_type`):
 
@@ -538,12 +503,11 @@ Message types (`message_type`):
 - `delta`: the agent's stream events are pushed as they're generated, each as its own
   `STREAM_CHUNK` WebSocket message, ending with a chunk carrying `done: true`. Every chunk
   carries `event`; the `delta` key appears only on a `text_delta`, so a client must test for
-  the key rather than assume it. With `queue_mode = false`, the ingress service streams
-  the agent inline and broadcasts each chunk directly over the connection. With
-  `queue_mode = true`, `StreamAgentRunner` fans out each chunk as its own Output Queue
-  message and the IO container's `ResponseHandler` broadcasts every one as a `STREAM_CHUNK`.
+  the key rather than assume it. `StreamAgentRunner` fans out each chunk as its own Output
+  Queue message and the ingress container's `ResponseHandler` broadcasts every one as a
+  `STREAM_CHUNK`.
 
-**What gets created (in addition to the base resources and, with `queue_mode = true`, the queue-mode ones):**
+**What gets created (in addition to the base resources, the queues and the agent runner):**
 
 - WebSocket API Gateway (`route_selection_expression = "$request.body.route"`)
 - Predefined routes `$connect`, `$disconnect`, `$default`, a configurable chat route (`ws_chat_route`, default `chat`), and any `ws_routes`
@@ -562,7 +526,6 @@ authorizer. Pass the static provider's credential to the REST service through
 **Configuration:**
 
 ```hcl
-queue_mode     = true          # or false to run the agent inline in the ingress service
 execution_mode = "async"
 message_type   = "delta"       # one STREAM_CHUNK per chunk; omit for one CHAT_RESPONSE per reply
 
@@ -586,23 +549,15 @@ Unlike `async`, this mode **does not create an AWS API Gateway WebSocket**.
 Instead, the ingress service serves the realtime provider's lifecycle webhook (LiveKit's room
 events) and holds one connection per live room, started and ended by those webhooks.
 
-It runs in either queue mode:
+The ingress service serves the webhook and hosts the gateways and the response handler, and the
+agent-runner service holds the model sockets, with SQS between them.
 
-- **`queue_mode = false`**: one container. The ingress service runs the app's
-  `IOHandler.run(handlers=[EdgeLifecycleRESTRequestHandler(LiveKitLifecycleAdapter())])` on the
-  `in_memory` transport, so the gateways, the agent runner and the response handler share one
-  process. No SQS queues or agent-runner service are created.
-- **`queue_mode = true`**: the ingress service serves the webhook and hosts the gateways and the
-  response handler, and the agent-runner service holds the model sockets, with SQS between them.
-
-Either way, run a single replica of each service (`desired_count = 1`, and
-`scaling_config.enabled = false` in queue mode): the gateway owns its rooms and the runner's
-connection pool is local to its process.
+Run a single replica of each service (`desired_count = 1`, and `scaling_config.enabled = false`):
+the gateway owns its rooms and the runner's connection pool is local to its process.
 
 **Configuration:**
 
 ```hcl
-queue_mode     = true   # or false for the single-container topology
 execution_mode = "realtime"
 ```
 
@@ -701,16 +656,10 @@ scaling_config = {
 See [examples/aws-containerized/](../../../examples/aws-containerized/) for complete examples:
 
 - **openai-dynamodb-scalable** - Production-ready OpenAI agent with auto-scaling
-- **openai-websocket** - OpenAI agent over a WebSocket API in direct (non-queue) mode: one ECS
-  service authenticates `$connect`, runs the agent inline, and pushes the reply back over the
-  same connection
-- **openai-websocket-scalable** - OpenAI agent over a WebSocket API in queue mode: the REST/IO
+- **openai-websocket-scalable** - OpenAI agent over a WebSocket API: the REST
   service enqueues chat frames and pushes responses, while a separately-scalable Agent Runner
   service processes them from SQS
-- **openai-stream** - OpenAI agent over a WebSocket API in direct (non-queue) mode with
-  `execution_mode = "async"` and `message_type = "delta"`: the reply is delivered token-by-token as
-  `STREAM_CHUNK` messages instead of one final `CHAT_RESPONSE`
-- **openai-stream-queue-mode** - OpenAI agent over a WebSocket API in queue mode with
+- **openai-stream-queue-mode** - OpenAI agent over a WebSocket API with
   `execution_mode = "async"` and `message_type = "delta"`: the Agent Runner streams
   token-by-token chunks onto the Output Queue so it can scale independently of ingress
 
@@ -740,15 +689,15 @@ output "agent_invoke_url"           # API Gateway endpoint URL
 output "alb_dns_name"               # ALB DNS name
 output "cluster_arn"                # ECS cluster ARN
 output "rest_service_name"          # ECS REST service name
-output "agent_runner_service_name"  # ECS agent runner service name (queue mode)
-output "input_queue_url"            # Input queue URL (queue mode)
-output "output_queue_url"           # Output queue URL (queue mode)
+output "agent_runner_service_name"  # ECS agent runner service name
+output "input_queue_url"            # Input queue URL
+output "output_queue_url"           # Output queue URL
 output "vpc_id"                     # VPC ID
 output "private_subnet_ids"         # Private subnet IDs
 
 output "alb_security_group_id"          # ALB security group ID (created or provided)
 output "ecs_service_security_group_id"  # ECS service security group ID (created or provided)
-output "agent_runner_security_group_id" # Agent Runner security group ID (queue mode only; created or provided)
+output "agent_runner_security_group_id" # Agent Runner security group ID (created or provided)
 
 output "redis_url"                  # Module-created Redis URL (null unless create_redis_cluster)
 output "valkey_url"                 # Module-created Valkey URL (null unless create_valkey_cluster)

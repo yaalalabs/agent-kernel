@@ -17,7 +17,7 @@ the API, and a test client that calls it as itself.
 | The tenant and the API's id as environment variables | `environment_variables` in [`deploy/main.tf`](deploy/main.tf) | Fill in the identity block, so `config.yaml` names no tenant |
 | `api { requested_access_token_version = 2 }` | `azuread_application.api` in [`deploy/main.tf`](deploy/main.tf) | Makes Entra ID issue v2.0 tokens for the API, the only ones the provider accepts |
 | `authorization` with the subject `authenticated` | [`config.yaml`](config.yaml) | Runs the agent for any caller Entra ID authenticated, and for no one else |
-| `ToolContext.get().principal` | the `whoami` tool in [`app.py`](app.py) | The caller, inside a tool the agent calls |
+| `ToolContext.get().principal` | the `whoami` tool in [`app_agents.py`](app_agents.py) | The caller, inside a tool the agent calls |
 | `request.state.principal` | the `whoami` route in [`app.py`](app.py) | The same caller, in a route of the app's own |
 
 ## The configuration
@@ -70,9 +70,11 @@ access guide).
 - In Entra ID: the app registration `<prefix>-api` with the identifier URI `api://<client id>` and a
   service principal, and the app registration `<prefix>-test-client` with a service principal and a
   client secret that lapses after 30 days.
-- The Container Apps environment and the Container App running the app, its container registry, API
-  Management with the chat route and `GET /api/v1/whoami`. Sessions stay in memory, since the example is
-  about who is calling; [`openai-cosmos`](../openai-cosmos) adds a Cosmos DB session store.
+- The Container Apps environment and two Container Apps from one image: the edge (`app.py`), which
+  authenticates each request and puts each chat request on the Service Bus input queue, and the agent runner
+  (`app_agent_runner.py`), which runs the agent. Their container registry, API Management with the chat route
+  and `GET /api/v1/whoami`, the Service Bus queues, and an Azure Cache for Redis holding the sessions and the
+  replies the edge waits for.
 
 ## Prerequisites
 

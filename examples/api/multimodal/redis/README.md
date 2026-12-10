@@ -6,9 +6,14 @@ This example demonstrates how to use Open Agent Kernel's `RedisStorageDriver` to
 
 This demo deploys the following AWS resources:
 
-- AWS Lambda function running the OAK implementation.
-- API Gateway endpoint for the Lambda function.
-- Redis (ElastiCache) cluster for multimodal attachment storage (set `create_redis_cluster = true` in `main.tf`, or configure an existing Redis URL in `config.yaml`).
+- API Gateway endpoint for the request handler.
+- Three AWS Lambda functions:
+  - the request handler (`lambda_request_handler.py`), which puts each chat request on the SQS input queue,
+  - the agent runner (`lambda_agent_runner.py`), which runs the agents and sends each reply to the output queue,
+  - the response handler (`lambda_response_handler.py`), which stores each reply where the request handler waits for it.
+- The SQS input and output queues.
+- Redis (ElastiCache) cluster for multimodal attachment storage (set `create_redis_cluster = true` in `main.tf`, or configure an existing Redis URL in `config.yaml`). The same cluster holds the replies the
+  request handler waits for (`create_redis_response_store = true`).
 
 ## Prerequisites
 

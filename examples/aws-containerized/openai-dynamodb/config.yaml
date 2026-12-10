@@ -6,6 +6,19 @@ session:
   dynamodb:
     table_name: "ak-oai-ddb-ecs-dev-examples-session_store"
 
+execution:
+  queues:
+    # The transport both ECS services run on. Mandatory: the queue URLs are injected per service by
+    # Terraform, so only this declaration tells each process which transport it is on.
+    type: sqs
+  response_store:
+    # Where the rest service waits for each reply. Terraform creates the table.
+    type: dynamodb
+    retry_count: 25
+    delay: 1
+    dynamodb:
+      table_name: ""   # injected by Terraform via AK_EXECUTION__RESPONSE_STORE__DYNAMODB__TABLE_NAME
+
 secret:
   provider:
     type: aws_ssm

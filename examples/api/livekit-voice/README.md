@@ -60,7 +60,7 @@ written as an ADK `Workflow`. The agent that answers first is `livekit.agent` in
 
 ### The webhook
 
-LiveKit must be able to call `POST /livekit/webhook` on the IOHandler process (port 8000 by default). On a laptop, expose
+LiveKit must be able to call `POST /livekit/webhook` on the RESTGateway process (port 8000 by default). On a laptop, expose
 it with a tunnel first, for example `ngrok http 8000`. In your LiveKit Cloud project open **Settings → Webhooks** and add
 `https://<your-public-host>/livekit/webhook`, signed with the same API key you exported. `LiveKitLifecycleAdapter` verifies
 every webhook with that key and answers 401 to anything else. Override `should_start(session_id)` to choose which rooms

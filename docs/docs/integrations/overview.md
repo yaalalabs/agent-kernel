@@ -79,9 +79,8 @@ flowchart LR
     style AR fill:#B1CDFF,stroke:#fff,stroke-width:2px,color:#02284F
 ```
 
-Mount an integration with `IOHandler.run(...)`, which starts the queue topology alongside the
-webhook routes. `RESTAPI.run([...])` builds a bare API with no runner behind it, so it rejects an
-integration handler rather than silently accepting messages nothing will answer.
+Mount an integration with `RESTGateway.run(handlers=[...])`, which starts the queue topology alongside
+the webhook routes.
 
 On AWS Lambda, wrap the same handler in a `LambdaWebhookHost` and register its `handle` with
 `Lambda.register` in the request-handler Lambda; the serverless agent runner and response handler carry the reply back to the platform. See
@@ -100,30 +99,25 @@ example `subjects: [provider:messaging:slack]`, or `provider:messaging:` for eve
 without a grant gets the platform's error message in place of a reply.
 
 ### Custom
-For REST API based 'custom integrations' you can implement **RESTRequestHandler** and pass it to the `IOHandler.run(handlers=[...])` method alongside the messaging handlers.
+For REST API based 'custom integrations' you can implement **RESTRequestHandler** and pass it to the `RESTGateway.run(handlers=[...])` method alongside the messaging handlers.
 
 ```python
 from fastapi import APIRouter
 from agentkernel.api import RESTRequestHandler
 from agentkernel.integration.adapter import WebhookRESTRequestHandler
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.slack import SlackInboundAdapter
 
 class CustomHandler(RESTRequestHandler):
   def get_router(self) -> APIRouter:
       """
         - GET /health: Health check
-        - GET /api/v1/agents: List available agents
       """
       router = APIRouter()
 
       @router.get("/health")
       def health():
           return {"status": "ok"}
-
-      @router.get("/api/v1/agents")
-      def list_agents():
-          return {"agents": list(Runtime.instance().agents().keys())}
 
       @router.get("/rag_agent")
       def handle_rag(req: Request):
@@ -134,5 +128,5 @@ class CustomHandler(RESTRequestHandler):
 
 if __name__ == "__main__":
     # Can pass multiple handlers
-    IOHandler.run(handlers=[WebhookRESTRequestHandler(SlackInboundAdapter()), CustomHandler()])
+    RESTGateway.run(handlers=[WebhookRESTRequestHandler(SlackInboundAdapter()), CustomHandler()])
 ```

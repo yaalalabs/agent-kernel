@@ -3,7 +3,7 @@
 import json
 from unittest.mock import MagicMock, patch
 
-from agentkernel.core.config import _ExecutionConfig, _ResponseStoreConfig
+from agentkernel.core.config import _ExecutionConfig, _InputQueueConfig, _QueuesConfig, _ResponseStoreConfig
 from agentkernel.core.logger import TRACE, TraceStage
 from agentkernel.core.model import ExecutionMode, Principal
 from agentkernel.deployment.aws.serverless.akagentrunner import ServerlessAgentRunner, ServerlessStreamAgentRunner
@@ -61,7 +61,6 @@ def test_complete_rest_sync(caplog):
         caplog.at_level(TRACE, logger="ak"),
         patch(f"{REST_MODULE}.AKConfig.get", return_value=config),
         patch(f"{REST_MODULE}.ResponseStoreFactory.create", return_value=store),
-        patch(f"{REST_MODULE}.ChatService"),
         patch(f"{REST_MODULE}.SQSHandler.send_message_to_input_queue", return_value={}),
         patch.object(ServerlessAgentRunner, "_get_chat_service", return_value=chat_service),
         patch(f"{RUNNER_MODULE}.SQSHandler.send_message_to_output_queue") as send_output,
@@ -96,10 +95,11 @@ def test_delta_websocket(caplog):
     with (
         patch(f"{WS_MODULE}.AKConfig") as ws_config_cls,
         patch(f"{WS_MODULE}.WebSocketConnectionStore"),
-        patch(f"{WS_MODULE}.ChatService"),
     ):
         ws_config = MagicMock()
-        ws_config.execution = _ExecutionConfig(mode=ExecutionMode.ASYNC, message_type="delta")
+        ws_config.execution = _ExecutionConfig(
+            mode=ExecutionMode.ASYNC, message_type="delta", queues=_QueuesConfig(type="sqs", input=_InputQueueConfig(url="https://sqs.example/input"))
+        )
         ws_config_cls.get.return_value = ws_config
         ws_handler = SystemRoutesHandler()
     ws_handler.get_principal = MagicMock(return_value=Principal(subject="u1", provider="static", namespace="static"))
@@ -123,7 +123,7 @@ def test_delta_websocket(caplog):
         patch(f"{RESPONSE_MODULE}.AKConfig.get", return_value=_response_handler_config(ExecutionMode.ASYNC, "delta")),
         patch.object(ResponseHandler, "_get_base_ws_handler", return_value=MagicMock()),
     ):
-        assert ws_handler._handle_queue_mode(ws_event)[0] == 200
+        assert ws_handler._handle_chat(ws_event)[0] == 200
         ServerlessStreamAgentRunner.process_message(_input_record())
         ResponseHandler.process_message(_output_record({"delta": "Hello", "done": False, "session_id": "s1"}))
         ResponseHandler.process_message(_output_record({"done": True, "session_id": "s1"}))

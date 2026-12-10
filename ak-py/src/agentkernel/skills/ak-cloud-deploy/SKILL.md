@@ -8,7 +8,7 @@ description: >
   queue-based scalable processing, an API Gateway authorizer driven by the identity provider, EventBridge Scheduler for scheduled tasks, and SSM
   Parameter Store secret resolution (`ssm_enabled`).
   GCP supports Cloud Run serverless (scale-to-zero)
-  and containerized (always-on) with Redis or Firestore session backends, in queue mode by default
+  and containerized (always-on) with Redis or Firestore session backends, in queue mode
   (an edge service and a push-driven agent-runner service over Pub/Sub). Kubernetes runs
   the queue pipeline over NATS JetStream, Kafka, or SQS with KEDA autoscaling, an
   optional WebSocket gateway tier, and Kubernetes Secrets mounted for secret resolution
@@ -44,14 +44,14 @@ If missing, suggest `ak-init` first.
 - Serverless
 - Containerized
 3. Execution pattern (AWS only):
-- Synchronous HTTP (`rest_sync`, supports standard or queue/scalable mode; AWS serverless or containerized)
-- Asynchronous REST (`rest_async`, queue/scalable mode; AWS serverless or containerized)
-- WebSocket full-response (`async` with `message_type` unset or `complete`, works with or without queue mode — `queue_mode = false` runs the agent inline, `queue_mode = true` enqueues to a separately-scalable Agent Runner) — AWS serverless or AWS containerized/ECS
-- WebSocket token streaming (`async` with `message_type = "delta"`, works with or without queue mode, same as `async` above) — AWS serverless or AWS containerized/ECS; also available via SSE (`POST /api/v1/chat` with `execution.mode: rest_sync` and `execution.message_type: delta`) wherever the built-in FastAPI REST server runs: local/self-hosted, AWS ECS single-container (non-queue) REST, AWS ECS queue mode (the gateway is a REST API that streams; needs a Redis or Valkey `execution.response_store`, since DynamoDB cannot stream chunks, and an ECS deployment created before that gateway landed must re-apply Terraform to get it: config alone leaves the old HTTP API buffering), Azure Container Apps, GCP Cloud Run — not on AWS Lambda (refused at startup) or Azure Functions. The old `stream` mode was removed: `execution_mode = "stream"` fails at `terraform plan` and `execution.mode: stream` fails at config load
-4. Scalability (AWS serverless only): standard or queue/scalable mode?
-5. Session store: Redis, Valkey (AWS only), DynamoDB (AWS), Cosmos DB (Azure), Firestore (GCP)?
-6. Security: which identity provider authenticates callers (the `identity` block in `config.yaml`: `static`, `oidc` for Auth0, Keycloak, Okta or any OIDC issuer, `cognito`, `entra`, `firebase`, or your own), and on AWS serverless, is the API Gateway `authorizer` wanted (see Deploying the Identity Provider)?
-7. Resource naming: a single `prefix` applied to every resource name (e.g. `myapp-dev-chat`).
+Every pattern runs on the queue pipeline: the web tier enqueues each request and a separately-scalable Agent Runner runs the agent.
+- Synchronous HTTP (`rest_sync`; AWS serverless or containerized)
+- Asynchronous REST (`rest_async`; AWS serverless or containerized)
+- WebSocket full-response (`async` with `message_type` unset or `complete`) — AWS serverless or AWS containerized/ECS
+- WebSocket token streaming (`async` with `message_type = "delta"`) — AWS serverless or AWS containerized/ECS; also available via SSE (`POST /api/v1/chat` with `execution.mode: rest_sync` and `execution.message_type: delta`) wherever the built-in FastAPI REST server runs: local/self-hosted, AWS ECS (the gateway is a REST API that streams; needs a Redis or Valkey `execution.response_store`, since DynamoDB cannot stream chunks, and an ECS deployment created before that gateway landed must re-apply Terraform to get it: config alone leaves the old HTTP API buffering), Azure Container Apps, GCP Cloud Run — not on AWS Lambda (refused at startup) or Azure Functions. The old `stream` mode was removed: `execution_mode = "stream"` fails at `terraform plan` and `execution.mode: stream` fails at config load
+4. Session store: Redis, Valkey (AWS only), DynamoDB (AWS), Cosmos DB (Azure), Firestore (GCP)?
+5. Security: which identity provider authenticates callers (the `identity` block in `config.yaml`: `static`, `oidc` for Auth0, Keycloak, Okta or any OIDC issuer, `cognito`, `entra`, `firebase`, or your own), and on AWS serverless, is the API Gateway `authorizer` wanted (see Deploying the Identity Provider)?
+6. Resource naming: a single `prefix` applied to every resource name (e.g. `myapp-dev-chat`).
 
 ### Step 3: Choose the Correct Terraform Module
 
@@ -75,11 +75,11 @@ All modules are provider-agnostic: they declare `required_providers` but do not 
 AWS-only features in this skill:
 - `authorizer` (the AWS Lambda authorizer; GCP's modules take a JWT `authorizer` object instead)
 
-`queue_mode`, `execution_mode` and `message_type` exist on AWS and GCP. On GCP `queue_mode` defaults to `true`, and `execution_mode` accepts only `rest_sync` and `rest_async`. `queue_mode` also exists on Azure Container Apps, over Service Bus: see Azure Containerized below. `execution.message_type` itself is plain OAK config.
+`execution_mode` and `message_type` exist on AWS and GCP; on GCP `execution_mode` accepts only `rest_sync` and `rest_async`. `execution.message_type` itself is plain OAK config. Every AWS, Azure Container Apps and GCP deployment runs a web tier and an agent runner over a managed queue (SQS, Service Bus, Pub/Sub). A deployment made with an older module version moves by the [Migrate to queue mode](https://kernel.yaala.ai/docs/deployment/migrate-to-queue-mode) guide.
 
 Azure examples use the provider module's standard top-level inputs (`function_name`, `package_path`, `container_port`, `publisher_email`) rather than AWS serverless execution modes.
 
-GCP modules use Cloud Run for both serverless (scale-to-zero, `min_instance_count=0`) and containerized (always-on, `min_instance_count≥1`) modes. Both use `agentkernel.gcp.CloudRun` as the entry point. Both default to queue mode, which also needs `agentkernel.gcp.CloudRunAgentRunner` as the agent runner's entry point (see [GCP Queue Mode](#gcp-queue-mode-pubsub)); `queue_mode = false` deploys the single service.
+GCP modules use Cloud Run for both serverless (scale-to-zero, `min_instance_count=0`) and containerized (always-on, `min_instance_count≥1`) modes. Both use `agentkernel.gcp.CloudRun` as the web tier's entry point and `agentkernel.gcp.CloudRunAgentRunner` as the agent runner's (see [GCP Queue Mode](#gcp-queue-mode-pubsub)).
 
 ### Step 4: Align App Dependencies and Session Config
 
@@ -212,10 +212,11 @@ If the Terraform module creates the backing store (for example `create_redis_clu
 
 ### Deploying Conversation Thread Storage
 
-Conversation threads (`ak-add-capabilities`) deploy the same way sessions do: the app mounts
-`AgentThreadRequestHandler` (which is what enables the feature; the self-hosted REST API is the only
-surface that records threads — queue-mode runners and the other deployment adapters do not) and
-declares `thread.type` in `config.yaml`, and Terraform provisions the backend, injecting only the
+Conversation threads (`ak-add-capabilities`) deploy the same way sessions do: the app starts with
+`RESTGateway.run(request_handler=ThreadRequestHandler())` (which is what enables the feature; the web
+tier records the user message and the agent runner the reply, so it works wherever the app starts
+`RESTGateway` — local, AWS ECS, Azure Container Apps, Kubernetes — and not behind the AWS Lambda
+router, which cannot mount it) and declares `thread.type` in `config.yaml`, and Terraform provisions the backend, injecting only the
 connection detail. Terraform never sets `AK_THREAD__TYPE` itself.
 
 - **AWS (serverless + containerized)**: `create_dynamodb_thread_table = true` provisions a DynamoDB
@@ -240,8 +241,7 @@ Scheduled tasks (`ak-add-capabilities`) deploy on the same two-step split: the a
 backends, injecting only the coordinates. Terraform never sets `AK_SCHEDULE__PROVIDER__TYPE` or
 `AK_SCHEDULE__STORE__TYPE`.
 
-**Scheduling requires queue mode** — occurrences are delivered into the input queue, so
-`queue_mode = true` is mandatory on AWS. `enable_scheduling` without it is rejected.
+Occurrences are delivered into the input queue, which every AWS deployment has.
 
 - **AWS (serverless + containerized)**: `enable_scheduling = true` provisions an EventBridge Scheduler
   schedule group and the execution role Scheduler assumes to deliver triggers to the input queue,
@@ -261,7 +261,6 @@ backends, injecting only the coordinates. Terraform never sets `AK_SCHEDULE__PRO
   mode gives you.
 
 ```hcl
-queue_mode                     = true
 enable_scheduling              = true
 create_dynamodb_schedule_table = true
 ```
@@ -281,18 +280,18 @@ always pair the flags with the matching types. The reverse is safe: declaring th
 flags fails at startup with an `AKConfigError` on the missing `group_name` / `role_arn` / `queue_arn`.
 
 The blocks above enable deferring and the agent tools. The `/api/v1/schedules` management routes are
-**not** mounted from config — on ECS REST queue mode, pass the handler to the IO container's entrypoint,
+**not** mounted from config — on ECS REST mode, pass the handler to the REST service's entrypoint,
 where it is served alongside the queue-producing chat route:
 
 ```python
 # app_rest_service.py
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.schedule import ScheduleRESTRequestHandler
 
 if __name__ == "__main__":
     # the identity block in config.yaml authenticates every route; the management routes
     # refuse anonymous callers (401) and serve the caller's own tasks
-    IOHandler.run(handlers=[ScheduleRESTRequestHandler()])
+    RESTGateway.run(handlers=[ScheduleRESTRequestHandler()])
 ```
 
 Remember to list the schedule paths in `gateway_endpoints` — the gateway only proxies paths it is
@@ -318,8 +317,8 @@ deployment scope. Terraform never sets `AK_SECRET__PROVIDER__TYPE`.
 - **AWS (serverless + containerized)**: `ssm_enabled = true` grants every tier that resolves framework
   credentials `ssm:GetParameter` on `arn:aws:ssm:<region>:<account>:parameter/ak/<prefix>/*` and
   injects `AK_SECRET__PREFIX = <prefix>` (the module's own `prefix`): the serverless request handler /
-  containerized REST service always, plus the agent runner and (serverless) the response handler when
-  `queue_mode = true`. The WebSocket connection handler never gets SSM access.
+  containerized REST service, the agent runner and (serverless) the response handler. The WebSocket
+  connection handler never gets SSM access.
 - **Framework credentials resolve the same way**: messaging tokens (`SLACK_BOT_TOKEN`,
   `SLACK_SIGNING_SECRET`, and any empty `whatsapp`/`messenger`/`instagram`/`telegram`/`teams`/`livekit`
   secret field under its `AK_*` name, e.g. `/ak/<prefix>/ak_telegram__bot_token`), `WALLED_API_KEY`, the
@@ -416,9 +415,9 @@ the `static` provider fails at startup when its key resolves to nothing):
   the gateway is Cloud Run's only caller. A service called on its Cloud Run URL directly reads
   `Authorization` with a built-in block (`examples/gcp-containerized/openai-firebase`). Trust the
   unsigned `X-Apigateway-Api-Userinfo` only with `allow_unauthenticated_invocation = false`.
-- **Kubernetes**: the io handler and the WebSocket gateway build the provider, and the `secretStore`
+- **Kubernetes**: the REST gateway and the WebSocket gateway build the provider, and the `secretStore`
   mount reaches only the agent-executing tier, so in the split topology deliver the credential as an
-  environment variable from a Secret through `ioHandler.extraEnv` and `wsGateway.extraEnv`, which keep
+  environment variable from a Secret through `restGateway.extraEnv` and `wsGateway.extraEnv`, which keep
   it off the agent runner (see the Kubernetes section).
 
 The Terraform modules are unchanged: the `authorizer` block keeps its `handler_path` contract and the
@@ -426,17 +425,17 @@ WebSocket connections table its `user_id` hash key. Clients send `Authorization:
 on REST, AG-UI, MCP and A2A, `?token=<credential>` on WebSocket handshakes, and `--token` (or
 `AK_CLI_TOKEN`) on the CLI. Full examples: `examples/aws-serverless/openai-auth` (static block plus an
 Auth0 block in its README), `examples/aws-serverless/websocket-openai`,
-`examples/aws-containerized/openai-websocket`, `examples/k8s/openai-queue-mode`, and one per cloud
+`examples/aws-containerized/openai-websocket-scalable`, `examples/k8s/openai-queue-mode`, and one per cloud
 provider in its deployment: `examples/aws-serverless/openai-cognito`,
 `examples/azure-containerized/openai-entra`, `examples/gcp-containerized/openai-firebase`.
 
 When tools call other services as the caller, add `identity.credentials` to the same block. The process
 that accepts a request keeps its token, encrypted, until the run ends, and the process that runs the
-agent reads it, so wherever those differ (a broker transport, any AWS Lambda deployment with queues or
-WebSocket routes, the ECS WebSocket API, whose frames can reach another task) use a shared store
+agent reads it, so wherever those differ (a broker transport, any AWS Lambda deployment, the ECS
+WebSocket API, whose frames can reach another task) use a shared store
 (`redis`, `valkey`, or `dynamodb` on a table you create, keyed by `credential_key` with TTL on
-`expiry_time`); the `in_memory` store refuses to start in each of those. A REST service without queues
-runs each agent in the process that kept its token, however many replicas it has. Every store but
+`expiry_time`); the `in_memory` store refuses to start in each of those. A single process on the
+`in_memory` transport runs each agent in the process that kept its token. Every store but
 `in_memory` needs `encryption_key`, a
 secret holding a base64url-encoded 32-byte key. The Terraform modules and the chart provision none of
 this: create the table or reach the cache, grant the request, connection and agent-runner processes
@@ -450,15 +449,15 @@ that runs the agents. That process needs a network path to the authorization ser
 requests included, needs the `auth` extra in its package or image and the secret of the block's default
 client (`rfc8693.client_secret_key`), which is checked when the exchanger is built: a process that
 lacks it stops at startup. Deliver the client secrets like any other secret, with one exception on
-Kubernetes: the chart's `secretStore` mount reaches only the agent-executing tier, so the io handler
+Kubernetes: the chart's `secretStore` mount reaches only the agent-executing tier, so the REST gateway
 and the WebSocket gateway get `encryption_key` and the default client's secret through
-`ioHandler.extraEnv` and `wsGateway.extraEnv` from a Secret. Use an `https` token endpoint: plain `http`
+`restGateway.extraEnv` and `wsGateway.extraEnv` from a Secret. Use an `https` token endpoint: plain `http`
 to another host is accepted for a network that encrypts the hop itself, and logged as a warning.
 
 When the project restricts which agents and tools each caller may use (an `authorization` block, see
 `ak-add-capabilities`), put the same block in the configuration of every process that accepts requests
 or runs agents: the request-handler and agent-runner Lambdas, the ECS REST service and its agent runner,
-the Cloud Run edge and runner services, and the chart's io handler, WebSocket gateway and agent
+the Cloud Run edge and runner services, and the chart's REST gateway, WebSocket gateway and agent
 runner. The process that runs the agents enforces it on every run whatever route the
 request took; the one that accepts requests filters listings and refuses a request before queueing it
 from the same policy, when its agent registry knows the agents. The API Gateway authorizer and the
@@ -481,58 +480,44 @@ the route's own, alarms on 5xx).
 
 ### Agent Code Pattern
 
-Use Lambda handler entrypoint:
+Every Lambda deployment runs three Lambdas behind SQS. Only the agent runner loads the agents:
 
 ```python
+# lambda_request_handler.py: accepts the request, puts it on the input queue; custom routes go here
 from agentkernel.aws import Lambda
+
+handler = Lambda.handler
+```
+
+```python
+# lambda_agent_runner.py: runs the agent for each queued request
+from agentkernel.aws import ServerlessAgentRunner
 from agentkernel.openai import OpenAIModule
 
 # Register agents with your framework module
 OpenAIModule([...])
 
-handler = Lambda.handler
+handler = ServerlessAgentRunner.handle
 ```
+
+```python
+# lambda_response_handler.py: stores each reply in the response store
+from agentkernel.aws import ResponseHandler
+
+handler = ResponseHandler.handle
+```
+
+The request handler refuses to start without `execution.queues` and a response store (REST modes), so
+a missing setting fails the first cold start.
 
 ### A) Basic Synchronous REST (`rest_sync`)
 
-Use this for straightforward request/response APIs.
+There is no single-Lambda pattern: `rest_sync` deploys the three Lambdas of section B, with
+`execution_mode = "rest_sync"`. See `examples/aws-serverless/openai`.
 
-This is the single-Lambda pattern: use `request_handler` plus any `gateway_endpoints`. Do not add `agent_runner` or `response_handler` unless you are using queue mode.
+### B) REST (`rest_sync` or `rest_async`)
 
-```hcl
-module "serverless_agents" {
-  source  = "yaalalabs/ak-serverless/aws"
-  version = "0.10.2"
-
-  prefix               = var.prefix
-  product_display_name = "AK Serverless"
-  region               = var.region
-
-  execution_mode = "rest_sync"
-
-  request_handler = {
-    function_name        = "chat-handler"
-    function_description = "AK request handler"
-    handler_path         = "lambda.handler"
-    package_type         = "Image"
-    package_path         = "../dist"
-    timeout              = 45
-    memory_size          = 256
-    environment_variables = {
-      OPENAI_API_KEY = var.openai_api_key
-    }
-  }
-
-  gateway_endpoints = [
-    { path = "app", method = "GET" },
-    { path = "app_info", method = "POST" }
-  ]
-}
-```
-
-### B) Scalable Queue Mode (`rest_sync` or `rest_async`)
-
-Use this for high throughput and long-running requests.
+`rest_async` suits long-running requests that outlast API Gateway's 29 seconds.
 
 This is the multi-artifact pattern used by the scalable example: a request handler zip, an agent-runner image, and a response-handler zip.
 
@@ -559,7 +544,6 @@ module "serverless_agents" {
   region             = var.region
   product_display_name = "AK Scalable REST"
 
-  queue_mode     = true
   execution_mode = "rest_sync" # can also be "rest_async"
 
   create_dynamodb_memory_table   = true
@@ -667,11 +651,13 @@ See [examples/aws-serverless/scalable-openai](https://github.com/yaalalabs/agent
 
 Terraform only replaces a Lambda's code when `s3_bucket`, `s3_key`, `s3_object_version`, or `source_code_hash` changes. If you re-upload to the **same** S3 key in an **unversioned** bucket, none of those change and the function keeps running the old code. To make `S3Zip` redeploys reliable when pointing at your own artifact (`lambda_package_s3`): enable versioning on the bucket holding the ZIPs, then pass the uploaded object's version through `lambda_package_s3.version_id`.
 
-**Queue mode `config.yaml`** (bundled into every Lambda package — `execution.mode`, queue URLs, table names, and `max_receive_count` are all injected automatically by Terraform as environment variables; only set values that are NOT injected):
+**`config.yaml`** (bundled into every Lambda package — `execution.mode`, queue URLs, table names, and `max_receive_count` are all injected automatically by Terraform as environment variables; only set values that are NOT injected):
 
 ```yaml
 # For rest_sync or rest_async
 execution:
+  queues:
+    type: sqs       # not injected: tells each process which transport it is on
   response_store:
     type: dynamodb  # or redis / valkey — not injected, must be set here
     retry_count: 5
@@ -684,7 +670,7 @@ session:
 - `rest_async`: request handler returns `{status: "ACCEPTED", request_id}` immediately; the client polls `GET /api/{version}/{endpoint}` with `{"request_id": "<id>"}` in the JSON body.
 - SQS visibility timeout for each queue **must be >= the corresponding Lambda timeout**.
 
-**Required `pyproject.toml` extras for queue mode**:
+**Required `pyproject.toml` extras**:
 
 ```toml
 dependencies = [
@@ -707,7 +693,6 @@ module "serverless_agents" {
   region               = var.region
   product_display_name = "AK WebSocket Serverless Example"
 
-  queue_mode     = true
   execution_mode = "async"
   # message_type = "delta"  # one STREAM_CHUNK per chunk instead of one CHAT_RESPONSE (see section D)
 
@@ -863,7 +848,6 @@ module "serverless_agents" {
   region               = var.region
   product_display_name = "AK Streaming WebSocket Example"
 
-  queue_mode     = true
   execution_mode = "async"
   message_type   = "delta" # injected as AK_EXECUTION__MESSAGE_TYPE
 
@@ -888,7 +872,7 @@ execution:
   message_type: delta
 ```
 
-`execution.mode: stream` was removed: it fails on the first `AKConfig.get()` with `AKConfigError`. `message_type: delta` makes `ServerlessAgentRunner.handle()` dispatch to `ServerlessStreamAgentRunner` (queue mode) — no code change needed in the agent runner Lambda beyond the standard `Lambda.handler` entrypoint.
+`execution.mode: stream` was removed: it fails on the first `AKConfig.get()` with `AKConfigError`. `message_type: delta` makes `ServerlessAgentRunner.handle()` dispatch to `ServerlessStreamAgentRunner` — no code change needed in the agent runner Lambda beyond the standard `ServerlessAgentRunner.handle` entrypoint.
 
 **Message format** — clients receive a sequence of `STREAM_CHUNK` messages instead of one `CHAT_RESPONSE`:
 
@@ -900,12 +884,11 @@ execution:
 
 On an unrecoverable error, the final chunk carries `error` instead of `delta`, with `done: true`.
 
-- Queue disabled (`queue_mode = false`): the request handler Lambda streams tokens directly to the WebSocket client without SQS.
 - `create_redis_response_store` / `create_valkey_response_store` / `create_dynamodb_response_store` must be `false` for `async` with either `message_type` — Terraform validation enforces this.
 - `rest_sync` + `delta` is not a Lambda alternative: the Lambda REST router does not stream, so it refuses that pair at router init.
 - See [examples/aws-serverless/streaming-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai) for a complete working example.
 
-**Containerized / direct streaming (no Terraform WebSocket setup)**: wherever the built-in FastAPI REST server runs — local/self-hosted, AWS ECS single-container (non-queue) REST, Azure Container Apps, GCP Cloud Run — SSE event streaming can be enabled in `config.yaml`:
+**Containerized streaming (no Terraform WebSocket setup)**: wherever the built-in FastAPI REST server runs — local/self-hosted, AWS ECS, Azure Container Apps, GCP Cloud Run — SSE event streaming can be enabled in `config.yaml`:
 
 ```yaml
 execution:
@@ -913,7 +896,7 @@ execution:
   message_type: delta
 ```
 
-`POST /api/v1/chat` and `/api/v1/chat-multipart` then return `text/event-stream` responses instead of JSON — no queue or WebSocket infrastructure is required for this mode. Under any other pair, including `async`, the direct REST handler returns JSON. With the queue pipeline (`IOHandler`), SSE works on the `in_memory` transport, and on a broker (SQS, Kafka, NATS, Service Bus) with a `redis` or `valkey` response store, the shared stores that can stream chunks; with `dynamodb` (or any store that cannot stream chunks) on a broker, `IOHandler` fails at startup. Not available on AWS Lambda (refused at REST router init), ECS queue mode (rejected at `terraform plan`) or Azure Functions — use `async` + `delta` over WebSocket on AWS.
+`POST /api/v1/chat` and `/api/v1/chat-multipart` then return `text/event-stream` responses instead of JSON — no WebSocket infrastructure is required for this mode. Under any other pair, including `async`, the REST chat route returns JSON. SSE works on the `in_memory` transport, and on a broker (SQS, Kafka, NATS, Service Bus) with a `redis` or `valkey` response store, the shared stores that can stream chunks; with `dynamodb` (or any store that cannot stream chunks) on a broker, `RESTGateway` fails at startup. Not available on AWS Lambda (refused at REST router init) or Azure Functions — use `async` + `delta` over WebSocket on AWS Lambda.
 
 ### E) API Gateway Authorizer (AWS)
 
@@ -959,7 +942,7 @@ schedule management routes.
 
 ### F) Messaging Integrations (Slack, Teams, WhatsApp, Messenger, Instagram, Telegram)
 
-Webhooks run on Lambda in queue mode with `execution_mode = "rest_sync"` or `"rest_async"` (not the
+Webhooks run on Lambda with `execution_mode = "rest_sync"` or `"rest_async"` (not the
 WebSocket mode, `async`) and `message_type` unset or `"complete"`: `LambdaWebhookHost` refuses
 `delta`, since platform adapters deliver whole messages. Wrap the handler in a `LambdaWebhookHost`
 in the request-handler Lambda and register its `handle` on the adapter's webhook path:
@@ -987,7 +970,6 @@ transport, base-path variables, the adapter's verification secret) and fails the
 Terraform:
 
 ```hcl
-queue_mode                     = true
 execution_mode                 = "rest_async"
 create_dynamodb_response_store = true   # still required by the chat route
 
@@ -1037,53 +1019,24 @@ response_handler = {
 
 ## AWS Containerized (ECS/Fargate)
 
-### A) Basic Mode (single container, direct execution)
+### A) Basic Mode
 
-```python
-from agentkernel.api import RESTAPI
-from agentkernel.openai import OpenAIModule
+There is no single-container mode: every ECS deployment runs the REST service and the agent runner of
+section B. See `examples/aws-containerized/openai-dynamodb`.
 
-OpenAIModule([...])
+### B) REST Mode (two containers)
 
-if __name__ == "__main__":
-    RESTAPI.run()
-```
+Two separate ECS services share SQS queues:
 
-```hcl
-module "containerized_agents" {
-  source  = "yaalalabs/ak-containerized/aws"
-  version = "0.10.2"
-
-  prefix               = var.prefix
-  region               = var.region
-  product_display_name = "AK ECS Deployment"
-
-  rest_service = {
-    package_path  = "../dist"
-    container_port = 8000
-    desired_count  = 2
-    environment_variables = {
-      OPENAI_API_KEY = var.openai_api_key
-    }
-  }
-
-  create_dynamodb_memory_table = true
-}
-```
-
-### B) Scalable Queue Mode (two containers)
-
-Use this for high-throughput or long-running agents. Two separate ECS services share SQS queues:
-
-- **IO container** (`IOHandler`) — Thread 1: FastAPI REST API (the shared pipeline `RequestHandler`); Thread 2: `ResponseHandler`, the output queue consumer → DynamoDB / WebSocket. Thread 2 is actually `queues.output.no_of_consumers` (default 2) parallel polling threads.
+- **REST service container** (`RESTGateway`) — Thread 1: FastAPI REST API (the shared pipeline `RequestHandler`); Thread 2: `ResponseHandler`, the output queue consumer → DynamoDB / WebSocket. Thread 2 is actually `queues.output.no_of_consumers` (default 2) parallel polling threads.
 - **Agent Runner container** (`AgentRunner`) — runs `queues.input.no_of_consumers` (default 5) parallel threads, each polling the input queue, executing the agent, and putting the result on the output queue.
 
-**`app_rest_service.py`** (IO container entrypoint — NO agent definitions here):
+**`app_rest_service.py`** (REST service entrypoint — NO agent definitions here):
 
 ```python
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 
-runner = IOHandler.run
+runner = RESTGateway.run
 
 if __name__ == "__main__":
     runner()
@@ -1117,7 +1070,7 @@ execution:
     input:
       no_of_consumers: 5   # parallel input-poll threads in the Agent Runner container (default 5)
     output:
-      no_of_consumers: 5   # parallel output-poll threads in the IO container (default 5)
+      no_of_consumers: 5   # parallel output-poll threads in the REST service container (default 5)
   response_store:
     type: dynamodb
     retry_count: 30
@@ -1147,7 +1100,6 @@ module "containerized_agents" {
     }
   }
 
-  queue_mode = true
   execution_mode   = "rest_sync"   # or "rest_async"
 
   # Uncomment with `schedule: {provider: {type: eventbridge}, store: {type: dynamodb}}` in config.yaml
@@ -1196,37 +1148,31 @@ dependencies = [
 ```
 
 **Key rules:**
-- Agent definitions (`OpenAIModule([...])`) go in `app_agent_runner.py`. When A2A or agent MCP is enabled in queue mode, import the same agent modules in `app_rest_service.py` too: the IO process builds the A2A catalog and MCP agent tools from its own agent registry.
-- `IOHandler` starts two threads via `ThreadRunner`; if the output-consumer pool crashes, sibling consumer threads finish their in-flight message first (graceful drain via a shared `shutdown_event`), then the container exits (`os._exit(1)`) so ECS can restart it. The REST API thread doesn't participate in the drain — it's just terminated at that point.
+- Agent definitions (`OpenAIModule([...])`) go in `app_agent_runner.py`. When the REST service serves A2A, agent MCP, conversation threads (`ThreadRequestHandler`) or AG-UI (`AGUIPipelineRequestHandler`), import the same agent modules in `app_rest_service.py` too (or share the agent registry with `registry.type: redis`, `valkey` or `dynamodb`): those surfaces judge each request by the agents the REST service's own registry knows, and without them threads refuse every chat and AG-UI answers every run with a 404.
+- `RESTGateway` starts two threads via `ThreadRunner`; if the output-consumer pool crashes, sibling consumer threads finish their in-flight message first (graceful drain via a shared `shutdown_event`), then the container exits (`os._exit(1)`) so ECS can restart it. The REST API thread doesn't participate in the drain — it's just terminated at that point.
 - `AgentRunner` and `ResponseHandler` are the shared pipeline classes (`agentkernel.pipeline`), the same ones every queue transport uses; `AgentRunner.run()` dispatches to `StreamAgentRunner` (`delta`) or `RealtimeAgentRunner` (`realtime`). Extend `ECSSQSConsumer` only for your own custom SQS consumers.
 
 ### C) WebSocket Mode (`async`)
 
 A WebSocket API Gateway proxies frames to the ECS REST service via a VPC Link V1 + internal NLB
-in front of the existing ALB. Supports both **direct** (`queue_mode = false`, one ECS service,
-agent runs inline) and **queue** (`queue_mode = true`, same two-container split as section B,
-with the REST/IO service enqueueing chat frames and its Response Handler pushing replies
-back over the socket) variants. `execution_mode = "async"` delivers the full reply as one
+in front of the existing ALB, with the same two-container split as section B: the REST service
+enqueues chat frames and its Response Handler pushes replies back over the socket.
+`execution_mode = "async"` delivers the full reply as one
 `CHAT_RESPONSE` push; adding `message_type = "delta"` delivers it token-by-token as a sequence of
-`STREAM_CHUNK` pushes (terminated by a chunk with `"done": true`) — in queue mode
+`STREAM_CHUNK` pushes (terminated by a chunk with `"done": true`) —
 `AgentRunner.run()` dispatches to `StreamAgentRunner`, which fans out one Output Queue
-message per chunk instead of one for the full reply; in direct mode the chat route runs
-`ChatService.process_stream_chat_async()` and broadcasts each chunk inline. See
-`examples/aws-containerized/openai-stream` (direct mode) or
-`examples/aws-containerized/openai-stream-queue-mode` (queue mode) for full streaming examples.
+message per chunk instead of one for the full reply. See
+`examples/aws-containerized/openai-stream-queue-mode` for a full streaming example.
 `execution_mode = "stream"` was removed (fails at `terraform plan`), and `rest_sync` +
-`message_type = "delta"` (SSE) works in ECS queue mode, where the gateway is a REST API with
+`message_type = "delta"` (SSE) works on ECS, where the gateway is a REST API with
 `responseTransferMode: STREAM`; it needs a Redis or Valkey `execution.response_store`, because
 DynamoDB cannot stream chunks. Terraform injects `AK_EXECUTION__MESSAGE_TYPE` into both the REST service and
 the agent runner whenever `message_type` is set, so the two containers always agree.
 
-**`app.py`** (direct/single-container variant; register custom routes before calling `run()`):
+**`app_rest_service.py`** (register custom routes before calling `run()`; no agent definitions here):
 
 ```python
 from agentkernel.aws import AWSWebsocketAPI
-from agentkernel.openai import OpenAIModule
-
-OpenAIModule([...])
 
 # Custom routes receive the frame's raw body and the connection's principal: the identity the
 # $connect handshake authenticated through the identity provider in config.yaml.
@@ -1236,16 +1182,14 @@ async def status(ctx: dict) -> dict:
     return {"status": "OK", "subject": ctx["principal"].subject}  # dict return -> broadcast as SYSTEM_RESPONSE; None -> no broadcast
 
 if __name__ == "__main__":
-    # With no queue configured, AWSWebsocketAPI.run() serves the API alone (direct mode).
     # The $connect handshake validates its ?token= through the identity block in config.yaml;
-    # without that block the WebSocket API refuses to start.
+    # without that block the WebSocket API refuses to start. It also refuses any transport but
+    # sqs (execution.queues.type: sqs).
     AWSWebsocketAPI.run()
 ```
 
-Queue mode is different: it splits into `app_rest_service.py` (still `AWSWebsocketAPI.run()`,
-which with a queue configured hands off to `IOHandler.run` and pushes replies through API Gateway
-to each message's `endpoint_url` — custom routes registered here, no agent definitions) and
-`app_agent_runner.py` (`AgentRunner.run`,
+`AWSWebsocketAPI.run()` hands off to `RESTGateway.run` and pushes replies through API Gateway to each
+message's `endpoint_url`. The agents go in `app_agent_runner.py` (`AgentRunner.run`,
 `OpenAIModule([...])` here only) — identical shape to section B.
 
 **Terraform:**
@@ -1263,15 +1207,22 @@ module "containerized_agents" {
   private_subnet_ids = var.private_subnet_ids
 
   rest_service = {
-    package_path   = "../dist"
+    package_path   = "../dist-rest-service"
+    command        = ["python", "app_rest_service.py"]
     container_port = 8000
     environment_variables = {
-      OPENAI_API_KEY  = var.openai_api_key
       DEMO_AUTH_TOKEN = var.demo_auth_token   # the static identity provider's credential (sensitive variable)
     }
   }
 
-  queue_mode     = false          # or true for the two-container queue variant (see section B)
+  agent_runner = {
+    package_path = "../dist-agent-runner"
+    command      = ["python", "app_agent_runner.py"]
+    environment_variables = {
+      OPENAI_API_KEY = var.openai_api_key
+    }
+  }
+
   execution_mode = "async"
   message_type   = "delta"        # optional: STREAM_CHUNK messages instead of one CHAT_RESPONSE
   ws_chat_route  = "chat"         # optional, defaults to "chat"
@@ -1379,12 +1330,12 @@ module "containerized_agents" {
 
 ### Queue Mode (Service Bus)
 
-`queue_mode = true` (requires `create_redis_cluster = true`) splits the deployment: the existing Container App
-becomes the edge (`IOHandler.run()`, the image's default command), and an ingress-less agent runner app runs
+Every deployment is split: the Container App behind APIM is the edge (`RESTGateway.run()`, the image's
+default command), and an ingress-less agent runner app runs
 `agent_runner_command` (default `["python", "app_agent_runner.py"]`, i.e. `AgentRunner.run()`) in the same
 image, scaled by KEDA on the Service Bus input queue. The module creates the `<prefix>-queues` namespace, the
-session-enabled `input`/`output` queues and the managed-identity roles, and injects the queue URLs and the
-Redis URL. `config.yaml` declares only the types:
+session-enabled `input`/`output` queues, the managed-identity roles and an Azure Cache for Redis (the response
+store), and injects the queue URLs and the Redis URL. `config.yaml` declares only the types:
 
 ```yaml
 execution:
@@ -1397,7 +1348,7 @@ session:
   type: redis
 ```
 
-Extras: `agentkernel[openai,api,azure,redis]`. Not supported on Azure queue mode: WebSocket (`async`) and
+Extras: `agentkernel[openai,api,azure,redis]`. Not supported on Azure Container Apps: WebSocket (`async`) and
 scheduling. `max_receive_count` is pinned by the module (env beats `config.yaml`). Full example:
 `examples/azure-containerized/openai-queue-mode`.
 
@@ -1406,7 +1357,7 @@ scheduling. `max_receive_count` is pinned by the module (env beats `config.yaml`
 ### Agent Code Pattern
 
 ```python
-from agentkernel.gcp import CloudRun
+from agentkernel.gcp import CloudRun, CloudRunAgentRunner
 from agentkernel.openai import OpenAIModule
 
 OpenAIModule([...])
@@ -1416,7 +1367,10 @@ def app_handler() -> dict:
     return {"status": "ok"}
 
 def main() -> None:
-    CloudRun.run()
+    CloudRun.run()  # the edge (the image's CMD)
+
+def runner() -> None:
+    CloudRunAgentRunner.run()  # the agent runner (agent_runner.command); see GCP Queue Mode
 ```
 
 ### Terraform Example (with Redis sessions)
@@ -1435,7 +1389,11 @@ module "serverless_agent" {
 
   package_path = "${path.module}/../dist"
 
-  create_redis_cluster = true
+  # Memorystore (Redis) is always created: it holds the replies, and the sessions with session.type: redis
+
+  agent_runner = {
+    command = ["python", "-c", "from app import runner; runner()"] # the edge's image, the agent runner's entry point
+  }
 
   environment_variables = {
     OPENAI_API_KEY = var.openai_api_key
@@ -1466,6 +1424,10 @@ module "serverless_agent" {
 
   create_firestore_db = true
 
+  agent_runner = {
+    command = ["python", "-c", "from app import runner; runner()"] # the edge's image, the agent runner's entry point
+  }
+
   environment_variables = {
     OPENAI_API_KEY = var.openai_api_key
   }
@@ -1487,16 +1449,19 @@ dependencies = [
 
 ### Agent Code Pattern
 
-Same as GCP Serverless — use `agentkernel.gcp.CloudRun`:
+Same as GCP Serverless — use `agentkernel.gcp.CloudRun` and `CloudRunAgentRunner`:
 
 ```python
-from agentkernel.gcp import CloudRun
+from agentkernel.gcp import CloudRun, CloudRunAgentRunner
 from agentkernel.openai import OpenAIModule
 
 OpenAIModule([...])
 
 def main() -> None:
     CloudRun.run()
+
+def runner() -> None:
+    CloudRunAgentRunner.run()
 ```
 
 ### Terraform Example
@@ -1517,7 +1482,11 @@ module "containerized_agent" {
   min_instance_count = 1   # always-on — no cold starts
   container_port     = 8000
 
-  create_redis_cluster = true
+  # Memorystore (Redis) is always created: it holds the replies, and the sessions with session.type: redis
+
+  agent_runner = {
+    command = ["python", "-c", "from app import runner; runner()"] # the edge's image, the agent runner's entry point
+  }
 
   environment_variables = {
     OPENAI_API_KEY = var.openai_api_key
@@ -1529,7 +1498,7 @@ module "containerized_agent" {
 
 ## GCP Queue Mode (Pub/Sub)
 
-The default for both GCP modules (`queue_mode = true`). One image runs as two Cloud Run services connected by
+Every deployment of both GCP modules. One image runs as two Cloud Run services connected by
 Pub/Sub, with Memorystore (created automatically) handing replies back:
 
 - the **edge** (the image's `CMD`, `CloudRun.run()`): chat API, publishes requests, returns replies;
@@ -1585,7 +1554,7 @@ module "agents" {
 
 ## On-Prem / Kubernetes (Helm Chart)
 
-Deploys the queue pipeline to any Kubernetes cluster: an `io-handler` Deployment (REST API +
+Deploys the queue pipeline to any Kubernetes cluster: a `rest-gateway` Deployment (REST API +
 Response Handler), an `agent-runner` Deployment (the consumers executing the agents), and an
 optional `ws-gateway` Deployment for WebSocket modes. Backing services (Valkey, NATS) are
 condition-gated dependencies of the chart; flavors (dev, baremetal, EKS) are values files.
@@ -1596,11 +1565,11 @@ Reference: the chart at `ak-deployment/ak-k8s/` and the end-to-end example at
 **Entry files** (one image per component; the chart's `command` defaults match these names):
 
 ```python
-# app_io_handler.py: the io-handler image
-from agentkernel.pipeline import IOHandler
+# app_rest_gateway.py: the rest-gateway image
+from agentkernel.pipeline import RESTGateway
 
 def main():
-    IOHandler.run()
+    RESTGateway.run()
 
 if __name__ == "__main__":
     main()
@@ -1649,7 +1618,7 @@ also cross-installs Linux wheels so builds work from macOS).
 helm pull oci://ghcr.io/yaalalabs/charts/agent-kernel --version 0.10.2 --untar   # unpacks the flavor values files
 helm install ak oci://ghcr.io/yaalalabs/charts/agent-kernel --version 0.10.2 \
   -f agent-kernel/values-dev.yaml \
-  --set ioHandler.image.repository=<io image> \
+  --set restGateway.image.repository=<rest gateway image> \
   --set agentRunner.image.repository=<runner image> --set image.tag=<tag> \
   --set 'extraEnv[0].name=OPENAI_API_KEY' \
   --set 'extraEnv[0].valueFrom.secretKeyRef.name=openai' \
@@ -1666,7 +1635,7 @@ kubectl create secret generic openai-credentials --from-literal=OPENAI_API_KEY="
 ```
 
 The chart mounts each Secret read-only at `/var/run/secrets/agentkernel/<name>` on the agent-executing
-tier only (agent-runner, or io in the single-process profile). A set environment variable still wins.
+tier only (agent-runner, or rest-gateway in the single-process profile). A set environment variable still wins.
 
 The chart version tracks the OAK release (the pin above is the current one); the
 flavor values files ship inside the chart, so no repository checkout is needed.
@@ -1684,13 +1653,13 @@ flavor values files ship inside the chart, so no repository checkout is needed.
   `wsGateway.auth.token` (the shared secret for Response Handler pushes, not a user credential);
   the gateway needs a shared session store for its connection table. The chart validates neither
   value: `execution.mode=stream` still renders, but the pods fail at config load.
-- Caller identity: the image's `config.yaml` carries the `identity` block; the io handler and the
+- Caller identity: the image's `config.yaml` carries the `identity` block; the REST gateway and the
   gateway build the provider, and the mount reaches only the agent-executing tier, so in the split
   topology a `static` provider's credential travels as an environment variable from a Secret on those
   two tiers (`kubectl create secret generic demo-credentials --from-literal=DEMO_AUTH_TOKEN=...`, then
-  `--set 'ioHandler.extraEnv[0].name=DEMO_AUTH_TOKEN' --set
-  'ioHandler.extraEnv[0].valueFrom.secretKeyRef.name=demo-credentials' --set
-  'ioHandler.extraEnv[0].valueFrom.secretKeyRef.key=DEMO_AUTH_TOKEN'`, and the same three under
+  `--set 'restGateway.extraEnv[0].name=DEMO_AUTH_TOKEN' --set
+  'restGateway.extraEnv[0].valueFrom.secretKeyRef.name=demo-credentials' --set
+  'restGateway.extraEnv[0].valueFrom.secretKeyRef.key=DEMO_AUTH_TOKEN'`, and the same three under
   `wsGateway.extraEnv[0]` when the gateway is on). The per-tier keys keep it off the agent runner, which
   runs the LLM's tools. REST clients send it as a bearer token and WebSocket clients as `?token=`; see
   `examples/k8s/openai-queue-mode`.
@@ -1699,7 +1668,7 @@ flavor values files ship inside the chart, so no repository checkout is needed.
 **Verify:**
 
 ```bash
-kubectl port-forward service/ak-agent-kernel-io 8000:80
+kubectl port-forward service/ak-agent-kernel-rest-gateway 8000:80
 curl -s -X POST http://localhost:8000/api/v1/chat \
   -H 'Content-Type: application/json' \
   -d '{"prompt": "Hello", "session_id": "s1", "agent": "<agent>"}'
@@ -1712,7 +1681,7 @@ and Strimzi are installed per cluster, never by the chart, so they remain).
 
 ### Packaging
 
-For AWS async/scalable deployments, build and package separately:
+For AWS Lambda deployments, build and package separately:
 - **request handler** — `LocalZip`, `S3Zip`, or `Image`
 - **agent runner** — `LocalZip`, `S3Zip`, or `Image` (typically `Image` for heavier dependencies)
 - **response handler** — `LocalZip`, `S3Zip`, or `Image`
@@ -1728,13 +1697,14 @@ Each Lambda package must include a `config.yaml`. Most runtime values (`executio
 
 | Config key | Required in | Notes |
 |------------|------------|-------|
-| `execution.response_store.type` | request-handler, response-handler (queue modes) | `redis`, `valkey`, or `dynamodb` — not injected |
+| `execution.queues.type` | every Lambda | `sqs` — not injected |
+| `execution.response_store.type` | request-handler, response-handler (REST modes) | `redis`, `valkey`, or `dynamodb` — not injected |
 | `execution.response_store.retry_count` | request-handler (`rest_sync`) | how many times to poll for response |
 | `execution.response_store.delay` | request-handler (`rest_sync`) | seconds between polls |
 | `session.type` | agent-runner | `redis`, `valkey`, or `dynamodb` — not injected |
 | `session.redis.prefix` | agent-runner (Redis sessions) | key namespace prefix |
 | `session.valkey.prefix` | agent-runner (Valkey sessions) | key namespace prefix |
-| `identity.provider` | authorizer, ws-connection-handler (serverless); rest service (ECS); io handler and ws gateway (Kubernetes); the Functions app (Azure) | the identity provider; a `static` provider's keys name environment variables of that process |
+| `identity.provider` | authorizer, ws-connection-handler (serverless); rest service (ECS); REST gateway and ws gateway (Kubernetes); the Functions app (Azure) | the identity provider; a `static` provider's keys name environment variables of that process |
 
 ### Timeouts and visibility
 

@@ -65,12 +65,12 @@ locals {
     url = local.response_store_valkey_url
   } : null
 
-  input_queue_url                 = var.queue_mode ? module.queues[0].input_queue_url : null
-  input_queue_arn                 = var.queue_mode ? module.queues[0].input_queue_arn : null
-  input_queue_visibility_timeout  = var.queue_mode ? var.queue_config.input_queue_visibility_timeout : null
-  output_queue_url                = var.queue_mode ? module.queues[0].output_queue_url : null
-  output_queue_arn                = var.queue_mode ? module.queues[0].output_queue_arn : null
-  output_queue_visibility_timeout = var.queue_mode ? var.queue_config.output_queue_visibility_timeout : null
+  input_queue_url                 = module.queues.input_queue_url
+  input_queue_arn                 = module.queues.input_queue_arn
+  input_queue_visibility_timeout  = var.queue_config.input_queue_visibility_timeout
+  output_queue_url                = module.queues.output_queue_url
+  output_queue_arn                = module.queues.output_queue_arn
+  output_queue_visibility_timeout = var.queue_config.output_queue_visibility_timeout
 
   chat_endpoint = concat(
     [{ path = var.agent_endpoint, method = "POST" }],
@@ -88,7 +88,7 @@ locals {
   any_s3zip = (
     (local.request_handler_enabled && var.request_handler.package_type == "S3Zip" && try(var.request_handler.lambda_package_s3, null) == null) ||
     (var.agent_runner.package_type == "S3Zip" && try(var.agent_runner.lambda_package_s3, null) == null) ||
-    (var.queue_mode && var.response_handler.package_type == "S3Zip" && try(var.response_handler.lambda_package_s3, null) == null)
+    (var.response_handler.package_type == "S3Zip" && try(var.response_handler.lambda_package_s3, null) == null)
   )
   shared_source_bucket = local.any_s3zip ? module.lambda_source_storage[0].source_storage_s3_bucket : null
 }
@@ -176,7 +176,7 @@ module "agent_runner_source_package" {
 }
 
 module "response_handler_source_package" {
-  count            = (var.queue_mode && var.response_handler.package_type == "S3Zip" && try(var.response_handler.lambda_package_s3, null) == null) ? 1 : 0
+  count            = (var.response_handler.package_type == "S3Zip" && try(var.response_handler.lambda_package_s3, null) == null) ? 1 : 0
   source           = "yaalalabs/ak-common/aws//modules/lambda-package"
   version          = "0.10.2"
   prefix           = "${var.prefix}-${var.response_handler.function_name}"
@@ -297,7 +297,7 @@ module "agent_runner_docker_image" {
 }
 
 module "response_handler_docker_image" {
-  count       = var.queue_mode && var.response_handler.package_type == "Image" && try(var.response_handler.ecr_image_uri, null) == null ? 1 : 0
+  count       = var.response_handler.package_type == "Image" && try(var.response_handler.ecr_image_uri, null) == null ? 1 : 0
   source      = "yaalalabs/ak-common/aws//modules/ecr"
   version     = "0.10.2"
   prefix      = "${var.prefix}-${var.response_handler.function_name}"
@@ -395,13 +395,6 @@ module "dynamodb_schedule" {
 
 data "aws_caller_identity" "current" {}
 
-check "scheduling_requires_queue_mode" {
-  assert {
-    condition     = var.enable_scheduling ? var.queue_mode : true
-    error_message = "[IMPORTANT] enable_scheduling requires queue_mode = true: EventBridge Scheduler delivers its triggers to the Input Queue, which only exists in queue mode."
-  }
-}
-
 resource "aws_scheduler_schedule_group" "schedules" {
   count = var.enable_scheduling ? 1 : 0
 
@@ -451,7 +444,6 @@ resource "aws_iam_role_policy" "scheduler_send_to_input_queue" {
 }
 
 module "queues" {
-  count  = var.queue_mode ? 1 : 0
   source = "./modules/queues"
 
   prefix = var.prefix
@@ -464,12 +456,26 @@ module "queues" {
   })
 }
 
+# Optional (count) before direct mode was removed (#959): move existing deployments' instance [0] here
+# instead of destroying it and recreating the same names, which collide.
+moved {
+  from = module.queues[0]
+  to   = module.queues
+}
+
+check "rest_requires_response_store" {
+  assert {
+    condition     = local.is_websocket_mode || var.create_dynamodb_response_store || var.create_redis_response_store || var.create_valkey_response_store
+    error_message = "[IMPORTANT] A REST deployment waits for each reply in a response store, and this one creates none. Unless execution.response_store in config.yaml points at an existing store, the request Lambda refuses to start. Set create_dynamodb_response_store, create_redis_response_store or create_valkey_response_store to true."
+  }
+}
+
 check "queue_visibility_timeouts" {
   assert {
-    condition = var.queue_mode ? (
+    condition = (
       var.queue_config.input_queue_visibility_timeout >= var.agent_runner.timeout &&
       var.queue_config.output_queue_visibility_timeout >= var.response_handler.timeout
-    ) : true
+    )
     error_message = format(
       "[IMPORTANT] Invalid queue visibility timeout configuration: input queue visibility timeout (%d) must be >= agent runner timeout (%d), and output queue visibility timeout (%d) must be >= response handler timeout (%d).",
       var.queue_config.input_queue_visibility_timeout,
@@ -574,7 +580,6 @@ module "request_handler" {
   response_store_dynamodb           = local.response_handler_response_store_dynamodb
   package_path                      = var.request_handler.package_path
   cloudwatch_logs_retention_in_days = var.request_handler.cloudwatch_logs_retention_in_days
-  queue_mode                        = var.queue_mode
   event_source_mapping              = var.request_handler.event_source_mapping
   timeout                           = var.request_handler.timeout
   memory_size                       = var.request_handler.memory_size
@@ -597,25 +602,16 @@ module "request_handler" {
       version_id = module.request_handler_source_package[0].s3_object_version
     }
   ) : null
-  create_dynamodb_memory_table = var.queue_mode ? false : var.create_dynamodb_memory_table
-  redis_url                    = var.queue_mode ? null : local.redis_url
-  valkey_url                   = var.queue_mode ? null : local.valkey_url
-  dynamodb_memory_table_arn    = var.queue_mode ? null : local.dynamodb_memory_table_arn
-  dynamodb_memory_table_name   = var.queue_mode ? null : local.dynamodb_memory_table_name
-  # Not nulled under queue_mode, unlike the session and thread wiring around it: messaging
-  # integrations download and offload attachments at the edge, in this Lambda (#760).
+  # No session or thread store: the agent runner runs the agent. The multimodal table is wired here because
+  # messaging integrations download and offload attachments at the edge, in this Lambda (#760).
   create_dynamodb_multimodal_memory_table = var.create_dynamodb_multimodal_memory_table
   dynamodb_multimodal_memory_table_arn    = local.dynamodb_multimodal_memory_table_arn
   dynamodb_multimodal_memory_table_name   = local.dynamodb_multimodal_memory_table_name
-  create_dynamodb_thread_table            = var.queue_mode ? false : var.create_dynamodb_thread_table
-  dynamodb_thread_table_arn               = var.queue_mode ? null : local.dynamodb_thread_table_arn
-  dynamodb_thread_table_name              = var.queue_mode ? null : local.dynamodb_thread_table_name
-  # Not nulled under queue_mode the way the thread wiring above is: an application can mount
-  # ScheduleRESTRequestHandler on this Lambda to serve the management routes, and scheduling
-  # requires queue_mode anyway.
+  # The schedule wiring is here because an application can mount ScheduleRESTRequestHandler on this
+  # Lambda to serve the management routes.
   account_id                     = data.aws_caller_identity.current.account_id
   enable_scheduling              = var.enable_scheduling
-  ssm_enabled                    = var.ssm_enabled # queue mode too: this Lambda verifies integration webhooks
+  ssm_enabled                    = var.ssm_enabled # this Lambda verifies integration webhooks
   schedule_group_name            = local.schedule_group_name
   scheduler_execution_role_arn   = local.scheduler_execution_role_arn
   create_dynamodb_schedule_table = var.create_dynamodb_schedule_table
@@ -641,7 +637,6 @@ module "request_handler" {
 }
 
 module "agent_runner" {
-  count  = var.queue_mode ? 1 : 0
   source = "./modules/agent-runner"
 
   prefix      = var.prefix
@@ -711,8 +706,14 @@ module "agent_runner" {
   depends_on = [module.queues]
 }
 
+# Optional (count) before direct mode was removed (#959): move existing deployments' instance [0] here
+# instead of destroying it and recreating the same names, which collide.
+moved {
+  from = module.agent_runner[0]
+  to   = module.agent_runner
+}
+
 module "response_handler" {
-  count  = var.queue_mode ? 1 : 0
   source = "./modules/response-handler"
 
   region                     = var.region
@@ -769,4 +770,11 @@ module "response_handler" {
   ssm_enabled                 = var.ssm_enabled # delivers integration replies, so it resolves the platform credentials
 
   depends_on = [module.websocket_api_gateway, module.queues, module.dynamodb_response_store]
+}
+
+# Optional (count) before direct mode was removed (#959): move existing deployments' instance [0] here
+# instead of destroying it and recreating the same names, which collide.
+moved {
+  from = module.response_handler[0]
+  to   = module.response_handler
 }

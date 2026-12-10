@@ -36,7 +36,7 @@ custom router prefix, `/custom` (the gateway's `overwrite_path` in `deploy/main.
 
 ## Queue Mode
 
-This example runs in queue mode, the Terraform module's default. One image runs as two Cloud Run
+This example runs in queue mode, as every Agent Kernel deployment does. One image runs as two Cloud Run
 services, connected by Pub/Sub:
 
 ```
@@ -87,7 +87,6 @@ region = "us-central1"
 prefix        = "demo-dev-api"          # Used in resource names
 
 # Feature flags
-create_redis_cluster = true     # Required for agent memory
 create_firestore_database = false # Alternative to Redis (not used in this example)
 
 # Environment configuration

@@ -1,5 +1,5 @@
 # Dev / micro-cluster flavor: single replicas, in-cluster NATS and Valkey, JetStream objects
-# auto-provisioned at startup, no Gateway API (port-forward to the io Service), TLS off.
+# auto-provisioned at startup, no Gateway API (port-forward to the REST gateway Service), TLS off.
 # Sized for k3d, kind, microk8s, or k3s on one machine:
 #
 #   helm install ak ./chart -f ./chart/values-dev.yaml \
@@ -7,7 +7,7 @@
 #
 # The smallest possible install is the single-process profile at the bottom of this file.
 
-ioHandler:
+restGateway:
   replicaCount: 1
 
 agentRunner:
@@ -39,7 +39,7 @@ nats:
       enabled: false
 
 # ------------------------------------------------------------------------------------------
-# Single-process profile: the smallest install. One io-handler pod runs the whole pipeline
+# Single-process profile: the smallest install. One rest-gateway pod runs the whole pipeline
 # over in-process queues; no broker, no shared stores, no second Deployment. Durability and
 # scale-out need the broker topology above. Uncomment to use:
 #

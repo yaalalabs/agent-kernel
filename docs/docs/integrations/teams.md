@@ -54,8 +54,8 @@ Setting up a Teams bot involves three main parts: Azure, your OAK Server, and th
 
 
 :::note Mounting
-Integrations run on the queue execution pipeline, so they are mounted with `IOHandler.run(...)`
-rather than `RESTAPI.run(...)`. The webhook answers as soon as the message is queued; the agent
+Integrations run on the queue execution pipeline, so they are mounted with `RESTGateway.run(...)`.
+The webhook answers as soon as the message is queued; the agent
 runs behind it, so a slow model call can no longer become a platform delivery timeout.
 :::
 

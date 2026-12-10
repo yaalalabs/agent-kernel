@@ -1,5 +1,5 @@
-from agentkernel.api import RESTAPI
 from agentkernel.openai import OpenAIModule
+from agentkernel.pipeline import RESTGateway
 from agents import Agent, ModelSettings
 from openai.types.shared import Reasoning
 
@@ -23,4 +23,4 @@ coder_agent = Agent(
 OpenAIModule([coder_agent]).pre_hook(coder_agent, [IdentitySeedPreHook()])
 
 if __name__ == "__main__":
-    RESTAPI.run()
+    RESTGateway.run()

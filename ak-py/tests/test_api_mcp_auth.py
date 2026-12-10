@@ -27,7 +27,7 @@ from agentkernel.core.model import AgentDescriptor, AgentReplyText, Principal
 from agentkernel.core.runtime import Runtime
 from agentkernel.core.session.in_memory import InMemorySessionStore
 from agentkernel.identity import AuthenticationError, IdentityProvider, IdentityProviderFactory
-from agentkernel.pipeline.request_handler import QueuedReply
+from agentkernel.pipeline.client import QueuedReply
 
 MCP_NAME = "Agent Kernel FastMCP Instance"
 ALICE = Principal(subject="alice", provider="test", namespace="test", groups=["ops"], claims={"exp": 4102444800, "email": "alice@example.com"})
@@ -62,7 +62,7 @@ class FakeClient:
 
 
 def _reply(text="hi") -> QueuedReply:
-    _status, body = ResponseBuilder.build_response(200, "s1", rest_api_mode=False, result=AgentReplyText(response=text))
+    _status, body = ResponseBuilder.build_response(200, "s1", result=AgentReplyText(response=text))
     return QueuedReply(request_id="r1", status_code=200, body=body)
 
 
@@ -316,7 +316,7 @@ class TestTheCallsCredential:
 
     @pytest.mark.asyncio
     async def test_a_call_that_timed_out_leaves_its_token_to_the_run(self, credentials_manager, token, monkeypatch):
-        from agentkernel.pipeline.request_handler import ReplyTimeoutError
+        from agentkernel.pipeline.client import ReplyTimeoutError
 
         class Slow(FakeClient):
             async def request(self, body, protocol):
@@ -554,7 +554,7 @@ class TestTheToolsOfACaller:
 
 class TestARefusedCall:
     """An agent the caller sees and holds no level on is listed, and calling it is refused before the queue
-    (`RestHandler.request`, iteration 19). The executor words every such refusal the same way, whichever process
+    (`PipelineClient.request`, iteration 19). The executor words every such refusal the same way, whichever process
     made it and whether the agent was hidden, unknown or not the caller's to use."""
 
     @pytest.mark.asyncio
@@ -590,7 +590,7 @@ class TestARefusedCall:
         """End to end below the executor: the real queue client over a registry that knows the agent, the real gate."""
         from fastmcp.exceptions import ToolError
 
-        from agentkernel.pipeline.request_handler import RestHandler
+        from agentkernel.pipeline.client import PipelineClient
 
         monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
         AKConfig._reset()
@@ -599,7 +599,7 @@ class TestARefusedCall:
         monkeypatch.setattr("agentkernel.api.mcp.akmcp.get_access_token", lambda: token)
         try:
             with Runtime(InMemorySessionStore(), registry=descriptor_only_registry(AGENTS)):
-                MCP._client = RestHandler()
+                MCP._client = PipelineClient()
                 with pytest.raises(ToolError, match="^Agent not available$"):
                     await MCP.Executor("status").execute("s1", "hi")
         finally:

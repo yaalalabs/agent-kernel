@@ -41,11 +41,27 @@ module "containered_agents" {
   throttling_rate_limit  = 50
   throttling_burst_limit = 50
 
+  # The module always creates an SQS input and output queue, a DynamoDB response store, and an agent runner
+  # service beside the rest service. Every request goes through the queue to the agent runner.
+  execution_mode = "rest_sync"
+
+  queue_config = {
+    # Longer than an agent run, so a request is not delivered twice while it still runs
+    input_queue_visibility_timeout = 120
+  }
+
+  # The rest service: the API; it puts each request on the queue and returns the reply
   rest_service = {
-    package_path   = "../dist"
+    package_path   = "../dist-rest-service"
+    command        = ["python", "app_rest_service.py"]
     container_port = 8000
-    memory = 1024 # 1 GB so the fixed RAG-index footprint (~243 MB) stays well under the 75% memory autoscaling target; at 512 MB it pinned the service at 2 tasks
-    # Environment variables passed to container
+  }
+
+  # The agent runner service: runs the agent, with the RAG index it searches
+  agent_runner = {
+    package_path = "../dist-agent-runner"
+    command      = ["python", "app_agent_runner.py"]
+    memory       = 1024 # 1 GB for the fixed RAG-index footprint (~243 MB)
     environment_variables = {
       OPENAI_API_KEY      = var.openai_api_key,
       LANGFUSE_SECRET_KEY = var.langfuse_secret_key,

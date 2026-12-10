@@ -190,7 +190,7 @@ def _run_through_runner(session, chunks, envelope=None, during_run=None, attribu
 class TestMarkerDispatchIsStructural:
     """The bypass this guards against was invisible because the tests only built AgentRunner.
 
-    ``RUNNER_CLASSES`` is every class IOHandler can pick from ``execution.mode``; an AG-UI message
+    ``RUNNER_CLASSES`` is every class RESTGateway can pick from ``execution.mode``; an AG-UI message
     must take the same path through all of them, so these cases run once per entry.
 
     ``process`` is the dispatcher and must stay the base class's for every runner; a subclass with
@@ -283,7 +283,7 @@ class TestTheMarkerSurvivesTheRunnerHop:
         assert all(ATTR_AGUI in out.attributes for out in outputs)
 
     def test_the_marker_routes_the_runner_to_the_streaming_path_under_rest_sync(self, monkeypatch):
-        """IOHandler picks the runner class from execution.mode; the marker has to beat it."""
+        """RESTGateway picks the runner class from execution.mode; the marker has to beat it."""
         _use_mode(monkeypatch, ExecutionMode.REST_SYNC)
         outputs, _ = _run_through_runner(Session("t-1"), _text_run())
 
@@ -898,8 +898,7 @@ class TestPreconditions:
             self._construct(store, "sqs")
 
     def test_the_same_store_is_accepted_on_the_single_process_transport(self):
-        handler = self._construct(InMemoryResponseStore(), "in_memory")
-        assert handler.requires_pipeline is True
+        assert self._construct(InMemoryResponseStore(), "in_memory") is not None
 
     def test_an_in_memory_session_store_is_refused_on_a_broker(self, monkeypatch):
         class _Shared(InMemoryResponseStore):

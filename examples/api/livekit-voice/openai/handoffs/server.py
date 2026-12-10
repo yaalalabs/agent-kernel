@@ -3,7 +3,7 @@ import logging
 from agentkernel.framework.openai import OpenAIModule, OpenAIToolBuilder
 from agentkernel.integration.adapter import EdgeLifecycleRESTRequestHandler
 from agentkernel.integration.livekit import LiveKitLifecycleAdapter
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agents.realtime import RealtimeAgent
 
 logging.basicConfig(level=logging.INFO)
@@ -79,4 +79,4 @@ OpenAIModule([supervisor]).run_options(
 
 
 if __name__ == "__main__":
-    IOHandler.run(handlers=[EdgeLifecycleRESTRequestHandler(LiveKitLifecycleAdapter())])
+    RESTGateway.run(handlers=[EdgeLifecycleRESTRequestHandler(LiveKitLifecycleAdapter())])

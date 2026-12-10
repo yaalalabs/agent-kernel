@@ -21,7 +21,7 @@ Use this skill to add new tools, agents, or handoffs to an existing Open Agent K
 
 **Before generating any code**, inspect the project to determine:
 
-1. **Framework** — Open the main agent file (e.g., `app.py`, `demo.py`, `server.py`, `lambda.py`) and look for:
+1. **Framework** — Open the main agent file (e.g., `app.py`, `demo.py`, `server.py`, `lambda_agent_runner.py`) and look for:
    - `from agentkernel.openai import OpenAIModule` → **OpenAI Agents SDK**
    - `from agentkernel.langgraph import LangGraphModule` → **LangGraph**
    - `from agentkernel.crewai import CrewAIModule` → **CrewAI**
@@ -35,7 +35,7 @@ Use this skill to add new tools, agents, or handoffs to an existing Open Agent K
 
 3. **Existing tools** — List every tool function and which agent uses it.
 
-4. **Entry point** — Is it CLI (`demo.py`), API (`RESTAPI.run()`), Lambda (`Lambda.handler`), or Azure Function?
+4. **Entry point** — Is it CLI (`demo.py`), API (`RESTGateway.run()`), Lambda (`ServerlessAgentRunner.handle` in the agent runner), or Azure Function?
 
 5. **Config** — Read `config.yaml` for session type, guardrails, tracing, integrations already enabled.
 
@@ -45,7 +45,7 @@ Report back what you found before proceeding. Example:
 
 > **Project summary:**
 > - Framework: OpenAI Agents SDK
-> - Entry point: `app.py` (API mode via `RESTAPI.run()`)
+> - Entry point: `app.py` (API mode via `RESTGateway.run()`)
 > - Agents: `triage` (routes to sub-agents), `math` (handles math), `general` (handles everything else)
 > - Tools: `calculator` (bound to `math`), `web_search` (bound to `general`)
 > - Session: Redis

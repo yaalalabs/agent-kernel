@@ -29,7 +29,7 @@ module "rest_service" {
   dynamodb_thread_table_arn      = local.dynamodb_thread_table_arn
   dynamodb_thread_table_name     = local.dynamodb_thread_table_name
   enable_scheduling              = var.enable_scheduling
-  ssm_enabled                    = var.ssm_enabled # queue mode too: this service verifies integration webhooks and delivers their replies
+  ssm_enabled                    = var.ssm_enabled # this service verifies integration webhooks and delivers their replies
   account_id                     = data.aws_caller_identity.current.account_id
   schedule_group_name            = local.schedule_group_name
   scheduler_execution_role_arn   = local.scheduler_execution_role_arn
@@ -49,11 +49,10 @@ module "rest_service" {
     environment_variables             = merge(var.environment_variables, var.rest_service.environment_variables)
   }
 
-  queue_mode                = var.queue_mode
-  input_queue_arn           = var.queue_mode ? module.queues[0].input_queue_arn : null
-  input_queue_url           = var.queue_mode ? module.queues[0].input_queue_url : null
-  output_queue_url          = var.queue_mode ? module.queues[0].output_queue_url : null
-  response_store_table_name = (var.queue_mode && !local.is_websocket_mode) ? aws_dynamodb_table.response_store[0].name : null
+  input_queue_arn           = module.queues.input_queue_arn
+  input_queue_url           = module.queues.input_queue_url
+  output_queue_url          = module.queues.output_queue_url
+  response_store_table_name = !local.is_websocket_mode ? aws_dynamodb_table.response_store[0].name : null
   queue_config              = var.queue_config
 
   # WebSocket mode (async): REST service handles connections and push.

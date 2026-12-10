@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "agentkernel[api,aws,smolagents,openai,mcp,redis]>=0.10.2",
-    "smolagents<2.0.0",
+    "smolagents[litellm]<2.0.0",
 ]
 
 [dependency-groups]

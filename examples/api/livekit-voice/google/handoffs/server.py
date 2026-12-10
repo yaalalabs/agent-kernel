@@ -3,7 +3,7 @@ import logging
 from agentkernel.framework.adk import GoogleADKModule, GoogleADKToolBuilder
 from agentkernel.integration.adapter import EdgeLifecycleRESTRequestHandler
 from agentkernel.integration.livekit import LiveKitLifecycleAdapter
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from google.adk.agents import Agent as GoogleAgent
 from google.adk.models import Gemini
 from google.genai import types
@@ -91,4 +91,4 @@ GoogleADKModule([planner])
 
 
 if __name__ == "__main__":
-    IOHandler.run(handlers=[EdgeLifecycleRESTRequestHandler(LiveKitLifecycleAdapter())])
+    RESTGateway.run(handlers=[EdgeLifecycleRESTRequestHandler(LiveKitLifecycleAdapter())])

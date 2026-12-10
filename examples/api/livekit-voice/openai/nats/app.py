@@ -18,7 +18,7 @@ from agentkernel.framework.openai import (
 )
 from agentkernel.integration.adapter import EdgeLifecycleRESTRequestHandler
 from agentkernel.integration.livekit import LiveKitLifecycleAdapter
-from agentkernel.pipeline import AgentRunner, IOHandler
+from agentkernel.pipeline import AgentRunner, RESTGateway
 from agents.realtime import RealtimeAgent
 
 logging.basicConfig(level=logging.INFO)
@@ -43,7 +43,7 @@ OpenAIModule([general_agent]).run_options(
 
 
 def run_io() -> None:
-    IOHandler.run(handlers=[EdgeLifecycleRESTRequestHandler(LiveKitLifecycleAdapter())])
+    RESTGateway.run(handlers=[EdgeLifecycleRESTRequestHandler(LiveKitLifecycleAdapter())])
 
 
 ENTRYPOINTS = {"io": run_io, "runner": AgentRunner.run}

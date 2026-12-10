@@ -1,4 +1,4 @@
 requirements.txt
-dist-io-handler
+dist-rest-gateway
 dist-agent-runner
 dist-sandbox-worker

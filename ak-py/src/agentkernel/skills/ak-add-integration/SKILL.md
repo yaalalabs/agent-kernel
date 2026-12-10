@@ -42,7 +42,7 @@ Which messaging platform would you like to integrate?
 
 ### Step 3: Generate Changes
 
-The snippets below mount each integration with `IOHandler.run(...)`, the local/containerized
+The snippets below mount each integration with `RESTGateway.run(...)`, the local/containerized
 pipeline. **If the project deploys on AWS Lambda** (the `ak-serverless` Terraform module), host the
 same handler in the request-handler Lambda instead, and add the platform extra to both the
 request-handler and the response-handler packages (`agentkernel[aws,<platform>]`, not the `api` extra):
@@ -67,7 +67,7 @@ handler = Lambda.handler
 - WhatsApp, Messenger and Instagram also register the handshake:
   `Lambda.register("/<platform>/webhook", method="GET")(host.challenge)`.
 
-- It needs `queue_mode = true`, `execution_mode = "rest_sync"` or `"rest_async"` with `message_type`
+- It needs `execution_mode = "rest_sync"` or `"rest_async"` with `message_type`
   unset or `"complete"` (`LambdaWebhookHost` refuses `delta`), `execution.queues.type: sqs` in
   `config.yaml`, and a response store (`create_dynamodb_response_store = true`).
 - Declare the webhook route in Terraform: `gateway_endpoints = [{ path = "/slack/events", method = "POST" }]`
@@ -113,12 +113,12 @@ slack:
 
 ```python
 from agentkernel.integration.adapter import WebhookRESTRequestHandler
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.slack import SlackInboundAdapter
 # ... existing agent imports and definitions ...
 
 if __name__ == "__main__":
-    IOHandler.run(handlers=[WebhookRESTRequestHandler(SlackInboundAdapter())])
+    RESTGateway.run(handlers=[WebhookRESTRequestHandler(SlackInboundAdapter())])
 ```
 
 **4. Environment variables needed:**
@@ -160,12 +160,12 @@ whatsapp:
 
 ```python
 from agentkernel.integration.adapter import WebhookRESTRequestHandler
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.whatsapp import WhatsAppInboundAdapter
 # ... existing agent imports and definitions ...
 
 if __name__ == "__main__":
-    IOHandler.run(handlers=[WebhookRESTRequestHandler(WhatsAppInboundAdapter())])
+    RESTGateway.run(handlers=[WebhookRESTRequestHandler(WhatsAppInboundAdapter())])
 ```
 
 **4. Environment variables:**
@@ -206,12 +206,12 @@ messenger:
 
 ```python
 from agentkernel.integration.adapter import WebhookRESTRequestHandler
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.messenger import MessengerInboundAdapter
 # ... existing agent imports and definitions ...
 
 if __name__ == "__main__":
-    IOHandler.run(handlers=[WebhookRESTRequestHandler(MessengerInboundAdapter())])
+    RESTGateway.run(handlers=[WebhookRESTRequestHandler(MessengerInboundAdapter())])
 ```
 
 **4. Environment variables:**
@@ -250,11 +250,11 @@ instagram:
 
 ```python
 from agentkernel.integration.adapter import WebhookRESTRequestHandler
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.instagram import InstagramInboundAdapter
 
 if __name__ == "__main__":
-    IOHandler.run(handlers=[WebhookRESTRequestHandler(InstagramInboundAdapter())])
+    RESTGateway.run(handlers=[WebhookRESTRequestHandler(InstagramInboundAdapter())])
 ```
 
 **4. Environment variables:**
@@ -288,11 +288,11 @@ telegram:
 
 ```python
 from agentkernel.integration.adapter import WebhookRESTRequestHandler
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.telegram import TelegramInboundAdapter
 
 if __name__ == "__main__":
-    IOHandler.run(handlers=[WebhookRESTRequestHandler(TelegramInboundAdapter())])
+    RESTGateway.run(handlers=[WebhookRESTRequestHandler(TelegramInboundAdapter())])
 ```
 
 **4. Environment variables:**
@@ -333,10 +333,10 @@ gmail:
 ```python
 from agentkernel.gmail import GmailInboundAdapter
 from agentkernel.integration.adapter import PollerRunner
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 
 if __name__ == "__main__":
-    IOHandler.run(pollers=[PollerRunner(GmailInboundAdapter())])
+    RESTGateway.run(pollers=[PollerRunner(GmailInboundAdapter())])
 ```
 
 **4. Setup instructions:**
@@ -370,11 +370,11 @@ teams:
 
 ```python
 from agentkernel.integration.adapter import WebhookRESTRequestHandler
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.teams import TeamsInboundAdapter
 
 if __name__ == "__main__":
-    IOHandler.run(handlers=[WebhookRESTRequestHandler(TeamsInboundAdapter())])
+    RESTGateway.run(handlers=[WebhookRESTRequestHandler(TeamsInboundAdapter())])
 ```
 
 **4. Environment variables:**
@@ -401,13 +401,13 @@ Multiple integrations can run simultaneously:
 
 ```python
 from agentkernel.integration.adapter import WebhookRESTRequestHandler
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.slack import SlackInboundAdapter
 from agentkernel.whatsapp import WhatsAppInboundAdapter
 from agentkernel.telegram import TelegramInboundAdapter
 
 if __name__ == "__main__":
-    IOHandler.run(
+    RESTGateway.run(
         handlers=[
             WebhookRESTRequestHandler(SlackInboundAdapter()),
             WebhookRESTRequestHandler(WhatsAppInboundAdapter()),

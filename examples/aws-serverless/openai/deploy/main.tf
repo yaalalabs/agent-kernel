@@ -1,8 +1,7 @@
 # Lambda module configuration for deploying OpenAI Agent Lambda functions.
 #
-# Runs in queue_mode so the base deployment (which every other weekly-matrix example reuses the
-# VPC/subnets and Lambda security groups of) creates and exposes all three per-tier security
-# groups (request_handler/agent_runner/response_handler), not just the request handler's — see
+# The base deployment: every other weekly-matrix example reuses its VPC/subnets and its three per-tier
+# Lambda security groups (request_handler/agent_runner/response_handler) — see
 # docs/specs/716-reuse-sg-in-integration-test-pipeline.
 module "serverless_agents" {
   source  = "yaalalabs/ak-serverless/aws"
@@ -17,7 +16,6 @@ module "serverless_agents" {
   is_production        = var.is_production
 
   # Execution mode
-  queue_mode     = true
   execution_mode = "rest_sync"
 
   # Secret resolution: grants ssm:GetParameter on /ak/<prefix>/* and injects AK_SECRET__PREFIX, so the

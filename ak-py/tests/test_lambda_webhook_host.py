@@ -294,7 +294,7 @@ class TestGuards:
             monkeypatch.setenv("AK_EXECUTION__QUEUES__TYPE", transport_type)
         AKConfig._reset()
 
-        with pytest.raises(AKConfigError, match="queue_mode") as excinfo:
+        with pytest.raises(AKConfigError, match="needs the sqs queue transport") as excinfo:
             _host(_handler())
 
         assert "execution.queues.type" in str(excinfo.value)
@@ -367,10 +367,10 @@ class TestGuards:
             TeamsInboundAdapter()
 
     def test_a_non_webhook_handler_is_refused(self):
-        from agentkernel.api.handler import AgentRESTRequestHandler
+        from agentkernel.pipeline.request_handler import RequestHandler
 
         with pytest.raises(TypeError, match="WebhookRESTRequestHandler"):
-            _host(AgentRESTRequestHandler())
+            _host(RequestHandler())
 
 
 class TestHostMirrorsFastAPI:

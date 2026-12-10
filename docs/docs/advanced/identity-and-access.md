@@ -1279,8 +1279,8 @@ Two consequences for request bodies: `user_id` is not a request field any more (
 `400` with `user_id is not a request field; the acting user comes from the credential`), and the thread
 and schedule listings take no `user_id` query parameter: they return the caller's own records. Thread
 and task objects still report their owner in a `user_id` field. The thread and schedule handlers
-(`AgentThreadRequestHandler`, `ThreadRequestHandler`, `ScheduleRESTRequestHandler`) and
-`AGUIRequestHandler` take no arguments and refuse to construct without an `identity` block, as do the
+(`ThreadRequestHandler`, `ScheduleRESTRequestHandler`) and
+`AGUIPipelineRequestHandler` take no arguments and refuse to construct without an `identity` block, as do the
 WebSocket modes.
 
 On the routes `RESTAPI` serves, a `401` for a refused bearer token, and the `401 Authentication required`
@@ -1321,15 +1321,15 @@ credential of a static provider reaches that process as an environment variable 
   routes receive `{"message": ..., "principal": ...}`. With `identity.credentials` in WebSocket mode,
   use a shared store, which the service requires: a frame can reach a task other than the one that took
   the handshake, as it does during every rolling deploy.
-- **Kubernetes** ([guide](../deployment/onprem-kubernetes.md)): the io handler and the WebSocket
+- **Kubernetes** ([guide](../deployment/onprem-kubernetes.md)): the REST gateway and the WebSocket
   gateway build the provider, so a static credential reaches them through the chart's per-tier
-  `ioHandler.extraEnv` and `wsGateway.extraEnv` from a Secret, which keeps it off the agent runner;
+  `restGateway.extraEnv` and `wsGateway.extraEnv` from a Secret, which keeps it off the agent runner;
   the `secretStore` mount reaches only the agent-executing tier. With `identity.credentials`, the
-  `encryption_key` secret reaches every tier, since the io handler and the gateway keep tokens and the
+  `encryption_key` secret reaches every tier, since the REST gateway and the WebSocket gateway keep tokens and the
   agent runner reads them, and the store is a shared one. The secret of an `rfc8693` exchanger's
   default client reaches every tier as well, since each builds the exchanger and stops at startup
-  without it. The `secretStore` mount does not reach the io handler or the gateway, so deliver both
-  secrets to those tiers through `ioHandler.extraEnv` and `wsGateway.extraEnv` from a Secret, as a
+  without it. The `secretStore` mount does not reach the REST gateway or the WebSocket gateway, so deliver both
+  secrets to those tiers through `restGateway.extraEnv` and `wsGateway.extraEnv` from a Secret, as a
   static provider's keys are. An agent's own client secret reaches the agent runner only.
 - **GCP** ([guides](../deployment/gcp-serverless.md)): API Gateway checks the caller's token, then calls
   Cloud Run with its own token in `Authorization` and forwards the caller's header as
@@ -1352,9 +1352,9 @@ handler-level hooks that took them are gone. Authentication is configuration now
 
 | Before | Now |
 | --- | --- |
-| `RESTAPI.add_auth_handlers([...])`, `WebSocketGateway.run(auth_validator=...)`, `IOHandler.run(auth_validator=...)` | An `identity` block; `WebSocketGateway.run()`, `IOHandler.run(handlers=[...])` |
-| `AgentThreadRequestHandler(authoriser)`, `ThreadRequestHandler(authoriser)`, a schedule handler with an `Authoriser` | `AgentThreadRequestHandler()`, `ThreadRequestHandler()`, `ScheduleRESTRequestHandler()`; ownership is the principal's |
-| `AGUIRequestHandler(authoriser)` | `AGUIRequestHandler()` |
+| `RESTAPI.add_auth_handlers([...])`, `WebSocketGateway.run(auth_validator=...)`, the gateway's `run(auth_validator=...)` | An `identity` block; `WebSocketGateway.run()`, `RESTGateway.run(handlers=[...])` |
+| `AgentThreadRequestHandler(authoriser)`, `ThreadRequestHandler(authoriser)`, a schedule handler with an `Authoriser` | `ThreadRequestHandler()`, `ScheduleRESTRequestHandler()`; ownership is the principal's |
+| `AGUIRequestHandler(authoriser)` | `AGUIPipelineRequestHandler()` |
 | A JWT validator class per deployment | `type: oidc` (or `cognito`, `entra`, `firebase`) |
 | A Lambda authorizer that wraps a validator | `handler = APIGatewayAuthorizer().handle` |
 | `GCPAuthorizer` | Gone; the API Gateway's own JWT check, and behind it a provider that verifies `X-Forwarded-Authorization` (see [Deployments](#deployments)) |
@@ -1436,9 +1436,7 @@ the AWS and Kubernetes deployments (a sensitive `demo_auth_token` Terraform vari
   [`examples/api/hitl`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/hitl) and
   [`examples/api/a2ui-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/a2ui-openai)
   : single-user API demos, the a2ui frontend sending the bearer token.
-- [`examples/aws-containerized/openai-websocket`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-websocket),
-  [`openai-stream`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-stream),
-  [`openai-stream-queue-mode`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-stream-queue-mode) and
+- [`examples/aws-containerized/openai-stream-queue-mode`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-stream-queue-mode) and
   [`openai-websocket-scalable`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-websocket-scalable)
   : ECS WebSocket handshakes authenticated with `?token=`, custom routes reading the principal.
 - [`examples/aws-containerized/crewai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/crewai-auth)

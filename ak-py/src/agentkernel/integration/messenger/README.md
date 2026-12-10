@@ -86,7 +86,7 @@ The handler automatically responds to Facebook's webhook verification challenge 
 ```python
 from agents import Agent as OpenAIAgent
 from agentkernel.integration.adapter import WebhookRESTRequestHandler
-from agentkernel.pipeline import IOHandler
+from agentkernel.pipeline import RESTGateway
 from agentkernel.openai import OpenAIModule
 from agentkernel.messenger import MessengerInboundAdapter
 
@@ -101,7 +101,7 @@ general_agent = OpenAIAgent(
 OpenAIModule([general_agent])
 
 if __name__ == "__main__":
-    IOHandler.run(handlers=[WebhookRESTRequestHandler(MessengerInboundAdapter())])
+    RESTGateway.run(handlers=[WebhookRESTRequestHandler(MessengerInboundAdapter())])
 ```
 
 > **Note:** When `AK_MULTIMODAL__ENABLED=true`, the `analysis_attachments` tool is automatically attached to your agent by Agent Kernel at startup.

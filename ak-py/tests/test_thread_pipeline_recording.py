@@ -1,7 +1,7 @@
 """Conversation Thread Support on the queue pipeline.
 
-The direct handler brackets one in-process call (pre_run -> execute -> post_run). Here the agent
-runs on the far side of the input queue, so the bracket is split: ThreadRequestHandler records the
+The agent runs on the far side of the input queue, so the thread bracket (pre_run -> run ->
+post_run) is split: ThreadRequestHandler records the
 user message and marks the message before enqueueing, and AgentRunner appends the reply. These
 tests pin both halves and the marker that joins them.
 """
@@ -22,16 +22,16 @@ from agentkernel.core.model import AgentReplyText, AgentRequestText, Principal, 
 from agentkernel.core.runtime import Runtime
 from agentkernel.core.util.factory import AKConfigError
 from agentkernel.identity import AuthenticationError, IdentityProvider, IdentityProviderFactory, RequestAuthenticator
-from agentkernel.integration.thread import AgentThreadRequestHandler, ConversationThreadManager, ThreadNamingStrategy, ThreadRequestHandler
+from agentkernel.integration.thread import ConversationThreadManager, ThreadNamingStrategy, ThreadRequestHandler
 from agentkernel.integration.thread.model import HITL_MEDIA_TYPE
 from agentkernel.integration.thread.store.in_memory import InMemoryThreadStore
 from agentkernel.pipeline.agent_runner import AgentRunner, StreamAgentRunner
 from agentkernel.pipeline.consumer import ConsumerLoop
 from agentkernel.pipeline.envelope import ATTR_THREAD, QueueMessage, QueueName
-from agentkernel.pipeline.io_handler import IOHandler
 from agentkernel.pipeline.request_handler import RequestHandler
 from agentkernel.pipeline.response_handler import ResponseHandler
 from agentkernel.pipeline.response_store.in_memory import InMemoryResponseStore
+from agentkernel.pipeline.rest_gateway import RESTGateway
 from agentkernel.pipeline.thread_runner import ThreadRunner
 from agentkernel.pipeline.transport.base import QueueTransportFactory
 from agentkernel.pipeline.transport.in_memory import InMemoryTransport
@@ -484,8 +484,8 @@ class TestRunnerRecording:
     def test_an_unlabelled_dict_is_recorded_as_json_not_a_python_repr(self, monkeypatch):
         """A dict reaching the runner without a label is still text, and must not be a Python repr.
 
-        ``str()`` on a dict gives single quotes and ``None`` for null — so the same agent would
-        record one encoding here and another through the direct handler, permanently.
+        ``str()`` on a dict gives single quotes and ``None`` for null, which is not what a reply
+        object records.
         """
         manager = _configure(monkeypatch)
         _open_thread(manager)
@@ -536,8 +536,8 @@ class TestRunnerRecording:
         assert pause.content["run_id"] == "run-1"
         assert pause.content["interruptions"][0]["tool_name"] == "issue_refund"
 
-    def test_a_paused_body_records_the_same_bytes_as_the_direct_handler(self, monkeypatch):
-        """Same pause, two surfaces: the content comes from the reply model either way."""
+    def test_a_paused_body_records_the_same_bytes_as_the_reply_object(self, monkeypatch):
+        """Same pause, two forms: the content comes from the reply model whether the recorder holds the reply or its body."""
         from agentkernel.core.event import PausedInterruption
         from agentkernel.core.model import AgentPausedReplyAny
         from agentkernel.integration.thread.recorder import ThreadRecorder
@@ -548,7 +548,7 @@ class TestRunnerRecording:
             run_id="run-1", session_id="s1", agent=AGENT_NAME, interruptions=[PausedInterruption(id="i1", kind="tool_call", tool_name="issue_refund")]
         )
         chat_service = MagicMock()
-        chat_service.process_chat_request.return_value = (202, ResponseBuilder.build_response(202, "s1", False, result=reply)[1])
+        chat_service.process_chat_request.return_value = (202, ResponseBuilder.build_response(202, "s1", result=reply)[1])
 
         AgentRunner(transport=InMemoryTransport(), chat_service=chat_service).process(_marked_message())
 
@@ -665,6 +665,26 @@ class TestStreamRunnerRecording:
 
 
 class TestMounting:
+    def test_a_web_tier_that_knows_no_agent_is_warned_at_startup(self, monkeypatch, caplog):
+        """#959: the user message is recorded only for an agent the registry knows, so without them every chat is refused."""
+        from agentkernel.core.session.in_memory import InMemorySessionStore
+
+        _configure(monkeypatch)
+
+        # A fresh runtime: agents other tests leave in the global one would hide the warning.
+        with Runtime(InMemorySessionStore()), caplog.at_level("WARNING", logger="ak.integration.thread.pipeline"):
+            ThreadRequestHandler()
+
+        assert "Conversation thread support mounted, but the agent registry knows no agents" in caplog.text
+
+    def test_a_web_tier_that_knows_its_agents_is_not_warned(self, monkeypatch, caplog, dummy_agent):
+        _configure(monkeypatch)
+
+        with caplog.at_level("WARNING", logger="ak.integration.thread.pipeline"):
+            ThreadRequestHandler()
+
+        assert "knows no agents" not in caplog.text
+
     def test_the_thread_handler_replaces_the_pipeline_chat_route(self, monkeypatch):
         """One chat route, not two: a second registration of POST /api/v1/chat would be shadowed."""
         captured = {}
@@ -675,32 +695,36 @@ class TestMounting:
             "agentkernel.api.http.RESTAPI.build_app",
             classmethod(lambda cls, handlers=None: captured.update(handlers=handlers) or MagicMock()),
         )
-        monkeypatch.setattr("agentkernel.pipeline.io_handler.uvicorn.Server", MagicMock())
-        monkeypatch.setattr(IOHandler, "_install_signal_handlers", classmethod(lambda cls, server: None))
+        monkeypatch.setattr("agentkernel.pipeline.rest_gateway.uvicorn.Server", MagicMock())
+        monkeypatch.setattr(RESTGateway, "_install_signal_handlers", classmethod(lambda cls, server: None))
         monkeypatch.setattr(ThreadRunner, "run", staticmethod(lambda tasks, max_workers=None, exit_on_shutdown=True: None))
 
-        IOHandler.run(request_handler=ThreadRequestHandler())
+        RESTGateway.run(request_handler=ThreadRequestHandler())
 
         [handler] = captured["handlers"]
         assert isinstance(handler, ThreadRequestHandler)
 
-    def test_a_direct_execution_handler_is_refused(self, monkeypatch):
-        """The mirror of the RESTAPI refusal: a direct handler here would idle the runner."""
+    def test_a_handler_that_does_not_enqueue_is_refused(self, monkeypatch):
+        """A chat-route handler that does not enqueue would answer every request while the runner idles."""
+        from fastapi import APIRouter
+
+        from agentkernel.api.handler import RESTRequestHandler
+
+        class _NotAProducer(RESTRequestHandler):
+            def get_router(self) -> APIRouter:
+                return APIRouter()
+
         monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
         AKConfig._reset()
         _enable_threads()
         # Stubbed so a regression fails the raises check instead of booting a server and hanging.
         monkeypatch.setattr("agentkernel.api.http.RESTAPI.build_app", classmethod(lambda cls, handlers=None: MagicMock()))
-        monkeypatch.setattr("agentkernel.pipeline.io_handler.uvicorn.Server", MagicMock())
-        monkeypatch.setattr(IOHandler, "_install_signal_handlers", classmethod(lambda cls, server: None))
+        monkeypatch.setattr("agentkernel.pipeline.rest_gateway.uvicorn.Server", MagicMock())
+        monkeypatch.setattr(RESTGateway, "_install_signal_handlers", classmethod(lambda cls, server: None))
         monkeypatch.setattr(ThreadRunner, "run", staticmethod(lambda tasks, max_workers=None, exit_on_shutdown=True: None))
 
         with pytest.raises(AKConfigError, match="not a pipeline RequestHandler"):
-            IOHandler.run(request_handler=AgentThreadRequestHandler())
-
-    def test_it_is_pipeline_only(self):
-        # A bare RESTAPI app would enqueue into a queue no runner drains.
-        assert ThreadRequestHandler.requires_pipeline is True
+            RESTGateway.run(request_handler=_NotAProducer())
 
 
 class TestEndToEnd:

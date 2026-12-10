@@ -18,15 +18,13 @@ module "containerized_agents" {
 
   # IO Service (LiveKit Gateway): Connects out to LiveKit Cloud, pushes mic audio to SQS input queue.
   rest_service = {
-    package_path = "../dist-livekit-io"
+    package_path  = "../dist-livekit-io"
     desired_count = 1
-    command      = ["python", "app_livekit_io.py"]
+    command       = ["python", "app_livekit_io.py"]
     environment_variables = {
       AK_LIVEKIT__URL = var.livekit_url
     }
   }
-
-  queue_mode     = true
   execution_mode = "realtime"
 
   queue_config = {

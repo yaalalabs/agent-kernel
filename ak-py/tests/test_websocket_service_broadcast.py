@@ -2,7 +2,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from agentkernel.deployment.common.websocket_service import WebSocketConnectionStoreABC, WebSocketHandlerABC
+from agentkernel.pipeline.ws.base import WebSocketConnectionStoreABC, WebSocketHandlerABC
 
 
 class _FakeWebSocketHandler(WebSocketHandlerABC):
@@ -119,7 +119,7 @@ class TestAWSPushCarriesALabelledReply:
 
         reply = AgentReplyAny(content={"a": 1}, media_type="application/a2ui+json")
         bypassed = reply.model_copy(update={"content": {"version": "v1.0", "at": datetime.datetime(2026, 9, 22, 14, 30)}})
-        _status, body = ResponseBuilder.build_response(200, "s1", rest_api_mode=False, result=bypassed)
+        _status, body = ResponseBuilder.build_response(200, "s1", result=bypassed)
 
         api_gateway = MagicMock()
         self._handler(api_gateway).send(endpoint_url="https://example.com/prod", connection_id="conn-1", message=body)

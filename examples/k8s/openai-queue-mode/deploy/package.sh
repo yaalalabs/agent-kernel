@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Builds the three container images the Helm chart deploys (io-handler, agent-runner, and
+# Builds the three container images the Helm chart deploys (rest-gateway, agent-runner, and
 # ws-gateway for the WebSocket modes):
 #
 #   ./package.sh [local] [nats|kafka]
@@ -67,11 +67,11 @@ pushd ../
 uv export --no-hashes --no-dev > requirements.txt
 popd
 
-create_deployment_package io-handler app_io_handler.py app_agents.py
+create_deployment_package rest-gateway app_rest_gateway.py app_agents.py
 create_deployment_package agent-runner app_agent_runner.py app_agents.py
 create_deployment_package ws-gateway app_ws_gateway.py
 
 rm -f ../requirements.txt
 
 echo
-echo "Built ak-example-io-handler:${IMAGE_TAG}, ak-example-agent-runner:${IMAGE_TAG}, and ak-example-ws-gateway:${IMAGE_TAG} (config: ${TRANSPORT})"
+echo "Built ak-example-rest-gateway:${IMAGE_TAG}, ak-example-agent-runner:${IMAGE_TAG}, and ak-example-ws-gateway:${IMAGE_TAG} (config: ${TRANSPORT})"

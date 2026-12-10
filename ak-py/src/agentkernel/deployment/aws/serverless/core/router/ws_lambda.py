@@ -6,15 +6,15 @@ from typing import Any, Optional
 
 from pydantic import BaseModel
 
-from ......core.chat_service import ChatService
 from ......core.config import AKConfig
 from ......core.logger import TRACE, TraceStage
-from ......core.model import BaseRequest, Principal, StreamChunk
+from ......core.model import BaseRequest, Principal
 from ......core.util.async_bridge import run_async_sync
 from ......core.util.factory import AKConfigError
 from ......identity.errors import AuthenticationError
 from ......identity.provider.base import RequestContext
 from ......identity.provider.request import RequestAuthenticator
+from ......pipeline.attachments import AttachmentOffloader
 from ....core.sqs_handler import SQSHandler
 from ....core.websocket_service import AWSWebSocketHandler, WebSocketConnectionStore
 from .common import BaseLambdaRouter
@@ -285,20 +285,23 @@ class SystemRoutesHandler(LambdaWSHandler):
     _log = logging.getLogger("ak.aws.serverless.system_routes")
 
     def __init__(self):
-        """Initialize system routes handler."""
+        """Initialize system routes handler.
+
+        :raises ValueError: If ``websocket_api.chat_route`` is not configured.
+        :raises AKConfigError: Without an input queue URL: every chat frame goes through the queue.
+        """
         super().__init__()
         if not self.CHAT_ROUTE:
             raise ValueError("websocket_api.chat_route must be configured")
-        self._chat_service = ChatService()
-
-    def _is_queue_mode(self) -> bool:
-        """
-        Check if queue mode is enabled (queues are configured).
-
-        :param: None
-        :return: True if both input and output queues are configured
-        """
-        return self._config.execution.queues.input.url is not None
+        if not self._config.execution.queues.input.url:
+            raise AKConfigError(
+                "the Lambda WebSocket router needs execution.queues (an input queue URL): Agent Kernel runs every "
+                f"request through the queue. See https://kernel.yaala.ai/docs/deployment/migrate-to-queue-mode"
+            )
+        # Every chat frame crosses SQS, whose message limit is far below api.max_file_size: file bytes are saved to
+        # the attachment store and only their ids are queued.
+        self._attachments = AttachmentOffloader(transport_type="sqs")
+        self._attachments.warn_if_uploads_refused(self._log)
 
     def get_routes(self) -> dict[str, Callable[[dict[str, Any], Any], Any]]:
         """
@@ -309,19 +312,8 @@ class SystemRoutesHandler(LambdaWSHandler):
         """
         return {
             self.DEFAULT_ROUTE: self._handle_default,
-            self.CHAT_ROUTE: self._get_chat_handler_by_mode(),
+            self.CHAT_ROUTE: self._handle_chat,
         }
-
-    def _get_chat_handler_by_mode(self) -> Callable:
-        """
-        Return the appropriate chat handler based on execution mode and queue configuration.
-
-        :param: None
-        :return: Chat handler callable
-        """
-        if self._config.execution.is_delta:
-            return self._handle_queue_mode if self._is_queue_mode() else self._handle_stream_direct
-        return self._handle_queue_mode if self._is_queue_mode() else self._handle_direct_chat
 
     def _handle_default(self, event: dict[str, Any], context: Any | None = None) -> tuple[int, dict[str, Any]]:
         """
@@ -343,74 +335,14 @@ class SystemRoutesHandler(LambdaWSHandler):
             self.MessageType.SYSTEM_RESPONSE,
         )
 
-    def _handle_direct_chat(self, event: dict[str, Any], context: Any | None = None) -> tuple[int, dict[str, Any]]:
+    def _handle_chat(self, event: dict[str, Any], context: Any | None = None) -> tuple[int, dict[str, Any]]:
         """
-        Handle direct chat request without queue.
+        Handle a chat request: send the message to the SQS input queue.
 
-        :param event: WebSocket chat event
-        :param context: Lambda context object
-        :return: Tuple of (status_code, response_body)
-        """
-
-        def _process_chat(ws_message_info: "LambdaWSHandler.WSMessageInfo") -> dict[str, Any]:
-            request = ws_message_info.request
-            if request.body is None:
-                raise ValueError("body is required")
-            _, res_body = self._chat_service.process_chat_request(request.body)
-            return res_body
-
-        return self._handle_msg_and_brdcst(
-            event,
-            _process_chat,
-            message_type=self.MessageType.CHAT_RESPONSE,
-        )
-
-    def _handle_stream_direct(self, event: dict[str, Any], context: Any | None = None) -> tuple[int, dict[str, Any]]:
-        """
-        Handle direct streaming chat request without queue (non-queue async + delta).
-
-        Streams agent response chunks directly via WebSocket.
-
-        :param event: WebSocket chat event
-        :param context: Lambda context object
-        :return: Tuple of (status_code, response_body)
-        """
-        user_id = None
-        session_id = None
-        try:
-            ws_message_info = self._parse_event_to_wsmessage(event)
-            user_id = ws_message_info.user_id
-            request = ws_message_info.request
-            if request.body is None:
-                raise ValueError("body is required")
-            session_id = request.body.session_id
-
-            endpoint_url = LambdaWSHandler.construct_endpoint_url(event)
-
-            for raw_chunk in self._chat_service.process_stream_chat_sync(req=request.body):
-                chunk_dict = json.loads(raw_chunk)
-                self.broadcast(endpoint_url=endpoint_url, message=chunk_dict, user_id=user_id, message_type=self.MessageType.STREAM_CHUNK)
-
-            return 200, self._build_lambda_response(user_id=user_id, msg="Stream completed successfully", success=True)
-        except Exception as e:
-            self._log.error(f"Stream direct request failed: {e}\n{traceback.format_exc()}")
-            try:
-                endpoint_url = LambdaWSHandler.construct_endpoint_url(event)
-                error_chunk = StreamChunk(error=str(e), done=True)
-                error_chunk_dict = error_chunk.model_dump(exclude_none=True)
-                if session_id:
-                    error_chunk_dict["session_id"] = session_id
-                self.broadcast(endpoint_url=endpoint_url, message=error_chunk_dict, user_id=user_id, message_type=self.MessageType.STREAM_CHUNK)
-            except Exception:
-                pass
-            return 500, self._build_lambda_response(user_id=user_id, msg="Stream request processing failed", success=False)
-
-    def _handle_queue_mode(self, event: dict[str, Any], context: Any | None = None) -> tuple[int, dict[str, Any]]:
-        """
-        Handle chat request in queue mode - send message to SQS input queue.
-
-        Used for both delta and complete replies when queues are configured.
+        Used for both delta and complete replies.
         Response will arrive via output queue -> ResponseHandler -> WebSocket.
+        File bytes are saved to the attachment store first and only their ids ride the queue; files that
+        cannot be saved where the agent runner reads them are answered with a 400 naming the reason.
 
         :param event: WebSocket event
         :param context: Lambda context object
@@ -433,6 +365,13 @@ class SystemRoutesHandler(LambdaWSHandler):
             session_id = request_body.session_id
             if not session_id:
                 raise ValueError("session_id is required")
+
+            try:
+                self._attachments.offload(request_body)
+            except ValueError as e:
+                # The client's files cannot be queued: the reason is its to fix, so it is answered, not hidden.
+                self._log.warning(f"Refused WebSocket request: request_id={request.request_id}: {e}")
+                return 400, self._build_lambda_response(user_id=user_id, msg=str(e), success=False)
 
             self._log.info(f"Sending WebSocket request to queue: request_id={request.request_id}, session_id={session_id}")
 

@@ -1,7 +1,7 @@
-"""CloudRun.run (spec #886 §6): the Cloud Run entry point always starts the pipeline's IOHandler.
+"""CloudRun.run (spec #886 §6): the Cloud Run entry point always starts the pipeline's RESTGateway.
 
-On the default in_memory transport that is the single-process topology RESTAPI.run() booted
-before; on a broker transport it is the queue-mode edge. Modes whose replies are pushed to a
+On the default in_memory transport that is the single-process pipeline; on a broker transport it
+is the web tier only. Modes whose replies are pushed to a
 specific instance are refused on a broker transport, because Cloud Run instances are not
 individually addressable.
 """
@@ -25,11 +25,11 @@ from agentkernel.pipeline.envelope import QueueName
 
 @pytest.fixture
 def calls(monkeypatch):
-    """Record what CloudRun hands to IOHandler and RESTAPI, in order, without serving anything."""
+    """Record what CloudRun hands to RESTGateway and RESTAPI, in order, without serving anything."""
     recorded: list[tuple[str, object]] = []
     monkeypatch.setattr(
-        "agentkernel.pipeline.io_handler.IOHandler.run",
-        classmethod(lambda cls, **kwargs: recorded.append(("io_handler", kwargs))),
+        "agentkernel.pipeline.rest_gateway.RESTGateway.run",
+        classmethod(lambda cls, **kwargs: recorded.append(("rest_gateway", kwargs))),
     )
     monkeypatch.setattr("agentkernel.api.http.RESTAPI.add", classmethod(lambda cls, router: recorded.append(("add", router))))
     # The router is class-level: give each test its own so registered routes do not leak.
@@ -43,21 +43,20 @@ def _configure(monkeypatch, transport: str, mode: ExecutionMode | None = None) -
 
 
 def test_in_memory_with_no_arguments_starts_the_single_process_pipeline(monkeypatch, calls):
-    """Exactly what RESTAPI.run() did before: it handed this case to IOHandler.run()."""
     _configure(monkeypatch, "in_memory")
 
     CloudRun.run()
 
-    assert calls == [("io_handler", {"handlers": None})]
+    assert calls == [("rest_gateway", {"handlers": None})]
 
 
 @pytest.mark.parametrize("mode", [None, ExecutionMode.REST_SYNC, ExecutionMode.REST_ASYNC])
-def test_a_broker_transport_starts_the_queue_mode_edge(monkeypatch, calls, mode):
+def test_a_broker_transport_starts_the_web_tier_only(monkeypatch, calls, mode):
     _configure(monkeypatch, "pubsub", mode)
 
     CloudRun.run()
 
-    assert calls == [("io_handler", {"handlers": None})]
+    assert calls == [("rest_gateway", {"handlers": None})]
 
 
 def test_handlers_are_passed_through_unchanged(monkeypatch, calls):
@@ -78,14 +77,14 @@ def test_registered_routes_are_added_before_the_server_starts(monkeypatch, calls
 
     CloudRun.run()
 
-    assert [name for name, _ in calls] == ["add", "io_handler"]
+    assert [name for name, _ in calls] == ["add", "rest_gateway"]
     assert calls[0][1] is CloudRun._router
 
 
 def test_no_registered_routes_adds_nothing(monkeypatch, calls):
     _configure(monkeypatch, "in_memory")
     CloudRun.run()
-    assert [name for name, _ in calls] == ["io_handler"]
+    assert [name for name, _ in calls] == ["rest_gateway"]
 
 
 @pytest.mark.parametrize("mode", [ExecutionMode.ASYNC, ExecutionMode.REALTIME])
@@ -98,18 +97,18 @@ def test_socket_modes_are_refused_on_a_broker_transport_before_anything_starts(m
     assert calls == []
 
 
-def test_socket_modes_on_in_memory_are_left_to_io_handler(monkeypatch, calls):
-    """One process holds everything there; IOHandler applies its own validator check."""
+def test_socket_modes_on_in_memory_are_left_to_rest_gateway(monkeypatch, calls):
+    """One process holds everything there; RESTGateway applies its own validator check."""
     _configure(monkeypatch, "in_memory", ExecutionMode.ASYNC)
 
     CloudRun.run()
 
-    assert calls == [("io_handler", {"handlers": None})]
+    assert calls == [("rest_gateway", {"handlers": None})]
 
 
 def test_importing_the_gcp_package_does_not_load_the_pipeline():
     """The pipeline is imported when the server starts, not when an app imports CloudRun."""
-    probe = "import sys, agentkernel.gcp; print('agentkernel.pipeline.io_handler' in sys.modules)"
+    probe = "import sys, agentkernel.gcp; print('agentkernel.pipeline.rest_gateway' in sys.modules)"
     result = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True)
     assert result.stdout.strip().splitlines()[-1] == "False"
 

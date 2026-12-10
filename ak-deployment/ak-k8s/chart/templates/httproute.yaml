@@ -1,6 +1,6 @@
 {{- if .Values.gateway.enabled }}
 {{/*
-REST route to the io tier. The WebSocket route below is separate so it can carry raised
+REST route to the REST gateway tier. The WebSocket route below is separate so it can carry raised
 timeouts; request buffering must never be enabled on it (Envoy Gateway deadlocks buffered
 WebSocket upgrades: envoyproxy/gateway#8578).
 */}}
@@ -23,7 +23,7 @@ spec:
             type: PathPrefix
             value: /
       backendRefs:
-        - name: {{ include "agent-kernel.fullname" . }}-io
+        - name: {{ include "agent-kernel.fullname" . }}-rest-gateway
           port: 80
 {{- if .Values.wsGateway.enabled }}
 ---

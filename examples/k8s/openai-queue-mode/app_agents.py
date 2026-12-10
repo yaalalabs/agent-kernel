@@ -1,6 +1,6 @@
 """The agents, shared by both processes.
 
-The agent runner (app_agent_runner.py) executes them. The io handler (app_io_handler.py) only
+The agent runner (app_agent_runner.py) executes them. The REST gateway (app_rest_gateway.py) only
 registers them, because A2A cards and MCP agent tools are built from the agents registered in the
 process that serves those routes. Each entry point registers them with its own OpenAIModule call.
 

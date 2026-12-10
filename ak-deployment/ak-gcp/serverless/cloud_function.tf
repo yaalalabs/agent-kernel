@@ -124,9 +124,8 @@ resource "google_cloud_run_v2_service" "service" {
           cpu    = var.cpu
           memory = var.memory
         }
-        # Queue mode: the response handler thread pulls replies between requests, so its CPU must
-        # stay allocated. null leaves the attribute unset outside queue mode.
-        cpu_idle = var.queue_mode ? false : null
+        # The response handler thread pulls replies between requests, so its CPU must stay allocated.
+        cpu_idle = false
       }
 
       startup_probe {
@@ -136,7 +135,8 @@ resource "google_cloud_run_v2_service" "service" {
         }
         initial_delay_seconds = 5
         period_seconds        = 10
-        failure_threshold     = 3
+        # Python imports alone take ~20 s on a cold start; allow ~2 min, like the agent runner.
+        failure_threshold = 12
       }
 
       liveness_probe {

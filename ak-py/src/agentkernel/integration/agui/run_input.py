@@ -91,9 +91,8 @@ class AGUIRunInput:
     def set_agui_session_keys(session: Session, run_input: "RunAgentInput") -> None:
         """Write inbound state, forwardedProps, and context onto the session.
 
-        The direct path's one-liner: validate at the edge, then apply to the session that is
-        about to run. The queue path calls the two halves separately, because
-        a queue hop sits between them.
+        ``build`` then ``apply`` in one call, for code that holds the session it validates for. The
+        queue path calls the two halves separately, because a queue hop sits between them.
         """
         AGUIRunEnvelope.apply(session, AGUIRunEnvelope.build(run_input))
 
@@ -260,8 +259,7 @@ class AGUIRunEnvelope(BaseModel):
     travel on the body, and the runner is the only process that touches a session (spec #710 §5).
 
     Split in two deliberately: ``build`` runs at the edge, where an HTTP status still exists and a
-    bad value can be a 400; ``apply`` runs wherever the agent does. The direct handler calls both
-    back to back, so the two execution models cannot drift on which cache a field belongs in.
+    bad value can be a 400; ``apply`` runs wherever the agent does.
     """
 
     # These three fields only, not the queue body: the client's message text rides on `requests`
@@ -305,9 +303,8 @@ class AGUIRunEnvelope(BaseModel):
     def reject_if_oversized(self) -> None:
         """Fail at the edge rather than as a transport-specific send error after enqueue.
 
-        Called by the handler that enqueues the envelope, not by ``build``: the direct handler
-        builds one too and puts it on nothing, so charging it a transport budget there would
-        reject a request that works today.
+        Called by the handler that enqueues the envelope, not by ``build``: an envelope that is
+        built and applied in one process rides no transport, so it is charged no budget.
 
         :raises HTTPException: 400 when the three fields together exceed ``BUDGET_BYTES``.
         """
