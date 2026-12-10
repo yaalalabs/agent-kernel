@@ -29,7 +29,7 @@ Perfect for CI/CD pipelines, multi-environment deployments, and automated Lambda
 ```hcl
 # Create S3 bucket for packages
 module "lambda_storage" {
-  source = "yaalalabs/ak-common/aws//modules/s3"
+  source = "open-agent-kernel/ak-common/aws//modules/s3"
 
   region               = "us-west-2"
   prefix               = "myapp-prod"
@@ -39,7 +39,7 @@ module "lambda_storage" {
 
 # Upload Lambda function package
 module "api_package" {
-  source = "yaalalabs/ak-common/aws//modules/lambda-package"
+  source = "open-agent-kernel/ak-common/aws//modules/lambda-package"
 
   region           = "us-west-2"
   prefix           = "myapp-prod-api"
@@ -64,7 +64,7 @@ resource "aws_lambda_function" "api" {
 ```hcl
 # Upload Lambda layer package
 module "shared_layer" {
-  source = "yaalalabs/ak-common/aws//modules/lambda-package"
+  source = "open-agent-kernel/ak-common/aws//modules/lambda-package"
 
   region           = "us-west-2"
   prefix           = "myapp-prod-shared-libs"
@@ -87,7 +87,7 @@ resource "aws_lambda_layer_version" "shared" {
 ```hcl
 # Development environment
 module "dev_package" {
-  source = "yaalalabs/ak-common/aws//modules/lambda-package"
+  source = "open-agent-kernel/ak-common/aws//modules/lambda-package"
 
   region           = "us-west-2"
   prefix           = "myapp-dev-worker"
@@ -97,7 +97,7 @@ module "dev_package" {
 
 # Production environment
 module "prod_package" {
-  source = "yaalalabs/ak-common/aws//modules/lambda-package"
+  source = "open-agent-kernel/ak-common/aws//modules/lambda-package"
 
   region              = "us-west-2"
   prefix              = "myapp-prod-worker"
@@ -113,7 +113,7 @@ module "prod_package" {
 ```hcl
 # Package built by CI/CD pipeline
 module "ci_package" {
-  source = "yaalalabs/ak-common/aws//modules/lambda-package"
+  source = "open-agent-kernel/ak-common/aws//modules/lambda-package"
 
   region           = "us-west-2"
   prefix           = "myapp-${var.environment}-api"
@@ -194,7 +194,7 @@ myapp-dev-worker/us-west-2/lambda/source_code.zip
 ```hcl
 # Development bucket
 module "dev_storage" {
-  source = "yaalalabs/ak-common/aws//modules/s3"
+  source = "open-agent-kernel/ak-common/aws//modules/s3"
   
   prefix        = "myapp-dev"
   # ... other config
@@ -202,7 +202,7 @@ module "dev_storage" {
 
 # Production bucket (with versioning)
 module "prod_storage" {
-  source = "yaalalabs/ak-common/aws//modules/s3"
+  source = "open-agent-kernel/ak-common/aws//modules/s3"
   
   prefix        = "myapp-prod"
   is_production = true  # Enables versioning
@@ -307,7 +307,7 @@ cd layer && zip -r ../layer.zip . && cd ..
 ```hcl
 # 1. Create S3 bucket
 module "storage" {
-  source = "yaalalabs/ak-common/aws//modules/s3"
+  source = "open-agent-kernel/ak-common/aws//modules/s3"
 
   region               = "us-west-2"
   prefix               = "myapp-prod"
@@ -317,7 +317,7 @@ module "storage" {
 
 # 2. Upload shared layer
 module "layer_package" {
-  source = "yaalalabs/ak-common/aws//modules/lambda-package"
+  source = "open-agent-kernel/ak-common/aws//modules/lambda-package"
 
   region           = "us-west-2"
   prefix           = "myapp-prod-dependencies"
@@ -336,7 +336,7 @@ resource "aws_lambda_layer_version" "dependencies" {
 
 # 4. Upload function package
 module "function_package" {
-  source = "yaalalabs/ak-common/aws//modules/lambda-package"
+  source = "open-agent-kernel/ak-common/aws//modules/lambda-package"
 
   region           = "us-west-2"
   prefix           = "myapp-prod-api"
@@ -438,7 +438,7 @@ Error: Access Denied
 ```hcl
 # Upload new version
 module "api_package_v2" {
-  source = "yaalalabs/ak-common/aws//modules/lambda-package"
+  source = "open-agent-kernel/ak-common/aws//modules/lambda-package"
 
   prefix           = "api-v2"
   package_dir_path = "${path.module}/dist/api-v2.zip"
@@ -462,7 +462,7 @@ locals {
 }
 
 module "versioned_package" {
-  source = "yaalalabs/ak-common/aws//modules/lambda-package"
+  source = "open-agent-kernel/ak-common/aws//modules/lambda-package"
 
   package_dir_path    = "${path.module}/dist/function-${local.version}.zip"
   product_display_name = "API v${local.version}"

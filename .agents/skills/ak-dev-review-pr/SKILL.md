@@ -4,7 +4,7 @@ description: >
   Review a GitHub pull request against its linked issue, its spec documents, and Open Agent Kernel's
   architecture, code quality, testing and security rules, then post the findings to the PR as one
   review. Use this skill when given a PR number or URL to review, e.g. "review PR 342" or "run a
-  review on https://github.com/yaalalabs/agent-kernel/pull/342".
+  review on https://github.com/open-agent-kernel/agent-kernel/pull/342".
 license: Apache-2.0
 metadata:
   author: yaalalabs

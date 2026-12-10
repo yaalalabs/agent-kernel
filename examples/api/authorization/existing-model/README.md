@@ -153,4 +153,4 @@ store and stop the stack again, and skip when there is no docker daemon.
 
 The [`custom-engine`](../custom-engine) example holds the same policy in a proprietary policy service, reached
 through a class of the application's own. See
-[Identity and access](https://kernel.yaala.ai/docs/advanced/identity-and-access) for every setting.
+[Identity and access](https://openagentkernel.ai/docs/advanced/identity-and-access) for every setting.

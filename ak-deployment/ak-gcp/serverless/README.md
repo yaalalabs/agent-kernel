@@ -66,7 +66,7 @@ provider "docker" {
 }
 
 module "serverless_agent" {
-  source    = "yaalalabs/ak-serverless/google"
+  source    = "open-agent-kernel/ak-serverless/google"
   version   = "0.8.1"
   providers = { google = google, google-beta = google-beta, docker = docker }
 
@@ -80,7 +80,7 @@ module "serverless_agent" {
 
 ```hcl
 module "serverless_agent" {
-  source    = "yaalalabs/ak-serverless/google"
+  source    = "open-agent-kernel/ak-serverless/google"
   providers = { google = google, google-beta = google-beta, docker = docker }
 
   project_id           = "my-gcp-project"
@@ -123,7 +123,7 @@ output "service_url" {
 
 ```hcl
 module "serverless_api_redis" {
-  source = "yaalalabs/ak-serverless/google"
+  source = "open-agent-kernel/ak-serverless/google"
 
   project_id           = "my-gcp-project"
   region               = "us-central1"
@@ -152,7 +152,7 @@ module "serverless_api_redis" {
 
 ```hcl
 module "serverless_api_firestore" {
-  source = "yaalalabs/ak-serverless/google"
+  source = "open-agent-kernel/ak-serverless/google"
 
   project_id           = "my-gcp-project"
   region               = "us-central1"
@@ -180,7 +180,7 @@ module "serverless_api_firestore" {
 
 ```hcl
 module "serverless_api_vpc" {
-  source = "yaalalabs/ak-serverless/google"
+  source = "open-agent-kernel/ak-serverless/google"
 
   project_id           = "my-gcp-project"
   region               = "us-central1"
@@ -207,7 +207,7 @@ module "serverless_api_vpc" {
 
 ```hcl
 module "production_api" {
-  source = "yaalalabs/ak-serverless/google"
+  source = "open-agent-kernel/ak-serverless/google"
 
   project_id           = "enterprise-gcp-project"
   region               = "us-central1"
@@ -267,7 +267,7 @@ module "production_api" {
 
 ```hcl
 module "custom_endpoints_api" {
-  source = "yaalalabs/ak-serverless/google"
+  source = "open-agent-kernel/ak-serverless/google"
 
   project_id    = "my-gcp-project"
   region        = "us-central1"
@@ -311,7 +311,7 @@ module "custom_endpoints_api" {
 
 ```hcl
 module "mcp_api" {
-  source = "yaalalabs/ak-serverless/google"
+  source = "open-agent-kernel/ak-serverless/google"
 
   project_id    = "my-gcp-project"
   region        = "us-central1"
@@ -345,7 +345,7 @@ Cloud Run's maximum (60 minutes), so a long run is never cut off.
 
 ```hcl
 module "queued_agents" {
-  source = "yaalalabs/ak-serverless/google"
+  source = "open-agent-kernel/ak-serverless/google"
 
   project_id   = "my-gcp-project"
   region       = "us-central1"
@@ -802,7 +802,7 @@ locals {
 }
 
 module "api" {
-  source = "yaalalabs/ak-serverless/google"
+  source = "open-agent-kernel/ak-serverless/google"
   
   # ... other config
   cpu                       = local.env_config.cpu

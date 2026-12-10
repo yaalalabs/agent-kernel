@@ -70,7 +70,7 @@ class AgentKernelDataLoader:
                 relative_path = md_file.relative_to(self.docs_path)
                 # Generate documentation URL (remove .md extension)
                 doc_path = str(relative_path).replace('.md', '')
-                doc_url = f"https://kernel.yaala.ai/docs/{doc_path}"
+                doc_url = f"https://openagentkernel.ai/docs/{doc_path}"
 
                 doc = Document(
                     text=content,
@@ -116,7 +116,7 @@ class AgentKernelDataLoader:
                 project_name = relative_path.parts[0] if relative_path.parts else "unknown"
 
                 # Generate GitHub URL for example files (code should link to GitHub develop branch)
-                github_url = f"https://github.com/yaalalabs/agent-kernel/blob/develop/examples/{relative_path}"
+                github_url = f"https://github.com/open-agent-kernel/agent-kernel/blob/develop/examples/{relative_path}"
 
                 doc = Document(
                     text=content,
@@ -170,7 +170,7 @@ class AgentKernelDataLoader:
                     # Module name is the first directory component under ak-aws
                     module_name = relative_path.parts[0] if relative_path.parts else "unknown"
                     github_url = (
-                        f"https://github.com/yaalalabs/agent-kernel/blob/develop/ak-deployment/ak-aws/{relative_path}"
+                        f"https://github.com/open-agent-kernel/agent-kernel/blob/develop/ak-deployment/ak-aws/{relative_path}"
                     )
                     doc = Document(
                         text=content,

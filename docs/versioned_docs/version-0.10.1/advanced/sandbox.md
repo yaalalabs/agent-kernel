@@ -510,7 +510,7 @@ rule:** a `user`-mode profile requires both a provider that supports user identi
 resolver that actually returned a user-mode principal — otherwise the execution is rejected. A
 user-scoped request can never silently fall back to the agent identity.
 
-See the [end-to-end identity example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/sandbox/identity)
+See the [end-to-end identity example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/sandbox/identity)
 for a REST app that runs code under the caller's identity with a bring-your-own resolver mapping the
 caller onto provider credentials (with an `identity` block, the default resolver covers the
 no-credentials case without code).
@@ -877,13 +877,13 @@ and `AK_SANDBOX__PROFILES__BUILDER__DOCKER__LANGUAGE_RUNTIMES='{"python":["pytho
 
 ## Examples
 
-- [`sandbox/basic`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/sandbox/basic) — enable the sandbox, run code, persist a workspace, manage named sessions.
-- [`sandbox/profiles`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/sandbox/profiles) — multiple profiles with different scopes; the agent routes per call.
-- [`sandbox/policy`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/sandbox/policy) — policy/permissions on the docker provider: an enforced envelope, the fail-closed `strict` model for what docker cannot enforce, and a profile that permits package installs.
-- [`sandbox/docker`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/sandbox/docker) — the `docker` provider: container-isolated execution with policy actually enforced (`network_egress: deny` → no network).
-- [`sandbox/daytona`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/sandbox/daytona) — the `daytona` provider: cloud container sandboxes with enforced network and resource policy (needs a Daytona API key).
-- [`sandbox/e2b`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/sandbox/e2b) — the `e2b` provider: Firecracker micro-VM sandboxes with a stateful Jupyter kernel and enforced network policy (needs an E2B API key).
-- [`sandbox/identity`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/sandbox/identity): a REST app running sandboxed code under the authenticated end user's identity, end-to-end, with a bring-your-own resolver mapping the caller onto provider credentials.
-- [`sandbox/ec2-ssm`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/sandbox/ec2-ssm) — the `ec2_ssm` provider attaching to an existing EC2 instance over SSM (manual; needs a real instance).
-- [`sandbox/broker-kafka`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/sandbox/broker-kafka) — the `queue` broker flavor over Kafka: a worker running read-only kubectl pods in kind, RBAC as the boundary, bounded waits and `check_sandbox_task` recovery (needs Docker, kind, kubectl).
-- [`sandbox/broker-nats`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/sandbox/broker-nats) — the `queue` broker fully in-cluster: pipeline plus sandbox worker deployed by the ak-k8s chart over NATS, sandbox pods in a hardened namespace (needs a micro-cluster and Helm).
+- [`sandbox/basic`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/sandbox/basic) — enable the sandbox, run code, persist a workspace, manage named sessions.
+- [`sandbox/profiles`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/sandbox/profiles) — multiple profiles with different scopes; the agent routes per call.
+- [`sandbox/policy`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/sandbox/policy) — policy/permissions on the docker provider: an enforced envelope, the fail-closed `strict` model for what docker cannot enforce, and a profile that permits package installs.
+- [`sandbox/docker`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/sandbox/docker) — the `docker` provider: container-isolated execution with policy actually enforced (`network_egress: deny` → no network).
+- [`sandbox/daytona`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/sandbox/daytona) — the `daytona` provider: cloud container sandboxes with enforced network and resource policy (needs a Daytona API key).
+- [`sandbox/e2b`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/sandbox/e2b) — the `e2b` provider: Firecracker micro-VM sandboxes with a stateful Jupyter kernel and enforced network policy (needs an E2B API key).
+- [`sandbox/identity`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/sandbox/identity): a REST app running sandboxed code under the authenticated end user's identity, end-to-end, with a bring-your-own resolver mapping the caller onto provider credentials.
+- [`sandbox/ec2-ssm`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/sandbox/ec2-ssm) — the `ec2_ssm` provider attaching to an existing EC2 instance over SSM (manual; needs a real instance).
+- [`sandbox/broker-kafka`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/sandbox/broker-kafka) — the `queue` broker flavor over Kafka: a worker running read-only kubectl pods in kind, RBAC as the boundary, bounded waits and `check_sandbox_task` recovery (needs Docker, kind, kubectl).
+- [`sandbox/broker-nats`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/sandbox/broker-nats) — the `queue` broker fully in-cluster: pipeline plus sandbox worker deployed by the ak-k8s chart over NATS, sandbox pods in a hardened namespace (needs a micro-cluster and Helm).

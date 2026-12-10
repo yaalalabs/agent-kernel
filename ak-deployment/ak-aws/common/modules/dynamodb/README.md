@@ -34,7 +34,7 @@ Key inputs (see `variables.tf` for full list):
 ### Basic table (on-demand, key-only)
 ```hcl
 module "orders_table" {
-  source = "yaalalabs/ak-common/aws//modules/dynamodb"
+  source = "open-agent-kernel/ak-common/aws//modules/dynamodb"
 
   prefix        = "${var.prefix}-orders"
 
@@ -52,7 +52,7 @@ module "orders_table" {
 ### With a GSI and TTL
 ```hcl
 module "events_table" {
-  source = "yaalalabs/ak-common/aws//modules/dynamodb"
+  source = "open-agent-kernel/ak-common/aws//modules/dynamodb"
 
   prefix        = "${var.prefix}-events"
 

@@ -68,7 +68,7 @@ provider "docker" {
 }
 
 module "container_app" {
-  source    = "yaalalabs/ak-containerized/google"
+  source    = "open-agent-kernel/ak-containerized/google"
   version   = "0.8.1"
   providers = { google = google, google-beta = google-beta, docker = docker }
 
@@ -82,7 +82,7 @@ module "container_app" {
 
 ```hcl
 module "container_app" {
-  source    = "yaalalabs/ak-containerized/google"
+  source    = "open-agent-kernel/ak-containerized/google"
   providers = { google = google, google-beta = google-beta, docker = docker }
 
   project_id           = "my-gcp-project"
@@ -146,7 +146,7 @@ output "service_url" {
 
 ```hcl
 module "container_app_redis" {
-  source = "yaalalabs/ak-containerized/google"
+  source = "open-agent-kernel/ak-containerized/google"
 
   project_id           = "my-gcp-project"
   region               = "us-central1"
@@ -176,7 +176,7 @@ module "container_app_redis" {
 
 ```hcl
 module "container_app_firestore" {
-  source = "yaalalabs/ak-containerized/google"
+  source = "open-agent-kernel/ak-containerized/google"
 
   project_id           = "my-gcp-project"
   region               = "us-central1"
@@ -206,7 +206,7 @@ module "container_app_firestore" {
 
 ```hcl
 module "container_app_vpc" {
-  source = "yaalalabs/ak-containerized/google"
+  source = "open-agent-kernel/ak-containerized/google"
 
   project_id           = "my-gcp-project"
   region               = "us-central1"
@@ -238,7 +238,7 @@ module "container_app_vpc" {
 
 ```hcl
 module "production_app" {
-  source = "yaalalabs/ak-containerized/google"
+  source = "open-agent-kernel/ak-containerized/google"
 
   project_id           = "enterprise-gcp-project"
   region               = "us-central1"
@@ -298,7 +298,7 @@ Cloud Run's maximum (60 minutes), so a long run is never cut off.
 
 ```hcl
 module "queued_agents" {
-  source = "yaalalabs/ak-containerized/google"
+  source = "open-agent-kernel/ak-containerized/google"
 
   project_id   = "my-gcp-project"
   region       = "us-central1"
@@ -757,7 +757,7 @@ locals {
 }
 
 module "api" {
-  source = "yaalalabs/ak-containerized/google"
+  source = "open-agent-kernel/ak-containerized/google"
 
   # ... other config
   cpu                       = local.env_config.cpu

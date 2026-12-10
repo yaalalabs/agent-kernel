@@ -10,7 +10,7 @@
       "expected_outputs": [
         "from agentkernel.aws import Lambda",
         "handler = Lambda.handler",
-        "yaalalabs/ak-serverless/aws",
+        "open-agent-kernel/ak-serverless/aws",
         "execution_mode",
         "deploy/main.tf",
         "deploy/variables.tf",
@@ -29,7 +29,7 @@
       "name": "Deploy to AWS Lambda rest_async scalable mode",
       "input": "Deploy to AWS Lambda in rest_async scalable mode with queue processing",
       "expected_outputs": [
-        "yaalalabs/ak-serverless/aws",
+        "open-agent-kernel/ak-serverless/aws",
         "queue_mode = true",
         "execution_mode = \"rest_async\"",
         "request_handler",
@@ -43,7 +43,7 @@
       "name": "Deploy to AWS Lambda rest_sync scalable queue mode",
       "input": "Deploy to AWS Lambda in rest_sync scalable mode",
       "expected_outputs": [
-        "yaalalabs/ak-serverless/aws",
+        "open-agent-kernel/ak-serverless/aws",
         "queue_mode = true",
         "execution_mode = \"rest_sync\"",
         "request_handler",
@@ -61,7 +61,7 @@
         "ws_connection_handler",
         "ws_routes",
         "queue_mode = true",
-        "yaalalabs/ak-serverless/aws"
+        "open-agent-kernel/ak-serverless/aws"
       ]
     },
     {
@@ -74,7 +74,7 @@
         "ws_connection_handler",
         "ws_routes",
         "queue_mode = true",
-        "yaalalabs/ak-serverless/aws",
+        "open-agent-kernel/ak-serverless/aws",
         "STREAM_CHUNK"
       ],
       "must_not_contain": [
@@ -106,7 +106,7 @@
       "name": "Deploy to AWS ECS Fargate",
       "input": "Deploy my agent to AWS ECS Fargate",
       "expected_outputs": [
-        "yaalalabs/ak-containerized/aws",
+        "open-agent-kernel/ak-containerized/aws",
         "RESTAPI.run()",
         "deploy/main.tf",
         "ecs_container_port",
@@ -122,7 +122,7 @@
       "name": "Deploy to AWS ECS Fargate in scalable queue mode",
       "input": "Deploy my agent to AWS ECS Fargate in scalable queue mode with two containers",
       "expected_outputs": [
-        "yaalalabs/ak-containerized/aws",
+        "open-agent-kernel/ak-containerized/aws",
         "from agentkernel.pipeline import IOHandler",
         "from agentkernel.pipeline import AgentRunner",
         "queue_mode = true",
@@ -141,7 +141,7 @@
       "name": "Deploy scheduled tasks on AWS ECS with EventBridge Scheduler",
       "input": "Deploy my agent to AWS ECS Fargate in queue mode with scheduled tasks backed by EventBridge Scheduler and DynamoDB",
       "expected_outputs": [
-        "yaalalabs/ak-containerized/aws",
+        "open-agent-kernel/ak-containerized/aws",
         "queue_mode                     = true",
         "enable_scheduling              = true",
         "create_dynamodb_schedule_table = true",
@@ -158,7 +158,7 @@
       "name": "Deploy to AWS Lambda with secrets from SSM Parameter Store",
       "input": "Deploy my agent to AWS Lambda and read OPENAI_API_KEY from SSM Parameter Store instead of a Lambda environment variable",
       "expected_outputs": [
-        "yaalalabs/ak-serverless/aws",
+        "open-agent-kernel/ak-serverless/aws",
         "ssm_enabled = true",
         "secret:",
         "type: aws_ssm",
@@ -175,7 +175,7 @@
       "name": "Deploy to AWS ECS Fargate over WebSocket",
       "input": "Deploy my agent to AWS ECS Fargate with a WebSocket API for real-time chat",
       "expected_outputs": [
-        "yaalalabs/ak-containerized/aws",
+        "open-agent-kernel/ak-containerized/aws",
         "from agentkernel.aws import AWSWebsocketAPI",
         "execution_mode = \"async\"",
         "ws_chat_route",
@@ -197,7 +197,7 @@
       "name": "Deploy credentials for downstream calls over the ECS WebSocket API",
       "input": "Deploy my agent to AWS ECS Fargate with a WebSocket API; its tools call our billing API with the caller's own token",
       "expected_outputs": [
-        "yaalalabs/ak-containerized/aws",
+        "open-agent-kernel/ak-containerized/aws",
         "identity:",
         "credentials:",
         "encryption_key",
@@ -213,7 +213,7 @@
       "name": "Deploy an authorization policy to every process of a queued Lambda deployment",
       "input": "Deploy my agents to AWS Lambda in rest_async queue mode, and only the ops group may use the deploy agent",
       "expected_outputs": [
-        "yaalalabs/ak-serverless/aws",
+        "open-agent-kernel/ak-serverless/aws",
         "queue_mode = true",
         "identity:",
         "authorization:",
@@ -230,7 +230,7 @@
       "name": "Deploy a Casbin policy to every process of a queued Lambda deployment",
       "input": "Deploy my agents to AWS Lambda in rest_async queue mode. Who may use which agent is decided by our Casbin policy file",
       "expected_outputs": [
-        "yaalalabs/ak-serverless/aws",
+        "open-agent-kernel/ak-serverless/aws",
         "queue_mode = true",
         "authorization:",
         "type: casbin",
@@ -249,7 +249,7 @@
       "expected_outputs": [
         "from agentkernel.azure import AzureFunctions",
         "handler = AzureFunctions.handler",
-        "yaalalabs/ak-serverless/azurerm",
+        "open-agent-kernel/ak-serverless/azurerm",
         "resource_group_name",
         "deploy/main.tf"
       ],
@@ -263,7 +263,7 @@
       "name": "Deploy to Azure Container Apps",
       "input": "Deploy my agent to Azure Container Apps",
       "expected_outputs": [
-        "yaalalabs/ak-containerized/azurerm",
+        "open-agent-kernel/ak-containerized/azurerm",
         "RESTAPI.run()",
         "deploy/main.tf",
         "container_port",
@@ -428,13 +428,13 @@
         "app_io_handler.py",
         "app_agent_runner.py",
         "helm install",
-        "oci://ghcr.io/yaalalabs/charts/agent-kernel",
+        "oci://ghcr.io/open-agent-kernel/charts/agent-kernel",
         "ak-deployment/ak-k8s",
         "values-dev.yaml"
       ],
       "must_not_contain": [
         "terraform apply",
-        "yaalalabs/ak-serverless/aws"
+        "open-agent-kernel/ak-serverless/aws"
       ]
     }
   ]

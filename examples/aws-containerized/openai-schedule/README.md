@@ -303,7 +303,7 @@ aws scheduler list-schedules --group-name "$GROUP" \
 
 ## Related
 
-- Scheduling guide: <https://kernel.yaala.ai/docs/advanced/scheduling>
+- Scheduling guide: <https://openagentkernel.ai/docs/advanced/scheduling>
 - Local-only equivalent (no AWS, `local` provider + `in_memory` store):
   `examples/api/schedule-openai`
 - Serverless equivalent: `examples/aws-serverless/schedule-openai`

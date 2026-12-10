@@ -218,7 +218,7 @@ This project is licensed under the terms specified in the LICENSE file.
 
 ## 🔗 Related Projects
 
-- [Open Agent Kernel (OAK)](https://github.com/yaalalabs/agent-kernel) - The main OAK project
+- [Open Agent Kernel (OAK)](https://github.com/open-agent-kernel/agent-kernel) - The main OAK project
 
 ## 📞 Support
 

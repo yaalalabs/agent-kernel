@@ -196,12 +196,12 @@ With `execution.mode: realtime`, the entry agent is an `agents.realtime.Realtime
 
 ## Example
 
-See [examples/cli/openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/openai) for complete examples.
+See [examples/cli/openai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/openai) for complete examples.
 
-For structured output, see [examples/cli/openai_structured](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/openai_structured) and [examples/api/openai_structured](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/openai_structured) (REST API + post-execution hook).
+For structured output, see [examples/cli/openai_structured](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/openai_structured) and [examples/api/openai_structured](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/openai_structured) (REST API + post-execution hook).
 
-For per-run context/state carried across turns, see [examples/cli/openai_context](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/openai_context) (a cart kept in `framework_context`, seeded by a pre-hook and round-tripped by the runner).
+For per-run context/state carried across turns, see [examples/cli/openai_context](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/openai_context) (a cart kept in `framework_context`, seeded by a pre-hook and round-tripped by the runner).
 
-For per-agent native run options, see [examples/cli/openai-run-options](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/openai-run-options) (`max_turns`, a `RunHooks` progress hook and a `RunConfig` with `call_model_input_filter`, with a deterministic `Run stats:` line on every reply).
+For per-agent native run options, see [examples/cli/openai-run-options](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/openai-run-options) (`max_turns`, a `RunHooks` progress hook and a `RunConfig` with `call_model_input_filter`, with a deterministic `Run stats:` line on every reply).
 
-For run options computed per run, see [examples/cli/openai-dynamic-run-options](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/openai-dynamic-run-options) (a `Module.run_options` factory that stamps the session id onto a `RunConfig` and tightens `max_turns` for guest sessions, declared beside static keywords).
+For run options computed per run, see [examples/cli/openai-dynamic-run-options](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/openai-dynamic-run-options) (a `Module.run_options` factory that stamps the session id onto a `RunConfig` and tightens `max_turns` for guest sessions, declared beside static keywords).

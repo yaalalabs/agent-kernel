@@ -300,9 +300,9 @@ for trace in Trace.get().fetch_traces(session_id="session-123"):
   through `SecretManager`, so they can also come from AWS SSM (`secret.provider.type: aws_ssm`).
 - CloudWatch reads `aws/spans` through Logs Insights, so the identity needs `logs:StartQuery`,
   `logs:GetQueryResults` and `logs:StopQuery` (`AWSXrayWriteOnlyAccess` does not grant them).
-- Full filter list and provider limits: [Traceability guide](https://kernel.yaala.ai/docs/advanced/traceability#fetching-spans-back).
+- Full filter list and provider limits: [Traceability guide](https://openagentkernel.ai/docs/advanced/traceability#fetching-spans-back).
 - End-to-end example (fetch a session's traces, grade them with Opik judges, store the scores in DynamoDB):
-  [`examples/aws-serverless/openai-langfuse-trace-evaluation`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai-langfuse-trace-evaluation).
+  [`examples/aws-serverless/openai-langfuse-trace-evaluation`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/openai-langfuse-trace-evaluation).
 
 ---
 
@@ -1498,7 +1498,7 @@ for a structured answer. `run_id` is optional: the run resolves from the interru
 OpenAI takes no `payload` at all (an approval is a boolean); Pydantic AI takes one only as a JSON
 object on an approval, since it becomes the call's `override_args`; ADK refuses one on a confirmation
 and cannot tell `cancelled` from `denied` there. Point the user at the
-[Human in the Loop](https://kernel.yaala.ai/docs/advanced/human-in-the-loop) page for the full table
+[Human in the Loop](https://openagentkernel.ai/docs/advanced/human-in-the-loop) page for the full table
 before they design the question.
 
 With conversation threads enabled, the pause and the decision are recorded as thread messages (`media_type` `application/json`), so reopening a thread shows what was asked and decided.
@@ -1515,7 +1515,7 @@ agent's own instructions need not mention the sandbox.
 **Ask:** Which provider — `local_subprocess` (no isolation; dev/test only), `docker`
 (container isolation; needs the `sandbox-docker` extra and a Docker daemon), or another
 shipped provider (`kubernetes` pods, `e2b` micro-VMs, `daytona` cloud containers, `ec2_ssm`
-attach-only, `boxd` micro-VMs; see the [Sandbox guide](https://kernel.yaala.ai/docs/advanced/sandbox))? Should
+attach-only, `boxd` micro-VMs; see the [Sandbox guide](https://openagentkernel.ai/docs/advanced/sandbox))? Should
 it apply to all agents or only some (the `agents` list)? For executions longer than the
 process can wait, the `queue` broker flavor runs them on a separate worker
 (`sandbox.broker.flavor: queue`; same guide).
@@ -1590,7 +1590,7 @@ for the run (see Identity; a profile left on `agent` mode keeps running as the a
 identity must be derived differently. A run for a messaging or realtime sender (a `messaging:` or
 `realtime:` principal, whose subject is a platform id) resolves to agent mode like an anonymous run,
 so a `user`-mode profile refuses it; see the
-[Sandbox guide](https://kernel.yaala.ai/docs/advanced/sandbox), `examples/sandbox/identity-provider`
+[Sandbox guide](https://openagentkernel.ai/docs/advanced/sandbox), `examples/sandbox/identity-provider`
 (user mode with the default resolver, configuration alone) and `examples/sandbox/identity` (a custom
 resolver).
 

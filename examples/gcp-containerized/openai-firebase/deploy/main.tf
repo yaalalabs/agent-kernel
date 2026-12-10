@@ -31,7 +31,7 @@ resource "google_identity_platform_config" "auth" {
 }
 
 module "containerized_agents" {
-  source  = "yaalalabs/ak-containerized/google"
+  source  = "open-agent-kernel/ak-containerized/google"
   version = "0.10.2"
 
   providers = { google = google, google-beta = google-beta, docker = docker }

@@ -196,7 +196,7 @@ await test.expect(["Hello! How can I help?"])  # Uses configured mode
 Opik's `score` mode uses its `LevenshteinRatio` metric, an offline string-similarity check that
 never calls an LLM; `llm` mode uses its `GEval` judge, which runs locally against the LLM configured
 under `llm:`. Neither mode requires an Opik Cloud account, API key, or self-hosted server. See
-[`examples/cli/opik-evaluator`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/opik-evaluator)
+[`examples/cli/opik-evaluator`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/opik-evaluator)
 for a complete working example.
 
 `jev` (requires `uv add "agentkernel[jev]"`) is a hosted judge, [TypeSafe JEV](https://docs.typesafe.ai). It
@@ -204,7 +204,7 @@ has no score-based metric, so it works only with `mode: llm` (`score` and `fallb
 `AKMetricNotSupported`). It reads `TYPESAFE_API_KEY` from the environment and ignores the `llm:` block.
 **Every judged comparison sends the user input, expected output and actual output to `api.typesafe.ai`** — for
 sensitive data use `deepeval` or `opik`, which judge with your own LLM. See
-[`examples/cli/jev-evaluator`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/jev-evaluator)
+[`examples/cli/jev-evaluator`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/jev-evaluator)
 for a complete working example.
 
 ### Bring your own evaluator
@@ -219,7 +219,7 @@ Implement `evaluate_by_score(case)` and `evaluate_by_llm(case)`, both synchronou
 returning `AKEvaluationResult`. Raise `AKMetricNotSupported` from a method your backend can't
 provide, and `AKEvaluationError` on a backend failure (missing credentials, transport error) —
 never return a `0.0` for either. Import the interface and payload models from `agentkernel.test`.
-See [`examples/cli/custom-evaluator`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/custom-evaluator)
+See [`examples/cli/custom-evaluator`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/custom-evaluator)
 for a complete working example (a stdlib-only token-overlap scorer plus a raw `litellm` judge, no
 DeepEval dependency at all).
 

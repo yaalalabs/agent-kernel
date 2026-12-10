@@ -501,7 +501,7 @@ The knowledge base tools integrate seamlessly with OAK's `ToolBuilder` pattern, 
 - **Pluggable**: swap backends without changing agent code
 - **Type-aware**: agent knows the function signatures and can call them correctly
 
-For a complete working example with multiple agents and interactive routing, see [`examples/cli/knowledgebase/openai/multi/demo.py`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/knowledgebase/openai/multi).
+For a complete working example with multiple agents and interactive routing, see [`examples/cli/knowledgebase/openai/multi/demo.py`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/knowledgebase/openai/multi).
 
 ## Next Steps
 
@@ -525,4 +525,4 @@ Or explore specific use cases:
 
 ---
 
-**Questions?** Check out our [GitHub Discussions](https://github.com/yaalalabs/agent-kernel/discussions)!
+**Questions?** Check out our [GitHub Discussions](https://github.com/open-agent-kernel/agent-kernel/discussions)!

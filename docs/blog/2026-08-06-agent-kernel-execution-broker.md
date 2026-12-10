@@ -117,8 +117,8 @@ Code execution is the capability that turns AI agents from advisors into operato
 
 Agent Kernel is open source under Apache 2.0.
 
-- Sandbox documentation: https://kernel.yaala.ai/docs/advanced/sandbox
-- Architecture deep dive: https://kernel.yaala.ai/docs/architecture/sandbox-internals
-- GitHub: https://github.com/yaalalabs/agent-kernel
+- Sandbox documentation: https://openagentkernel.ai/docs/advanced/sandbox
+- Architecture deep dive: https://openagentkernel.ai/docs/architecture/sandbox-internals
+- GitHub: https://github.com/open-agent-kernel/agent-kernel
 
 `pip install agentkernel` and give your agents a safe place to run.

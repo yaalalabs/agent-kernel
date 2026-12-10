@@ -38,7 +38,7 @@ if __name__ == "__main__":
 ```
 
 A complete working demo, including a React frontend that renders every event kind, lives in
-[`examples/api/agui`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/agui).
+[`examples/api/agui`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/agui).
 
 ## Routes
 

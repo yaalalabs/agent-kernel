@@ -16,7 +16,7 @@ if [ ! -d "$REPO_PATH" ]; then
     echo "Cloning agent-kernel repository..."
     cd /tmp
     rm -rf agent-kernel-rag
-    git clone --depth 1 git@github.com:yaalalabs/agent-kernel.git agent-kernel-rag
+    git clone --depth 1 git@github.com:open-agent-kernel/agent-kernel.git agent-kernel-rag
     echo "✓ Repository cloned successfully"
 else
     echo "✓ Repository already cloned at $REPO_PATH"

@@ -8,7 +8,7 @@ description: The latest capabilities added to Open Agent Kernel (OAK), newest fi
 
 The latest capabilities added to Open Agent Kernel (OAK), newest first. Each entry links to its guide.
 For every user-visible change by release, including breaking changes and how to migrate, see the
-[changelog](https://github.com/yaalalabs/agent-kernel/blob/develop/CHANGELOG.md).
+[changelog](https://github.com/open-agent-kernel/agent-kernel/blob/develop/CHANGELOG.md).
 
 - **Policy engines for authorization**: The grants of an `authorization` block can now live where your organisation already writes policy: a Casbin policy file, an OpenFGA store, or any policy decision point that speaks the OpenID Authorization API (AuthZEN), such as Cerbos. A `mapping` names the subjects, resources and levels of a policy that already exists, so the engine is asked in its own names, and the engine can decide each tool call as well. [Learn more →](./advanced/identity-and-access.md#policy-engines)
 - **Token exchange**: An `rfc8693` exchanger turns the caller's token into a token for the service a tool calls, at your authorization server's token endpoint (OAuth 2.0 Token Exchange), made as the client the run's agent declares. [Learn more →](./advanced/identity-and-access.md#token-exchange-rfc8693)

@@ -221,7 +221,7 @@ agent_runner = {
 
 ### CMD Override
 
-The ECR module (`yaalalabs/ak-common/aws//modules/ecr`) is Lambda-oriented and automatically injects a Lambda-style CMD. This is overridden at ECS task definition level using the new config objects:
+The ECR module (`open-agent-kernel/ak-common/aws//modules/ecr`) is Lambda-oriented and automatically injects a Lambda-style CMD. This is overridden at ECS task definition level using the new config objects:
 
 ```hcl
 rest_service = {

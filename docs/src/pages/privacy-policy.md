@@ -4,11 +4,11 @@
 
 ## Introduction
 
-This Privacy Policy describes how **Yaala Labs** ("we", "us", or "our"), the data controller, handles personal data in connection with the Open Agent Kernel documentation website at [kernel.yaala.ai](https://kernel.yaala.ai).
+This Privacy Policy describes how **Yaala Labs** ("we", "us", or "our"), the data controller, handles personal data in connection with the Open Agent Kernel documentation website at [openagentkernel.ai](https://openagentkernel.ai).
 
 ## Data Controller
 
-Yaala Labs is the data controller for personal data processed through this website. For privacy-related enquiries, please contact us via our [GitHub repository](https://github.com/yaalalabs/agent-kernel/issues) or at [privacy@yaalalabs.com](mailto:privacy@yaalalabs.com).
+Yaala Labs is the data controller for personal data processed through this website. For privacy-related enquiries, please contact us via our [GitHub repository](https://github.com/open-agent-kernel/agent-kernel/issues) or at [privacy@openagentkernel.ai](mailto:privacy@openagentkernel.ai).
 
 ## What Data We Collect and Why
 
@@ -83,7 +83,7 @@ We may update this Privacy Policy from time to time. The "Last Updated" date at 
 
 ## Contact
 
-For questions about this Privacy Policy or to exercise your data rights, please open an issue on our [GitHub repository](https://github.com/yaalalabs/agent-kernel/issues) or contact us at [privacy@yaalalabs.com](mailto:privacy@yaalalabs.com).
+For questions about this Privacy Policy or to exercise your data rights, please open an issue on our [GitHub repository](https://github.com/open-agent-kernel/agent-kernel/issues) or contact us at [privacy@openagentkernel.ai](mailto:privacy@openagentkernel.ai).
 
 ## Related Policies
 

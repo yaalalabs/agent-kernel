@@ -4,7 +4,7 @@ sidebar_position: 7
 
 # GCP Containerized (Cloud Run)
 
-Deploy Agent Kernel agents as always-on containerized services on **GCP Cloud Run** with `min_instance_count ≥ 1`. Uses the [`yaalalabs/ak-containerized/google`](https://registry.terraform.io/modules/yaalalabs/ak-containerized/google) Terraform module.
+Deploy Agent Kernel agents as always-on containerized services on **GCP Cloud Run** with `min_instance_count ≥ 1`. Uses the [`open-agent-kernel/ak-containerized/google`](https://registry.terraform.io/modules/open-agent-kernel/ak-containerized/google) Terraform module.
 
 ## Overview
 
@@ -71,7 +71,7 @@ dependencies = [
 
 ```hcl
 module "containerized_agent" {
-  source  = "yaalalabs/ak-containerized/google"
+  source  = "open-agent-kernel/ak-containerized/google"
   version = "0.2.14"
 
   project_id           = var.project_id
@@ -102,7 +102,7 @@ module "containerized_agent" {
 
 ```hcl
 module "containerized_agent" {
-  source  = "yaalalabs/ak-containerized/google"
+  source  = "open-agent-kernel/ak-containerized/google"
   version = "0.2.14"
 
   project_id           = var.project_id
@@ -191,8 +191,8 @@ terraform apply
 
 See working examples in the repository:
 
-- [`examples/gcp-containerized/openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-containerized/openai) — Basic deployment with Redis
-- [`examples/gcp-containerized/openai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-containerized/openai-auth) — With JWT authentication
+- [`examples/gcp-containerized/openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-containerized/openai) — Basic deployment with Redis
+- [`examples/gcp-containerized/openai-auth`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-containerized/openai-auth) — With JWT authentication
 
 ## Teardown
 

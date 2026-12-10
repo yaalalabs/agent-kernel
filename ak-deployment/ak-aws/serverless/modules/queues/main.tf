@@ -1,6 +1,6 @@
 # Input Queue
 module "input_queue" {
-  source               = "yaalalabs/ak-common/aws//modules/sqs"
+  source               = "open-agent-kernel/ak-common/aws//modules/sqs"
   version              = "0.10.2"
 
   prefix               = var.prefix
@@ -41,7 +41,7 @@ module "input_queue" {
 
 # Output Queue
 module "output_queue" {
-  source               = "yaalalabs/ak-common/aws//modules/sqs"
+  source               = "open-agent-kernel/ak-common/aws//modules/sqs"
   version              = "0.10.2"
 
   prefix               = var.prefix

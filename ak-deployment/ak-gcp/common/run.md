@@ -104,4 +104,4 @@ terraform fmt -recursive
 - You don't need to run these directly
 - The serverless module calls: vpc, artifact-registry, gcs, memorystore, firestore
 - The containerized module calls: vpc, artifact-registry, memorystore, firestore
-- They pull these modules from Terraform Registry: `yaalalabs/ak-common/google//modules/xxx`
+- They pull these modules from Terraform Registry: `open-agent-kernel/ak-common/google//modules/xxx`

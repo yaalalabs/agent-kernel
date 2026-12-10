@@ -235,9 +235,9 @@ OpenAIModule([assistant])
 handler = Lambda.handler
 ```
 
-**Note that this is just the simple serverless version. A more advanced serverless deployment mode, which uses queues for scalability, is also available. For queue-backed execution modes and response-store configuration, see the [AWS Serverless Deployment](https://github.com/yaalalabs/agent-kernel/tree/develop/docs/docs/deployment/aws-serverless.md) guide.**
+**Note that this is just the simple serverless version. A more advanced serverless deployment mode, which uses queues for scalability, is also available. For queue-backed execution modes and response-store configuration, see the [AWS Serverless Deployment](https://github.com/open-agent-kernel/agent-kernel/tree/develop/docs/docs/deployment/aws-serverless.md) guide.**
 
-The AWS serverless handler accepts both a direct `BaseRunRequest` payload and the normalized `BaseRequest` envelope. If a flat run payload is provided, OAK generates a `request_id` and normalizes it before processing. The caller is never named in the payload: the API Gateway authorizer (`handler = APIGatewayAuthorizer().handle`, configured by the `identity` block) establishes the principal and the handler puts it on the request; see [Identity and Access](https://kernel.yaala.ai/docs/advanced/identity-and-access).
+The AWS serverless handler accepts both a direct `BaseRunRequest` payload and the normalized `BaseRequest` envelope. If a flat run payload is provided, OAK generates a `request_id` and normalizes it before processing. The caller is never named in the payload: the API Gateway authorizer (`handler = APIGatewayAuthorizer().handle`, configured by the `identity` block) establishes the principal and the handler puts it on the request; see [Identity and Access](https://openagentkernel.ai/docs/advanced/identity-and-access).
 
 Accepted payloads:
 
@@ -341,9 +341,9 @@ def runner() -> None:    # the agent runner (Terraform's agent_runner.command)
     CloudRunAgentRunner.run()
 ```
 
-with `execution.queues.type: pubsub` and `execution.response_store.type: redis` in `config.yaml`. Pub/Sub waits at most 600 seconds for a push answer, so an agent run that takes longer is redelivered and runs a second time; the runner itself is not capped. See [`examples/gcp-serverless/openai-queue-mode`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-queue-mode).
+with `execution.queues.type: pubsub` and `execution.response_store.type: redis` in `config.yaml`. Pub/Sub waits at most 600 seconds for a push answer, so an agent run that takes longer is redelivered and runs a second time; the runner itself is not capped. See [`examples/gcp-serverless/openai-queue-mode`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-serverless/openai-queue-mode).
 
-For full Terraform deployment configuration, see [`ak-deployment/ak-gcp/`](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-gcp) or the [GCP deployment docs](https://github.com/yaalalabs/agent-kernel/tree/develop/docs/docs/deployment/gcp-serverless.md).
+For full Terraform deployment configuration, see [`ak-deployment/ak-gcp/`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-gcp) or the [GCP deployment docs](https://github.com/open-agent-kernel/agent-kernel/tree/develop/docs/docs/deployment/gcp-serverless.md).
 
 ### On-Prem / Kubernetes Deployment
 
@@ -367,10 +367,10 @@ AgentRunner.run()
 ```
 
 The chart injects broker and store connections as `AK_*` environment variables. See
-[`ak-deployment/ak-k8s/`](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-k8s),
-the [On-Prem / Kubernetes docs](https://github.com/yaalalabs/agent-kernel/tree/develop/docs/docs/deployment/onprem-kubernetes.md),
+[`ak-deployment/ak-k8s/`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-k8s),
+the [On-Prem / Kubernetes docs](https://github.com/open-agent-kernel/agent-kernel/tree/develop/docs/docs/deployment/onprem-kubernetes.md),
 and the end-to-end example at
-[`examples/k8s/openai-queue-mode`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/k8s/openai-queue-mode).
+[`examples/k8s/openai-queue-mode`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/k8s/openai-queue-mode).
 
 ## Configuration
 
@@ -418,7 +418,7 @@ Supported formats: `.yaml`, `.yml`, `.json`
 The `identity` block selects the one identity provider every surface (REST, WebSocket, AG-UI, MCP, A2A,
 the CLI) authenticates through, and the role mapper that derives roles from what it asserts. Without the
 block every request runs as the anonymous principal. The thread, schedule and AG-UI handlers and the
-WebSocket modes refuse to start without it. Full reference: [Identity and Access](https://kernel.yaala.ai/docs/next/advanced/identity-and-access).
+WebSocket modes refuse to start without it. Full reference: [Identity and Access](https://openagentkernel.ai/docs/next/advanced/identity-and-access).
 
 Auth0 is an `oidc` configuration: the tenant's issuer with the trailing slash, the API identifier as
 the audience, and the namespaced claim an Auth0 Action sets as the groups path:
@@ -463,7 +463,7 @@ identity:
 - **Description**: Optional. `mapping` (default) maps group names to roles, and the string or list values of the claim paths listed in `claims` (default `[]`: groups only, since a user sets many of their own claims), then appends the `pass_through` claim's value as roles; a dotted path selects a `RoleMapper` subclass, which reads settings of its own from `model_extra`. Without a mapper only a `static` entry's own roles exist. A grant of the `authorization` block names a role as `role:<name>`.
 
 - **Field**: `identity.credentials.encryption_key`, `identity.credentials.inbound_ttl`, `identity.credentials.store`, `identity.credentials.exchangers`
-- **Description**: Optional. Keeps the credential of each authenticated request that can start a run (not a `GET`, `HEAD` or `OPTIONS` request), encrypted with AES-GCM under the base64url 32-byte key the secret `encryption_key` names, for at most `inbound_ttl` seconds (default 300), and deletes it when the run ends; a tool gets a token for a downstream audience with `ToolContext.get().credentials.token_for(audience)`. `store.type` is `in_memory` (default; refused on a broker transport, on AWS Lambda with queues or WebSocket routes and on the ECS WebSocket API), `redis`, `valkey`, `dynamodb` or a dotted path, and every store but `in_memory` requires the key. Each exchanger serves one `audience`: `passthrough` (forwards the inbound token unchanged, development only), `rfc8693` (OAuth 2.0 Token Exchange at the token endpoint its `rfc8693` block names, as the client the run's agent declares under `registry.agents.<id>.identity` or, for an agent that declares none, the block's default `client_id` and `client_secret_key`; needs `agentkernel[auth]`), or a `TokenExchanger` of your own by dotted path. Full reference: [Credentials for downstream calls](https://kernel.yaala.ai/docs/next/advanced/identity-and-access#credentials-for-downstream-calls).
+- **Description**: Optional. Keeps the credential of each authenticated request that can start a run (not a `GET`, `HEAD` or `OPTIONS` request), encrypted with AES-GCM under the base64url 32-byte key the secret `encryption_key` names, for at most `inbound_ttl` seconds (default 300), and deletes it when the run ends; a tool gets a token for a downstream audience with `ToolContext.get().credentials.token_for(audience)`. `store.type` is `in_memory` (default; refused on a broker transport, on AWS Lambda with queues or WebSocket routes and on the ECS WebSocket API), `redis`, `valkey`, `dynamodb` or a dotted path, and every store but `in_memory` requires the key. Each exchanger serves one `audience`: `passthrough` (forwards the inbound token unchanged, development only), `rfc8693` (OAuth 2.0 Token Exchange at the token endpoint its `rfc8693` block names, as the client the run's agent declares under `registry.agents.<id>.identity` or, for an agent that declares none, the block's default `client_id` and `client_secret_key`; needs `agentkernel[auth]`), or a `TokenExchanger` of your own by dotted path. Full reference: [Credentials for downstream calls](https://openagentkernel.ai/docs/next/advanced/identity-and-access#credentials-for-downstream-calls).
 - **Environment Variable**: `AK_IDENTITY__CREDENTIALS__ENCRYPTION_KEY`, `AK_IDENTITY__CREDENTIALS__STORE__TYPE`, `AK_IDENTITY__CREDENTIALS__INBOUND_TTL`
 
 #### Authorization
@@ -471,7 +471,7 @@ identity:
 The `authorization` block decides which agents each principal may run and see. Without it nothing is
 restricted. With it the policy denies by default: a caller runs an agent only when a grant gives it a level
 on that agent, and is listed only the agents it holds a level on or that their `visibility` lets it see.
-Full reference: [Authorization](https://kernel.yaala.ai/docs/next/advanced/identity-and-access#authorization).
+Full reference: [Authorization](https://openagentkernel.ai/docs/next/advanced/identity-and-access#authorization).
 
 ```yaml
 authorization:
@@ -1495,7 +1495,7 @@ traces = Trace.get().fetch_traces(session_id="session-123", last=timedelta(hours
 ```
 
 Spans are returned oldest first as `FetchedSpan` objects. See the
-[Traceability docs](https://kernel.yaala.ai/docs/advanced/traceability) and the `examples/aws-serverless/openai-langfuse-trace-evaluation`
+[Traceability docs](https://openagentkernel.ai/docs/advanced/traceability) and the `examples/aws-serverless/openai-langfuse-trace-evaluation`
 example. Custom tracers that override `fetch_spans` can be checked with `agentkernel.trace.testing.TraceFetchContract`.
 
 #### Test Configuration
@@ -1778,7 +1778,7 @@ Key fields:
 - **`broker.flavor`** — `thread` (default, for CLI/REST), `embedded` (inline/synchronous), or
   `queue` (a separate `QueueBrokerWorker` fleet over a queue transport).
 
-See the [Sandbox guide](https://kernel.yaala.ai/docs/advanced/sandbox) for the full
+See the [Sandbox guide](https://openagentkernel.ai/docs/advanced/sandbox) for the full
 reference and the `examples/sandbox` and `examples/sandbox/identity` examples.
 
 #### Messaging Platform Integrations
@@ -2281,7 +2281,7 @@ def run(self, agent, prompt, session):
 **Setup:**
 
 ```bash
-git clone https://github.com/yaalalabs/agent-kernel.git
+git clone https://github.com/open-agent-kernel/agent-kernel.git
 cd agent-kernel/ak-py
 uv sync
 ```
@@ -2316,10 +2316,10 @@ SPDX-License-Identifier: Apache-2.0
 
 ## Support
 
-- **Issues**: [GitHub Issues](https://github.com/yaalalabs/agent-kernel/issues)
-- **Documentation**: [Full Documentation](https://github.com/yaalalabs/agent-kernel)
+- **Issues**: [GitHub Issues](https://github.com/open-agent-kernel/agent-kernel/issues)
+- **Documentation**: [Full Documentation](https://github.com/open-agent-kernel/agent-kernel)
 
 ## Contributing
 
-Contributions are welcome. Every change starts from a GitHub issue: [CONTRIBUTING.md](https://github.com/yaalalabs/agent-kernel/tree/develop/CONTRIBUTING.md) covers the workflow from the issue to the pull request.
+Contributions are welcome. Every change starts from a GitHub issue: [CONTRIBUTING.md](https://github.com/open-agent-kernel/agent-kernel/tree/develop/CONTRIBUTING.md) covers the workflow from the issue to the pull request.
 

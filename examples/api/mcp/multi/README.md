@@ -11,7 +11,7 @@ in-memory queue. Agent tool calls go through it like REST chat requests: each on
 the agent-runner thread, and its reply is read back from the response store. Expect each reply to
 take at least about one second, since the reply is picked up by polling the store
 (`execution.response_store.delay`). The custom tools added in `server.py` still run directly in the
-server process. See the [MCP server docs](https://kernel.yaala.ai/docs/api/mcp-server) for the entry
+server process. See the [MCP server docs](https://openagentkernel.ai/docs/api/mcp-server) for the entry
 points that support agent tools.
 
 Each agent's MCP tool carries the description `server.py` declares for it with `Module.describe(agent,

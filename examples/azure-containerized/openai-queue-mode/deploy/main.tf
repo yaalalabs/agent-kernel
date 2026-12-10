@@ -1,5 +1,5 @@
 module "containerd_agent" {
-  source              = "yaalalabs/ak-containerized/azurerm"
+  source              = "open-agent-kernel/ak-containerized/azurerm"
   version             = "0.10.2"
   providers           = { azurerm = azurerm }
   prefix              = var.prefix

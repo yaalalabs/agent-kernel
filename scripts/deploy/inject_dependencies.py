@@ -23,12 +23,12 @@ BACKEND_TEMPLATES = {
 }
 
 REGISTRY_TO_LOCAL_ROOTS = {
-    'yaalalabs/ak-serverless/aws': ('ak-deployment/ak-aws/serverless', 'aws'),
-    'yaalalabs/ak-containerized/aws': ('ak-deployment/ak-aws/containerized', 'aws'),
-    'yaalalabs/ak-serverless/azurerm': ('ak-deployment/ak-azure/serverless', 'azurerm'),
-    'yaalalabs/ak-containerized/azurerm': ('ak-deployment/ak-azure/containerized', 'azurerm'),
-    'yaalalabs/ak-serverless/google': ('ak-deployment/ak-gcp/serverless', 'google'),
-    'yaalalabs/ak-containerized/google': ('ak-deployment/ak-gcp/containerized', 'google'),
+    'open-agent-kernel/ak-serverless/aws': ('ak-deployment/ak-aws/serverless', 'aws'),
+    'open-agent-kernel/ak-containerized/aws': ('ak-deployment/ak-aws/containerized', 'aws'),
+    'open-agent-kernel/ak-serverless/azurerm': ('ak-deployment/ak-azure/serverless', 'azurerm'),
+    'open-agent-kernel/ak-containerized/azurerm': ('ak-deployment/ak-azure/containerized', 'azurerm'),
+    'open-agent-kernel/ak-serverless/google': ('ak-deployment/ak-gcp/serverless', 'google'),
+    'open-agent-kernel/ak-containerized/google': ('ak-deployment/ak-gcp/containerized', 'google'),
 }
 
 REGISTRY_PREFIX_RE = r'^(?:app\.terraform\.io/|registry\.terraform\.io/)?'
@@ -62,7 +62,7 @@ def _localize_registry_source(source_value: str, file_path: Path, workspace_root
         rel = os.path.relpath(target, file_path.parent)
         return rel, provider
 
-    match = re.match(r'^yaalalabs/ak-common/(aws|azurerm|azure|google|gcp)//modules/([^"\s]+)$', stripped)
+    match = re.match(r'^open-agent-kernel/ak-common/(aws|azurerm|azure|google|gcp)//modules/([^"\s]+)$', stripped)
     if match:
         provider_raw = match.group(1)
         if provider_raw in {'azurerm', 'azure'}:
@@ -201,9 +201,9 @@ def remove_backend_files(
         
 # ---------- SOURCE CHECKS ----------
 
-def _is_yaalalabs_source(source_value: str) -> bool:
+def _is_oak_source(source_value: str) -> bool:
     stripped = re.sub(REGISTRY_PREFIX_RE, '', source_value)
-    return stripped.startswith('yaalalabs/')
+    return stripped.startswith('open-agent-kernel/')
 
 
 def _has_provider_marker(line: str) -> bool:
@@ -228,25 +228,25 @@ def _restore_registry_source(source_value: str, line: str, file_path: Path) -> O
         return None
 
     if 'ak-deployment/ak-aws/serverless' in resolved_normalized:
-        return 'yaalalabs/ak-serverless/aws'
+        return 'open-agent-kernel/ak-serverless/aws'
 
     if 'ak-deployment/ak-aws/containerized' in resolved_normalized:
-        return 'yaalalabs/ak-containerized/aws'
+        return 'open-agent-kernel/ak-containerized/aws'
 
     if 'ak-deployment/ak-azure/serverless' in resolved_normalized:
-        return 'yaalalabs/ak-serverless/azurerm'
+        return 'open-agent-kernel/ak-serverless/azurerm'
 
     if 'ak-deployment/ak-azure/containerized' in resolved_normalized:
-        return 'yaalalabs/ak-containerized/azurerm'
+        return 'open-agent-kernel/ak-containerized/azurerm'
     if 'ak-deployment/ak-gcp/serverless' in resolved_normalized:
-        return 'yaalalabs/ak-serverless/google'
+        return 'open-agent-kernel/ak-serverless/google'
     
     if 'ak-deployment/ak-gcp/containerized' in resolved_normalized:
-        return 'yaalalabs/ak-containerized/google'
+        return 'open-agent-kernel/ak-containerized/google'
 
     match = re.search(r'common/modules/([^/"]+)', resolved_normalized)
     if match:
-        return f'yaalalabs/ak-common/{provider}//modules/{match.group(1)}'
+        return f'open-agent-kernel/ak-common/{provider}//modules/{match.group(1)}'
 
     return None
 
@@ -274,7 +274,7 @@ def _rewrite_module_block(block_lines, file_path, workspace_root, mode):
 
         # ---------- INJECT ----------
         if mode == 'inject':
-            if _is_yaalalabs_source(source_val):
+            if _is_oak_source(source_val):
                 result = _localize_registry_source(source_val, file_path, workspace_root)
                 if result:
                     new_src, provider = result

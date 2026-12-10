@@ -1,16 +1,16 @@
 # robots.txt for Open Agent Kernel Documentation
-# https://kernel.yaala.ai/robots.txt
+# https://openagentkernel.ai/robots.txt
 
 # Allow all search engines to crawl the site
 User-agent: *
 Allow: /
 
 # Sitemap location
-Sitemap: https://kernel.yaala.ai/sitemap.xml
+Sitemap: https://openagentkernel.ai/sitemap.xml
 
 # For AI assistants: an index of the docs and their full text, in the llms.txt format (https://llmstxt.org)
-# https://kernel.yaala.ai/llms.txt
-# https://kernel.yaala.ai/llms-full.txt
+# https://openagentkernel.ai/llms.txt
+# https://openagentkernel.ai/llms-full.txt
 
 # Allow AI crawlers (GPT, Claude, etc.)
 User-agent: GPTBot

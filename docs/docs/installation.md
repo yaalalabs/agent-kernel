@@ -233,7 +233,7 @@ If you want to contribute to OAK or modify the source code:
 
 ```bash
 # Clone the repository
-git clone https://github.com/yaalalabs/agent-kernel.git
+git clone https://github.com/open-agent-kernel/agent-kernel.git
 cd agent-kernel/ak-py
 
 # Install in development mode
@@ -324,7 +324,7 @@ Now that you have OAK installed, proceed to the [Quick Start Guide](./quick-star
 
 If you encounter installation issues:
 
-1. Check the [GitHub Issues](https://github.com/yaalalabs/agent-kernel/issues)
+1. Check the [GitHub Issues](https://github.com/open-agent-kernel/agent-kernel/issues)
 2. Search for existing solutions
 3. Open a new issue with your error details
 

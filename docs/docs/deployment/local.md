@@ -105,7 +105,7 @@ broker (SQS on AWS; Pub/Sub on GCP; Kafka/NATS on-prem or Kubernetes via the
 [Helm chart](./onprem-kubernetes)) purely by configuration. See the
 [Queue Mode Guide](../advanced/queue-mode-guide#running-queue-mode-locally-in_memory) for the
 config knobs and
-[`examples/api/openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/openai)
+[`examples/api/openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/openai)
 for curl walkthroughs of all three modes.
 
 ### Async REST locally

@@ -42,7 +42,7 @@ A request without a token is not refused. It runs as the anonymous principal
 (`subject=anonymous`), with the agent still attached as its actor and no session owner recorded. A
 token the provider does not accept is a `401`. Deciding which callers may run which agent is the
 job of an `authorization` block, which this demo does not configure; see
-[Identity and access](https://kernel.yaala.ai/docs/advanced/identity-and-access).
+[Identity and access](https://openagentkernel.ai/docs/advanced/identity-and-access).
 
 ## Run
 

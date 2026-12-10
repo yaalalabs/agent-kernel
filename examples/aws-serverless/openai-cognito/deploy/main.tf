@@ -77,7 +77,7 @@ locals {
 
 # Lambda module configuration for deploying OpenAI Agent Lambda function
 module "serverless_agents" {
-  source  = "yaalalabs/ak-serverless/aws"
+  source  = "open-agent-kernel/ak-serverless/aws"
   version = "0.10.2"
 
   providers = { aws = aws, docker = docker }

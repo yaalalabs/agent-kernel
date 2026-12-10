@@ -29,7 +29,7 @@ Perfect for session storage, response storage for async execution, and applicati
 
 ```hcl
 module "valkey" {
-  source = "yaalalabs/ak-common/aws//modules/valkey"
+  source = "open-agent-kernel/ak-common/aws//modules/valkey"
 
   prefix        = "myapp-prod-cache"
 
@@ -55,7 +55,7 @@ family must match the engine major version. Overriding only one fails at `terraf
 
 ```hcl
 module "valkey" {
-  source = "yaalalabs/ak-common/aws//modules/valkey"
+  source = "open-agent-kernel/ak-common/aws//modules/valkey"
 
   prefix        = "myapp-prod-cache"
 

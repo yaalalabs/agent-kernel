@@ -36,7 +36,7 @@ pip install agentkernel[aws,openai]
 
 ### 2. Configure
 
-Refer to [Terraform modules](https://registry.terraform.io/modules/yaalalabs/ak-serverless/aws) for configuration details.
+Refer to [Terraform modules](https://registry.terraform.io/modules/open-agent-kernel/ak-serverless/aws) for configuration details.
 
 ### 3. Deploy
 
@@ -83,7 +83,7 @@ Body:
 Memory: 512 MB
 Timeout: 30
 
-Refer to [Terraform modules](https://registry.terraform.io/modules/yaalalabs/ak-serverless/aws) to update the configurations.
+Refer to [Terraform modules](https://registry.terraform.io/modules/open-agent-kernel/ak-serverless/aws) to update the configurations.
 
 
 ### Cold Start Mitigation
@@ -284,4 +284,4 @@ CloudWatch metrics automatically available:
 
 ## Example Deployment
 
-See [examples/aws-serverless](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless)
+See [examples/aws-serverless](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless)

@@ -25,7 +25,7 @@ The `AgentWhatsAppRequestHandler` class handles conversations with agents via Wh
 :::info Current Limitation
 Currently, passed images and files are not added to the chat history. So all questions have to be asked with the caption sent along with the attachments. Follow up questions, which require re-analysis of the file/image cannot be answered by the LLM.
 
-Please read the [following](https://github.com/yaalalabs/agent-kernel/tree/develop/docs/docs/api/rest-api.md) on how to handle this properly without exhausting the token limits.
+Please read the [following](https://github.com/open-agent-kernel/agent-kernel/tree/develop/docs/docs/api/rest-api.md) on how to handle this properly without exhausting the token limits.
 :::
 
 ### Message Handling

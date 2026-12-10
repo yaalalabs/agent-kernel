@@ -125,8 +125,8 @@ OpenAI has **full round-trip** fidelity for the reserved [`framework_context`](.
 
 ## Example
 
-See [examples/cli/openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/openai) for complete examples.
+See [examples/cli/openai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/openai) for complete examples.
 
-For structured output, see [examples/cli/openai_structured](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/openai_structured) and [examples/api/openai_structured](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/openai_structured) (REST API + post-execution hook).
+For structured output, see [examples/cli/openai_structured](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/openai_structured) and [examples/api/openai_structured](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/openai_structured) (REST API + post-execution hook).
 
-For per-run context/state carried across turns, see [examples/cli/openai_context](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/openai_context) (a cart kept in `framework_context`, seeded by a pre-hook and round-tripped by the runner).
+For per-run context/state carried across turns, see [examples/cli/openai_context](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/openai_context) (a cart kept in `framework_context`, seeded by a pre-hook and round-tripped by the runner).

@@ -122,4 +122,4 @@ header, then committed so it stops blocking its partition. It skips itself when 
 This stack is deliberately not production shaped: one broker, replication factor 1, ephemeral
 storage. A real deployment runs three brokers with replication factor 3 and
 `min.insync.replicas: 2`. See the
-[Queue Mode Guide](https://kernel.yaala.ai/docs/advanced/queue-mode-guide) for the full picture.
+[Queue Mode Guide](https://openagentkernel.ai/docs/advanced/queue-mode-guide) for the full picture.

@@ -46,7 +46,7 @@ kubectl rollout status deployment/ak-agent-kernel-io deployment/ak-agent-kernel-
   deployment/ak-agent-kernel-sandbox-worker
 ```
 
-`deploy/deploy.sh` installs the published chart (`oci://ghcr.io/yaalalabs/charts/agent-kernel`,
+`deploy/deploy.sh` installs the published chart (`oci://ghcr.io/open-agent-kernel/charts/agent-kernel`,
 pinned to the current release) with the dev flavor and this example's `sandbox-values.yaml`
 overlay, on the same contract as `build.sh` and `package.sh`: `local` switches to the chart in
 `../../../ak-deployment/ak-k8s/chart`, which is how `app_test.py` and CI run it, so unreleased

@@ -1,7 +1,7 @@
 
 ## AWS Serverless WebSocket + OpenAI Example
 
-This example deploys **Open Agent Kernel (OAK)** on AWS using the `yaalalabs/ak-serverless/aws` Terraform module and exposes:
+This example deploys **Open Agent Kernel (OAK)** on AWS using the `open-agent-kernel/ak-serverless/aws` Terraform module and exposes:
 
 - A REST API (custom endpoints: `/api/app`, `/api/app_info`)
 - A WebSocket API (connect/disconnect handled by `lambda_ws_connection_handler.py`)

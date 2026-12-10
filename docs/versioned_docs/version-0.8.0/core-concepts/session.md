@@ -445,11 +445,11 @@ since the write would persist even when the run fails.
 Each framework's native handle:
 
 - **OpenAI** — mutate `wrapper.context` from a tool taking `RunContextWrapper`
-  ([example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/openai_context))
+  ([example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/openai_context))
 - **Pydantic AI** — mutate `ctx.deps` from a native tool taking `RunContext`
-  ([example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/pydanticai_context))
+  ([example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/pydanticai_context))
 - **LangGraph** — return an update for a declared state channel
-  ([example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/langgraph_context))
+  ([example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/langgraph_context))
 - **Google ADK** — write to `tool_context.state`
 - **Smolagents** — write to a **pre-seeded** key in `agent.state`
 - **CrewAI** — no injection and so no native handle; use

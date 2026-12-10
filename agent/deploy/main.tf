@@ -34,7 +34,7 @@ module "containered_agents" {
   private_subnet_ids   = local.private_subnet_ids
   product_display_name = "AK Assistant"
   enable_cors          = true
-  cors_allow_origins   = ["http://localhost:3000", "https://kernel.yaala.ai"]
+  cors_allow_origins   = ["http://localhost:3000", "https://openagentkernel.ai"]
   cors_allow_methods   = ["POST", "OPTIONS"]
   cors_allow_headers   = ["content-type"]
 

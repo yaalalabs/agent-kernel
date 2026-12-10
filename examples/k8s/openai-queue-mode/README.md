@@ -61,7 +61,7 @@ environment variable on top of it). `DEMO_AUTH_TOKEN` is the one credential the 
 below must. Keep it exported, the client reads it. To authenticate against a real issuer instead,
 replace the `static` block with an `oidc` one (Auth0, Keycloak and Okta are `oidc` configurations;
 Cognito, Entra ID and Firebase have their own types), which needs no Secret: see
-[Identity and Access](https://kernel.yaala.ai/docs/next/advanced/identity-and-access).
+[Identity and Access](https://openagentkernel.ai/docs/next/advanced/identity-and-access).
 
 ```bash
 kubectl create secret generic openai-credentials --from-literal=OPENAI_API_KEY="$OPENAI_API_KEY"
@@ -72,7 +72,7 @@ deploy/deploy.sh            # or deploy/deploy.sh local to install this checkout
 kubectl rollout status deployment/ak-agent-kernel-io deployment/ak-agent-kernel-agent-runner
 ```
 
-`deploy.sh` installs the published chart (`oci://ghcr.io/yaalalabs/charts/agent-kernel`,
+`deploy.sh` installs the published chart (`oci://ghcr.io/open-agent-kernel/charts/agent-kernel`,
 pinned to the current OAK release; the release pipeline keeps the pin current) and
 follows the same contract as `build.sh` and `package.sh`: `local` switches to the chart in
 `../../../ak-deployment/ak-k8s/chart`, which is how CI runs it, so a branch's chart changes

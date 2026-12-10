@@ -29,7 +29,7 @@ Perfect for containerized workloads requiring automated image management with Az
 
 ```hcl
 module "api_container" {
-  source = "yaalalabs/ak-common/azure//modules/acr"
+  source = "open-agent-kernel/ak-common/azure//modules/acr"
 
   prefix              = "myapp-prod-api"
   source_path         = "src/api"
@@ -73,7 +73,7 @@ resource "azurerm_container_app" "api" {
 ```hcl
 # Development environment
 module "dev_container" {
-  source = "yaalalabs/ak-common/azure//modules/acr"
+  source = "open-agent-kernel/ak-common/azure//modules/acr"
 
   prefix              = "myapp-dev-worker"
   source_path         = "src/worker"

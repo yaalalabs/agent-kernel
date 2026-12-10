@@ -234,7 +234,7 @@ keys = cache.keys() -> list[str]
 
 See a comprehensive example with RAG context injection:
 
-**[examples/memory/key-value-cache/](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/memory/key-value-cache)**
+**[examples/memory/key-value-cache/](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/memory/key-value-cache)**
 
 This example demonstrates:
 - Using volatile cache for RAG context
@@ -564,6 +564,6 @@ Agent Kernel's memory management provides three distinct layers:
 - **[Session Management](/docs/core-concepts/session)** - Detailed session configuration and lifecycle
 - **[Execution Hooks](/docs/integrations/hooks)** - Access memory in pre/post-execution hooks
 - **[Configuration](/docs/core-concepts/configuration)** - Storage backend configuration
-- **[Examples](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/memory/key-value-cache)** - Complete working examples
+- **[Examples](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/memory/key-value-cache)** - Complete working examples
 - **[AWS Serverless](/docs/deployment/aws-serverless)** - DynamoDB configuration for Lambda
 - **[AWS Containerized](/docs/deployment/aws-containerized)** - Redis configuration for ECS

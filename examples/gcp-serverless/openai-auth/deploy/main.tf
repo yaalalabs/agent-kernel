@@ -1,5 +1,5 @@
 module "serverless_agents" {
-  source  = "yaalalabs/ak-serverless/google"
+  source  = "open-agent-kernel/ak-serverless/google"
   version = "0.10.2"
 
   providers = { google = google, google-beta = google-beta, docker = docker }

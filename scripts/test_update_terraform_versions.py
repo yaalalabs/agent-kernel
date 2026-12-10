@@ -13,7 +13,7 @@ def test_update_basic_module():
     """Test updating a basic module version."""
     content = '''
 module "vpc" {
-  source = "yaalalabs/ak-common/aws//modules/vpc"
+  source = "open-agent-kernel/ak-common/aws//modules/vpc"
   version = "0.1.0"
   
   vpc_cidr = "10.0.0.0/16"
@@ -21,7 +21,7 @@ module "vpc" {
 '''
     expected = '''
 module "vpc" {
-  source = "yaalalabs/ak-common/aws//modules/vpc"
+  source = "open-agent-kernel/ak-common/aws//modules/vpc"
   version = "0.2.0"
   
   vpc_cidr = "10.0.0.0/16"
@@ -52,13 +52,13 @@ def test_update_multiple_modules():
     """Test updating multiple modules in one file."""
     content = '''
 module "vpc" {
-  source = "yaalalabs/ak-common/aws//modules/vpc"
+  source = "open-agent-kernel/ak-common/aws//modules/vpc"
   version = "0.1.0"
   vpc_cidr = "10.0.0.0/16"
 }
 
 module "redis" {
-  source = "yaalalabs/ak-common/aws//modules/redis"
+  source = "open-agent-kernel/ak-common/aws//modules/redis"
   version = "0.1.0"
   prefix = "myapp-prod"
 }
@@ -89,7 +89,7 @@ def test_update_app_terraform_io():
     """Test updating modules with app.terraform.io prefix."""
     content = '''
 module "serverless" {
-  source = "app.terraform.io/yaalalabs/ak-serverless/aws"
+  source = "app.terraform.io/open-agent-kernel/ak-serverless/aws"
   version = "0.1.0"
   function_name = "my-function"
 }
@@ -115,8 +115,8 @@ module "serverless" {
         temp_path.unlink()
 
 
-def test_skip_non_yaalalabs_modules():
-    """Test that non-yaalalabs modules are not updated."""
+def test_skip_other_namespaces():
+    """Test that modules outside the OAK namespace are not updated."""
     content = '''
 module "lambda" {
   source = "terraform-aws-modules/lambda/aws"
@@ -124,8 +124,13 @@ module "lambda" {
   function_name = "my-function"
 }
 
+module "fork" {
+  source = "other-org/ak-common/aws//modules/vpc"
+  version = "0.1.0"
+}
+
 module "vpc" {
-  source = "yaalalabs/ak-common/aws//modules/vpc"
+  source = "open-agent-kernel/ak-common/aws//modules/vpc"
   version = "0.1.0"
   vpc_cidr = "10.0.0.0/16"
 }
@@ -145,17 +150,18 @@ module "vpc" {
         with open(temp_path, 'r') as f:
             result = f.read()
         
-        # Non-yaalalabs module should keep old version
+        # Modules from other namespaces keep their versions
         assert 'terraform-aws-modules/lambda/aws"\n  version = "8.0.1"' in result
-        # yaalalabs module should be updated
-        assert 'yaalalabs/ak-common/aws//modules/vpc"\n  version = "0.2.0"' in result
-        print("✅ test_skip_non_yaalalabs_modules passed")
+        assert 'other-org/ak-common/aws//modules/vpc"\n  version = "0.1.0"' in result
+        # The OAK module is updated
+        assert 'open-agent-kernel/ak-common/aws//modules/vpc"\n  version = "0.2.0"' in result
+        print("✅ test_skip_other_namespaces passed")
     finally:
         temp_path.unlink()
 
 
 def test_no_changes_when_no_modules():
-    """Test that files without yaalalabs modules are not modified."""
+    """Test that files without OAK modules are not modified."""
     content = '''
 resource "aws_vpc" "main" {
   cidr_block = "10.0.0.0/16"
@@ -182,7 +188,7 @@ def test_update_module_with_count_first():
     content = '''
 module "docker_image" {
   count         = (var.package_type == "Image") ? 1 : 0
-  source        = "yaalalabs/ak-common/aws//modules/ecr"
+  source        = "open-agent-kernel/ak-common/aws//modules/ecr"
   version       = "0.1.2-b18"
   prefix        = var.prefix
   source_path   = var.package_path
@@ -206,7 +212,7 @@ module "docker_image" {
         assert 'version       = "0.2.0-beta3"' in result
         # Make sure other attributes are preserved
         assert 'count         = (var.package_type == "Image") ? 1 : 0' in result
-        assert 'source        = "yaalalabs/ak-common/aws//modules/ecr"' in result
+        assert 'source        = "open-agent-kernel/ak-common/aws//modules/ecr"' in result
         print("✅ test_update_module_with_count_first passed")
     finally:
         temp_path.unlink()
@@ -217,7 +223,7 @@ def test_update_module_without_quotes():
     content = '''
 module docker_image {
   count         = (var.package_type == "Image") ? 1 : 0
-  source        = "yaalalabs/ak-common/aws//modules/ecr"
+  source        = "open-agent-kernel/ak-common/aws//modules/ecr"
   version       = "0.1.2-b18"
   prefix        = var.prefix
   source_path   = var.package_path
@@ -250,7 +256,7 @@ def test_api_version_not_updated():
     """Test that api_version parameter is not updated, only module version."""
     content = '''
 module "serverless_agents" {
-  source = "yaalalabs/ak-serverless/aws"
+  source = "open-agent-kernel/ak-serverless/aws"
   version = "0.4.0"
 
   prefix               = var.prefix
@@ -300,7 +306,7 @@ if __name__ == "__main__":
     test_update_basic_module()
     test_update_multiple_modules()
     test_update_app_terraform_io()
-    test_skip_non_yaalalabs_modules()
+    test_skip_other_namespaces()
     test_no_changes_when_no_modules()
     test_update_module_with_count_first()
     test_update_module_without_quotes()

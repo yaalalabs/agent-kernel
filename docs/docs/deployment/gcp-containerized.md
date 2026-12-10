@@ -4,7 +4,7 @@ sidebar_position: 7
 
 # GCP Containerized (Cloud Run)
 
-Deploy Open Agent Kernel agents as always-on containerized services on **GCP Cloud Run** with `min_instance_count ≥ 1`. Uses the [`yaalalabs/ak-containerized/google`](https://registry.terraform.io/modules/yaalalabs/ak-containerized/google) Terraform module.
+Deploy Open Agent Kernel agents as always-on containerized services on **GCP Cloud Run** with `min_instance_count ≥ 1`. Uses the [`open-agent-kernel/ak-containerized/google`](https://registry.terraform.io/modules/open-agent-kernel/ak-containerized/google) Terraform module.
 
 :::note Supported execution modes
 Cloud Run runs OAK's built-in REST server, so it supports synchronous JSON REST **and SSE event streaming** (`execution.mode: rest_sync` with `execution.message_type: delta`) with any built-in framework adapter (OpenAI Agents SDK, CrewAI, LangGraph, Google ADK, Smolagents, Pydantic AI, Microsoft Agent Framework, Claude Agent SDK). [Queue mode](#queue-mode) (Pub/Sub, the module default) supports `rest_sync` (with SSE) and `rest_async`; WebSocket (`async`) and `realtime` delivery are AWS-only; see the [Deployment Overview](./overview#execution-modes). SSE through API Gateway needs a gateway created with streaming enabled, which Terraform can't do yet, so events may not arrive live.
@@ -100,13 +100,13 @@ provider "docker" {
 }
 ```
 
-Pass them into every `module "containerized_agent"` block below via `providers = { google = google, google-beta = google-beta, docker = docker }`. See the [ak-gcp/containerized module docs](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-gcp/containerized#-providers) for details.
+Pass them into every `module "containerized_agent"` block below via `providers = { google = google, google-beta = google-beta, docker = docker }`. See the [ak-gcp/containerized module docs](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-gcp/containerized#-providers) for details.
 
 ### Basic Deployment (with Redis, always-on)
 
 ```hcl
 module "containerized_agent" {
-  source    = "yaalalabs/ak-containerized/google"
+  source    = "open-agent-kernel/ak-containerized/google"
   version   = "0.8.1"
   providers = { google = google, google-beta = google-beta, docker = docker }
 
@@ -136,7 +136,7 @@ module "containerized_agent" {
 
 ```hcl
 module "containerized_agent" {
-  source    = "yaalalabs/ak-containerized/google"
+  source    = "open-agent-kernel/ak-containerized/google"
   version   = "0.8.1"
   providers = { google = google, google-beta = google-beta, docker = docker }
 
@@ -178,7 +178,7 @@ gateway's service account, and whoever holds `run.routes.invoke` on it), any of 
 with the default public Cloud Run URL any client can send that header directly. See
 [Identity and Access](../advanced/identity-and-access.md).
 
-[`examples/gcp-containerized/openai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-containerized/openai-auth) does this: `provider.py` subclasses
+[`examples/gcp-containerized/openai-auth`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-containerized/openai-auth) does this: `provider.py` subclasses
 `OIDCIdentityProvider` to verify the token in `X-Forwarded-Authorization` (Google's issuer, its JWK set
 and the gateway's audience, set in `config.yaml`), Cloud Run keeps
 `allow_unauthenticated_invocation = false`, and a `whoami` route returns the caller the app sees.
@@ -250,7 +250,7 @@ session:
 
 ```hcl
 module "agents" {
-  source = "yaalalabs/ak-containerized/google"
+  source = "open-agent-kernel/ak-containerized/google"
   # ...
   execution_mode = "rest_sync" # or rest_async: POST, then poll GET on the chat endpoint
 
@@ -321,10 +321,10 @@ terraform apply
 
 See working examples in the repository:
 
-- [`examples/gcp-containerized/openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-containerized/openai): Basic deployment with Redis
-- [`examples/gcp-containerized/openai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-containerized/openai-auth): With JWT authentication at the API Gateway, and the caller recovered in the app from `X-Forwarded-Authorization`
-- [`examples/gcp-containerized/openai-firebase`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-containerized/openai-firebase): Firebase Authentication (Identity Platform) in queue mode, the service called on its Cloud Run URL
-- [`examples/gcp-serverless/openai-queue-mode`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-queue-mode): Queue mode on the serverless module; the containerized module takes the same `queue_mode` and `agent_runner` inputs
+- [`examples/gcp-containerized/openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-containerized/openai): Basic deployment with Redis
+- [`examples/gcp-containerized/openai-auth`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-containerized/openai-auth): With JWT authentication at the API Gateway, and the caller recovered in the app from `X-Forwarded-Authorization`
+- [`examples/gcp-containerized/openai-firebase`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-containerized/openai-firebase): Firebase Authentication (Identity Platform) in queue mode, the service called on its Cloud Run URL
+- [`examples/gcp-serverless/openai-queue-mode`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-serverless/openai-queue-mode): Queue mode on the serverless module; the containerized module takes the same `queue_mode` and `agent_runner` inputs
 
 ## Teardown
 

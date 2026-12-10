@@ -189,8 +189,8 @@ terraform apply
 
 See working examples in the repository:
 
-- [`examples/gcp-containerized/openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-containerized/openai) — Basic deployment with Redis
-- [`examples/gcp-containerized/openai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-containerized/openai-auth) — With JWT authentication
+- [`examples/gcp-containerized/openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-containerized/openai) — Basic deployment with Redis
+- [`examples/gcp-containerized/openai-auth`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-containerized/openai-auth) — With JWT authentication
 
 ## Teardown
 

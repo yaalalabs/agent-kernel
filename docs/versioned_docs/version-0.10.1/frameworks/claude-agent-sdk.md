@@ -277,7 +277,7 @@ Token streaming is supported (`execution.mode: rest_sync` with `execution.messag
 them onto OAK stream events: text and thinking are keyed by `<message id>:<block index>`, and tool calls
 keep their native `tool_use` id, which their results carry too. To receive reasoning text from current models,
 set `thinking={"type": "adaptive", "display": "summarized"}`. Subagent activity is not streamed; only the main
-agent's events are. See [examples/api/claude-streaming](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/claude-streaming)
+agent's events are. See [examples/api/claude-streaming](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/claude-streaming)
 for a runnable SSE example.
 
 ## Multimodal Input
@@ -309,7 +309,7 @@ the context to.
 tool that reads it is not portable; those frameworks hand the context to a tool through their own native slot. On
 Claude it is also `None` when the session has no `framework_context` set, so seed it first (see the example below).
 
-See the [runnable Claude context example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/claude_context)
+See the [runnable Claude context example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/claude_context)
 for a cart that survives across turns.
 
 ## Native run options
@@ -359,7 +359,7 @@ If another turn advances the same Claude conversation before the decision arrive
 instead of applying its decision to the changed transcript.
 
 For a runnable approval and denial flow over REST, see
-[`examples/api/claude-hitl`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/claude-hitl).
+[`examples/api/claude-hitl`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/claude-hitl).
 
 ## Tracing
 
@@ -395,5 +395,5 @@ provider, and may not be branded "Claude Code". See Anthropic's
 
 ## Example
 
-See the [CLI example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/claude) and
-the [REST API example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/claude).
+See the [CLI example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/claude) and
+the [REST API example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/claude).

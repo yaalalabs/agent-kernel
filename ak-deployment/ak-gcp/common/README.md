@@ -29,7 +29,7 @@ Each module can be used independently by referencing it as a submodule:
 # VPC Module
 module "vpc" {
   source = "../common/modules/vpc"
-  # source = "yaalalabs/ak-common/google//modules/vpc"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/vpc"  # uncomment for registry
 
   project_id          = "my-gcp-project"
   region              = "us-central1"
@@ -41,7 +41,7 @@ module "vpc" {
 # Memorystore Redis Module
 module "redis" {
   source = "../common/modules/memorystore"
-  # source = "yaalalabs/ak-common/google//modules/memorystore"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/memorystore"  # uncomment for registry
 
   project_id    = "my-gcp-project"
   region        = "us-central1"
@@ -52,7 +52,7 @@ module "redis" {
 # Firestore Module
 module "firestore" {
   source = "../common/modules/firestore"
-  # source = "yaalalabs/ak-common/google//modules/firestore"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/firestore"  # uncomment for registry
 
   project_id    = "my-gcp-project"
   region        = "us-central1"
@@ -62,7 +62,7 @@ module "firestore" {
 # Artifact Registry Module
 module "docker_image" {
   source = "../common/modules/artifact-registry"
-  # source = "yaalalabs/ak-common/google//modules/artifact-registry"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/artifact-registry"  # uncomment for registry
 
   project_id    = "my-gcp-project"
   region        = "us-central1"
@@ -73,7 +73,7 @@ module "docker_image" {
 # GCS Module
 module "storage" {
   source = "../common/modules/gcs"
-  # source = "yaalalabs/ak-common/google//modules/gcs"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/gcs"  # uncomment for registry
 
   project_id    = "my-gcp-project"
   region        = "us-central1"
@@ -111,7 +111,7 @@ Provider versions are pinned exactly. See [Version pinning](../serverless/README
 # Create VPC for Cloud Functions
 module "vpc" {
   source = "../common/modules/vpc"
-  # source = "yaalalabs/ak-common/google//modules/vpc"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/vpc"  # uncomment for registry
 
   project_id    = var.project_id
   region        = var.region
@@ -122,7 +122,7 @@ module "vpc" {
 module "redis" {
   count  = var.create_redis_cluster ? 1 : 0
   source = "../common/modules/memorystore"
-  # source = "yaalalabs/ak-common/google//modules/memorystore"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/memorystore"  # uncomment for registry
 
   project_id    = var.project_id
   region        = var.region
@@ -134,7 +134,7 @@ module "redis" {
 module "firestore" {
   count  = var.create_firestore_database ? 1 : 0
   source = "../common/modules/firestore"
-  # source = "yaalalabs/ak-common/google//modules/firestore"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/firestore"  # uncomment for registry
 
   project_id    = var.project_id
   region        = var.region
@@ -144,7 +144,7 @@ module "firestore" {
 # Build and store container images
 module "docker_image" {
   source = "../common/modules/artifact-registry"
-  # source = "yaalalabs/ak-common/google//modules/artifact-registry"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/artifact-registry"  # uncomment for registry
 
   project_id    = var.project_id
   region        = var.region
@@ -159,7 +159,7 @@ module "docker_image" {
 # Create VPC for Cloud Run
 module "vpc" {
   source = "../common/modules/vpc"
-  # source = "yaalalabs/ak-common/google//modules/vpc"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/vpc"  # uncomment for registry
 
   project_id    = var.project_id
   region        = var.region
@@ -169,7 +169,7 @@ module "vpc" {
 # Build and store container images
 module "docker_image" {
   source = "../common/modules/artifact-registry"
-  # source = "yaalalabs/ak-common/google//modules/artifact-registry"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/artifact-registry"  # uncomment for registry
 
   project_id    = var.project_id
   region        = var.region
@@ -181,7 +181,7 @@ module "docker_image" {
 module "redis" {
   count  = var.create_redis_cluster ? 1 : 0
   source = "../common/modules/memorystore"
-  # source = "yaalalabs/ak-common/google//modules/memorystore"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/memorystore"  # uncomment for registry
 
   project_id    = var.project_id
   region        = var.region
@@ -193,7 +193,7 @@ module "redis" {
 module "firestore" {
   count  = var.create_firestore_database ? 1 : 0
   source = "../common/modules/firestore"
-  # source = "yaalalabs/ak-common/google//modules/firestore"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/firestore"  # uncomment for registry
 
   project_id    = var.project_id
   region        = var.region
@@ -203,7 +203,7 @@ module "firestore" {
 # Create GCS for source storage
 module "storage" {
   source = "../common/modules/gcs"
-  # source = "yaalalabs/ak-common/google//modules/gcs"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/gcs"  # uncomment for registry
 
   project_id    = var.project_id
   region        = var.region
@@ -270,7 +270,7 @@ This project is licensed under the terms specified in the LICENSE file.
 
 ## 🔗 Related Projects
 
-- [Open Agent Kernel (OAK)](https://github.com/yaalalabs/agent-kernel) - The main OAK project
+- [Open Agent Kernel (OAK)](https://github.com/open-agent-kernel/agent-kernel) - The main OAK project
 
 ## 📞 Support
 

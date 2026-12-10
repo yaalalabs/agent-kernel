@@ -181,7 +181,7 @@ uv pip install --force-reinstall --no-deps agentkernel[api,aws] --target=auth_di
 
 ### 2. Configure
 
-Refer to [Terraform modules](https://registry.terraform.io/modules/yaalalabs/ak-serverless/aws) for configuration details.
+Refer to [Terraform modules](https://registry.terraform.io/modules/open-agent-kernel/ak-serverless/aws) for configuration details.
 
 The module is provider-agnostic: it does not configure the `aws`/`docker` providers itself, so your root `main.tf` must configure them and pass them into the module explicitly:
 
@@ -203,7 +203,7 @@ provider "docker" {
 }
 
 module "serverless_agents" {
-  source    = "yaalalabs/ak-serverless/aws"
+  source    = "open-agent-kernel/ak-serverless/aws"
   version   = "0.8.1"
   providers = { aws = aws, docker = docker }
 
@@ -211,7 +211,7 @@ module "serverless_agents" {
 }
 ```
 
-See the [ak-aws/serverless module docs](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-aws/serverless#-providers) for details.
+See the [ak-aws/serverless module docs](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-aws/serverless#-providers) for details.
 
 ### 3. Deploy
 
@@ -329,7 +329,7 @@ identity:
       groups: https://<your namespace>/roles       # the namespaced claim an Auth0 Action sets; omit if you set none
 ```
 
-The `oidc`, `cognito`, `entra` and `firebase` providers need the `auth` extra (`agentkernel[auth]`: PyJWT, cryptography, httpx) in the authorizer package; `static` needs nothing extra. See [examples/aws-serverless/openai-auth](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai-auth) for the static block, the documented Auth0 block and a test that takes a token from the tenant.
+The `oidc`, `cognito`, `entra` and `firebase` providers need the `auth` extra (`agentkernel[auth]`: PyJWT, cryptography, httpx) in the authorizer package; `static` needs nothing extra. See [examples/aws-serverless/openai-auth](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/openai-auth) for the static block, the documented Auth0 block and a test that takes a token from the tenant.
 
 ### WebSocket Connection Handler Authentication
 
@@ -519,7 +519,7 @@ The AWS Lambda entrypoint accepts both of the following payload shapes.
 }
 ```
 
-See [examples/aws-serverless/scalable-openai/lambda_request_handler.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai/lambda_request_handler.py) for the reference implementation.
+See [examples/aws-serverless/scalable-openai/lambda_request_handler.py](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai/lambda_request_handler.py) for the reference implementation.
 
 #### 2. Agent Runner
 
@@ -553,7 +553,7 @@ OpenAIModule([triage_agent, math_agent, history_agent])
 handler = ServerlessAgentRunner.handle
 ```
 
-See [examples/aws-serverless/scalable-openai/lambda_agent_runner.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai/lambda_agent_runner.py) for the reference implementation.
+See [examples/aws-serverless/scalable-openai/lambda_agent_runner.py](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai/lambda_agent_runner.py) for the reference implementation.
 
 > **Streaming (`async` + `delta`)**: When `execution.mode = async` and `execution.message_type = delta`, use `ServerlessStreamAgentRunner` in place of `ServerlessAgentRunner`. The only difference is the import; the handler is the same. `ServerlessStreamAgentRunner` calls the chat service in streaming mode and sends each yielded token chunk as a **separate SQS message** to the output queue, each with a unique deduplication ID. The response handler then broadcasts each message individually to the WebSocket client.
 
@@ -568,7 +568,7 @@ OpenAIModule([triage_agent])
 handler = ServerlessStreamAgentRunner.handle
 ```
 
-See [examples/aws-serverless/streaming-openai/lambda_agent_runner.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai/lambda_agent_runner.py) for the reference implementation.
+See [examples/aws-serverless/streaming-openai/lambda_agent_runner.py](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai/lambda_agent_runner.py) for the reference implementation.
 
 #### 3. Response Handler
 
@@ -581,7 +581,7 @@ from agentkernel.aws import ResponseHandler
 handler = ResponseHandler.handle
 ```
 
-See [examples/aws-serverless/scalable-openai/lambda_response_handler.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai/lambda_response_handler.py) for the reference implementation.
+See [examples/aws-serverless/scalable-openai/lambda_response_handler.py](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai/lambda_response_handler.py) for the reference implementation.
 
 #### 4. WebSocket Connection Handler (for the async WebSocket mode)
 
@@ -593,7 +593,7 @@ from agentkernel.aws import WebsocketConnectionHandler
 handler = WebsocketConnectionHandler.handler
 ```
 
-See [examples/aws-serverless/websocket-openai/lambda_ws_connection_handler.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/websocket-openai/lambda_ws_connection_handler.py) for the `message_type: complete` reference implementation, and [examples/aws-serverless/streaming-openai/lambda_ws_connection_handler.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai/lambda_ws_connection_handler.py) for the `message_type: delta` reference implementation.
+See [examples/aws-serverless/websocket-openai/lambda_ws_connection_handler.py](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/websocket-openai/lambda_ws_connection_handler.py) for the `message_type: complete` reference implementation, and [examples/aws-serverless/streaming-openai/lambda_ws_connection_handler.py](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai/lambda_ws_connection_handler.py) for the `message_type: delta` reference implementation.
 
 ### Lambda Package Creation
 
@@ -742,7 +742,7 @@ response_handler = {
 }
 ```
 
-This pattern is recommended for production: build and upload artifacts in CI/CD, then run `terraform apply` without any local build step. See [examples/aws-serverless/scalable-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai) for a complete working example.
+This pattern is recommended for production: build and upload artifacts in CI/CD, then run `terraform apply` without any local build step. See [examples/aws-serverless/scalable-openai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai) for a complete working example.
 
 ### Updating S3Zip code on redeploy
 
@@ -1086,7 +1086,7 @@ In your Terraform configuration, you can customize WebSocket routes:
 
 ```hcl
 module "websocket_deployment" {
-  source = "yaalalabs/ak-serverless/aws"
+  source = "open-agent-kernel/ak-serverless/aws"
   
   execution_mode = "async"
   
@@ -1289,7 +1289,7 @@ aws ssm put-parameter --name "/ak/<prefix>/openai_api_key" \
 Do not also inject the key as an environment variable: a set, non-empty environment variable always wins
 over SSM.
 
-For the full example see [examples/aws-serverless/openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai),
+For the full example see [examples/aws-serverless/openai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/openai),
 and for the application side (resolution order, caching, rotation) see the
 [Secret Resolution guide](../advanced/secrets.md).
 
@@ -1299,7 +1299,7 @@ Slack, Teams, WhatsApp, Messenger, Instagram and Telegram run on Lambda in the R
 (`rest_sync`, `rest_async`) with `queue_mode = true`. The platform's webhook reaches the
 request-handler Lambda, which verifies, acknowledges and enqueues each message; the agent runs behind
 the Input Queue; and the response-handler Lambda delivers the reply back to the platform.
-[`examples/aws-serverless/slack-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/slack-openai)
+[`examples/aws-serverless/slack-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/slack-openai)
 deploys the whole path for Slack.
 
 ```
@@ -1461,7 +1461,7 @@ and one reply.
 Memory: 512 MB
 Timeout: 30
 
-Refer to [Terraform modules](https://registry.terraform.io/modules/yaalalabs/ak-serverless/aws) to update the configurations.
+Refer to [Terraform modules](https://registry.terraform.io/modules/open-agent-kernel/ak-serverless/aws) to update the configurations.
 
 
 ### Cold Start Mitigation
@@ -1579,7 +1579,7 @@ export AK_SESSION__DYNAMODB__TABLE_NAME=agent-kernel-sessions
 - **Point-in-time recovery (PITR)** - Restore to any second in last 35 days
 
 :::tip
-For detailed DynamoDB session configuration and best practices, see the [Session Management](https://github.com/yaalalabs/agent-kernel/tree/develop/docs/docs/core-concepts/session.md) documentation.
+For detailed DynamoDB session configuration and best practices, see the [Session Management](https://github.com/open-agent-kernel/agent-kernel/tree/develop/docs/docs/core-concepts/session.md) documentation.
 :::
 - **Continuous backups** - Automatic and continuous
 - **99.999% availability SLA** - Five nines uptime
@@ -1613,7 +1613,7 @@ For detailed DynamoDB session configuration and best practices, see the [Session
 - ⚠️ Higher latency (cold starts)
 - ⚠️ 15-minute execution limit
 
-[Learn more about fault tolerance →](https://github.com/yaalalabs/agent-kernel/tree/develop/docs/docs/core-concepts/fault-tolerance.md)
+[Learn more about fault tolerance →](https://github.com/open-agent-kernel/agent-kernel/tree/develop/docs/docs/core-concepts/fault-tolerance.md)
 
 ## Session Storage
 
@@ -1688,11 +1688,11 @@ CloudWatch metrics automatically available:
 
 | Example | Mode | Queues | Description |
 |---------|------|--------|-------------|
-| [scalable-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai) | `rest_sync` / `rest_async` | Yes | REST API with SQS-backed queue processing |
-| [websocket-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/websocket-openai) | `async` | Yes | Full-response WebSocket delivery |
-| [streaming-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai) | `async` + `message_type: delta` | Yes | Event streaming over WebSocket with `ServerlessStreamAgentRunner` |
-| [openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai) | `rest_sync` | Yes | REST API with SQS-backed queue processing, with the OpenAI key read from SSM Parameter Store (`ssm_enabled`); also the base deployment the weekly integration test pipeline's other `aws-serverless` examples reuse the VPC/subnets/security groups of |
-| [schedule-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/schedule-openai) | `rest_sync` | Yes | Deferred and recurring chats on EventBridge Scheduler with a DynamoDB schedule store |
-| [openai-langfuse-trace-evaluation](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai-langfuse-trace-evaluation) | `rest_sync` | Yes | Grades the agent's Langfuse traces with Opik LLM judges behind custom `/eval` and `/check` routes (an asynchronous self-invocation runs the judges) and stores the results in DynamoDB |
+| [scalable-openai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai) | `rest_sync` / `rest_async` | Yes | REST API with SQS-backed queue processing |
+| [websocket-openai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/websocket-openai) | `async` | Yes | Full-response WebSocket delivery |
+| [streaming-openai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai) | `async` + `message_type: delta` | Yes | Event streaming over WebSocket with `ServerlessStreamAgentRunner` |
+| [openai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/openai) | `rest_sync` | Yes | REST API with SQS-backed queue processing, with the OpenAI key read from SSM Parameter Store (`ssm_enabled`); also the base deployment the weekly integration test pipeline's other `aws-serverless` examples reuse the VPC/subnets/security groups of |
+| [schedule-openai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/schedule-openai) | `rest_sync` | Yes | Deferred and recurring chats on EventBridge Scheduler with a DynamoDB schedule store |
+| [openai-langfuse-trace-evaluation](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/openai-langfuse-trace-evaluation) | `rest_sync` | Yes | Grades the agent's Langfuse traces with Opik LLM judges behind custom `/eval` and `/check` routes (an asynchronous self-invocation runs the judges) and stores the results in DynamoDB |
 
-See [examples/aws-serverless](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless) for all available examples.
+See [examples/aws-serverless](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless) for all available examples.

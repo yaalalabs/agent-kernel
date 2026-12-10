@@ -216,9 +216,9 @@ terraform apply
 
 See working examples in the repository:
 
-- [`examples/gcp-serverless/openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai) — Basic deployment with Redis
-- [`examples/gcp-serverless/openai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-auth) — With JWT authentication
-- [`examples/gcp-serverless/openai-firestore`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-firestore) — With Firestore sessions
+- [`examples/gcp-serverless/openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-serverless/openai) — Basic deployment with Redis
+- [`examples/gcp-serverless/openai-auth`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-serverless/openai-auth) — With JWT authentication
+- [`examples/gcp-serverless/openai-firestore`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-serverless/openai-firestore) — With Firestore sessions
 
 ## Teardown
 
