@@ -679,6 +679,10 @@ class CostRESTRequestHandler(AuthorisedRESTRequestHandler):
     - `GatewayAdminError` → 500 `{"error": "Internal server error"}`; the detail is only in the log
     - `UnsupportedCapabilityError` → 404
   - 200 body: `{"user_id", "max_budget", "duration"}`.
+  - A body that fails its own schema (a missing field, `max_budget <= 0`) gets FastAPI's 422, as the schedule
+    handler's body does. The 500 body is a `JSONResponse` with exactly `{"error": "Internal server error"}`.
+- **`GET /api/v1/cost/usage` query values** are taken as strings and parsed by `UsageQuery`, so a bad date, limit or
+  cursor is a `ValueError` → 400 rather than FastAPI's 422.
 - **`GET /api/v1/cost/usage`:**
   - Query: `session_id`, `request_id`, `start`, `end`, `user_id`, `limit`, `cursor`.
   - `user_id` defaults to the caller's. A value different from `AttributionResolver.user_id_of(principal)` → 403
