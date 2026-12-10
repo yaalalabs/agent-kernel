@@ -2316,7 +2316,7 @@ class _CostGatewayConfig(BaseModel):
     base_url: str = Field(description="The gateway's model endpoint")
     admin_url: str = Field(
         default="",
-        description="The gateway's admin API; empty uses base_url. Agentgateway: its admin port, e.g. http://agentgateway:15000",
+        description="The gateway's admin API; empty uses base_url (LiteLLM). Required for Agentgateway: its admin port, e.g. http://agentgateway:15000",
     )
     admin_key: str = Field(default="", description="Admin credential; empty reads the secret named by admin_key_key. Agentgateway takes none")
     admin_key_key: str = Field(default="LLM_GATEWAY_ADMIN_KEY", description="Secret name the admin credential is read from when admin_key is empty")
