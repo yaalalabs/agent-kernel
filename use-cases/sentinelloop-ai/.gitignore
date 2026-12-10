@@ -1,0 +1,31 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+dist_*/
+*.zip
+*.pyc
+requirements*.txt
+
+# Model-router runtime state (cache + spend ledger; not submission artifacts)
+.runtime/
+models_cache.json
+spend_ledger.json
+
+# Installed coding-agent skills and rules
+.agents/skills/
+.cursor/
+.claude/commands/
+.windsurf/rules/
+.codex/skills/
+.aider/skills/
+
+# Generated location QR posters (rebuild with scripts/generate_location_qr.py)
+assets/qr/*.png
+assets/qr/posters/
+assets/qr/location_registry.json
+
+# Generated smoke-test artifacts
+logs/*.json
