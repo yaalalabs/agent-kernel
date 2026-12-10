@@ -613,6 +613,8 @@ class TestIdentityDependency:
             class mcp:
                 enabled = False
 
+            cost = None
+
             identity = None
 
         return _Cfg
