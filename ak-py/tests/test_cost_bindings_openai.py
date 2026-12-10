@@ -19,7 +19,8 @@ from agentkernel.core.chat_service import ChatService  # noqa: E402
 from agentkernel.core.model import BaseRunRequest, Principal  # noqa: E402
 from agentkernel.core.runtime import Runtime  # noqa: E402
 from agentkernel.core.session.in_memory import InMemorySessionStore  # noqa: E402
-from agentkernel.framework.openai.cost import GatewayLitellmModel, _GatewayLitellm  # noqa: E402
+from agentkernel.cost.client import GatewayLiteLLMModule  # noqa: E402
+from agentkernel.framework.openai.cost import GatewayLitellmModel  # noqa: E402
 
 ALICE = Principal(subject="alice", provider="oidc", namespace="https://issuer.example")
 BOB = Principal(subject="bob", provider="oidc", namespace="https://issuer.example")
@@ -117,7 +118,7 @@ class TestTheBindingFollowsTheInstalledSDK:
         import litellm
 
         shim = GatewayLitellmModel._fetch_response.__globals__["litellm"]
-        assert isinstance(shim, _GatewayLitellm) and shim.types is litellm.types
+        assert isinstance(shim, GatewayLiteLLMModule) and shim.types is litellm.types
         assert LitellmModel._fetch_response.__globals__["litellm"] is litellm
 
     def test_importing_the_adapter_does_not_load_cost_management(self):

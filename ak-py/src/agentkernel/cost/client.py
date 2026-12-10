@@ -8,6 +8,7 @@ retried once.
 
 import asyncio
 import time
+import types
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from ..core.config import AKConfig
@@ -154,3 +155,44 @@ class GatewayLiteLLM:
         found = self._manager.gateway.error_from(error)
         if found is not None:
             raise GatewayError(found.status_code, found.message.replace(call["api_key"], self._REDACTED)) from error
+
+
+class GatewayLiteLLMModule:
+    """
+    Stands in for the ``litellm`` module where a framework makes its call through it: ``completion`` and
+    ``acompletion`` go through ``GatewayLiteLLM()``, resolved per call; any other attribute is litellm's own.
+
+    A framework that keeps the module on a client attribute gets an instance; one that calls the module global inside a
+    method gets that method rebuilt over it (``rebound``).
+    """
+
+    def completion(self, **kwargs: Any) -> Any:
+        return GatewayLiteLLM().completion(**kwargs)
+
+    async def acompletion(self, **kwargs: Any) -> Any:
+        return await GatewayLiteLLM().acompletion(**kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        with require_extra("cost", "cost management"):
+            import litellm
+
+        return getattr(litellm, name)
+
+    @classmethod
+    def rebound(cls, function: types.FunctionType) -> types.FunctionType:
+        """
+        ``function`` with its ``litellm`` global replaced by the stand-in: the installed framework's own code, so a
+        binding follows its patch releases instead of a copy of them.
+
+        :raises ImportError: If ``function`` no longer reads a ``litellm`` global, or has a closure: the installed
+            framework moved its call and the binding would send nothing through the gateway.
+        """
+        name = f"{function.__module__}.{function.__qualname__}"
+        if "litellm" not in function.__code__.co_names or function.__closure__:
+            raise ImportError(f"Cost binding: {name} no longer calls the module's litellm; this framework version is not supported")
+        # shortcut: the globals are copied once, so a later reassignment of one of the module's globals is not seen;
+        # rebuild per call if a framework ever replaces its module state after import.
+        rebuilt = types.FunctionType(function.__code__, {**function.__globals__, "litellm": cls()}, function.__name__, function.__defaults__)
+        rebuilt.__kwdefaults__ = function.__kwdefaults__
+        rebuilt.__qualname__ = function.__qualname__
+        return rebuilt

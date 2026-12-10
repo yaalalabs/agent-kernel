@@ -14,6 +14,7 @@ _LAZY_EXPORTS = {
     "BudgetChangeAuthorizerFactory": ".budget",
     "GatewayAttributionError": ".errors",
     "GatewayLiteLLM": ".client",
+    "GatewayLiteLLMModule": ".client",
     "UnsupportedCapabilityError": ".errors",
     "UsageRetrievalError": ".errors",
     "AgentgatewayGateway": ".gateway.agentgateway",
@@ -46,7 +47,7 @@ __all__ = sorted(_LAZY_EXPORTS)
 if TYPE_CHECKING:  # pragma: no cover: static resolution only, preserves laziness at runtime
     from .attribution import AttributionResolver
     from .budget import BudgetChangeAuthorizer, BudgetChangeAuthorizerFactory
-    from .client import GatewayLiteLLM
+    from .client import GatewayLiteLLM, GatewayLiteLLMModule
     from .errors import GatewayAttributionError, UnsupportedCapabilityError, UsageRetrievalError
     from .gateway.agentgateway import AgentgatewayGateway
     from .gateway.base import GatewayCapabilities, LLMGateway, LLMGatewayFactory
