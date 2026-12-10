@@ -566,32 +566,57 @@ block, else `None` and the existing `litellm` call:
 - Each binding replaces the place where its framework **makes** the LiteLLM call, not only where it builds the
   arguments. The call itself goes through `GatewayLiteLLM.completion` / `acompletion`, so every binding gets the
   gateway's status and message, the redacted key and Agentgateway's first-call retry.
-- Where a framework calls through a client object that has LiteLLM's `completion` / `acompletion` shape, the binding
-  hands it `GatewayLiteLLM` as that client. Where it calls `litellm` inside a method, the binding overrides that
-  method.
-- The seams were verified for headers at older versions (`research/framework-bindings.md`). plan.md's bindings
-  iterations re-verify each at the `uv.lock` version: openai-agents, google-adk and agent-framework-core were
-  re-verified in 4.4 (the rows below); smolagents, crewai and langchain remain **[verify]** until 4.5.
+- `GatewayLiteLLMModule` (`cost/client.py`) stands in for the `litellm` module: its `completion` / `acompletion` go
+  through `GatewayLiteLLM()`, resolved per call, and any other attribute is litellm's own.
+  - Where a framework keeps the module on a client attribute, the binding hands it an instance (smolagents,
+    LangChain).
+  - Where a framework calls the module global inside a method, the binding's method is that installed method rebuilt
+    over a copy of its globals with `litellm` replaced (`GatewayLiteLLMModule.rebound`; openai-agents, CrewAI). A
+    binding follows the framework's patch releases instead of a copy of its code.
+  - `rebound` refuses, at import, a method that no longer reads a `litellm` global or has a closure.
+  - The globals are copied once. None of the rebuilt methods assigns an attribute of `litellm` (checked in their
+    bytecode), so the module state they set elsewhere still reaches the real module.
+- Every seam was re-verified at the `uv.lock` version in plan.md's bindings iterations (4.4 and 4.5); the older
+  research is `research/framework-bindings.md`.
 
 | Framework (locked) | Binding | Where the call is made |
 |---|---|---|
 | openai-agents 0.20.0 | `GatewayLitellmModel(LitellmModel)` | `_fetch_response` calls the module global `litellm.acompletion` (`agents/extensions/models/litellm_model.py:654`) with the framework's `api_key` / `base_url` (`:671-672`); `get_response` and `stream_response` both go through it. The binding's `_fetch_response` is the installed method rebuilt over a `litellm` whose `acompletion` is `GatewayLiteLLM.acompletion`, so it follows 0.20.x patches instead of a copy; importing it fails if the method stops calling the module's `litellm` |
 | google-adk 2.13.0 | `GatewayLiteLLMClient(LiteLLMClient)`, passed as `LiteLlm(model=..., llm_client=GatewayLiteLLMClient())` | `LiteLLMClient.acompletion` / `completion` (`google/adk/models/lite_llm.py:1165-1222`), called at `:4363` (stream) and `:4631`, delegating to `GatewayLiteLLM` |
-| smolagents 1.26.0 | `GatewayLiteLLMModel(LiteLLMModel)` | `create_client()` returns `GatewayLiteLLM`; `generate` / `generate_stream` call `self.client.completion` |
-| crewai 1.15.28 | `GatewayCrewLLM(LLM)` with `is_litellm=True` | the non-streaming and streaming handlers that call `litellm.completion` / `acompletion` |
+| smolagents 1.26.0 | `GatewayLiteLLMModel(LiteLLMModel)` | `ApiModel` sets `self.client = create_client()`, which returns `GatewayLiteLLMModule()` instead of `litellm` (`smolagents/models.py:1255`); `generate` (`:1287`) and `generate_stream` (`:1330`) call `self.client.completion` |
+| crewai 1.15.28 | `GatewayCrewLLM(LLM)`, always `is_litellm=True`, so a model CrewAI would hand to a native SDK still goes through the gateway; CrewAI's `llm_overlay` remap (applied only when `cls is LLM`) does not apply to it | `_handle_streaming_response` (`crewai/llm.py:819`), `_handle_non_streaming_response` (`:1260`), `_ahandle_non_streaming_response` (`:1415`) and `_ahandle_streaming_response` (`:1554`) call the module global `litellm`, rebuilt after `_ensure_litellm()` (`:129`) has loaded it. `__copy__` / `__deepcopy__` keep the class (CrewAI's rebuild a plain `LLM`, `:2564`, `:2625`) |
 | agent-framework-core 1.26.0 | `GatewayChatClient(FunctionInvocationLayer, ChatMiddlewareLayer, ChatTelemetryLayer, BaseChatClient)`: core has no LiteLLM client and `agent-framework-openai` is not locked | `_inner_get_response` (`agent_framework/_clients.py:498`), over `GatewayLiteLLM.acompletion` as a Chat Completions call: the instructions as a system message, text, images (data or URI), function calls and results; tools, `tool_choice` and the sampling options; a streamed tool call is reassembled and yielded whole. Any other content raises `ValueError` rather than being dropped |
-| langchain / langgraph | `GatewayChatLiteLLM(ChatLiteLLM)` from `langchain-litellm` (added to the `langgraph` extra) | its `client` set to `GatewayLiteLLM`, which `completion_with_retry` / `acompletion_with_retry` call |
+| langchain-litellm 0.11.1 (added to the `langgraph` extra, `>=0.3.5,<0.12`) | `GatewayChatLiteLLM(ChatLiteLLM)` | its validator sets `client = litellm` (`langchain_litellm/chat_models/litellm.py:1832`); the binding's after-validator sets `GatewayLiteLLMModule()`, which `completion_with_retry` / `acompletion_with_retry` call (`:1773`, `:1785`). Its retry is on LiteLLM's own errors, so a `GatewayError` is not retried. 0.3.5 has the same seam; its `stream()` sends one non-streaming call |
 
 - A framework whose seam cannot route the call through `GatewayLiteLLM` per call gets no binding, and that is
   documented.
-- Pydantic AI and Claude Agent SDK have no LiteLLM seam. The `run_options` route sets a per-run `Authorization` header;
-  the bindings iteration checks whether it overrides the client's own key. If it does not, these two are documented as
-  unsupported, and no binding ships for them. Even where it does, their gateway errors are not converted. That is
-  documented too.
+- Pydantic AI and Claude Agent SDK have no LiteLLM seam, and no binding ships for them.
+  - **Pydantic AI 2.13.0 works through run options, by hand.**
+    - A run-options factory returning `model_settings={"extra_headers": {"Authorization": f"Bearer {key}"}}`
+      overrides the client's key: pydantic-ai passes the headers to the OpenAI SDK (`pydantic_ai/models/openai.py:983`,
+      `:2391`), which merges them over its own `Authorization` (`openai/_base_client.py:470`).
+    - Checked live: a client built with one key sent the per-run one.
+    - Limits: only an OpenAI-compatible provider whose `base_url` is the gateway. The factory resolves the user's key
+      and attribution itself. A gateway refusal arrives as `openai.APIStatusError`, not converted to `GatewayError`.
+  - **Claude Agent SDK 0.2.189 is unsupported.** Per-run `options.env` overrides the CLI subprocess's environment
+    (`claude_agent_sdk/_internal/transport/subprocess_cli.py:764-768`), but the CLI that reads `ANTHROPIC_AUTH_TOKEN` /
+    `ANTHROPIC_BASE_URL` is a compiled binary (`_bundled/claude`), so the header it sends cannot be verified in source,
+    and its errors are not converted.
 - A binding never stores a key on `self`, and resolves `GatewayLiteLLM()` per call: bound models are shared across
   runs and built before cost management is.
-- Gap: ADK's file uploads for OpenAI and Azure models (`_get_upload_params`, `lite_llm.py:4091`) call LiteLLM directly
-  with the provider's or the environment's key, so they bypass the gateway and the user's budget.
+- Gaps, where a framework calls LiteLLM outside the bound seam (those calls bypass the gateway and the user's budget):
+  - ADK's file uploads for OpenAI and Azure models (`_get_upload_params`, `lite_llm.py:4091`) use the provider's or the
+    environment's key.
+  - CrewAI's structured output (`Task(output_pydantic=...)`, `output_json`, an agent's `response_format`, and so
+    `CrewAIModule(output_pydantic=..., output_json=...)`) goes through `InternalInstructor`, which builds
+    `instructor.from_litellm(completion)` from `from litellm import completion`
+    (`crewai/utilities/internal_instructor.py:70-72`; reached from `llm.py:1016`, `:1221`, `:1380` and
+    `utilities/converter.py:167`).
+- A framework's own retry still applies to a refusal:
+  - smolagents retries an error whose text says "429" or "rate limit", up to 3 attempts from a 60 s wait
+    (`smolagents/models.py:1194`).
+  - CrewAI retries a failed task unless the error is LiteLLM's own (`crewai/agent/core.py:884`), so a refusal is repeated
+    before it reaches the caller: 9 refused calls at 1.15.28's defaults, none spent.
 
 ### Budgets (`cost/budget.py`)
 
@@ -789,7 +814,8 @@ class _CostConfig(BaseModel):
   fields: a stray variable fails loudly rather than enabling the capability half-configured.
 - **Extras** (`ak-py/pyproject.toml`): a new `cost` extra holding `httpx>=0.27.0,<0.29.0`,
   `litellm>=1.100.3,<2.0.0` and `cryptography>=42.0,<51.0.0` (the bounds the `auth`, `thread` and `multimodal` extras
-  already use). `langgraph` gains `langchain-litellm` for its binding.
+  already use). `langgraph` gains `langchain-litellm>=0.3.5,<0.12` for its binding (the lower bound keeps the examples
+  that already pin `<0.4.0` resolvable).
 
 ## Behavioural changes
 
