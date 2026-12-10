@@ -37,7 +37,7 @@ Before you begin development, ensure you have the following installed:
 
 4. **Create a branch** for your changes:
    ```bash
-   git checkout -b feature/your-feature-name
+   git checkout -b feature/123-your-feature-name   # 123 is the issue number
    ```
 
 
@@ -148,42 +148,47 @@ code; they only call the GitHub API. Keep it that way when editing them.
 
 ### Development Workflow
 
-1. **Create a feature branch**
+1. **Start from an issue**
+   - Every pull request needs a GitHub issue with requirements and a definition of done (pull requests
+     opened by automation excepted); see
+     [CONTRIBUTING.md](CONTRIBUTING.md#before-submitting)
+
+2. **Create a feature branch**
    ```bash
-   git checkout -b feature/your-feature-name
+   git checkout -b feature/123-your-feature-name   # 123 is the issue number
    ```
 
-2. **Make your changes**
+3. **Make your changes**
    - Write code following the project's conventions
    - Add tests for new functionality
    - Add a changelog fragment (`changelog.d/<issue>.<type>.md`) if users would notice the change;
      see [CONTRIBUTING.md, "Changelog entries"](CONTRIBUTING.md#changelog-entries)
 
-3. **Verify formatting**
+4. **Verify formatting**
    ```bash
    make lint-check-all
    ```
 
-4. **Format your code**
+5. **Format your code**
    ```bash
    make lint-all
    ```
 
-5. **Run tests**
+6. **Run tests**
    ```bash
    cd ak-py
    uv run pytest
    ```
 
-6. **Commit your changes**
+7. **Commit your changes**
    ```bash
    git add .
    git commit -m "feat: describe your changes"
    ```
 
-7. **Push to your branch**
+8. **Push to your branch**
    ```bash
-   git push origin feature/your-feature-name
+   git push origin feature/123-your-feature-name
    ```
 
 ### Commit Message Convention

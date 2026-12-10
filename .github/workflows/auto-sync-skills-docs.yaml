@@ -138,7 +138,7 @@ jobs:
         with:
           app-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
-          owner: yaalalabs
+          owner: ${{ github.repository_owner }}
           repositories: |
             agent-kernel
 
@@ -149,9 +149,11 @@ jobs:
           fetch-depth: 0
 
       - name: Configure git
-        run: |
-          git config user.name "agent-kernel-ci[bot]"
-          git config user.email "agent-kernel-ci[bot]@users.noreply.github.com"
+        uses: ./.github/actions/bot-identity
+        with:
+          app-slug: ${{ steps.app-token.outputs.app-slug }}
+          token: ${{ steps.app-token.outputs.token }}
+          git-config: local
 
       - name: Create working branch
         id: branch
@@ -182,6 +184,9 @@ jobs:
           Analyze the commit delta against its first parent. Then:
 
           1. **Developer skills** — inspect and patch `.agents/skills/*/SKILL.md`.
+             Also patch the reference files of a skill (`.agents/skills/*/*.md` beside `SKILL.md`,
+             `.agents/skills/ak-dev-architecture/references/*.md`): a fact about one area goes into
+             that area's reference file, not into `SKILL.md`.
              Add a new skill only if the commit introduces a repeatable contributor task.
              Remove only if the capability is gone and a replacement is documented.
 

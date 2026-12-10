@@ -168,10 +168,8 @@ class TestSessionOwner:
         session = Session("s1")
         session._record_owner(_owner())
         durable = dict(session.get_all(volatile=False))
-        assert durable["owner"] == {"subject": "alice", "provider": "oidc", "namespace": "https://issuer.example"}
-        restored = Session("s1")
-        for key, value in pickle.loads(pickle.dumps(durable)).items():
-            restored.set(key, value)
+        assert durable["ak.owner"] == {"subject": "alice", "provider": "oidc", "namespace": "https://issuer.example"}
+        restored = Session.from_stored("s1", pickle.loads(pickle.dumps(durable)))  # the path a store rebuilds a session through
         assert restored.get_owner() == _owner()
 
     def test_the_owner_survives_session_clear(self):
@@ -182,10 +180,168 @@ class TestSessionOwner:
         assert session.get("openai") is None
         assert session.get_owner() == _owner()
 
+    @pytest.mark.parametrize("record", [None, "garbage"], ids=["null", "garbage"])
+    def test_a_stored_record_that_cannot_be_read_is_not_replaced(self, record):
+        # Replaced, it would hand the session to whoever ran next; the access gate refuses such a session instead.
+        session = Session.from_stored("s1", {"ak.owner": record})
+
+        session._record_owner(_owner())
+
+        assert session.get("ak.owner") == record
+        assert session.has_owner_record() and not Session("s2").has_owner_record()
+
     def test_a_corrupted_owner_reads_as_none(self):
-        session = Session("s1")
-        session.set("owner", "garbage")
+        # Reading stays forgiving; the access gate refuses such a session (test_access_gate).
+        session = Session.from_stored("s1", {"ak.owner": "garbage"})
         assert session.get_owner() is None
+
+    def test_what_get_returns_is_a_copy_of_the_record(self):
+        # The setters refuse the key, so the record must not be reachable through a read either.
+        session = Session("s1")
+        session._record_owner(_owner())
+
+        session.get("ak.owner")["subject"] = "mallory"
+
+        assert session.get_owner() == _owner()
+
+    def test_what_get_all_yields_is_a_copy_of_the_record(self):
+        session = Session("s1")
+        session._record_owner(_owner())
+
+        dict(session.get_all())["ak.owner"]["subject"] = "mallory"
+        dict(session.get_all(volatile=False))["ak.owner"]["namespace"] = "https://elsewhere.example"
+
+        assert session.get_owner() == _owner()
+
+    def test_the_caches_are_still_handed_out_live(self):
+        # Only the owner record is copied: the caches are objects the application writes through.
+        session = Session("s1")
+
+        assert session.get("nv_cache") is session.get_non_volatile_cache()
+        assert dict(session.get_all())["v_cache"] is session.get_volatile_cache()
+
+
+class TestRestoringAStoredSession:
+    """`Session.from_stored` is the path a session store rebuilds a session through (#603, spec 10.1): what a store
+    persisted holds the owner record and the non-volatile cache, which `set` refuses."""
+
+    def test_it_builds_the_session_with_what_set_refuses(self):
+        cache = KeyValueCache()
+        cache.set("turn", 4)
+
+        session = Session.from_stored("s1", {"ak.owner": _owner().model_dump(), "nv_cache": cache, "openai": {"messages": ["hi"]}})
+
+        assert isinstance(session, Session) and session.id == "s1"
+        assert session.get_owner() == _owner()
+        assert session.get_non_volatile_cache().get("turn") == 4
+        assert session.get("openai") == {"messages": ["hi"]}
+
+    def test_a_session_in_use_cannot_be_restored_over(self):
+        # A constructor, so no public call writes the owner record into a session that already has one.
+        session = Session("s1")
+        session._record_owner(_owner())
+
+        assert not hasattr(session, "restore")
+        assert Session.from_stored("s1", {"ak.owner": {"subject": "mallory", "provider": "oidc", "namespace": None}}) is not session
+        assert session.get_owner() == _owner()
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "the ticket's owner",
+            {"subject": "alice", "provider": "oidc", "namespace": "https://issuer.example"},  # what 0.10.x kept there
+        ],
+    )
+    def test_an_owner_entry_is_the_applications_own_and_no_owner_record(self, value):
+        # The record is `ak.owner` alone. A session stored by 0.10.x, which kept it under `owner`, is not carried
+        # over: it has no owner until an authenticated run records one.
+        session = Session.from_stored("s1", {"owner": value})
+
+        assert session.get_owner() is None
+        assert session.get("owner") == value
+
+    def test_an_owner_entry_beside_the_record_changes_nothing(self):
+        session = Session.from_stored(
+            "s1", {"owner": {"subject": "mallory", "provider": "oidc", "namespace": None}, "ak.owner": _owner().model_dump()}
+        )
+
+        assert session.get_owner() == _owner()
+        assert session.get("owner") == {"subject": "mallory", "provider": "oidc", "namespace": None}
+
+    def test_the_owner_record_is_copied_in_and_the_caches_stay_live(self):
+        # The record is plain data: kept as handed over, changing the store's entries afterwards would change
+        # who owns the session, and two sessions built from the same entries would share one record.
+        cache = KeyValueCache()
+        entries = {"ak.owner": _owner().model_dump(), "nv_cache": cache}
+
+        session = Session.from_stored("s1", entries)
+        twin = Session.from_stored("s2", entries)
+        entries["ak.owner"]["subject"] = "mallory"
+
+        assert session.get_owner() == _owner() and twin.get_owner() == _owner()
+        assert session.get_non_volatile_cache() is cache
+
+    def test_the_entries_handed_over_are_not_changed(self):
+        entries = {"ak.owner": _owner().model_dump()}
+
+        Session.from_stored("s1", entries)
+
+        assert entries == {"ak.owner": _owner().model_dump()}
+
+
+class TestReservedSessionKeys:
+    """The owner record and the two caches are the runtime's (#603, spec 10.1): application code reads them through
+    the session's accessors and never writes or deletes them, so a key of its own cannot reassign a session, drop
+    its owner or replace the cache holding the published principal."""
+
+    RESERVED = ["ak.owner", "ak.anything", "v_cache", "nv_cache"]
+
+    @pytest.mark.parametrize("key", RESERVED)
+    def test_set_refuses_a_reserved_key(self, key):
+        session = Session("s1")
+        session._record_owner(_owner())
+
+        with pytest.raises(ValueError, match=f"'{key}' is reserved"):
+            session.set(key, "forged")
+
+        assert session.get_owner() == _owner()
+        assert isinstance(session.get_volatile_cache(), KeyValueCache)
+
+    @pytest.mark.parametrize("key", ["ak.owner", "v_cache", "nv_cache"])
+    def test_delete_refuses_a_reserved_key(self, key):
+        session = Session("s1")
+        session._record_owner(_owner())
+
+        with pytest.raises(ValueError, match=f"'{key}' is reserved"):
+            session.delete(key)
+
+        assert session.get_owner() == _owner()
+        assert isinstance(session.get_non_volatile_cache(), KeyValueCache)
+
+    def test_get_still_reads_them(self):
+        session = Session("s1")
+        session._record_owner(_owner())
+
+        assert session.get("ak.owner") == _owner().model_dump()
+        assert isinstance(session.get("v_cache"), KeyValueCache)
+
+    def test_an_application_key_named_owner_is_its_own(self):
+        # The record used to live under "owner": an application keeping, say, a ticket's owner there reassigned the
+        # session or, with a value that is not an owner, turned ownership off for good.
+        session = Session("s1")
+        session._record_owner(_owner())
+
+        session.set("owner", "the ticket's owner")
+
+        assert session.get_owner() == _owner()
+        assert session.get("owner") == "the ticket's owner"
+
+    def test_framework_context_is_not_reserved(self):
+        session = Session("s1")
+
+        session.set_framework_context({"cart": []})
+
+        assert session.get_framework_context() == {"cart": []}
 
 
 class TestToolContextIdentity:
@@ -210,6 +366,15 @@ class TestToolContextIdentity:
         session._publish_run(_principal(), None)
         assert context.principal == _principal()
         assert context.access_level is None
+
+    @pytest.mark.parametrize("name, value", [("principal", Principal.anonymous()), ("access_level", AccessLevel.ADMIN)])
+    def test_a_tool_cannot_set_who_it_acts_as(self, session, context, name, value):
+        session._publish_run(_principal(), ToolFilter(level=AccessLevel.READ, allowed=[]))
+
+        with pytest.raises(AttributeError):
+            setattr(context, name, value)
+
+        assert (context.principal, context.access_level) == (_principal(), AccessLevel.READ)
 
 
 class TestPausedRunIdentity:

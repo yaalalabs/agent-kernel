@@ -2,9 +2,13 @@
 # The curated changelog section from changelog.d/ comes first in the release body (#664); this list
 # follows it for the PR authors, New Contributors and the compare link. The CI bot's PRs are left
 # out: they are auto-sync docs follow-ups that repeat a feature PR's title, and release chores.
-# Both spellings of the app's login are listed; GitHub matches the author login exactly.
+# Both spellings of each app's login are listed; GitHub matches the author login exactly. The CI app
+# is open-agent-kernel-ci from the move to the open-agent-kernel organization (#1031); agent-kernel-ci
+# stays listed because the PRs it opened before the move are still in the compare range of a release.
 changelog:
   exclude:
     authors:
+      - open-agent-kernel-ci[bot]
+      - open-agent-kernel-ci
       - agent-kernel-ci[bot]
       - agent-kernel-ci

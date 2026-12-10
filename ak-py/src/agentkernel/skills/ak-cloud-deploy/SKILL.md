@@ -323,7 +323,7 @@ deployment scope. Terraform never sets `AK_SECRET__PROVIDER__TYPE`.
 - **Framework credentials resolve the same way**: messaging tokens (`SLACK_BOT_TOKEN`,
   `SLACK_SIGNING_SECRET`, and any empty `whatsapp`/`messenger`/`instagram`/`telegram`/`teams`/`livekit`/`attendee`
   secret field under its `AK_*` name, e.g. `/ak/<prefix>/ak_telegram__bot_token`), `WALLED_API_KEY`, the
-  E2B/Daytona keys and the OpenAI realtime model key need no code — store them in SSM and drop them from
+  E2B/Daytona/boxd keys and the OpenAI realtime model key need no code — store them in SSM and drop them from
   `environment_variables`. The full list is in the Secret Resolution docs.
 - **Terraform does not create the parameters** — create each one yourself as a `SecureString`
   (AWS-managed `alias/aws/ssm` key) at `/ak/<prefix>/<key lowercased>`, e.g.
@@ -396,19 +396,26 @@ the `static` provider fails at startup when its key resolves to nothing):
   the provider needs it; pass the credential as a sensitive Terraform variable in the block's
   `environment_variables`. An accepted token yields an Allow policy whose context carries the
   principal; the request-handler Lambda puts it on the request, and a custom route reads it with
-  `Lambda.principal(event)`. See section E.
+  `Lambda.principal(event)`. Every Lambda loads `config.yaml` and validates the block, so a provider's
+  settings passed as environment variables (`cognito`'s region, pool and app client) go to the request
+  handler as well as the authorizer (`examples/aws-serverless/openai-cognito`). See section E.
 - **AWS serverless, WebSocket**: the `ws_connection_handler` Lambda (`handler =
   WebsocketConnectionHandler.handler`) validates `$connect`'s `?token=` and stores the principal for
   the frames that follow. See section C.
 - **AWS ECS**: the `rest_service` container; REST routes authenticate bearer tokens, and WebSocket
   mode validates `?token=` on `$connect` (it refuses to start without the block).
-- **Azure Functions**: `AzureFunctions.handler` authenticates the bearer token before parsing the
-  request (401 JSON on a refused one); the credential is an app setting.
-- **GCP Cloud Run**: the examples validate Google identity tokens at the API Gateway, and the app runs
-  as the anonymous principal. The gateway replaces `Authorization` with its own backend token and
-  forwards the caller's as `X-Forwarded-Authorization`, which the built-in providers do not read, so
-  recovering the caller takes a dotted-path provider that verifies that header from `context.headers`.
-  Trust the unsigned `X-Apigateway-Api-Userinfo` only with `allow_unauthenticated_invocation = false`.
+- **Azure Container Apps**: the container app; API Management forwards `Authorization` unchanged. Pass
+  the provider's settings through the module's `environment_variables`
+  (`examples/azure-containerized/openai-entra`: `AK_IDENTITY__PROVIDER__ENTRA__TENANT_ID` and
+  `AK_IDENTITY__PROVIDER__AUDIENCE`, the API's application id).
+- **GCP Cloud Run**: API Gateway validates the caller's Google identity token, then replaces
+  `Authorization` with its own backend token and forwards the caller's as `X-Forwarded-Authorization`,
+  which the built-in providers do not read. Recovering the caller behind the gateway takes a
+  dotted-path provider that verifies that header from `context.headers`: the `openai-auth` examples'
+  `provider.py` subclasses `OIDCIdentityProvider`, with `allow_unauthenticated_invocation = false` so
+  the gateway is Cloud Run's only caller. A service called on its Cloud Run URL directly reads
+  `Authorization` with a built-in block (`examples/gcp-containerized/openai-firebase`). Trust the
+  unsigned `X-Apigateway-Api-Userinfo` only with `allow_unauthenticated_invocation = false`.
 - **Kubernetes**: the io handler and the WebSocket gateway build the provider, and the `secretStore`
   mount reaches only the agent-executing tier, so in the split topology deliver the credential as an
   environment variable from a Secret through `ioHandler.extraEnv` and `wsGateway.extraEnv`, which keep
@@ -419,7 +426,9 @@ WebSocket connections table its `user_id` hash key. Clients send `Authorization:
 on REST, AG-UI, MCP and A2A, `?token=<credential>` on WebSocket handshakes, and `--token` (or
 `AK_CLI_TOKEN`) on the CLI. Full examples: `examples/aws-serverless/openai-auth` (static block plus an
 Auth0 block in its README), `examples/aws-serverless/websocket-openai`,
-`examples/aws-containerized/openai-websocket`, `examples/k8s/openai-queue-mode`.
+`examples/aws-containerized/openai-websocket`, `examples/k8s/openai-queue-mode`, and one per cloud
+provider in its deployment: `examples/aws-serverless/openai-cognito`,
+`examples/azure-containerized/openai-entra`, `examples/gcp-containerized/openai-firebase`.
 
 When tools call other services as the caller, add `identity.credentials` to the same block. The process
 that accepts a request keeps its token, encrypted, until the run ends, and the process that runs the
@@ -432,6 +441,41 @@ runs each agent in the process that kept its token, however many replicas it has
 secret holding a base64url-encoded 32-byte key. The Terraform modules and the chart provision none of
 this: create the table or reach the cache, grant the request, connection and agent-runner processes
 access, and deliver the key like any other secret.
+
+An `rfc8693` exchanger (OAuth 2.0 token exchange, see `ak-add-capabilities`) exchanges in the process
+that runs the agents. That process needs a network path to the authorization server's token endpoint
+(a Lambda in a VPC needs a route out, or a private endpoint) and the secret of each agent's own client
+(`registry.agents.<id>.identity.client_secret_key`). Every process that carries the
+`identity.credentials` block builds the exchangers, so each of them, the one that only accepts
+requests included, needs the `auth` extra in its package or image and the secret of the block's default
+client (`rfc8693.client_secret_key`), which is checked when the exchanger is built: a process that
+lacks it stops at startup. Deliver the client secrets like any other secret, with one exception on
+Kubernetes: the chart's `secretStore` mount reaches only the agent-executing tier, so the io handler
+and the WebSocket gateway get `encryption_key` and the default client's secret through
+`ioHandler.extraEnv` and `wsGateway.extraEnv` from a Secret. Use an `https` token endpoint: plain `http`
+to another host is accepted for a network that encrypts the hop itself, and logged as a warning.
+
+When the project restricts which agents and tools each caller may use (an `authorization` block, see
+`ak-add-capabilities`), put the same block in the configuration of every process that accepts requests
+or runs agents: the request-handler and agent-runner Lambdas, the ECS REST service and its agent runner,
+the Cloud Run edge and runner services, and the chart's io handler, WebSocket gateway and agent
+runner. The process that runs the agents enforces it on every run whatever route the
+request took; the one that accepts requests filters listings and refuses a request before queueing it
+from the same policy, when its agent registry knows the agents. The API Gateway authorizer and the
+WebSocket connection handler only authenticate, so they need the `identity` block and not this one.
+
+When the block names a policy engine (`type: casbin`, `openfga` or `authzen`), each of those processes
+must also reach the engine, since each asks it:
+- `casbin`: add the `casbin` extra, and package the policy file (and the model, when there is one) in
+  every image and Lambda ZIP beside `config.yaml`. The files are read once at startup, so a policy
+  change is a new deployment.
+- `openfga`: add the `openfga` extra, give every process a network path to `api_url`, and deliver the
+  secret `api_token_key` names to each.
+- `authzen`: add the `auth` extra, give every process a network path to `pdp_url`, and deliver the
+  secret `token_key` names to each.
+An engine that cannot be reached approves nothing: requests fail with a 500 and no run starts, so
+treat the engine as a dependency of the deployment (same VPC or a private link, a timeout that fits
+the route's own, alarms on 5xx).
 
 ## AWS Serverless (Lambda + API Gateway)
 
@@ -909,7 +953,8 @@ authorizer = {
   `firebase` block no variable is needed; clients send the issuer's access token.
 
 Full example: `examples/aws-serverless/openai-auth` (the `static` block, and the Auth0 `oidc` block
-in its README); `examples/aws-serverless/schedule-openai` adds the authorizer in front of the
+in its README); `examples/aws-serverless/openai-cognito` runs the `cognito` provider on a user pool its
+Terraform creates; `examples/aws-serverless/schedule-openai` adds the authorizer in front of the
 schedule management routes.
 
 ### F) Messaging Integrations (Slack, Teams, WhatsApp, Messenger, Instagram, Telegram)

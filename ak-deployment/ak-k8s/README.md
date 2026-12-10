@@ -154,6 +154,15 @@ secretStore:
   tier and can read the credential from its mount. An `oidc`, `cognito`, `entra` or `firebase`
   provider needs no secret, only the `auth` extra in the image.
 
+- **Credentials for downstream calls.** With an `identity.credentials` block, every tier builds the
+  capability when it starts: the io handler and the ws gateway keep each caller's token, and the agent
+  runner reads it. So the `encryption_key` secret, and the secret of an `rfc8693` exchanger's default
+  client (`rfc8693.client_secret_key`), must reach all three, or the tier that lacks one stops at
+  startup. The mount reaches only the agent-executing tier: deliver both to the io handler and the
+  gateway through `ioHandler.extraEnv` and `wsGateway.extraEnv` from a Secret, as above. An agent's
+  own client secret (`registry.agents.<id>.identity.client_secret_key`) is read only where agents run.
+  `rfc8693` needs the `auth` extra in the image.
+
 The environment still wins: a set, non-empty `OPENAI_API_KEY` in the container (for example from
 an `extraEnv` `secretKeyRef`) is used before any mounted file. See [Secret Resolution](https://github.com/yaalalabs/agent-kernel/tree/develop/docs/docs/advanced/secrets.md) for the
 provider side.

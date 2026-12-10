@@ -82,7 +82,7 @@ a broker transport a session store and an attachment store the agent runner can 
 | `execution.response_store.type` | `in_memory`, `redis` or `valkey`: `dynamodb` has no blocking read | `redis` or `valkey` |
 | `session.type` | anything, or unset | `redis`, `valkey`, `dynamodb`, `cosmosdb` or `firestore` |
 | `multimodal.storage_type` (when `multimodal.enabled`) | anything but `session_cache`, or unset | `redis` or `dynamodb` |
-| `execution.response_store.retry_count` x `delay` | how long the edge waits for each *next* chunk: 25s by default | the same; this budget does not depend on the transport |
+| `execution.response_store.retry_count` x `delay` | how long the edge waits for each *next* chunk: 25s by default | the same; this budget does not depend on the transport, nor on the Redis or Valkey client's socket read timeout, because the store waits in 1-second slices |
 
 The handler checks the three store settings at startup and refuses to boot with a message naming the
 setting to change, rather than accepting a request whose answer could never come back. The chunk
@@ -212,18 +212,13 @@ thinking block.
 | Pydantic AI | ✅ | ✅ | ✅ | ✅ | ❌ |
 | Claude Agent SDK | ✅ | ✅ | ✅ | ✅ | ❌ |
 | Microsoft Agent Framework | ✅ | ✅ | ✅ | ✅ | ❌ |
-| CrewAI | ❌ | - | - | - | - |
-| smolagents | ❌ | - | - | - | - |
+| CrewAI | ✅ | ✅ | ❌ | ✅ | ❌ |
+| smolagents | ✅ | ✅ | ❌ | ✅ | ❌ |
 
 Reading the table:
 
-- **CrewAI and smolagents are not reachable over AG-UI.** Their OAK adapters leave
-  `Runner.stream()` raising and declare `supports_streaming = False`, so both discovery and the run
-  routes exclude them: a `POST` to one returns a 400 naming the framework rather than a generic
-  error. Both SDKs support streaming; OAK simply has not wired those APIs yet. That is a pending
-  adapter capability, not a permanent SDK limit.
-- **Reasoning is available on all five streaming adapters**, and only when the model actually produces
-  it. OAK maps the model's reasoning *summary*, so a reasoning-capable model still emits nothing unless
+- **Reasoning is available on six of the eight adapters** (all except CrewAI and smolagents), and only
+  when the model actually produces it. OAK maps the model's reasoning *summary*, so a reasoning-capable model still emits nothing unless
   the summary is requested: on LangGraph that means `ChatOpenAI(..., reasoning={"effort": ...,
   "summary": "auto"})`, and the equivalent on other providers. An empty thinking block is far more
   often an unrequested summary than a missing capability.

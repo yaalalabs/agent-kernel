@@ -10,7 +10,7 @@ an entry.
 `<issue>.<type>.md`, where `<issue>` is the GitHub issue the PR fixes.
 
 - A second entry for the same issue and type adds a counter: `664.added.1.md`.
-- A PR with no issue uses `+<short-slug>.<type>.md` (rendered without a link).
+- A PR opened by automation that has no issue uses `+<short-slug>.<type>.md` (rendered without a link).
 
 | Type | Use it for |
 | --- | --- |

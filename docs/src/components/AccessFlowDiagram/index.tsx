@@ -12,6 +12,7 @@ import styles from "./styles.module.css";
 const CALLERS = "people and services · messaging senders · voice callers · the CLI";
 const SURFACES = "REST · A2A · MCP · AG-UI · WebSocket · messaging · LiveKit · CLI";
 const PROVIDERS = "oidc · cognito · entra · firebase · static · your own";
+const AUTHORIZERS = "static · casbin · openfga · authzen · your own";
 const FRAMEWORKS =
   "OpenAI · Pydantic AI · Microsoft Agent Framework · Claude · Google ADK · CrewAI · LangGraph · Smolagents · voice calls";
 
@@ -147,7 +148,7 @@ export default function AccessFlowDiagram() {
             </div>
             <div className={`${styles.side} ${styles.sideRight} ${styles.helperNode}`}>
               <p className={styles.nodeTitle}>Authorizer</p>
-              <p className={styles.nodeSub}>grants · tool policy · static or your own engine</p>
+              <p className={styles.nodeSub}>{AUTHORIZERS}</p>
             </div>
           </div>
 
