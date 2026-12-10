@@ -11,6 +11,7 @@ on:
         options:
           - lint
           - lint-examples
+          - lint-benchmark
           - lint-all
       branch:
         description: 'Branch to lint and commit the formatting changes to'
