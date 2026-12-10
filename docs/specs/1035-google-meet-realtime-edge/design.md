@@ -9,7 +9,7 @@ events as hook points. Whether, when and how the agent speaks is user code.
 
 **Goal:** an agent joins a Google Meet, Zoom or Teams call as a participant that hears the meeting and can speak in
 it. That is all AK adds. What the agent does there (answer when called by name, take notes, answer questions in the
-chat) is a use case built on the edge's hook points in user code; the example builds one.
+chat) is a use case built on the edge's hook points in user code; the docs page shows the name-called pattern, and the example runs the plain edge.
 
 ## Motivation
 

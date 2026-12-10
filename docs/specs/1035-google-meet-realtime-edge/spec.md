@@ -202,7 +202,7 @@ key directly. `client` defaults to `_AttendeeClient(url, api_key)`.
      wait up to `EARLY_SOCKET_WAIT_SECONDS` for the running edge; none → `close(1008)`. The first message is kept and
      handed to the edge after the link attaches.
    The token proves AK issued the join, not that it is still live: after a restart, a holder of a logged token (Attendee's own
-   worker log prints the full media URL) can start an edge for that join until it ends. Documented, not prevented.
+   worker log prints the full media URL) could start an edge for that join, and name any bot in its first message. So before the start the adapter reads the named bot (`GET /api/v1/bots/{id}`) and requires its `metadata` to carry this session id and nonce and its `state` not to be an ended one (`ENDED_BOT_STATES`); `_ended` alone is in memory, and a restart empties it.
 4. Bind to the current join: `hmac.compare_digest(nonce, edge.media_nonce)`. A different nonce (a token from an
    earlier `join` of the same recurring meeting) → `close(code=1008)`, WARNING.
 5. `accept()` (unless already accepted by the recovery), build the edge's `_MediaLink` on this loop, `edge.attach_media(link)`.
@@ -569,7 +569,7 @@ Two overridable no-op hooks on `AttendeeEdgeAdapter`, nothing else new. Every At
 
 ```python
 MEETING_ENDED_HOOK_TIMEOUT_SECONDS: float = 5.0   # below the host's 10 s stop bound (lifecycle.py:22, :93)
-UTTERANCE_DEDUP_MEMORY: int = 256                 # delivery ids remembered, to drop a webhook Attendee re-sends
+EVENT_DEDUP_MEMORY: int = 256                     # delivery ids remembered, to drop a meeting event Attendee re-sends
 
 def mark_meeting_over(self, reason: str) -> None: ...            # thread-safe; first call wins
 async def on_utterance(self, utterance: dict[str, Any]) -> None: ...   # no-op
@@ -577,7 +577,7 @@ async def on_meeting_ended(self, reason: str) -> None: ...             # no-op
 ```
 
 - **`on_utterance`.** `_dispatch_meeting_event` handles `transcript.update` on the edge's loop: a `delivery_id` already in the
-  edge's `_seen_deliveries` (a `deque(maxlen=UTTERANCE_DEDUP_MEMORY)`, the edge loop's) is dropped at DEBUG; otherwise the
+  edge's `_seen_deliveries` (a `deque(maxlen=EVENT_DEDUP_MEMORY)`, shared by utterances, participant and speech events, the edge loop's) is dropped at DEBUG; otherwise the
   delivery id is remembered and `self._run_hook(self.on_utterance, data)` runs (exception logged against the session, never ends the
   edge, the existing `_safe_hook`). `data` is passed as Attendee sent it; the edge does not filter, merge or rename. No transcript
   text (`transcription` null or empty) still calls the hook: the use case decides.

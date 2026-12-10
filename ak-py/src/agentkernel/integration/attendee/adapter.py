@@ -20,7 +20,7 @@ import re
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from secrets import token_urlsafe
 from typing import Any, ClassVar
 from urllib.parse import quote, urlsplit
@@ -45,7 +45,7 @@ MAX_PENDING_REQUESTS = 64
 
 
 class _AttendeeClient:
-    """Calls Attendee's REST API: create a bot, post to its meeting chat, make it leave.
+    """Calls Attendee's REST API: create a bot, read one, post to its meeting chat, make it leave.
 
     Private to this module, like ``_WhatsAppClient``: the role the LiveKit SDK plays for the LiveKit edge. Each call opens its
     own connection, so one instance is safe to use from any thread's event loop: the lifecycle adapter's webhooks run on the
@@ -74,15 +74,23 @@ class _AttendeeClient:
         body: dict[str, Any] = {"message": text, "to": "everyone"}
         if to_user_uuid:
             body.update({"to": "specific_user", "to_user_uuid": to_user_uuid})
-        await self._post(f"/api/v1/bots/{bot_id}/send_chat_message", body)
+        await self._post(f"/api/v1/bots/{quote(bot_id, safe='')}/send_chat_message", body)
 
     async def leave(self, bot_id: str) -> None:
         """Make the bot leave its meeting: ``POST /api/v1/bots/{bot_id}/leave``."""
-        await self._post(f"/api/v1/bots/{bot_id}/leave", {})
+        await self._post(f"/api/v1/bots/{quote(bot_id, safe='')}/leave", {})
+
+    async def get_bot(self, bot_id: str) -> dict[str, Any]:
+        """Attendee's description of one bot (``metadata``, ``state`` and so on): ``GET /api/v1/bots/{bot_id}``."""
+        return await self._request("GET", f"/api/v1/bots/{quote(bot_id, safe='')}")
 
     async def _post(self, path: str, body: Mapping[str, Any]) -> dict[str, Any]:
+        return await self._request("POST", path, dict(body))
+
+    async def _request(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        # A bot id is one path segment, quoted by the caller: one taken from a media socket's first message must not reach another path.
         async with httpx.AsyncClient(timeout=self.REQUEST_TIMEOUT_SECONDS) as client:
-            response = await client.post(f"{self._url}{path}", json=dict(body), headers={"Authorization": f"Token {self._api_key}"})
+            response = await client.request(method, f"{self._url}{path}", json=body, headers={"Authorization": f"Token {self._api_key}"})
         response.raise_for_status()
         try:
             answer = response.json()
@@ -157,8 +165,9 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
     # ``on_meeting_ended`` may run this long before the release goes on; below the host's own bound on ``stop()``
     # (``_EdgeRunner.GRACEFUL_STOP_TIMEOUT_SECONDS``, 10 s), which would otherwise cancel the edge.
     MEETING_ENDED_HOOK_TIMEOUT_SECONDS: float = 5.0
-    # How many webhook delivery ids of utterances are remembered, to drop one Attendee re-sends (same ``idempotency_key``).
-    UTTERANCE_DEDUP_MEMORY: int = 256
+    # How many webhook delivery ids of meeting events (utterances, participants, speech) are remembered, to drop one Attendee
+    # re-sends (same ``idempotency_key``), so a hook does not run twice for one event. Chat is deduplicated by its request id.
+    EVENT_DEDUP_MEMORY: int = 256
     # Attendee v1.105.3 (``RealtimeAudioOutputManager.add_chunk``) cuts the audio it receives into pieces of this length, and throws away
     # a leftover shorter than a piece when the next audio arrives more than ``ATTENDEE_LEFTOVER_DISCARD_MS`` later. A model that sends
     # 250 ms deltas about 250 ms apart (OpenAI) would lose ~10% of its speech, which is heard as choppiness. So ``deliver_chunk`` sends
@@ -300,7 +309,7 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         self._batch = bytearray()
         self._warned_rate = False
         self._own_chat: deque[str] = deque(maxlen=self.OWN_CHAT_MEMORY)
-        self._seen_deliveries: deque[str] = deque(maxlen=self.UTTERANCE_DEDUP_MEMORY)
+        self._seen_deliveries: deque[str] = deque(maxlen=self.EVENT_DEDUP_MEMORY)
         # Why the meeting is over for the bot, once the lifecycle adapter (a stop-state webhook), ``leave()`` or the watchdog said so;
         # None while it is not, and after a process shutdown. The task runs ``on_meeting_ended`` once.
         self._meeting_over_reason: str | None = None
@@ -569,12 +578,12 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         if trigger == "chat_messages.update":
             self._handle_chat(data, delivery_id)
             return
+        if delivery_id and delivery_id in self._seen_deliveries:
+            _log.debug(f"Dropped a re-sent {trigger} delivery in session {self.session_id}")
+            return
+        if delivery_id:
+            self._seen_deliveries.append(delivery_id)
         if trigger == "transcript.update":
-            if delivery_id and delivery_id in self._seen_deliveries:
-                _log.debug(f"Dropped a re-sent utterance delivery in session {self.session_id}")
-                return
-            if delivery_id:
-                self._seen_deliveries.append(delivery_id)
             self._run_hook(self.on_utterance, data)
             return
         hooks = {
@@ -604,10 +613,12 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
             return
         sender = data.get("sender_uuid")
         _log.info(f"Text chat received from {sender or 'a participant'} in session {self.session_id}")
+        # With neither id, a fixed request id would make the transport drop every such message after the first.
+        message_id = data.get("id") or delivery_id
         self._stage_request(
             AgentRequestText(prompt=text),
             sender if isinstance(sender, str) and sender else None,
-            request_id=f"attendee-chat-{data.get('id') or delivery_id}",
+            request_id=f"attendee-chat-{message_id}" if message_id else None,
         )
 
     def _stage_request(
@@ -747,11 +758,11 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
 
     # -- user-code surface -------------------------------------------------------------------------
 
-    def _run_hook(self, hook: Callable[..., Any], *args: Any) -> None:
+    def _run_hook(self, hook: Callable[..., Awaitable[Any]], *args: Any) -> None:
         """Run an overridable hook on the edge's loop, in the background; cancelled on release."""
         self._in_background(self._safe_hook(hook, *args))
 
-    async def _safe_hook(self, hook: Callable[..., Any], *args: Any) -> None:
+    async def _safe_hook(self, hook: Callable[..., Awaitable[Any]], *args: Any) -> None:
         """Await ``hook``; its exception is logged against the session and never ends the edge."""
         try:
             await hook(*args)
@@ -760,7 +771,7 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         except Exception:
             _log.exception(f"The Attendee hook {getattr(hook, '__name__', hook)} failed in session {self.session_id}")
 
-    def _in_background(self, coro) -> asyncio.Task:
+    def _in_background(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task:
         """Run ``coro`` on the edge's loop; cancelled on release."""
         task = asyncio.ensure_future(coro)
         self._background_tasks.add(task)
@@ -846,7 +857,18 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         # Remembered before the post, so a webhook echoing it back can never overtake it.
         if not self._call_on_loop(self._own_chat.append, text):
             self._own_chat.append(text)
-        await self._client.send_chat(bot_id, text, to_user_uuid)
+        try:
+            await self._client.send_chat(bot_id, text, to_user_uuid)
+        except httpx.HTTPStatusError:
+            # Attendee refused it, so no echo comes: a participant who types the same text must still be heard. A transport
+            # failure keeps the marker, since the post may have gone through.
+            if not self._call_on_loop(self._forget_own_chat, text):
+                self._forget_own_chat(text)
+            raise
+
+    def _forget_own_chat(self, text: str) -> None:
+        if text in self._own_chat:
+            self._own_chat.remove(text)
 
     async def leave(self) -> None:
         """Make the bot leave the meeting, then end the edge; awaitable from any thread's loop.
@@ -897,6 +919,8 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
     )
     # The bot is leaving or gone (meeting ended, removed, or failed to join): stop the edge.
     STOP_STATES: ClassVar[frozenset[str]] = frozenset({"leaving", "post_processing", "ended", "fatal_error"})
+    # A bot in one of these is out of the meeting for good: a media socket naming it starts no edge.
+    ENDED_BOT_STATES: ClassVar[frozenset[str]] = STOP_STATES | {"data_deleted"}
     WEBHOOK_TRIGGERS: ClassVar[tuple[str, ...]] = (
         "bot.state_change",
         "chat_messages.update",
@@ -1051,6 +1075,10 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
                 )
                 return None
             with self._live_lock:
+                if nonce in self._ended:
+                    # A delivery late or re-sent after the join's stop: the bot has left, so no edge starts for it.
+                    _log.info(f"Ignored the joined webhook of session {session_id}: that join has ended")
+                    return None
                 self._live[session_id] = (bot_id, nonce)
             return EdgeLifecycleEvent(session_id, start=True)
         if new_state in self.STOP_STATES:
@@ -1061,11 +1089,18 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
                 live = self._live.get(session_id)
                 # A later join of the same meeting is recorded: this stop is the earlier bot's, and must not drop the later one.
                 later_join = ended_nonce is not None and live is not None and live[1] is not None and live[1] != ended_nonce
+                # This stop ends the join recorded as live: one the host may hold a start for, behind an edge still ending.
+                ends_live_join = ended_nonce is not None and live is not None and live[1] == ended_nonce
                 if not later_join:
                     self._live.pop(session_id, None)
             edge = StatefulEdgeRegistry.get(session_id)
             if isinstance(edge, AttendeeEdgeAdapter):
                 if self._from_other_join(edge, metadata):
+                    if ends_live_join and edge.ending:
+                        # Its start waits for the earlier join's edge to end; it ended first, so the stop event drops that start
+                        # (the earlier edge is already stopping).
+                        _log.info(f"A later join of session {session_id} ended before its edge started; dropping its start")
+                        return EdgeLifecycleEvent(session_id, start=False)
                     _log.info(f"Ignored a stop webhook of session {session_id}: it is from another join of the meeting")
                     return None
                 # Tell the edge the meeting is over before the stop event goes to the host: stop() cannot tell an end from a shutdown.
@@ -1194,7 +1229,7 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
         webhook.
         """
         if not nonce or not token or not hmac.compare_digest(token.encode("utf-8"), self.media_token(session_id, nonce).encode("utf-8")):
-            _log.warning(f"Refused an Attendee media socket for session {session_id}: bad token")
+            _log.warning(f"Refused an Attendee media socket for session {session_id!r}: bad token")
             await self._refuse(websocket)
             return
         edge = self._running_edge(session_id)
@@ -1244,13 +1279,18 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
     async def _recover_edge(self, websocket: WebSocket, session_id: str, nonce: str) -> tuple[AttendeeEdgeAdapter | None, str | None]:
         """Start the edge for a socket that arrived with none running, from the bot id in its first audio message.
 
-        The socket's token proves this process issued the join, but not that the join is still live, so a join whose end this process saw
-        (``_ended``) is not revived. A join this process sent and built no edge for is a new call: the socket came before the joined
+        The socket's token proves this process issued the join, but not that the join is still live, and the socket names its bot
+        itself: so Attendee is asked whether that bot is this join's and still in the meeting (:meth:`_bot_serves_join`), and a join
+        whose end this process saw (``_ended``) is not revived. A join this process sent and built no edge for is a new call: the socket came before the joined
         webhook, and the edge opens the call. Any other is a call under way (a restart, or the join's edge stopped while the bot stayed),
         which the edge takes over without opening it again. The first message is returned so the edge still hears it.
         """
         if self._start_edge is None:
             _log.info(f"Refused an Attendee media socket for session {session_id}: no live edge and no host to start one")
+            return None, None
+        if not self.should_start(session_id):
+            # Asked before anything is recorded: the host would decline the start and leave this join marked recovered.
+            _log.info(f"Refused an Attendee media socket for session {session_id}: should_start declined it")
             return None, None
         try:
             message = await asyncio.wait_for(websocket.receive(), timeout=self.EARLY_SOCKET_WAIT_SECONDS)
@@ -1261,6 +1301,8 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
         bot_id = self._bot_id_of(text)
         if not bot_id:
             _log.info(f"Refused an Attendee media socket for session {session_id}: its first message names no bot")
+            return None, None
+        if not await self._bot_serves_join(bot_id, session_id, nonce):
             return None, None
         with self._live_lock:
             if nonce in self._ended:
@@ -1277,6 +1319,30 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
             _log.info(f"Starting the edge of session {session_id} from its media socket: no live edge (the process restarted?)")
         self._start_edge(session_id)
         return await self._await_edge(session_id), text
+
+    async def _bot_serves_join(self, bot_id: str, session_id: str, nonce: str) -> bool:
+        """Whether Attendee's bot ``bot_id`` is this join's and has not ended, asked before a socket may start an edge.
+
+        The socket names its bot itself, and its token outlives the process's memory of ended joins: without this, a leaked token
+        could start an edge on another meeting's bot, posting to that meeting's chat and making that bot leave.
+        """
+        try:
+            bot = await self._client.get_bot(bot_id)
+        except httpx.HTTPError as e:
+            _log.warning(f"Refused an Attendee media socket for session {session_id}: could not read its bot ({type(e).__name__})")
+            return False
+        metadata = bot.get("metadata")
+        if not (
+            isinstance(metadata, dict) and metadata.get(self.METADATA_SESSION_KEY) == session_id and metadata.get(self.METADATA_NONCE_KEY) == nonce
+        ):
+            _log.warning(f"Refused an Attendee media socket for session {session_id}: the bot it names is not this join's")
+            return False
+        if bot.get("state") in self.ENDED_BOT_STATES:
+            with self._live_lock:
+                self._ended.append(nonce)
+            _log.info(f"Refused an Attendee media socket for session {session_id}: its bot has left the meeting")
+            return False
+        return True
 
     @staticmethod
     def _bot_id_of(text: str | None) -> str | None:

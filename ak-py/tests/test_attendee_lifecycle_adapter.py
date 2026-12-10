@@ -272,6 +272,8 @@ def _parse(request, adapter: AttendeeLifecycleAdapter | None = None):
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
     monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
+    # A broker exported in the shell must not receive the frames of the edges these tests start.
+    monkeypatch.setenv("AK_EXECUTION__QUEUES__TYPE", "in_memory")
     for name in ("URL", "PUBLIC_URL", "API_KEY", "WEBHOOK_SECRET", "AGENT"):
         monkeypatch.delenv(f"AK_ATTENDEE__{name}", raising=False)
     AKConfig._reset()
@@ -638,6 +640,28 @@ class TestRecurringMeetingJoins:
         assert _parse(_Request(_state_change("ended", "post_processing_completed", old_state="post_processing"))) is None
         assert edge.over == ["post_processing_completed"]
 
+    def test_a_later_join_that_ends_while_the_earlier_edge_is_ending_drops_the_start_the_host_holds(self):
+        """The host holds the later join's start until the earlier edge ends; if that join ends first, no edge may start for it."""
+        adapter, edge = _adapter(), _EndingEdge()
+        edge._media_nonce = NONCE
+        edge._stop_event = asyncio.Event()
+        edge._stop_event.set()
+        StatefulEdgeRegistry.register(edge, SESSION)
+        assert _parse(_Request(_of_join(_state_change(), "nonce-two")), adapter) == EdgeLifecycleEvent(SESSION, start=True)
+
+        stop = _of_join(_state_change("post_processing", "meeting_ended", old_state="joined_recording"), "nonce-two")
+        assert _parse(_Request(stop), adapter) == EdgeLifecycleEvent(SESSION, start=False)
+        assert edge.over == []  # the earlier edge is not this join's
+        assert adapter.edge_args(SESSION)["media_nonce"] is None
+
+    def test_a_joined_webhook_of_a_join_that_ended_starts_nothing(self):
+        """A joined delivery late or re-sent after its stop: the bot has left."""
+        adapter = _adapter()
+        _parse(_Request(_state_change("post_processing", "meeting_ended", old_state="joined_recording")), adapter)
+
+        assert _parse(_Request(_state_change()), adapter) is None
+        assert adapter.edge_args(SESSION)["media_nonce"] is None
+
     def test_in_call_events_of_the_earlier_join_do_not_reach_the_later_edge(self):
         edge = _Edge()
         edge._media_nonce = "nonce-two"
@@ -881,6 +905,15 @@ class TestMediaSocket:
     def served(self, monkeypatch):
         monkeypatch.setattr(AttendeeLifecycleAdapter, "EARLY_SOCKET_WAIT_SECONDS", 0.5)
         adapter = _adapter()
+        # Attendee's answer to GET /api/v1/bots/{id} before a socket starts an edge: by default the bot of the join in the URL, live.
+        adapter.bots = {}
+
+        async def get_bot(bot_id):
+            if bot_id in adapter.bots:
+                return adapter.bots[bot_id]
+            return {"id": bot_id, "metadata": {"ak_session_id": SESSION, "ak_media_nonce": NONCE}, "state": "joined_recording"}
+
+        monkeypatch.setattr(adapter._client, "get_bot", get_bot)
         app = FastAPI()
         app.include_router(EdgeLifecycleRESTRequestHandler(adapter).get_router())
         runs: list[_Run] = []
@@ -901,6 +934,16 @@ class TestMediaSocket:
         yield adapter, self._SettlingClient(self._HandlerTracker(app)), edge, url
         for run in runs:
             run.stop()
+        # An edge the host started from a socket is stopped here too, so a test that fails before stopping it leaves none running.
+        from agentkernel.pipeline.transport.in_memory import InMemoryTransport
+
+        started = StatefulEdgeRegistry.get(SESSION)
+        if isinstance(started, AttendeeEdgeAdapter) and started._loop is not None and not started.ending:
+            try:
+                asyncio.run_coroutine_threadsafe(started.stop(), started._loop).result(5)
+            except Exception:
+                pass  # its loop has already closed
+        InMemoryTransport.reset()
 
     @staticmethod
     def _refused(client, url) -> int:
@@ -970,6 +1013,46 @@ class TestMediaSocket:
             with pytest.raises(WebSocketDisconnect) as raised:
                 websocket.receive_text()
         return raised.value.code
+
+    @pytest.mark.parametrize(
+        ("bot", "ended"),
+        [
+            ({"metadata": {"ak_session_id": "other-meet", "ak_media_nonce": NONCE}, "state": "joined_recording"}, False),
+            ({"metadata": {"ak_session_id": SESSION, "ak_media_nonce": "nonce-other"}, "state": "joined_recording"}, False),
+            ({"metadata": {}, "state": "joined_recording"}, False),
+            ({"metadata": {"ak_session_id": SESSION, "ak_media_nonce": NONCE}, "state": "ended"}, True),
+            ({"metadata": {"ak_session_id": SESSION, "ak_media_nonce": NONCE}, "state": "data_deleted"}, True),
+        ],
+    )
+    def test_a_socket_naming_a_bot_that_is_not_this_live_join_starts_no_edge(self, served, bot, ended):
+        """A leaked token outlives the process's memory: the bot the socket names must be this join's, and still in the meeting."""
+        adapter, client, _, url = served
+        adapter.bots["bot_other"] = {"id": "bot_other", **bot}
+
+        assert self._closed_after_accept(client, url(), _mixed_audio(bot_id="bot_other")) == 1008
+        assert StatefulEdgeRegistry.get(SESSION) is None
+        assert SESSION not in adapter._live
+        assert (NONCE in adapter._ended) is ended
+
+    def test_a_socket_whose_bot_attendee_cannot_describe_starts_no_edge(self, served, monkeypatch):
+        adapter, client, _, url = served
+
+        async def unreachable(bot_id):
+            raise httpx.ConnectError("attendee down")
+
+        monkeypatch.setattr(adapter._client, "get_bot", unreachable)
+
+        assert self._closed_after_accept(client, url(), _mixed_audio(bot_id="bot_survivor")) == 1008
+        assert StatefulEdgeRegistry.get(SESSION) is None
+
+    def test_a_socket_should_start_declines_is_refused_and_records_nothing(self, served, monkeypatch):
+        adapter, client, _, url = served
+        monkeypatch.setattr(adapter, "should_start", lambda session_id: False)
+
+        assert self._closed_after_accept(client, url(), _mixed_audio(bot_id="bot_survivor")) == 1008
+        assert StatefulEdgeRegistry.get(SESSION) is None
+        assert SESSION not in adapter._live
+        assert NONCE not in adapter._recovered
 
     def test_a_silent_socket_with_no_live_edge_is_closed_after_the_wait(self, served):
         _, client, _, url = served
@@ -1290,6 +1373,30 @@ async def test_leave_posts_to_the_bot(attendee_api):
 
     (request,) = attendee_api.requests
     assert (request.method, str(request.url)) == ("POST", "http://attendee:8000/api/v1/bots/bot_9/leave")
+
+
+@pytest.mark.asyncio
+async def test_get_bot_reads_the_bot(attendee_api):
+    attendee_api._responses = [httpx.Response(200, json={"id": "bot_9", "metadata": {"k": "v"}, "state": "joined_recording"})]
+
+    bot = await _AttendeeClient("http://attendee:8000", "k").get_bot("bot_9")
+
+    (request,) = attendee_api.requests
+    assert (request.method, str(request.url), request.content) == ("GET", "http://attendee:8000/api/v1/bots/bot_9", b"")
+    assert bot["state"] == "joined_recording"
+
+
+@pytest.mark.asyncio
+async def test_a_bot_id_stays_one_path_segment(attendee_api):
+    """A recovered edge's bot id comes from its media socket: a crafted one must not reach another Attendee path."""
+    client = _AttendeeClient("http://attendee:8000", "k")
+    await client.leave("x/../../projects/p?y#")
+    await client.send_chat("x/../p", "hi")
+
+    assert [request.url.raw_path.decode() for request in attendee_api.requests] == [
+        "/api/v1/bots/x%2F..%2F..%2Fprojects%2Fp%3Fy%23/leave",
+        "/api/v1/bots/x%2F..%2Fp/send_chat_message",
+    ]
 
 
 @pytest.mark.asyncio

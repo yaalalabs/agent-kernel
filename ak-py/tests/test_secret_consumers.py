@@ -213,6 +213,7 @@ def _livekit_lifecycle(attribute: str) -> Callable:
 def _attendee(attribute: str) -> Callable:
     def resolve(monkeypatch) -> str:
         pytest.importorskip("fastapi")
+        pytest.importorskip("httpx")
         from agentkernel.integration.attendee.adapter import AttendeeLifecycleAdapter
 
         # These rows test where the secret comes from, not that it is base64 (the lifecycle tests cover that).

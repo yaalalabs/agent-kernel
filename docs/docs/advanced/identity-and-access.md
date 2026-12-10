@@ -1274,7 +1274,7 @@ listings, at the cost of deciding tool by tool.
 | CLI | `--token <credential>` or `AK_CLI_TOKEN` | Runs anonymous | Exits with `Authentication failed` |
 | Messaging integrations | The platform's own verification; the webhook routes skip the identity dependency, so a platform token in `Authorization` (Teams) reaches it | A `messaging:<platform>` principal: the platform user id as subject, the workspace or tenant as namespace, platform facts in claims. A webhook whose verification secret is unset (`whatsapp.app_secret`, `messenger.app_secret`, `instagram.app_secret`, `telegram.webhook_secret`) logs a warning and runs its deliveries anonymous | n/a |
 | LiveKit realtime | The gateway's own verification | A `realtime:<gateway>` principal | n/a |
-| Attendee realtime (experimental) | The webhook's HMAC signature and the media socket's per-join token | A `realtime:attendee` principal, subject `meeting` | n/a |
+| Attendee realtime (experimental) | The webhook's HMAC signature and the media socket's per-join token | A `realtime:attendee` principal scoped by the session: subject `meeting` for the mixed audio, the sender's uuid for public chat (anonymous when the webhook has none) | A webhook is refused with `401`; a media socket is closed with `1008` |
 
 Two consequences for request bodies: `user_id` is not a request field any more (a body carrying it is a
 `400` with `user_id is not a request field; the acting user comes from the credential`), and the thread

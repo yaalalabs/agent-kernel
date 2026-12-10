@@ -107,7 +107,7 @@ export const INTEGRATION_ROWS: IntegrationRow[] = [
       { name: "Gmail", role: "Channel", href: "/docs/integrations/gmail", icon: <SiGmail /> },
       // Drop /next after the LiveKit integration is released.
       { name: "LiveKit", role: "Voice integration", href: "/docs/next/integrations/livekit", logo: "/img/integrations/livekit-mark.svg", mono: true },
-      { name: "Attendee", role: "Voice integration", href: "/docs/next/integrations/attendee", icon: <TbVideo />, title: "Attendee: a realtime agent joins a Google Meet, Zoom or Teams call (experimental)" },
+      { name: "Attendee", role: "Voice integration", href: "/docs/next/integrations/attendee", icon: <TbVideo />, title: "Attendee: a realtime agent joins a Google Meet call; Zoom and Teams can be added (experimental)" },
       { name: "MCP", role: "Protocol", href: "/docs/api/mcp-server", icon: <SiModelcontextprotocol /> },
       { name: "A2A", role: "Protocol", href: "/docs/api/a2a-server", logo: "/img/integrations/a2a-white.svg", mono: true },
       { name: "AG-UI", role: "Protocol", href: "/docs/api/agui-server", logo: "/img/integrations/agui.svg", mono: true },

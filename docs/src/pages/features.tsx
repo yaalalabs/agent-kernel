@@ -143,7 +143,7 @@ const STAGES: StageGroup[] = [
       {
         title: 'Realtime voice',
         summary:
-          "LiveKit rooms for OpenAI Agents SDK and Google ADK agents, and Attendee for joining a Google Meet, Zoom or Teams call as a participant (experimental).",
+          "LiveKit rooms for OpenAI Agents SDK and Google ADK agents, and Attendee for joining a Google Meet call as a participant (experimental; Zoom and Teams can be added the same way).",
         guide: { label: 'LiveKit voice', to: '/docs/integrations/livekit' },
         more: [
           { label: 'LiveKit', to: '/docs/integrations/livekit' },

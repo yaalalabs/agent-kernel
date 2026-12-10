@@ -11,6 +11,7 @@ import re
 import threading
 import time
 
+import httpx
 import pytest
 
 from agentkernel.core.config import AKConfig
@@ -218,6 +219,8 @@ class _Run:
 @pytest.fixture(autouse=True)
 def _config(monkeypatch):
     monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
+    # A broker exported in the shell must not receive the edges' frames.
+    monkeypatch.setenv("AK_EXECUTION__QUEUES__TYPE", "in_memory")
     AKConfig._reset()
     yield
     AKConfig._reset()
@@ -319,6 +322,8 @@ class TestAudioIn:
         authorization(grants=[{"subjects": "provider:realtime:attendee", "agents": "*", "level": "read"}])
         assert asyncio.run(AuthorizerFactory.get().agent_level(principal, "any-agent")) is not None
         assert asyncio.run(AuthorizerFactory.get().agent_level(Principal.anonymous(), "any-agent")) is None
+        # Stopped before the reset: stopping sends the end-of-session control, which must not stay queued for later tests.
+        run.stop()
         InMemoryTransport.reset()
 
 
@@ -375,6 +380,22 @@ class TestChatIn:
         _wait_until(lambda: len(run.producer.text()) == 1)
 
         assert run.producer.text()[0].request_id == "attendee-chat-msg_later"
+
+    def test_a_post_attendee_refuses_leaves_no_echo_marker_so_a_participant_typing_it_is_heard(self, make_edge):
+        class _Refusing(_Client):
+            async def send_chat(self, bot_id, text, to_user_uuid=None):
+                request = httpx.Request("POST", "http://attendee:8000/api/v1/bots/bot_1/send_chat_message")
+                raise httpx.HTTPStatusError("refused", request=request, response=httpx.Response(400, request=request))
+
+        run = make_edge(client=_Refusing())
+        message = _chat(text="Yes")
+
+        with pytest.raises(httpx.HTTPStatusError):
+            asyncio.run(run.edge.send_chat("Yes"))
+        run.edge.on_meeting_event(message["trigger"], message["data"], "d1")  # a participant's "Yes", no echo came
+        _wait_until(lambda: len(run.producer.text()) == 1)
+
+        assert run.producer.text()[0].requests[0].prompt == "Yes"
 
     def test_empty_chat_is_skipped(self, make_edge):
         run = make_edge()
@@ -478,8 +499,11 @@ class TestAudioOut:
 
     def test_audio_with_no_socket_is_dropped_without_an_error(self, make_edge):
         run = make_edge()
+        encoded = base64.b64encode(b"\x01" * 4800).decode()  # one whole 100 ms piece, so it reaches the send, not the carry
 
-        asyncio.run(run.edge.deliver_chunk(StreamChunk(event={"type": "audio_delta", "message_id": "m", "content": "AAAA"}), {}))
+        asyncio.run(run.edge.deliver_chunk(StreamChunk(event={"type": "audio_delta", "message_id": "m", "content": encoded}), {}))
+
+        assert not run.edge._audio_carry
 
     def test_an_interrupt_clears_the_outbox_and_the_turn_posts_nothing(self, make_edge):
         run = make_edge()
@@ -804,6 +828,16 @@ class TestMeetingEvents:
         _wait_until(lambda: run.edge.events)
 
         assert run.edge.events[0][:2] == (hook, message["data"])
+
+    def test_a_re_sent_participant_event_runs_its_hook_once(self, make_edge):
+        """Attendee retries a failed delivery with the same idempotency key; the hook must not see one join twice."""
+        run = make_edge(_Recording)
+        join, leave = _participant_event("join"), _participant_event("leave")
+
+        run.edge.on_meeting_event(join["trigger"], join["data"], "delivery-1")
+        run.edge.on_meeting_event(join["trigger"], join["data"], "delivery-1")
+        run.edge.on_meeting_event(leave["trigger"], leave["data"], "delivery-2")  # handled after the re-send, in order
+        _wait_until(lambda: [event[0] for event in run.edge.events] == ["joined", "left"])
         assert run.edge.events[0][2] is run.loop
 
     def test_a_raising_hook_is_logged_and_the_edge_keeps_running(self, make_edge, caplog):
@@ -1117,7 +1151,7 @@ class TestOnUtterance:
         assert len(run.edge.utterances) == 2
 
     def test_the_dedupe_memory_is_bounded(self, make_edge, monkeypatch):
-        monkeypatch.setattr(AttendeeEdgeAdapter, "UTTERANCE_DEDUP_MEMORY", 2)
+        monkeypatch.setattr(AttendeeEdgeAdapter, "EVENT_DEDUP_MEMORY", 2)
         run = make_edge(_Utterances)
         data = _utterance()["data"]
 
