@@ -14,3 +14,12 @@ except importlib.metadata.PackageNotFoundError:
     __version__ = "0.1.0"
 
 from .langgraph import LangGraphModule, LangGraphToolBuilder
+
+
+def __getattr__(name):
+    """The cost binding loads on first use, so importing the adapter never loads cost management or litellm."""
+    if name == "GatewayChatLiteLLM":
+        from .cost import GatewayChatLiteLLM
+
+        return GatewayChatLiteLLM
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

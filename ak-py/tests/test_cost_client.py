@@ -18,6 +18,7 @@ from agentkernel.cost import (  # noqa: E402
     GatewayAttributionError,
     GatewayCapabilities,
     GatewayLiteLLM,
+    GatewayLiteLLMModule,
     InMemoryUserKeyStore,
     KeyRecord,
     LLMGateway,
@@ -249,3 +250,48 @@ class TestConstruction:
     def test_it_takes_the_process_manager(self, manager, monkeypatch):
         monkeypatch.setattr(CostManager, "get", classmethod(lambda cls: manager))
         assert GatewayLiteLLM()._manager is manager
+
+
+def _reads_litellm():
+    return litellm.completion
+
+
+class TestTheModuleStandIn:
+    """GatewayLiteLLMModule: the `litellm` module as a binding hands it to a framework."""
+
+    def test_a_call_goes_through_the_process_client_per_call(self, manager, recorder, in_run, monkeypatch):
+        monkeypatch.setattr(CostManager, "get", classmethod(lambda cls: manager))
+        GatewayLiteLLMModule().completion(model="m", messages=MESSAGES, api_key="sk-framework")
+
+        assert recorder.calls[0]["api_key"] == manager.keys.known_key(ALICE_ID) and recorder.calls[0]["model"] == "gw/m"
+
+    def test_the_async_call_too(self, manager, recorder, in_run, monkeypatch):
+        monkeypatch.setattr(CostManager, "get", classmethod(lambda cls: manager))
+        asyncio.run(GatewayLiteLLMModule().acompletion(model="m", messages=MESSAGES))
+
+        assert recorder.calls[0]["api_key"] == manager.keys.known_key(ALICE_ID)
+
+    def test_anything_else_is_litellms(self):
+        assert GatewayLiteLLMModule().types is litellm.types
+
+    def test_a_rebound_function_reads_the_stand_in(self):
+        rebound = GatewayLiteLLMModule.rebound(_reads_litellm)
+
+        assert isinstance(rebound.__globals__["litellm"], GatewayLiteLLMModule)
+        assert _reads_litellm.__globals__["litellm"] is litellm  # the original is left alone
+
+    def test_a_function_that_no_longer_calls_litellm_is_refused(self):
+        with pytest.raises(ImportError, match="no longer calls the module's litellm"):
+            GatewayLiteLLMModule.rebound(_run)
+
+    def test_a_function_with_a_closure_is_refused(self):
+        def outer():
+            seen = litellm
+
+            def inner():
+                return litellm.completion, seen
+
+            return inner
+
+        with pytest.raises(ImportError):
+            GatewayLiteLLMModule.rebound(outer())
