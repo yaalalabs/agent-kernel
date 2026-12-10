@@ -10,6 +10,7 @@ from typing import Any
 from ...core.model import AgentPausedReplyAny, AgentReplyAny, AgentRequest, BaseChatRequest
 from .manager import ConversationThreadManager
 from .model import HITL_MEDIA_TYPE, ThreadAttachment
+from .naming import ThreadNamingStrategy
 
 
 class ThreadRecorder:
@@ -53,13 +54,17 @@ class ThreadRecorder:
         # attachment bytes under that session before get_or_create_thread refuses it (spec 8.10).
         self._manager.get_thread(req.session_id, user_id=principal.subject)
         requests, attachments = self._manager.store_attachments(session_id=req.session_id, requests=requests)
-        self._manager.get_or_create_thread(
-            session_id=req.session_id,
-            user_id=principal.subject,
-            group_id=req.group_id,
-            name=req.thread_name,
-            first_prompt=req.prompt,
-        )
+        from ...cost.attribution import AttributionResolver  # loads neither httpx nor litellm
+
+        # Naming runs before the agent's run, so its LLM call is attributed here (with cost management on).
+        with ThreadNamingStrategy.attributed(AttributionResolver.user_id_of(principal), req.session_id):
+            self._manager.get_or_create_thread(
+                session_id=req.session_id,
+                user_id=principal.subject,
+                group_id=req.group_id,
+                name=req.thread_name,
+                first_prompt=req.prompt,
+            )
         content, media_type = self._as_user_message(req)
         self._manager.append_message(req.session_id, "user", content, attachments=attachments, media_type=media_type)
         return requests, attachments

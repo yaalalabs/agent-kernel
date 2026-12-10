@@ -75,7 +75,11 @@ def analyze_attachments(attachment_ids: list[str], prompt: str) -> str:
 
         import litellm
 
-        response = litellm.completion(
+        from ...cost.client import GatewayLiteLLM  # with a cost block, through the LLM gateway as the run's user
+
+        gateway = GatewayLiteLLM.if_enabled()
+        completion = gateway.completion if gateway is not None else litellm.completion
+        response = completion(
             model=model_name,
             messages=[{"role": "user", "content": content}],
         )
