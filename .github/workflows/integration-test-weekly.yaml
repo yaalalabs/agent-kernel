@@ -34,6 +34,11 @@ on:
         options: [all, aws, azure, gcp]
         default: all
 
+# registry.terraform.io often times out from runners; Terraform's defaults are a 10 s timeout and 1 retry.
+env:
+  TF_REGISTRY_CLIENT_TIMEOUT: 60
+  TF_REGISTRY_DISCOVERY_RETRY: 5
+
 jobs:
   setup:
     if: ${{ !inputs.e2e_messaging_only }}
