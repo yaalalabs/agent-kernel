@@ -1,12 +1,10 @@
 ---
 name: ak-dev-implement-issue
 description: >
-  Implement a GitHub issue on its branch: first audit the issue against the latest develop, open pull
-  requests and recent changes, and bring a stale issue up to date (with ak-dev-create-issue) before
-  any code is written; then follow the plan iteration by iteration when a spec set exists, or work
-  from the issue's requirements when it does not, verify each step, and run the end-of-branch docs,
-  skills and changelog syncs. Use this skill when asked to implement, build or fix
-  an issue, or to continue one, e.g. "implement #492" or "continue iteration 3 of #603".
+  Implement a GitHub issue on its branch, from its plan when a spec set exists or from its
+  requirements when it does not, after checking that the issue still holds against the latest develop.
+  Use this skill when asked to implement, build or fix an issue, or to continue one, e.g. "implement
+  #492" or "continue iteration 3 of #603".
 license: Apache-2.0
 metadata:
   author: yaalalabs
@@ -81,7 +79,7 @@ An issue can sit in the backlog long after it was written, and the code moves on
    git log --since=<createdAt> --oneline origin/develop -- <the paths the issue cites or touches>
    gh pr list --state merged --search "<keywords> merged:>=<createdAt date>" --limit 20 --json number,title,mergedAt
    # open pull requests that touch the same files
-   gh pr list --state open --limit 100 --json number,title,url,files --jq '.[] | select(any(.files[]; .path | test("<path regex>"))) | {number, title, url}'
+   gh pr list --state open --limit 1000 --json number,title,url,files --jq '.[] | select(any(.files[]; .path | test("<path regex>"))) | {number, title, url}'
    ```
 
 2. **Judge each item.** Give each `R`, `T` and `D`, and each fact under `Problem`, one verdict:
@@ -98,9 +96,9 @@ An issue can sit in the backlog long after it was written, and the code moves on
 3. **Act on the verdicts.**
    - Every item holds: report the one line `Freshness audit: the issue holds` and continue with Step 2.
    - An item is `taken`, or the whole issue is `delivered` or `obsolete`: stop before writing code. Name the pull request or commit, and ask the developer whether to continue, narrow the issue or close it.
-   - Items are `reworded`, `delivered` or `obsolete`: show the developer each one before and after, with its evidence. On their word, run `ak-dev-create-issue` on the issue (its Step 10) to apply the changes. A `delivered` or `obsolete` item is struck through with its reason (`ak-dev-sdlc`, *Definition of Done and IDs*, rule 2). The estimate is redone and, above 8 points, the issue is split.
+   - Items are `reworded`, `delivered` or `obsolete`: show the developer each one before and after, with its evidence. On their word, run `ak-dev-create-issue` on the issue (its Step 10) to apply the changes. A `delivered` or `obsolete` item is struck through with its reason (`ak-dev-sdlc`, *Definition of Done and IDs*, rule 2). The estimate is redone and, above 8 points, the issue is split. A split ends this run: the issue becomes the Epic, and the handover block names the piece that `ak-dev-create-issue` picks, for this skill to start on its own branch.
    - `new` work that serves this issue's outcome is added to the issue the same way. Work outside that outcome becomes a follow-up issue made with `ak-dev-create-issue`, listed under `References`, or under `Dependencies` when this issue cannot finish without it.
-   - On the full path, any change to an issue item leaves the spec set stale: stop with `State: blocked` and `Next: ak-dev-write-spec`. On the short path, continue from the updated issue.
+   - On the full path, any change to an issue item leaves the spec set stale: stop with `State: blocked` and `Next: ak-dev-write-spec`, which realigns all three documents before implementation resumes. On the short path, continue from the updated issue.
 4. **Stop and ask when the choice is not clear.** When the evidence does not settle a verdict, or no option is safe to take, stop and ask the developer: name what is unclear, what was checked, and the options. Never guess an issue item. With no person present, write the findings and the proposed changes under `Open questions` of the issue, and end with `State: blocked` and `Needs human: <the decision>`.
 5. **Report the audit** in the stage report:
 

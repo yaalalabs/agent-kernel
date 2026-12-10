@@ -58,6 +58,7 @@ Route from what the requester asked for and what already exists in the output di
 - `design.md` exists and `spec.md` does not, or the requester asks for the implementation spec → **Stage 2**: write `spec.md`.
 - `design.md` and `spec.md` exist and `plan.md` does not, or the requester asks for the plan/breakdown → **Stage 3**: write `plan.md`.
 - Asked to update an existing document → update that document; if the update changes requirements in `design.md`, flag that downstream `spec.md`/`plan.md` need re-alignment.
+- All three documents exist and an issue item (`R`, `T` or `D`) differs from `design.md`, because the issue changed after the spec set was written → **realign**: update `design.md` (its Requirements and Definition of done, with `Status: In review`), then `spec.md`, then `plan.md` (a changed item's iteration is unticked), each for the changed items only. Implementation resumes once all three match the issue.
 - Asked to capture or record research (a provider survey, a prior-art comparison, a benchmark, a spike) → write it under `research/`. This can happen before `design.md` exists and does not, on its own, start Stage 1.
 
 With review stops off, continue to the next stage in the same run. With review stops on, stop after each document (`ak-dev-sdlc`, *Review Stops and Questions*).

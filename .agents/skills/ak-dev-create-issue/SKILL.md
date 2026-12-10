@@ -1,13 +1,11 @@
 ---
 name: ak-dev-create-issue
 description: >
-  Capture the requirements for a change and create or complete its GitHub issue in the standard
-  structure: summary, problem, numbered requirements, design and technical requirements, a checkable
-  definition of done, a story-point estimate and its dependencies. It stops when an open issue already
-  covers the change, and splits work above 8 story points into an Epic with sub-issues. Use this skill
-  when a developer describes a feature, bug, task or improvement that has no GitHub issue yet, when
-  another flow skill finds none for the work, or when an existing issue lacks requirements, a
-  definition of done or an estimate.
+  Create the GitHub issue for an Open Agent Kernel change, or complete an existing one, in the
+  standard structure that the rest of the development flow runs from. Use this skill when a developer
+  describes a feature, bug, task or improvement that has no GitHub issue yet, when another flow skill
+  finds none for the work, or when an existing issue lacks requirements, a definition of done or an
+  estimate.
 license: Apache-2.0
 metadata:
   author: yaalalabs
@@ -86,7 +84,7 @@ Turn a request into a GitHub issue that the rest of the Open Agent Kernel (OAK) 
    - Each piece is a normal issue from its own template (Steps 2 to 5), attached to the Epic as a sub-issue in Step 9. A piece that needs another piece first lists it under `Dependencies` (Step 7).
 7. **Find the dependencies.** A dependency is work this issue cannot be finished without: code, an API, infrastructure or a decision that does not exist yet. Work that is only related goes under `References`, not here.
    - For each dependency, search the open issues as in Step 1. An open issue that covers it is linked as it is.
-   - When no open issue covers it and the work belongs in this repository, draft an issue for it with Steps 2 to 6, so it gets its own kind, estimate and split. It is created in the same pass as this issue.
+   - When no open issue covers it and the work belongs in this repository, draft an issue for it with Steps 2 to 7, so it gets its own kind, estimate, split and dependencies. It is created in the same pass as this issue. Work already drafted in the pass is linked, never drafted twice, and a loop of dependencies goes under `Open questions`.
    - Work outside this repository (another team, an upstream library) gets no issue here. Name it under `Dependencies` with its link.
    - List each dependency under `Dependencies` as `- Blocked by #<n>: <why>`. Step 9 also links it on GitHub.
 8. **Ask one batch of questions.**
@@ -134,7 +132,7 @@ Turn a request into a GitHub issue that the rest of the Open Agent Kernel (OAK) 
    - The Epic goes on the project without `Estimate` or `Size`.
    - When no linked project has both fields, skip the project calls and name that in the report.
    - When a project or link call fails, the issue stays as created. Name the failed call in the report.
-10. **Complete an existing issue.** Read it with `gh issue view <n> --json title,body,author,issueType,labels`. Map its text into the sections, add what is missing, and update it with `gh issue edit <n> --body-file <file>`, adding `--type <type>` when `issueType` is null and the second command of Step 9 lists the type. When `author.login` is not the current user (`gh api user --jq .login`), keep the original body at the end:
+10. **Complete an existing issue.** Read it with `gh issue view <n> --json title,body,author,issueType,labels`. An Epic (`issueType.name` is `Epic`, or the title starts with `[EPIC] `) is never completed or estimated: list its pieces with `gh api repos/{owner}/{repo}/issues/<n>/sub_issues --jq '.[] | {number, state, title}'` and end as on a split (Output). Otherwise, map its text into the sections, add what is missing, and update it with `gh issue edit <n> --body-file <file>`, adding `--type <type>` when `issueType` is null and the second command of Step 9 lists the type. When `author.login` is not the current user (`gh api user --jq .login`), keep the original body at the end:
 
     ```markdown
     <details><summary>Original description</summary>
@@ -145,7 +143,7 @@ Turn a request into a GitHub issue that the rest of the Open Agent Kernel (OAK) 
     ```
 
     - With no estimate, or one that the changed items no longer fit, estimate again (Step 5) and set the project fields (Step 9).
-    - With an estimate above 8, propose the split of Step 6 and apply it only on the requester's word (`ak-dev-sdlc`, *Review Stops and Questions*, rule 5).
+    - With an estimate above 8, propose the split of Step 6 and apply it only on the requester's word (`ak-dev-sdlc`, *Review Stops and Questions*, rule 5). The existing issue becomes the Epic, so its number, discussion and links stay: `--type Epic` (when the second command of Step 9 lists it), the `[EPIC] ` title prefix, the Epic's sections, and its former body in the `Original description` block above, whoever wrote it. Only the pieces are new issues.
     - Add any missing dependency (Step 7).
 
 ## Output
@@ -153,7 +151,7 @@ Turn a request into a GitHub issue that the rest of the Open Agent Kernel (OAK) 
 - Each issue's number, URL, story points and size; on a split, the Epic and its pieces in order.
 - The milestone or `standalone`, the dependencies linked, the path (`full` or `short`), the review-stop setting, and any label, type or project field that was skipped.
 - `Writes:` the issues created or edited (on a split, an Epic and its sub-issues; any new dependency issue), their project items with `Estimate` and `Size`, their milestone, and their sub-issue and blocked-by links.
-- The report ends with the handover block (`ak-dev-sdlc`, *Handover Block*), with `Stage: issue`. On a split, `Issue:` names the piece to start with: the first one with no open blocker.
+- The report ends with the handover block (`ak-dev-sdlc`, *Handover Block*), with `Stage: issue`. On a split, or for an Epic (Step 10), `Issue:` names the piece to start with: the first open one with no open blocker.
 
 ## Next
 

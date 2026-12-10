@@ -34,7 +34,7 @@ While a pull request waits to merge, other pull requests land on `develop`. It t
 1. **Find the stale pull requests.** A pull request is stale when `mergeable` is `CONFLICTING`, or when `develop` has changed, since the merge base, a file the pull request changes. In `list` mode, find them and stop:
 
    ```bash
-   gh pr list --state open --base develop --limit 100 --json number,title,author,headRefOid,mergeable,files \
+   gh pr list --state open --base develop --limit 1000 --json number,title,author,headRefOid,mergeable,files \
      --jq '.[] | {number, title, author: .author.login, head: .headRefOid, mergeable, files: [.files[].path]}'
    # per pull request: commits behind, the merge base date, and the files develop changed since then
    gh api repos/{owner}/{repo}/compare/<head>...develop --jq '{behind: .ahead_by, since: .merge_base_commit.commit.committer.date, files: [.files[].filename]}'
