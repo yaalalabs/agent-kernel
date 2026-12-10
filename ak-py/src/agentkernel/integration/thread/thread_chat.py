@@ -136,7 +136,7 @@ class AgentThreadRequestHandler(AgentRESTRequestHandler):
                 result, session_id = await self.chat_service.execute(req)
                 return ResponseBuilder.build_response(202, session_id, True, result=result)
             requests = await RequestBuilder.from_base_request_async(req)
-            requests, _ = self._recorder.pre_run(req, requests)
+            requests, _ = await asyncio.to_thread(self._recorder.pre_run, req, requests)
             result, session_id = await self.chat_service.execute(req, requests=requests)
             self._recorder.post_run(req, result)
             return ResponseBuilder.build_response(ChatService.success_status(req, result), session_id, True, result=result)
@@ -181,7 +181,7 @@ class AgentThreadRequestHandler(AgentRESTRequestHandler):
         if req.schedule is not None:
             return self._acknowledgement_frames(await self.chat_service.execute_stream(req), req.session_id)
         requests = await RequestBuilder.from_base_request_async(req)
-        requests, _ = self._recorder.pre_run(req, requests)
+        requests, _ = await asyncio.to_thread(self._recorder.pre_run, req, requests)
         chunks = await self.chat_service.execute_stream(req, requests=requests)
         session_id = req.session_id
         recorder = self._recorder
@@ -377,7 +377,7 @@ class ThreadRequestHandler(RequestHandler):
             # Off the event loop: for an agent another process hosts this reads the registry's store.
             await asyncio.to_thread(AgentService.ensure_agent_available, body.agent, body.principal, surface=body.surface)
             requests = await RequestBuilder.from_base_request_async(body)
-            requests, _ = self._recorder.pre_run(body, requests)
+            requests, _ = await asyncio.to_thread(self._recorder.pre_run, body, requests)
         except ValueError as e:
             self._log.error(f"Rejected before recording: {e}")
             raise HTTPException(status_code=400, detail={"error": str(e), "session_id": body.session_id})

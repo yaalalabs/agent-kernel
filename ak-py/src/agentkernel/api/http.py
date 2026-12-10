@@ -181,7 +181,7 @@ class RESTAPI:
         :param handlers: List of REST request handlers to use (default: get_default_handlers())
         :return: The assembled FastAPI application
         """
-        if getattr(AKConfig.get(), "cost", None) is not None:
+        if AKConfig.get().cost is not None:
             # Built before serving, so a cost block that cannot be built stops the process, not its first LLM call.
             from ..cost.manager import CostManager
 

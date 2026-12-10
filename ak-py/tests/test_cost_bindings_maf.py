@@ -126,6 +126,13 @@ class TestTheCallGoesThroughTheGateway:
             await _native().run(Message("user", [Content.from_hosted_file(file_id="file-1")]))
         assert gateway_cost.calls == []
 
+    @pytest.mark.asyncio
+    async def test_non_image_data_is_refused_not_sent_as_an_image(self, gateway_cost):
+        _in_run(ALICE)
+        with pytest.raises(ValueError, match="cannot send data content"):
+            await _native().run(Message("user", [Content.from_data(data=b"%PDF", media_type="application/pdf")]))
+        assert gateway_cost.calls == []
+
 
 class TestAnApprovalRoundTrip:
     @pytest.mark.asyncio

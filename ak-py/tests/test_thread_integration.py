@@ -1,5 +1,6 @@
 import datetime
 import decimal
+import threading
 from unittest.mock import MagicMock
 
 import pytest
@@ -236,6 +237,18 @@ class TestAgentThreadRequestHandler:
         assert body == {"result": "agent says hi", "session_id": "s1"}
         messages = thread_enabled.get_messages("s1").messages
         assert [(m.role, m.content) for m in messages] == [("user", "hi there"), ("assistant", "agent says hi")]
+
+    @pytest.mark.asyncio
+    async def test_pre_run_runs_off_the_event_loop(self, thread_enabled, registered_agent, monkeypatch):
+        # pre_run names the thread with a blocking LLM call (and, with cost on, key provisioning and a retry sleep).
+        handler = AgentThreadRequestHandler()
+        handler.chat_service = FakeChatService()
+        original, threads = handler._recorder.pre_run, []
+        monkeypatch.setattr(handler._recorder, "pre_run", lambda *a: threads.append(threading.get_ident()) or original(*a))
+
+        await handler._run_with_recording(BaseRunRequest(prompt="hi", session_id="s1", principal=U1, agent=registered_agent.name))
+
+        assert threads and threads[0] != threading.get_ident()
 
     @pytest.mark.asyncio
     async def test_a_gateway_refusal_keeps_its_status_and_records_no_assistant_message(self, thread_enabled, registered_agent):

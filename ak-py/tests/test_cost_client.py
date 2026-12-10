@@ -197,7 +197,8 @@ class TestTheCall:
         with pytest.raises(GatewayError) as raised:
             client.completion("m", MESSAGES)
         assert (raised.value.status_code, raised.value.message) == (429, "budget exceeded for key [redacted]")
-        assert key not in str(raised.value) and isinstance(raised.value.__cause__, litellm.RateLimitError)
+        # Not chained: a traceback of the original litellm error would print the key.
+        assert key not in str(raised.value) and raised.value.__cause__ is None and raised.value.__suppress_context__
 
     def test_an_error_that_is_not_the_gateways_is_raised_as_it_came(self, client, recorder, in_run):
         error = litellm.APIConnectionError(message="connection refused", llm_provider="openai", model="m")
