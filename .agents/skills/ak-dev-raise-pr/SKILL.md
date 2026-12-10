@@ -40,7 +40,7 @@ Take a finished Open Agent Kernel (OAK) branch to an open pull request whose des
    - `Related Issues`: one line per issue of the branch, `Fixes #<n>` only when this pull request completes every `D` of that issue, otherwise `Relates to #<n>`. Remove a template line that is not used.
    - `Definition of Done`: each done item, ticked when verified and followed by "Evidence:" and its evidence. In a `partial` pull request the items not checked stay unticked and say "not in this pull request".
    - `Deviations from the Issue or Spec`: each deviation and each decision marked `(assumed)`, or "None".
-   - `Additional Notes`: the develop sync report.
+   - `Additional Notes`: the develop sync report, and the reconcile report when `ak-dev-reconcile-pr` handed over to this run.
    - A testing or checklist item that does not apply says so. It is not left unticked without a word.
    - A spec-only pull request ticks "Documentation update" and says that the implementation follows in a later pull request. A `research/` folder ships with the `design.md` it backs.
 8. **Changelog label.** When the branch adds or changes no fragment under `changelog.d/` and the title type is `feat`, `fix`, `perf`, `refactor`, `build` or `chore`, the Changelog Check fails until a maintainer adds the `no-changelog` label: ask for it under `Needs human`. When the pull request exists, `gh pr view <number> --json labels --jq '.labels[].name'` shows whether the label is already set. When it is, nothing is asked.

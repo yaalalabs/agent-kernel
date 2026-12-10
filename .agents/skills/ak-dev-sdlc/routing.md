@@ -1,6 +1,6 @@
 # Routing
 
-How to find the stage of an issue, read from `ak-dev-sdlc`, *The Flow*. It is for a start without a handover block: a stage report names the next skill itself.
+How to find the stage of an issue when no handover block names the next skill, read from `ak-dev-sdlc`, *The Flow*.
 
 The first rule that matches names the stage. `<dir>` is the issue's spec folder and `<branch>` its branch (`ak-dev-sdlc`, *Paths and Branch*). Rules 6 to 9 apply on the full path only, and rule 10 on the short path only. A file of `<dir>` is read with `git show <branch>:<path>`, or from `origin/develop` when the branch is gone.
 
@@ -8,7 +8,7 @@ An issue closed by its merged PR is finished, and no stage runs. Otherwise:
 
 1. The issue gate resolves nothing, or an issue that `ak-dev-create-issue` must complete: stage 1.
 
-A PR is open for the branch. When the local branch has a commit that the PR head lacks, the stage is 6, to push it. Otherwise:
+A PR is open for the branch. When the local branch has a commit that the PR head lacks, the stage is 6, to push it. When the PR is stale (`ak-dev-reconcile-pr`, Step 1), that skill runs. Otherwise:
 
 2. No review by `ak-dev-review-pr` covers its head commit: stage 7.
 3. The first line of the newest review that covers it says `Not ready` or counts a suggestion (`**Ready: 2 suggestions, 1 nit.**`): stage 5, to fix the findings.

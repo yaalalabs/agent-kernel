@@ -4,8 +4,8 @@ description: >
   The software development life cycle (SDLC) for Open Agent Kernel: the flow from a GitHub issue to
   a merged pull request, and the rules every stage shares. Use this skill to find which stage an
   issue is in and which skill runs next, and load it whenever ak-dev-create-issue,
-  ak-dev-write-spec, ak-dev-implement-issue, ak-dev-raise-pr or ak-dev-review-pr cites one of its
-  sections.
+  ak-dev-write-spec, ak-dev-implement-issue, ak-dev-raise-pr, ak-dev-reconcile-pr or ak-dev-review-pr
+  cites one of its sections.
 license: Apache-2.0
 metadata:
   author: yaalalabs
@@ -28,7 +28,7 @@ Every change to Open Agent Kernel (OAK) follows one flow, with one skill per sta
 | 6 Pull request | `ak-dev-raise-pr` | the branch | the PR, the issue update | the PR is open |
 | 7 Review | `ak-dev-review-pr` | the PR, the issue, the spec set | one review | the review is posted |
 
-A stage report names the next skill in its handover block. To find the stage of an issue without one, follow `routing.md`, beside this file. Token rules: `token-use.md`, beside this file.
+Each stage report's handover block names the next skill; without one, `routing.md`, beside this file, finds an issue's stage, and a stale PR goes to `ak-dev-reconcile-pr`. Token rules: `token-use.md`.
 
 ## Issue Gate
 
@@ -71,7 +71,7 @@ Every PR needs an issue. The one exemption is a PR opened by automation (`author
 
 ## Develop Sync
 
-1. It runs at three points: after `plan.md` is written; at the start of implementation; before the PR is raised.
+1. It runs after `plan.md` is written, at the start of implementation, before raising the PR, and in `ak-dev-reconcile-pr`.
 2. The procedure is in `develop-sync.md`, beside this file. Read it at a sync point and follow it in order.
 
 ## Consistency
@@ -106,7 +106,7 @@ These apply to everything a skill writes for people: the issue, the spec documen
 2. Every stage report ends with this block, in a fenced code block, with every field present:
 
    ```text
-   Stage: <issue | design | spec | plan | code | pull-request | review>
+   Stage: <issue | design | spec | plan | code | pull-request | reconcile | review>
    Issue: <#n, or none>
    Branch: <branch, or none>
    Wrote: <paths or URLs, comma separated, or none>
