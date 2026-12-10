@@ -105,6 +105,9 @@ class LambdaProtocolHost:
 
     _log = logging.getLogger("ak.aws.lambda.protocol")
 
+    # The greedy segment of the API Gateway resource templates in ProtocolPaths.ROUTES; pathParameters["proxy"] holds its value.
+    PROXY_SEGMENT = "{proxy+}"
+
     # One per execution environment, shared by every LambdaProtocolHost (LambdaWebhookHost keeps its own) and reused
     # across warm invocations, like uvicorn's single loop on the other surfaces. Never made the thread's
     # current loop, so run_async_sync elsewhere in the process sees what it saw before.
@@ -157,13 +160,34 @@ class LambdaProtocolHost:
         from the stripped path points the client at a URL the gateway does not serve (spec Deviation 9). Slash redirects
         are off for the same reason, so a path with a stray trailing slash is a 404.
 
+        A path that does not start with the prefix (a custom domain mapped under a base path puts the mapping first, as in
+        ``/prod/api/v1/a2a/...``) is rebuilt from the resource template API Gateway matched, as the router looks routes up.
+
         :raises HTTPException: 404 for a path that is neither A2A nor MCP.
         """
         path = event.get("path") or "/"
-        app_path = path.removeprefix(self._base_path) if path == self._base_path or path.startswith(f"{self._base_path}/") else path
+        if path == self._base_path or path.startswith(f"{self._base_path}/"):
+            app_path = path.removeprefix(self._base_path)
+        else:
+            app_path = self._path_from_resource(event) or path
         if not ProtocolPaths.matches(app_path):
             raise HTTPException(404)
         return "/mcp/" if app_path == "/mcp" else app_path
+
+    def _path_from_resource(self, event: Mapping[str, Any]) -> str | None:
+        """The app path from the resource template API Gateway matched, with ``{proxy+}`` filled from ``pathParameters``.
+
+        :param event: The API Gateway REST (v1) proxy event.
+        :return: The path without the base path, or None when the event's resource is not under the base path.
+        """
+        resource = event.get("resource") or ""
+        if not resource.startswith(f"{self._base_path}/"):
+            return None
+        template = resource.removeprefix(self._base_path)
+        if self.PROXY_SEGMENT not in template:
+            return template
+        proxy = (event.get("pathParameters") or {}).get("proxy")
+        return template.replace(self.PROXY_SEGMENT, proxy) if proxy else None
 
     def _warn_if_the_wait_outlasts_the_invocation(self, context: Any) -> None:
         """Log a warning when waiting for the reply can outlast what the Lambda has left.

@@ -47,7 +47,8 @@ the request handler no session table, so `deploy/main.tf` sets `AK_SESSION__TYPE
 The A2A and MCP routes carry **no API Gateway authorizer**, the same as ECS. The request-handler Lambda authenticates the bearer
 token itself, so **the `config.yaml` that Lambda carries must have the `identity` block** (this example's does). Without it every
 caller is anonymous. A call that presents a bad token gets a 401 from the app. A2A accepts a call with no token as the anonymous
-principal; requiring a token on every A2A call is an Open Agent Kernel feature for both deployments, not a Lambda setting.
+principal. To refuse anonymous callers, add an `authorization` block whose grants name `authenticated` rather than `*`: the
+request handler then refuses an anonymous call before it is queued.
 
 ## Declare the protocols in two places
 
@@ -161,12 +162,12 @@ With `-s` every test prints the real status it got, which is the record that the
 ## Limits
 
 - **29 seconds.** API Gateway stops waiting at 29 s, and a call waits for the agent's reply. `config.yaml` sets
-  `retry_count: 10` and `delay: 2`, a wait of `(retry_count - 1) x delay` = 18 s, and the request handler refuses to start
-  with a longer one. An agent run plus queue time over that fails with the executors' timeout error.
+  `retry_count: 10` and `delay: 2`, a wait of `(retry_count - 1) x delay` = 18 s. The request handler refuses to start when that wait is over
+  27 s (2 s of the 29 s are kept for the enqueue and the last store read). An agent run plus queue time over that fails with the executors' timeout error.
 - **A2A tasks.** `tasks/get` across Lambda instances is not supported (nor on ECS): both `a2a.task_store_type` values keep tasks in the memory of one process.
 - **Streaming** (`message:stream`, streamed MCP replies) is not supported on Lambda.
 - **MCP login metadata** (RFC 9728, with an OpenID identity provider) is served at the root of the host, a path neither this
-  deployment nor ECS routes, so that OAuth discovery is not supported. The `static` provider used here is bearer-only and is
+  deployment nor ECS routes, so that OAuth discovery is not supported (#1075). The `static` provider used here is bearer-only and is
   not affected.
 - **Memory.** The request handler loads the agents, so give it far more than the 128 MB default.
 

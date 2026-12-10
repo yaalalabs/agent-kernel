@@ -31,7 +31,7 @@ registry:
       description: A concise general-purpose assistant. Ask it a question and it answers in a sentence.
 
 # The request handler returns the reply the agent runner stored, so a rest_sync call waits for it:
-# (retry_count - 1) x delay = 18 s, inside API Gateway's 29 s limit (the Lambda refuses to start with more).
+# (retry_count - 1) x delay = 18 s. The Lambda refuses to start with more than 27 s (API Gateway stops waiting at 29 s).
 execution:
   mode: rest_sync
   queues:

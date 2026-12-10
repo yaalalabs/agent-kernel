@@ -317,7 +317,7 @@ variable "enable_a2a_server" {
 
   validation {
     condition     = !var.enable_a2a_server || var.execution_mode != "async"
-    error_message = "'enable_a2a_server' cannot be defined in the 'async' (websocket) execution mode: it has no REST API for the /a2a routes (#985)."
+    error_message = "'enable_a2a_server' cannot be defined in the 'async' (websocket) execution mode: it has no REST API for the /a2a routes."
   }
 
   validation {
@@ -338,7 +338,7 @@ variable "enable_mcp_server" {
 
   validation {
     condition     = !var.enable_mcp_server || var.execution_mode != "async"
-    error_message = "'enable_mcp_server' cannot be defined in the 'async' (websocket) execution mode: it has no REST API for the /mcp routes (#985)."
+    error_message = "'enable_mcp_server' cannot be defined in the 'async' (websocket) execution mode: it has no REST API for the /mcp routes."
   }
 
   validation {

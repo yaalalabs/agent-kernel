@@ -623,6 +623,31 @@ class TestThePathTheAppSees:
     def test_the_base_path_is_removed_and_the_exact_mcp_path_gains_its_slash(self, host, event_path, app_path):
         assert host._app_path({"path": event_path}) == app_path
 
+    @pytest.mark.parametrize(
+        "resource, proxy, app_path",
+        [
+            ("/api/v1/a2a/{proxy+}", "triage/message:send", "/a2a/triage/message:send"),
+            ("/api/v1/a2a", None, "/a2a"),
+            ("/api/v1/mcp", None, "/mcp/"),
+            ("/api/v1/mcp/{proxy+}", "anything", "/mcp/anything"),
+        ],
+    )
+    def test_a_custom_domain_mapped_under_a_base_path_is_served_from_the_resource_template(self, host, resource, proxy, app_path):
+        """The mapping comes first in the event's path (``/prod/api/v1/...``), never in its resource."""
+        event = {
+            "path": f"/prod{resource.replace('{proxy+}', proxy or '')}",
+            "resource": resource,
+            "pathParameters": {"proxy": proxy} if proxy else None,
+        }
+
+        assert host._app_path(event) == app_path
+
+    def test_a_resource_outside_the_base_path_is_a_404(self, host):
+        with pytest.raises(HTTPException) as refused:
+            host._app_path({"path": "/prod/api/v1/agent", "resource": "/api/v1/agent"})
+
+        assert refused.value.status_code == 404
+
     @pytest.mark.parametrize("event_path", ["/api/v1/health", "/api/v1/chat", "/api/v1", "/api/v10/a2a/x", "/other/a2a/x", "/"])
     def test_anything_that_is_not_a2a_or_mcp_is_a_404(self, host, event_path):
         with pytest.raises(HTTPException) as refused:

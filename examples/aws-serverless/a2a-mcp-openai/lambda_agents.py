@@ -7,10 +7,12 @@ serves those routes. Each entry point registers them with its own OpenAIModule c
 Named lambda_agents rather than agents so it does not shadow the openai-agents ``agents`` package it imports.
 """
 
-from agents import Agent
+from agents import Agent, ModelSettings
+from openai.types.shared import Reasoning
 
 assistant = Agent(
     name="assistant",
     instructions="You are a helpful assistant. Keep answers short and follow instructions exactly.",
-    model="openai/gpt-4.1-mini",
+    model="openai/gpt-6-luna",
+    model_settings=ModelSettings(reasoning=Reasoning(effort="none")),
 )

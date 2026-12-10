@@ -1,6 +1,6 @@
 # #932: A2A and MCP on AWS Lambda through the queue pipeline — Implementation Plan
 
-Order of work for `spec.md`. The branch is based on `develop`, not on #935 (spec: Deviation 8). Each iteration leaves the branch working and testable. Commands run from `ak-py/`.
+Order of work for `spec.md`. The branch is based on `develop`, which has #935's router lookup (spec: Deviation 8). Each iteration leaves the branch working and testable. Commands run from `ak-py/`.
 
 The two breaks: Iterations 3–4 fix break 2 (inside the Lambda: the router knows only chat); Iteration 5 fixes break 1 (the
 gateway door: no `/a2a` or `/mcp` route).

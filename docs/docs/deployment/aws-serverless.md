@@ -1587,7 +1587,7 @@ module "ak_serverless" {
 }
 ```
 
-Both flags need `queue_mode = true`, which the module checks at plan. A REST mode is checked when the request handler starts: it refuses `async`.
+Both flags need `queue_mode = true` and a REST `execution_mode` (`rest_sync` or `rest_async`), which the module checks at plan; the request handler refuses `async` again when it starts.
 
 ### Authentication
 
@@ -1599,7 +1599,7 @@ MCP (FastMCP) refuses a missing or bad token.
   principal, exactly as on ECS. An authorizer Lambda on the same API protects the chat route only.
 - **A2A:** a call with **no token** reaches the agent as the anonymous principal; a call with a **bad token** gets a 401 from the app.
 - **MCP:** with an `identity` block, a call with **no token or a bad one** gets a 401 from FastMCP.
-- Authenticated-only A2A access is a feature for both deployments (ECS and Lambda), not a Lambda setting.
+- To keep anonymous callers away from an agent, add an [`authorization`](../advanced/identity-and-access.md#authorization) block whose grants name `authenticated` (or narrower subjects) rather than `*`: the request handler then refuses an anonymous call before it is queued ([Access](../api/a2a-server.md#access)).
 
 ### Declare the protocols in two places
 
@@ -1624,14 +1624,14 @@ Registering an agent builds the runtime's session store. In queue mode the modul
 
 ### Limits
 
-- **29 seconds.** API Gateway stops waiting at 29 s. When A2A or agent MCP runs, `(execution.response_store.retry_count - 1) x delay` has to be at most 29, or the host refuses to start.
+- **29 seconds.** API Gateway stops waiting at 29 s. When A2A or agent MCP runs, `(execution.response_store.retry_count - 1) x delay` has to be at most 27 (2 s are kept for the enqueue and the last store read), or the host refuses to start.
 - **A2A tasks**: `tasks/{id}` across instances is not supported, on Lambda or ECS. Both `a2a.task_store_type` values (`in_memory`, `redis`) keep tasks in the memory of one process.
 - **No streaming**: `message:stream` and streamed MCP replies are not supported.
-- **MCP login metadata** (RFC 9728, with an OpenID identity provider) is served at the root of the host, a path this deployment does not route, so that OAuth discovery is not supported (ECS does not route it either).
+- **MCP login metadata** (RFC 9728, with an OpenID identity provider) is served at the root of the host, a path this deployment does not route, so that OAuth discovery is not supported (ECS does not route it either; tracked in #1075).
 - **Memory**: the request handler loads the agents, so deploy it as a container image with far more than the 128 MB default.
 - **WebSocket `async` mode** is not supported (#985); direct mode is tracked in #959.
 
-On cold start the host checks what is specific to Lambda (a REST mode, the base-path variables, `mcp.stateless_http: true` since any call can land on another instance, the `sqs` transport, the 29 s budget) and the same topology checks ECS runs (a shared response store, and with `identity.credentials` a shared credential store, since the agent-runner Lambda reads the caller's token), and fails the Lambda's init with a message naming the setting. The public URLs are not checked.
+On cold start the host checks what is specific to Lambda (a REST mode, the base-path variables, `mcp.stateless_http: true` since any call can land on another instance, the `sqs` transport, the 27 s wait budget) and the same topology checks ECS runs (a shared response store, and with `identity.credentials` a shared credential store, since the agent-runner Lambda reads the caller's token), and fails the Lambda's init with a message naming the setting. The public URLs are not checked.
 
 ## Cost Optimization
 
