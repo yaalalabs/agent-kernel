@@ -57,8 +57,10 @@ Coupling:
 
 - `cost/` imports `core/`, `secret/` and `identity/` (the cipher, `Decision`, `ServiceHttp`, `AuthorisedRESTRequestHandler`'s
   base through `api/handler.py`, in `handler.py` only).
-- `core/` never imports `cost/`. `framework/<fw>/cost.py` imports `cost/client.py` lazily, so a framework module loads
-  without the `cost` extra.
+- `core/` imports `cost/` only lazily, at its own LLM calls (the two multimodal call sites), through
+  `GatewayLiteLLM.if_enabled()`, which checks for a `cost` block before importing `cost.manager` (and so `httpx`); the
+  precedent is `core/tool.py`'s in-method import of `integration/`. `framework/<fw>/cost.py` imports `cost/client.py`
+  lazily, so a framework module loads without the `cost` extra.
 
 ### Models (`cost/model.py`)
 
@@ -517,14 +519,18 @@ class GatewayLiteLLM:
 
 `call_kwargs`, the one place per-call settings are built:
 
-1. `attribution = AttributionResolver.current(user_id=user_id, session_id=session_id)`
-2. `api_key = manager.keys.key_for(attribution.user_id)`; `acall_kwargs` uses `akey_for`
-3. `model_str, api_base = gateway.route(model)`
-4. `extra_headers = {**kwargs.pop("extra_headers", {}), **gateway.attribution_headers(attribution)}`. Agent Kernel's
-   keys are written last.
-5. `kwargs` is deep-merged with `gateway.attribution_body(attribution)`, Agent Kernel's keys written last.
-6. `stream_options.include_usage = True` when `stream=True`.
-7. `model`, `api_key` and `api_base` are set last, over anything the caller passed, and `base_url` is dropped from
+1. A non-empty `client`, `fallbacks` or `model_list` raises `ValueError` before anything is resolved: each would send
+   the call around the gateway (a provider SDK client of the caller's, another deployment's base and key, or a direct
+   fallback after a gateway refusal). `None` and empty values are ignored, so a framework forwarding defaults works.
+2. `attribution = AttributionResolver.current(user_id=user_id, session_id=session_id)`
+3. `api_key = manager.keys.key_for(attribution.user_id)`; `acall_kwargs` uses `akey_for`
+4. `model_str, api_base = gateway.route(model)`
+5. `extra_headers = {**kwargs.pop("extra_headers", {}), **gateway.attribution_headers(attribution)}`. Agent Kernel's
+   keys are written last. A caller's `Authorization`, `api-key` and `x-api-key` (any case) are dropped from
+   `extra_headers` and `headers` first: LiteLLM's request headers override the SDK's, so they would win over `api_key`.
+6. `kwargs` is deep-merged with `gateway.attribution_body(attribution)`, Agent Kernel's keys written last.
+7. `stream_options.include_usage = True` when `stream=True`.
+8. `model`, `api_key` and `api_base` are set last, over anything the caller passed, and `base_url` is dropped from
    the caller's kwargs.
 
 **Agent Kernel's values always win.** Bindings forward the framework's own kwargs. openai-agents 0.20.0, for example,
@@ -541,45 +547,84 @@ another key's budget. A caller's `base_url` is dropped rather than relied on: Li
   - Agentgateway's first-call 401 retry happens here.
 - Nothing is set on the `litellm` module: no `litellm.api_key`, no `litellm.headers`.
 
-**Agent Kernel's own calls**, switched when `CostManager.get()` is not `None`:
+**Agent Kernel's own calls**, switched by `GatewayLiteLLM.if_enabled()`: the client on `CostManager.get()` with a `cost`
+block, else `None` and the existing `litellm` call:
 
 - `core/multimodal/hooks.py:74`, `:98`: `await GatewayLiteLLM().acompletion(...)`. These run inside a run, so attribution
   comes from context.
 - `core/multimodal/tools.py:78`: `GatewayLiteLLM().completion(...)`. It runs inside a tool, in context; a CrewAI sync
   tool loses context (design.md).
 - `integration/thread/naming.py:122`: `ThreadNamingStrategy._complete` runs before `Runtime`.
-  - `ThreadRecorder.pre_run` passes `user_id=AttributionResolver.user_id_of(principal)` and `session_id`.
-  - `_complete` gains `user_id` and `session_id` keyword arguments, default `None`. A bring-your-own strategy that
-    overrides `_complete` without them keeps working without cost, and with cost it fails closed
-    (`GatewayAttributionError`), which falls back to the prompt-prefix name (`naming.py`'s existing fallback).
+  - `ThreadRecorder.pre_run` wraps thread creation in
+    `ThreadNamingStrategy.attributed(AttributionResolver.user_id_of(principal), session_id)`, a context manager over a
+    module `ContextVar`. Passing the user through `generate_name` instead would break the documented custom strategies
+    that override `generate_name(prompt)` and call `self._complete(instruction)`; with the context they are attributed
+    with no change.
+  - `_complete` gains `user_id` and `session_id` keyword arguments, default `None`; given, they win over the context.
+    A bring-your-own strategy that overrides `_complete` itself keeps working without cost (its own call is not routed).
+    With cost and no user, the call fails closed (`GatewayAttributionError`), which falls back to the prompt-prefix
+    name (`naming.py`'s existing fallback).
 
 **Framework bindings** (`framework/<fw>/cost.py`), exported lazily from `agentkernel.<fw>`.
 
 - Each binding replaces the place where its framework **makes** the LiteLLM call, not only where it builds the
   arguments. The call itself goes through `GatewayLiteLLM.completion` / `acompletion`, so every binding gets the
   gateway's status and message, the redacted key and Agentgateway's first-call retry.
-- Where a framework calls through a client object that has LiteLLM's `completion` / `acompletion` shape, the binding
-  hands it `GatewayLiteLLM` as that client. Where it calls `litellm` inside a method, the binding overrides that
-  method.
-- The seams were verified for headers at older versions (`research/framework-bindings.md`). plan.md's bindings
-  iteration re-verifies each at the `uv.lock` version **[verify]**.
+- `GatewayLiteLLMModule` (`cost/client.py`) stands in for the `litellm` module: its `completion` / `acompletion` go
+  through `GatewayLiteLLM()`, resolved per call, and any other attribute is litellm's own.
+  - Where a framework keeps the module on a client attribute, the binding hands it an instance (smolagents,
+    LangChain).
+  - Where a framework calls the module global inside a method, the binding's method is that installed method rebuilt
+    over a copy of its globals with `litellm` replaced (`GatewayLiteLLMModule.rebound`; openai-agents, CrewAI). A
+    binding follows the framework's patch releases instead of a copy of its code.
+  - `rebound` refuses, at import, a method that no longer reads a `litellm` global or has a closure.
+  - The globals are copied once. None of the rebuilt methods assigns an attribute of `litellm` (checked in their
+    bytecode), so the module state they set elsewhere still reaches the real module.
+- Every seam was re-verified at the `uv.lock` version in plan.md's bindings iterations (4.4 and 4.5); the older
+  research is `research/framework-bindings.md`.
 
 | Framework (locked) | Binding | Where the call is made |
 |---|---|---|
-| openai-agents 0.20.0 | `GatewayLitellmModel(LitellmModel)` | `_fetch_response`, whose `litellm.acompletion` call becomes `GatewayLiteLLM.acompletion` |
-| google-adk 2.13.0 | `GatewayLiteLLMClient(LiteLLMClient)`, passed as `LiteLlm(llm_client=...)` | `acompletion` / `completion`, delegating to `GatewayLiteLLM` |
-| smolagents 1.26.0 | `GatewayLiteLLMModel(LiteLLMModel)` | `create_client()` returns `GatewayLiteLLM`; `generate` / `generate_stream` call `self.client.completion` |
-| crewai 1.15.28 | `GatewayCrewLLM(LLM)` with `is_litellm=True` | the non-streaming and streaming handlers that call `litellm.completion` / `acompletion` |
-| agent-framework-core 1.26.0 | `GatewayChatClient(BaseChatClient)` | `_inner_get_response`, over `GatewayLiteLLM.acompletion` |
-| langchain / langgraph | `GatewayChatLiteLLM(ChatLiteLLM)` from `langchain-litellm` (added to the `langgraph` extra) | its `client` set to `GatewayLiteLLM`, which `completion_with_retry` / `acompletion_with_retry` call |
+| openai-agents 0.20.0 | `GatewayLitellmModel(LitellmModel)` | `_fetch_response` calls the module global `litellm.acompletion` (`agents/extensions/models/litellm_model.py:654`) with the framework's `api_key` / `base_url` (`:671-672`); `get_response` and `stream_response` both go through it. The binding's `_fetch_response` is the installed method rebuilt over a `litellm` whose `acompletion` is `GatewayLiteLLM.acompletion`, so it follows 0.20.x patches instead of a copy; importing it fails if the method stops calling the module's `litellm` |
+| google-adk 2.13.0 | `GatewayLiteLLMClient(LiteLLMClient)`, passed as `LiteLlm(model=..., llm_client=GatewayLiteLLMClient())` | `LiteLLMClient.acompletion` / `completion` (`google/adk/models/lite_llm.py:1165-1222`), called at `:4363` (stream) and `:4631`, delegating to `GatewayLiteLLM` |
+| smolagents 1.26.0 | `GatewayLiteLLMModel(LiteLLMModel)` | `ApiModel` sets `self.client = create_client()`, which returns `GatewayLiteLLMModule()` instead of `litellm` (`smolagents/models.py:1255`); `generate` (`:1287`) and `generate_stream` (`:1330`) call `self.client.completion` |
+| crewai 1.15.28 | `GatewayCrewLLM(LLM)`, always `is_litellm=True`, so a model CrewAI would hand to a native SDK still goes through the gateway; CrewAI's `llm_overlay` remap (applied only when `cls is LLM`) does not apply to it | `_handle_streaming_response` (`crewai/llm.py:819`), `_handle_non_streaming_response` (`:1260`), `_ahandle_non_streaming_response` (`:1415`) and `_ahandle_streaming_response` (`:1554`) call the module global `litellm`, rebuilt after `_ensure_litellm()` (`:129`) has loaded it. `__copy__` / `__deepcopy__` keep the class (CrewAI's rebuild a plain `LLM`, `:2564`, `:2625`) |
+| agent-framework-core 1.26.0 | `GatewayChatClient(FunctionInvocationLayer, ChatMiddlewareLayer, ChatTelemetryLayer, BaseChatClient)`: core has no LiteLLM client and `agent-framework-openai` is not locked | `_inner_get_response` (`agent_framework/_clients.py:498`), over `GatewayLiteLLM.acompletion` as a Chat Completions call: the instructions as a system message, text, images (data or URI), function calls and results; tools, `tool_choice` and the sampling options; a streamed tool call is reassembled and yielded whole. Any other content raises `ValueError` rather than being dropped |
+| langchain-litellm 0.11.1 (added to the `langgraph` extra, `>=0.3.5,<0.12`) | `GatewayChatLiteLLM(ChatLiteLLM)` | its validator sets `client = litellm` (`langchain_litellm/chat_models/litellm.py:1832`); the binding's after-validator sets `GatewayLiteLLMModule()`, which `completion_with_retry` / `acompletion_with_retry` call (`:1773`, `:1785`). Its retry is on LiteLLM's own errors, so a `GatewayError` is not retried. 0.3.5 has the same seam; its `stream()` sends one non-streaming call |
 
 - A framework whose seam cannot route the call through `GatewayLiteLLM` per call gets no binding, and that is
   documented.
-- Pydantic AI and Claude Agent SDK have no LiteLLM seam. The `run_options` route sets a per-run `Authorization` header;
-  the bindings iteration checks whether it overrides the client's own key. If it does not, these two are documented as
-  unsupported, and no binding ships for them. Even where it does, their gateway errors are not converted. That is
-  documented too.
-- A binding never stores a key on `self`: bound models are shared across runs.
+- Pydantic AI and Claude Agent SDK have no LiteLLM seam, and no binding ships for them.
+  - **Pydantic AI 2.13.0 works through run options, by hand.**
+    - A run-options factory returning `model_settings={"extra_headers": {"Authorization": f"Bearer {key}"}}`
+      overrides the client's key: pydantic-ai passes the headers to the OpenAI SDK (`pydantic_ai/models/openai.py:983`,
+      `:2391`), which merges them over its own `Authorization` (`openai/_base_client.py:470`).
+    - Checked live: a client built with one key sent the per-run one.
+    - Limits: only an OpenAI-compatible provider whose `base_url` is the gateway. The factory resolves the user's key
+      and attribution itself. A gateway refusal arrives as `openai.APIStatusError`, not converted to `GatewayError`.
+  - **Claude Agent SDK 0.2.189 is unsupported.** Per-run `options.env` overrides the CLI subprocess's environment
+    (`claude_agent_sdk/_internal/transport/subprocess_cli.py:764-768`), but the CLI that reads `ANTHROPIC_AUTH_TOKEN` /
+    `ANTHROPIC_BASE_URL` is a compiled binary (`_bundled/claude`), so the header it sends cannot be verified in source,
+    and its errors are not converted.
+- A binding never stores a key on `self`, and resolves `GatewayLiteLLM()` per call: bound models are shared across
+  runs and built before cost management is.
+- Gaps, where a framework calls LiteLLM outside the bound seam (those calls bypass the gateway and the user's budget):
+  - ADK's file uploads for OpenAI and Azure models (`_get_upload_params`, `lite_llm.py:4091`) use the provider's or the
+    environment's key.
+- Refused, where a framework would call LiteLLM outside the bound seam:
+  - CrewAI's structured output goes through `InternalInstructor`, which builds `instructor.from_litellm(completion)`
+    from `from litellm import completion` (`crewai/utilities/internal_instructor.py:70-72`; reached from `llm.py:1016`,
+    `:1221`, `:1380` and `utilities/converter.py:167`), so it cannot be rebound. `GatewayCrewLLM.call` / `acall` raise
+    `ValueError` for a `response_model` call before any request (this covers `Converter.to_pydantic`), and with a
+    `cost` block `CrewAIRunner._build_crew` raises it for `CrewAIModule(output_pydantic=..., output_json=...)` (this
+    covers `Converter.to_json`, which builds `InternalInstructor` itself). The run fails with the refusal's text.
+- smolagents' `GatewayLiteLLMModel(client=...)` raises `ValueError`: smolagents uses a given client instead of
+  `create_client()`.
+- A framework's own retry still applies to a refusal:
+  - smolagents retries an error whose text says "429" or "rate limit", up to 3 attempts from a 60 s wait
+    (`smolagents/models.py:1194`).
+  - CrewAI retries a failed task unless the error is LiteLLM's own (`crewai/agent/core.py:884`), so a refusal is repeated
+    before it reaches the caller: 9 refused calls at 1.15.28's defaults, none spent.
 
 ### Budgets (`cost/budget.py`)
 
@@ -615,10 +660,10 @@ class CostManager:
 
 - **Where it is built at startup.** "Fails at startup" (design.md) is made true by building `CostManager` in the
   processes that serve traffic, before the first request. This is the schedule precedent (`schedule/handler.py:79-87`):
-  - `CostRESTRequestHandler.get_router()`
   - `RESTAPI.build_app()`, inside `if AKConfig.get().cost is not None`, with a lazy import (`api/` may import `cost/`)
-  - `AgentRunner.run()` and `IOHandler.run()`, beside `_build_credentials()`, with a lazy in-method import (the pipeline
-    rule for optional capabilities)
+  - `AgentRunner.run()`, through `AgentRunner._build_cost()` beside `_build_credentials()`, with a lazy in-method
+    import (the pipeline rule for optional capabilities). `IOHandler.run()` serves `RESTAPI.build_app()`, so it is
+    covered there, and so is `CostRESTRequestHandler`, which `RESTAPI.build_app()` mounts.
   - Elsewhere (the CLI, an application's own process) it is built on first use, so a configuration error surfaces on
     the first LLM call there. Documented.
 - `get()` builds everything once, under the lock:
@@ -670,6 +715,10 @@ class CostRESTRequestHandler(AuthorisedRESTRequestHandler):
     - `GatewayAdminError` → 500 `{"error": "Internal server error"}`; the detail is only in the log
     - `UnsupportedCapabilityError` → 404
   - 200 body: `{"user_id", "max_budget", "duration"}`.
+  - A body that fails its own schema (a missing field, `max_budget <= 0`) gets FastAPI's 422, as the schedule
+    handler's body does. The 500 body is a `JSONResponse` with exactly `{"error": "Internal server error"}`.
+- **`GET /api/v1/cost/usage` query values** are taken as strings and parsed by `UsageQuery`, so a bad date, limit or
+  cursor is a `ValueError` → 400 rather than FastAPI's 422.
 - **`GET /api/v1/cost/usage`:**
   - Query: `session_id`, `request_id`, `start`, `end`, `user_id`, `limit`, `cursor`.
   - `user_id` defaults to the caller's. A value different from `AttributionResolver.user_id_of(principal)` → 403
@@ -772,7 +821,8 @@ class _CostConfig(BaseModel):
   fields: a stray variable fails loudly rather than enabling the capability half-configured.
 - **Extras** (`ak-py/pyproject.toml`): a new `cost` extra holding `httpx>=0.27.0,<0.29.0`,
   `litellm>=1.100.3,<2.0.0` and `cryptography>=42.0,<51.0.0` (the bounds the `auth`, `thread` and `multimodal` extras
-  already use). `langgraph` gains `langchain-litellm` for its binding.
+  already use). `langgraph` gains `langchain-litellm>=0.3.5,<0.12` for its binding (the lower bound keeps the examples
+  that already pin `<0.4.0` resolvable).
 
 ## Behavioural changes
 
@@ -810,7 +860,9 @@ class _CostConfig(BaseModel):
 | Gateway unreachable on a model call | LiteLLM `APIConnectionError`, no gateway body | unchanged: `ErrorUtil`'s CONNECTION message (no `GatewayError` is made without a gateway answer) |
 | Key creation fails | `UserKeyManager` → `GatewayAdminError`, logged with the user id | 500 `Internal server error` on every surface; the record is left pending and sent again on the next call |
 | Key store down | backend raises the driver's error | the call fails (500 path); nothing created |
-| Tampered stored key | `CredentialError` from the cipher | the call fails; logged with the user id |
+| Tampered stored key | `CredentialError` from the cipher | the call fails; logged with the user id. On `PUT /api/v1/cost/budgets`: 500 `Internal server error`, logged by the handler |
+| Gateway refuses `analyze_attachments` | `GatewayError` caught in the tool | the tool's result names the gateway's status and message, so the model can say why; the attachment description hook keeps its generic fallback |
+| Caller passes `client`, `fallbacks` or `model_list` | `GatewayLiteLLM._build` | `ValueError`, nothing sent |
 | No context, no user | `GatewayAttributionError` | the call fails; thread naming falls back |
 | Missing `cost` extra | `require_extra("cost", ...)` | `ImportError` naming `pip install agentkernel[cost]` at `CostManager.get()` |
 | Bad config | factory and validators | `AKConfigError` at startup |
@@ -843,7 +895,7 @@ New files:
 | `tests/test_cost_client.py` | `call_kwargs` per call from context; two concurrent runs never sharing a key; Agent Kernel's headers winning; a caller passing its own `api_key`, `base_url` and `metadata.session_id` still sending the user's key, the gateway's `api_base` and Agent Kernel's session; `include_usage`; `litellm` module globals untouched; `GatewayError` raised with the key redacted |
 | `tests/test_cost_errors.py` | a `GatewayError` wrapped by each framework's own exception type (openai-agents, crewai, langchain shapes) reaching `process_chat_request` as the gateway status and `{"error": msg}`, through a real adapter `run` over a fake model raising; SSE and stream chunks carrying the message; AG-UI's `RunErrorEvent`; thread recording nothing on it; a `GatewayAdminError` reaching REST, SSE, AG-UI and the queue as 500 `Internal server error`, with the detail only in the log; a framework-wrapped `GatewayAdminError` on the stream path whose detail is in neither the chunk nor `repr` of the wrapper; without cost `user_facing_error_message` unchanged (`test_error_util.py` stays green unchanged) |
 | `tests/test_cost_routes.py` | through `RESTAPI.build_app` with `static_identity`: budgets 400/401/403 (no authorizer, a denying one, a raising one)/404/500, provisioning on first change, the key never in a response; usage scoped to the caller, 403 for another user, another user's session yielding nothing, 400 for `request_id` on LiteLLM, the default window, `limit` clamped, a malformed cursor 400, `next_cursor` round-trip with the user filter re-applied and the first page's window kept when `start`/`end` change, 404 and 500; every 500 body exactly `{"error": "Internal server error"}` |
-| `tests/test_cost_manager.py` | `get()` once and `None` without the block; built by `get_router()`, `RESTAPI.build_app()` and `AgentRunner.run()`, so a bad block fails there; the startup warnings without a default budget and without an `identity` block; `usage` validation; `change_budget` order and logging; `key_for` called from inside a running event loop (a sync tool on the loop thread) working |
+| `tests/test_cost_manager.py` | `get()` once and `None` without the block; built by `RESTAPI.build_app()` and `AgentRunner.run()`, so a bad block fails there; the startup warnings without a default budget and without an `identity` block; `usage` validation; `change_budget` order and logging; `key_for` called from inside a running event loop (a sync tool on the loop thread) working |
 | `tests/test_cost_budget.py` | `BudgetChangeAuthorizerContract` over a sample allow-with-ceiling authorizer and a deny-all one: a `Decision` for every change, a ceiling refusal carrying its reason, the principal and the current budget handed in; the factory resolving a dotted path and refusing a class that is not an authorizer |
 | `tests/test_cost_litellm_live.py`, `tests/test_cost_agentgateway_live.py` | env-gated, skipped otherwise: `LLMGatewayContract` against a real LiteLLM Proxy and a real Agentgateway |
 | `tests/test_cost_bindings_<fw>.py` | one per binding, at the locked version (skipped when the framework extra is absent): the key and headers reach the call per call, from context; a recorded gateway 429 raised inside the framework's call reaches `process_chat_request` as the gateway's status and message |

@@ -126,6 +126,22 @@ class AgentRunner:
 
         CredentialManager.get()
 
+    @staticmethod
+    def _build_cost() -> None:
+        """
+        Builds cost management before the runner takes a message, when a ``cost`` block is configured.
+
+        The runner makes the model calls, so a gateway or key store that cannot be built stops the worker rather than
+        failing every run.
+
+        :raises AKConfigError: If the ``cost`` block cannot be built.
+        """
+        if AKConfig.get().cost is None:
+            return
+        from ..cost.manager import CostManager
+
+        CostManager.get()
+
     def _process_run(self, message: QueueMessage) -> None:
         """Run one unmarked request and forward the reply to the output queue with its status."""
         body = BaseRunRequest.model_validate(json.loads(message.body))
@@ -261,6 +277,7 @@ class AgentRunner:
             raise AKConfigError("the in_memory transport runs in-process: start IOHandler (single-process topology) instead of AgentRunner")
         cls._validate_credential_store(transport_type, AKConfig.get())
         cls._build_credentials()
+        cls._build_cost()
         # cls check avoids redirect loops when StreamAgentRunner.run() is reached via inheritance.
         if cls is AgentRunner:
             execution = AKConfig.get().execution

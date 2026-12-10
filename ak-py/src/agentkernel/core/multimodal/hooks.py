@@ -67,11 +67,17 @@ class MultimodalPreHook(PreHook):
 
             config = AKConfig.get()
             model_name = config.multimodal.description_model
+            # With a cost block the call goes through the LLM gateway as the run's user (imported here only:
+            # core reaches cost at its own LLM calls, nowhere else).
+            from ...cost.client import GatewayLiteLLM
+
+            gateway = GatewayLiteLLM.if_enabled()
+            acompletion = gateway.acompletion if gateway is not None else litellm.acompletion
 
             if mime_type.startswith("image/"):
                 # Use Vision model for images via LiteLLM
                 # litellm reads API keys from environment automatically (e.g. OPENAI_API_KEY)
-                response = await litellm.acompletion(
+                response = await acompletion(
                     model=model_name,
                     messages=[
                         {
@@ -95,7 +101,7 @@ class MultimodalPreHook(PreHook):
                 return description
 
             elif mime_type.startswith("application/pdf"):
-                resp = await litellm.acompletion(
+                resp = await acompletion(
                     model=model_name,
                     messages=[
                         {

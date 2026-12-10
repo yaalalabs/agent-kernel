@@ -125,7 +125,11 @@ class ConversationThreadManager:
             name_locked=name is not None,
         )
         self._log.info(f"Creating thread for session {session_id} (user {user_id})")
-        return self._store.create(thread)
+        created = self._store.create(thread)
+        # A concurrent first request for the same session_id may have won the create: the store returns its thread.
+        if created.user_id != user_id:
+            raise PermissionError(f"Thread {session_id} is not owned by user {user_id}")
+        return created
 
     def append_message(
         self,

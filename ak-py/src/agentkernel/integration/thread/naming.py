@@ -25,6 +25,9 @@ explicitly supplied (name_locked) — see docs/specs/348-conversation-thread-sup
 
 import importlib.util
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from ...core.config import AKConfig
 from ...core.util.reasoning import reasoning_off_params
@@ -36,6 +39,10 @@ _LITELLM_MISSING_WARNING = (
     "litellm is not installed — LLM-based thread naming is unavailable and thread names "
     'will fall back to a truncated prompt prefix. Install it with: uv add "agentkernel[thread]"'
 )
+
+
+# Who a naming call is charged to with cost management on: set by ThreadNamingStrategy.attributed.
+_naming_attribution: ContextVar[tuple[str | None, str | None]] = ContextVar("ak_thread_naming_attribution", default=(None, None))
 
 
 def _max_name_length() -> int:
@@ -108,18 +115,41 @@ class ThreadNamingStrategy:
             f"Message: {prompt}"
         )
 
-    def _complete(self, instruction: str) -> str:
+    @classmethod
+    @contextmanager
+    def attributed(cls, user_id: str | None, session_id: str | None) -> Iterator[None]:
+        """
+        Who a naming call made inside the block is charged to, with cost management on. ThreadRecorder sets it around
+        thread creation, which runs before the agent's run, so ``_complete`` (and a custom ``generate_name`` calling
+        it) is attributed without any change to their signatures.
+        :param user_id: The gateway user (``issuer|subject``).
+        :param session_id: The thread's session id.
+        """
+        token = _naming_attribution.set((user_id, session_id))
+        try:
+            yield
+        finally:
+            _naming_attribution.reset(token)
+
+    def _complete(self, instruction: str, *, user_id: str | None = None, session_id: str | None = None) -> str:
         """
         Make the naming LLM call via LiteLLM using thread.naming.model. API
         keys are read from the environment (LiteLLM convention). Reusable by
-        custom strategies for their own naming logic.
+        custom strategies for their own naming logic. With a cost block the
+        call goes through the LLM gateway, charged to ``user_id`` (else the
+        user ``attributed`` set); with neither, it fails closed and
+        ``generate_name`` falls back to the prompt prefix.
         :param instruction: The instruction to send to the model.
+        :param user_id: The gateway user to charge; wins over ``attributed``.
+        :param session_id: The session to record; wins over ``attributed``.
         :return: The model's reply text.
         """
         import litellm  # optional dependency — imported lazily so naming degrades to the fallback without it
 
+        from ...cost.client import GatewayLiteLLM
+
         model = AKConfig.get().thread.naming.model
-        response = litellm.completion(
+        kwargs = dict(
             model=model,
             messages=[{"role": "user", "content": instruction}],
             max_tokens=50,
@@ -127,6 +157,12 @@ class ThreadNamingStrategy:
             **reasoning_off_params(model),
             drop_params=True,
         )
+        gateway = GatewayLiteLLM.if_enabled()
+        if gateway is None:
+            response = litellm.completion(**kwargs)
+        else:
+            attributed_user, attributed_session = _naming_attribution.get()
+            response = gateway.completion(**kwargs, user_id=user_id or attributed_user, session_id=session_id or attributed_session)
         return response.choices[0].message.content or ""
 
     @staticmethod

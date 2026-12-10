@@ -14,3 +14,12 @@ except importlib.metadata.PackageNotFoundError:
     __version__ = "0.1.0"
 
 from .maf import MAFModule, MAFToolBuilder
+
+
+def __getattr__(name):
+    """The cost binding loads on first use, so importing the adapter never loads cost management or litellm."""
+    if name == "GatewayChatClient":
+        from .cost import GatewayChatClient
+
+        return GatewayChatClient
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

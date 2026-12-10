@@ -1,5 +1,6 @@
 import datetime
 import decimal
+import threading
 from unittest.mock import MagicMock
 
 import pytest
@@ -169,6 +170,22 @@ class TestThreadRecorder:
         manager.store_attachments.assert_not_called()
         manager.get_or_create_thread.assert_not_called()
 
+    def test_a_thread_another_user_created_first_keeps_none_of_this_turn(self, monkeypatch):
+        """A create lost to a concurrent first request by another user: its files are deleted, nothing is appended."""
+        manager = MagicMock()
+        attachments = [ThreadAttachment(attachment_id="att-1", name="a.png", mime_type="image/png")]
+        manager.store_attachments.return_value = ([AgentRequestText(prompt="hi")], attachments)
+        manager.get_or_create_thread.side_effect = PermissionError("Thread s1 is not owned by user u1")
+        storage = MagicMock()
+        monkeypatch.setattr("agentkernel.integration.thread.recorder.AttachmentStorageManager", storage)
+
+        with pytest.raises(PermissionError, match="not owned"):
+            ThreadRecorder(manager).pre_run(BaseRunRequest(prompt="hi", session_id="s1", principal=U1), [AgentRequestText(prompt="hi")])
+
+        storage.assert_called_once_with("s1")
+        storage.return_value.delete_attachments.assert_called_once_with(["att-1"])
+        manager.append_message.assert_not_called()
+
     def test_store_attachments_rejection_fires_before_thread_creation(self):
         manager = MagicMock()
         manager.store_attachments.side_effect = ValueError("attachments need multimodal")
@@ -236,6 +253,20 @@ class TestAgentThreadRequestHandler:
         assert body == {"result": "agent says hi", "session_id": "s1"}
         messages = thread_enabled.get_messages("s1").messages
         assert [(m.role, m.content) for m in messages] == [("user", "hi there"), ("assistant", "agent says hi")]
+
+    @pytest.mark.asyncio
+    async def test_pre_run_runs_off_the_event_loop(
+        self, thread_enabled: ConversationThreadManager, registered_agent: DummyAgent, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # pre_run names the thread with a blocking LLM call (and, with cost on, key provisioning and a retry sleep).
+        handler = AgentThreadRequestHandler()
+        handler.chat_service = FakeChatService()
+        original, threads = handler._recorder.pre_run, []
+        monkeypatch.setattr(handler._recorder, "pre_run", lambda *a: threads.append(threading.get_ident()) or original(*a))
+
+        await handler._run_with_recording(BaseRunRequest(prompt="hi", session_id="s1", principal=U1, agent=registered_agent.name))
+
+        assert threads and threads[0] != threading.get_ident()
 
     @pytest.mark.asyncio
     async def test_a_gateway_refusal_keeps_its_status_and_records_no_assistant_message(self, thread_enabled, registered_agent):

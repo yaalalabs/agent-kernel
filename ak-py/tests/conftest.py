@@ -383,3 +383,113 @@ def mcp_asgi_transport():
         return StreamableHttpTransport("http://mcp.test/", auth=auth, httpx_client_factory=factory)
 
     return _transport
+
+
+@pytest.fixture
+def gateway_cost(monkeypatch):
+    """A process with cost management, its gateway calls recorded instead of sent (#954, the framework bindings).
+
+    ``CostManager.get`` returns a manager over a fake gateway (it routes ``m`` to ``gw/m`` at ``GATEWAY_BASE`` and
+    adds ``x-ak-session-id`` / ``x-ak-request-id``) and an empty in-memory key store. ``litellm.completion`` and
+    ``acompletion`` are replaced: each call is recorded in ``fake.calls`` and answered with the next queued reply
+    (``fake.reply(text=..., calls=[(id, name, arguments)])`` or ``fake.refuse()``), else ``ok``. A reply to
+    ``stream=True`` comes as chunks: the text in two deltas and each call's arguments in fragments, only the first
+    carrying its id and name, then a closing chunk with the usage, as a gateway streams them.
+    """
+    litellm = pytest.importorskip("litellm")
+    from litellm.types.utils import ModelResponse, ModelResponseStream, Usage
+
+    from agentkernel.core.config import _CostGatewayConfig
+    from agentkernel.cost import CostManager, GatewayCapabilities, GatewayLiteLLM, InMemoryUserKeyStore, LLMGateway, UserKeyManager
+    from agentkernel.cost.model import UserKey
+    from agentkernel.identity.credential.store import CredentialCipher
+
+    class _Gateway(LLMGateway):
+        capabilities = GatewayCapabilities(user_keys=True)
+
+        def route(self, model):
+            return f"gw/{model}", _GatewayFake.GATEWAY_BASE
+
+        def attribution_headers(self, attribution):
+            return {"x-ak-session-id": attribution.session_id or "", "x-ak-request-id": attribution.request_id or ""}
+
+        def attribution_body(self, attribution):
+            return {}
+
+        def error_from(self, error):
+            return self._envelope_error(error)
+
+        def create_user_key(self, user_id, budget, key):
+            return UserKey(key=key, alias=self.alias_for(user_id))
+
+    class _GatewayFake:
+        GATEWAY_BASE = "http://gateway.localhost:4000/v1"
+        REFUSAL = "Budget exceeded for key {key}"
+
+        def __init__(self):
+            self.calls: list[dict] = []
+            self._replies: list = []
+            gateway = _Gateway(_CostGatewayConfig(type="x", base_url="http://gateway.localhost:4000"))
+            self.manager = CostManager(gateway, UserKeyManager(gateway, InMemoryUserKeyStore(CredentialCipher(bytes(32))), None), None)
+
+        def reply(self, text: str | None = None, calls=()):
+            self._replies.append((text, list(calls)))
+
+        def refuse(self):
+            self._replies.append("refuse")
+
+        def key_of(self, user_id: str) -> str | None:
+            return self.manager.keys.known_key(user_id)
+
+        def completion(self, **kwargs):
+            self.calls.append(kwargs)
+            reply = self._replies.pop(0) if self._replies else ("ok", [])
+            if reply == "refuse":
+                body = {"message": self.REFUSAL.format(key=kwargs["api_key"])}
+                raise litellm.RateLimitError(message="OpenAIException - budget exceeded", model="m", llm_provider="openai", body=body)
+            text, calls = reply
+            return self._chunks(text, calls) if kwargs.get("stream") else self._response(text, calls)
+
+        async def acompletion(self, **kwargs):
+            response = self.completion(**kwargs)
+            if not kwargs.get("stream"):
+                return response
+
+            async def chunks():
+                for chunk in response:
+                    yield chunk
+
+            return chunks()
+
+        @staticmethod
+        def _response(text, calls):
+            tool_calls = [{"id": i, "type": "function", "function": {"name": n, "arguments": a}} for i, n, a in calls] or None
+            message = {"role": "assistant", "content": text, "tool_calls": tool_calls}
+            choice = {"index": 0, "finish_reason": "tool_calls" if calls else "stop", "message": message}
+            return ModelResponse(id="resp-1", model="gw/m", choices=[choice], usage=Usage(prompt_tokens=3, completion_tokens=2, total_tokens=5))
+
+        @staticmethod
+        def _chunks(text, calls):
+            def chunk(delta, finish_reason=None, **extra):
+                return ModelResponseStream(id="resp-1", model="gw/m", choices=[{"index": 0, "delta": delta, "finish_reason": finish_reason}], **extra)
+
+            chunks = [chunk({"role": "assistant", "content": part}) for part in (text[: len(text) // 2], text[len(text) // 2 :])] if text else []
+            for index, (call_id, name, arguments) in enumerate(calls):
+                chunks.append(
+                    chunk(
+                        {"tool_calls": [{"index": index, "id": call_id, "type": "function", "function": {"name": name, "arguments": arguments[:2]}}]}
+                    )
+                )
+                chunks.append(chunk({"tool_calls": [{"index": index, "function": {"arguments": arguments[2:]}}]}))
+            chunks.append(chunk({}, "tool_calls" if calls else "stop", usage=Usage(prompt_tokens=3, completion_tokens=2, total_tokens=5)))
+            return chunks
+
+    fake = _GatewayFake()
+    InMemoryUserKeyStore._entries.clear()
+    monkeypatch.setattr(CostManager, "get", classmethod(lambda cls: fake.manager))
+    monkeypatch.setattr(GatewayLiteLLM, "_RETRY_AFTER", 0)
+    monkeypatch.setattr(litellm, "completion", fake.completion)
+    monkeypatch.setattr(litellm, "acompletion", fake.acompletion)
+    yield fake
+    fake.manager.gateway.close()
+    InMemoryUserKeyStore._entries.clear()
