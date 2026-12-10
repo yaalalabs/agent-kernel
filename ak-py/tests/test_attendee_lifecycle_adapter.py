@@ -701,6 +701,14 @@ class TestJoin:
         }
         assert EDGE_SAMPLE_RATE == 24000
 
+    def test_a_join_is_remembered_so_its_socket_may_come_before_its_joined_webhook(self, attendee):
+        adapter = _adapter()
+
+        asyncio.run(adapter.join("https://meet.google.com/abc-defg-hij", "Max"))
+
+        (body,) = attendee.created
+        assert body["metadata"]["ak_media_nonce"] in adapter._issued
+
     def test_each_join_has_a_fresh_nonce_and_so_a_fresh_token(self, attendee):
         adapter = _adapter()
 
@@ -1041,6 +1049,75 @@ class TestMediaSocket:
         _parse(_Request(_state_change("post_processing", "meeting_ended", old_state="joined_recording")), adapter)
 
         assert NONCE in adapter._ended
+
+    @pytest.mark.parametrize(
+        ("sent_here", "edge_built", "opens_the_call"),
+        [
+            (True, False, True),  # Attendee opened the socket before it sent the joined webhook: the call is new
+            (False, False, False),  # a restart: the call is under way
+            (True, True, False),  # the join's edge stopped while the bot stayed: the call is under way
+        ],
+    )
+    def test_a_socket_with_no_edge_opens_the_call_only_when_it_came_before_the_joined_webhook(
+        self, served, caplog, sent_here, edge_built, opens_the_call
+    ):
+        from agentkernel.pipeline.transport.in_memory import InMemoryTransport
+
+        InMemoryTransport.reset()
+        adapter, client, _, url = served
+        if sent_here:
+            adapter._issued.append(NONCE)
+        if edge_built:
+            adapter._built.append(NONCE)
+        will_open = []
+
+        def create_edge(session_id):
+            edge = AttendeeLifecycleAdapter.create_edge(adapter, session_id)
+            will_open.append(not edge._opened)  # before any socket attaches: an edge that is not yet opened sends the opening
+            return edge
+
+        adapter.create_edge = create_edge
+
+        with caplog.at_level("INFO", logger="ak.integration.attendee"):
+            with client.websocket_connect(url()) as websocket:
+                websocket.send_text(_mixed_audio(bot_id="bot_1"))
+                _wait_until(lambda: getattr(StatefulEdgeRegistry.get(SESSION), "_link", None) is not None)
+                edge = StatefulEdgeRegistry.get(SESSION)
+        asyncio.run_coroutine_threadsafe(edge.stop(), edge._loop).result(5)
+        InMemoryTransport.reset()
+
+        assert will_open == [opens_the_call]
+        assert ("which came before the joined webhook" in caplog.text) is opens_the_call
+        assert ("the process restarted?" in caplog.text) is not opens_the_call
+
+    def test_a_socket_reconnecting_as_the_bot_leaves_starts_no_edge(self, served, caplog):
+        """The edge closes its socket as the bot leaves, and Attendee reconnects at once, before its stop webhook arrives."""
+        adapter, client, edge, url = served
+        run = edge()
+        starts: list[str] = []
+        adapter.bind_host(starts.append)
+
+        with client.websocket_connect(url()) as websocket:
+            _wait_until(lambda: run.edge._link is not None)
+            asyncio.run(run.edge.leave())
+            with pytest.raises(WebSocketDisconnect):
+                websocket.receive_text()  # the edge closed it as it ended
+
+        with caplog.at_level("INFO", logger="ak.integration.attendee"):
+            assert self._closed_after_accept(client, url(), _mixed_audio()) == 1008
+
+        assert starts == []
+        assert "that join has ended" in caplog.text
+
+    def test_a_socket_that_drops_mid_call_leaves_the_join_open_for_the_next_socket(self, served):
+        adapter, client, edge, url = served
+        run = edge()
+
+        with client.websocket_connect(url()):
+            _wait_until(lambda: run.edge._link is not None)
+        _wait_until(lambda: run.edge._link is None)
+
+        assert NONCE not in adapter._ended
 
     def test_a_second_socket_replaces_and_closes_the_first(self, served):
         _, client, edge, url = served
