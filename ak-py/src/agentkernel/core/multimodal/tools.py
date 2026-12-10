@@ -16,6 +16,7 @@ from collections.abc import Callable
 from ..config import AKConfig
 from ..model import AccessLevel, SystemTool
 from ..tool import ToolContext
+from ..util.error_util import GatewayError
 from .storage import AttachmentStorageManager
 
 _log = logging.getLogger("ak.multimodal.tools")
@@ -85,6 +86,10 @@ def analyze_attachments(attachment_ids: list[str], prompt: str) -> str:
         )
         return response.choices[0].message.content.strip()
 
+    except GatewayError as e:
+        # The gateway's own reason (a budget refusal, say), already redacted, so the model can tell the user why.
+        _log.warning(f"The LLM gateway refused attachment analysis: {e.status_code} {e.message}")
+        return f"Attachment analysis was refused by the LLM gateway ({e.status_code}): {e.message}"
     except Exception as e:
         _log.exception("Error analyzing attachments")
         return "Failed to analyze attachments. Please try again later."

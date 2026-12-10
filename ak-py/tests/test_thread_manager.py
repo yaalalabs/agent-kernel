@@ -80,6 +80,16 @@ class TestConversationThreadManager:
 
         assert thread_enabled.get_thread("s1").name == "Hello"
 
+    def test_a_create_lost_to_another_user_is_refused(self, thread_enabled):
+        """Two users' first requests for one session_id: the loser's ownership check ran before the winner's create."""
+        thread_enabled.get_or_create_thread("s1", "u1", first_prompt="Hello")
+
+        with patch.object(InMemoryThreadStore, "load_metadata", return_value=None):
+            with pytest.raises(PermissionError, match="Thread s1 is not owned by user u2"):
+                thread_enabled.get_or_create_thread("s1", "u2", first_prompt="Mine now")
+
+        assert thread_enabled.get_thread("s1").user_id == "u1"
+
     def test_explicit_name_wins_over_prompt(self, thread_enabled):
         thread = thread_enabled.get_or_create_thread("s1", "u1", name="My thread", first_prompt="Hello world")
         assert thread.name == "My thread"

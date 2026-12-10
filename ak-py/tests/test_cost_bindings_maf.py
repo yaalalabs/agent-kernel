@@ -75,6 +75,21 @@ class TestTheCallGoesThroughTheGateway:
         assert second["messages"][-1] == {"role": "tool", "tool_call_id": "call-1", "content": "5"}
         assert second["messages"][-2]["content"] is None
 
+    @pytest.mark.parametrize("mode", ["auto", "required"])
+    def test_allowed_tools_limits_the_tools_sent(self, mode):
+        @maf_tool
+        def other(a: int) -> int:
+            """Another tool."""
+            return a
+
+        kwargs = GatewayChatClient._kwargs_of({"tools": [add, other], "tool_choice": {"mode": mode, "allowed_tools": ["add"]}})
+        assert [tool["function"]["name"] for tool in kwargs["tools"]] == ["add"]
+        assert kwargs["tool_choice"] == mode and "allowed_tools" not in kwargs
+
+    def test_without_allowed_tools_every_tool_is_sent(self):
+        kwargs = GatewayChatClient._kwargs_of({"tools": [add, {"type": "function", "function": {"name": "raw"}}], "tool_choice": "auto"})
+        assert [tool["function"]["name"] for tool in kwargs["tools"]] == ["add", "raw"]
+
     @pytest.mark.asyncio
     async def test_a_model_named_in_the_options_wins(self, gateway_cost):
         _in_run(ALICE)

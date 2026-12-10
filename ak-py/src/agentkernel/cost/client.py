@@ -28,6 +28,9 @@ class GatewayLiteLLM:
     # Agentgateway applies writes asynchronously, so a key created a moment ago can get 401 on its first call.
     _RETRY_AFTER: ClassVar[float] = 2.0
     _NEW_KEY_WINDOW: ClassVar[float] = 10.0
+    # Caller kwargs that would send a call around the gateway: their own client, other deployments, a direct fallback.
+    _ROUTING_KWARGS: ClassVar[tuple[str, ...]] = ("client", "fallbacks", "model_list")
+    _CREDENTIAL_HEADERS: ClassVar[frozenset[str]] = frozenset({"authorization", "api-key", "x-api-key"})
 
     def __init__(self, manager: "CostManager | None" = None):
         """
@@ -73,10 +76,15 @@ class GatewayLiteLLM:
         return self._build(attribution, await self._manager.keys.akey_for(attribution.user_id), model, kwargs)
 
     def _build(self, attribution: Attribution, key: str, model: str, kwargs: dict[str, Any]) -> dict[str, Any]:
+        for name in self._ROUTING_KWARGS:
+            if kwargs.get(name):
+                raise ValueError(f"{name} can't be used with cost management: it would send the call around the LLM gateway")
         gateway = self._manager.gateway
         route, api_base = gateway.route(model)
         built = self._merged(dict(kwargs), gateway.attribution_body(attribution))
-        built["extra_headers"] = {**(kwargs.get("extra_headers") or {}), **gateway.attribution_headers(attribution)}
+        if kwargs.get("headers"):
+            built["headers"] = self._without_credentials(kwargs["headers"])
+        built["extra_headers"] = {**self._without_credentials(kwargs.get("extra_headers") or {}), **gateway.attribution_headers(attribution)}
         if built.get("stream"):
             built["stream_options"] = {**(built.get("stream_options") or {}), "include_usage": True}
         # Agent Kernel's values always win: a framework forwards its own api_key and base_url, which would send the call
@@ -84,6 +92,11 @@ class GatewayLiteLLM:
         built.pop("base_url", None)
         built.update(model=route, api_key=key, api_base=api_base)
         return built
+
+    @staticmethod
+    def _without_credentials(headers: dict[str, Any]) -> dict[str, Any]:
+        """``headers`` without a credential of the caller's, which would win over the user's key."""
+        return {name: value for name, value in headers.items() if name.lower() not in GatewayLiteLLM._CREDENTIAL_HEADERS}
 
     @classmethod
     def _merged(cls, base: dict[str, Any], ours: dict[str, Any]) -> dict[str, Any]:
