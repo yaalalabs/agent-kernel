@@ -349,6 +349,27 @@ class TestGate:
         assert tool_filter.reasons == {"purge": "Tool 'purge' is denied for agent 'assistant'"}
 
     @pytest.mark.asyncio
+    async def test_a_run_asks_the_authorizer_for_the_level_once(self, runtime, agent, monkeypatch):
+        # Admitted at a level, and its three tools (one refused, with its reason) decided from that answer: a
+        # policy engine is a round trip per question.
+        from agentkernel.identity.authz.static import StaticAuthorizer
+
+        asked: list[str] = []
+        agent_level = StaticAuthorizer.agent_level
+
+        async def counting(self, principal, agent_id):
+            asked.append(agent_id)
+            return await agent_level(self, principal, agent_id)
+
+        monkeypatch.setattr(StaticAuthorizer, "agent_level", counting)
+
+        await _run(runtime, agent, runtime.sessions().new("s1"), principal=_user(subject="carol"))
+
+        _, tool_filter, _ = agent.runner.seen[0]
+        assert set(tool_filter.reasons) == {"create", "purge"}
+        assert asked == ["assistant"]
+
+    @pytest.mark.asyncio
     async def test_the_filter_is_resolved_for_the_principal_of_each_run(self, runtime, agent):
         await _run(runtime, agent, runtime.sessions().new("s1"), principal=_user())
         await _run(runtime, agent, runtime.sessions().new("s2"), principal=_user(subject="carol"))

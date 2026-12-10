@@ -71,7 +71,7 @@ const GROUPS: Group[] = [
     name: 'Guard',
     title: 'Guard with your identity provider and your policies',
     sets: [
-      { title: 'Identity', roles: ['Identity'] },
+      { title: 'Identity and access', roles: ['Identity', 'Authorization'] },
       { title: 'Secrets', roles: ['Secrets'] },
       { title: 'Guardrails', roles: ['Guardrail'] },
       { title: 'Sandboxes', roles: ['Sandbox'] },

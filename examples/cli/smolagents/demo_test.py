@@ -25,9 +25,5 @@ async def test_first_question(test_client):
 
 @pytest.mark.order(2)
 async def test_follow_up_question(test_client):
-    await test_client.send(
-        "Which South Asian countries co-hosted that tournament?, answer with only the country names and make sure to mention all of the co-hosting countries"
-    )
-    await test_client.expect(
-        ["Sri Lanka, India and Pakistan", "India, Pakistan and Sri Lanka", "India, Pakistan, Sri Lanka"]
-    )
+    await test_client.send("Who captained that team? Answer with only the captain's name.")
+    await test_client.expect(["Arjuna Ranatunga"])

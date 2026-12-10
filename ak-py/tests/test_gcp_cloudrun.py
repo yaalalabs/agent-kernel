@@ -15,7 +15,7 @@ import pytest
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
-from agentkernel.core.config import _ExecutionConfig, _QueuesConfig
+from agentkernel.core.config import _CredentialsConfig, _ExecutionConfig, _QueuesConfig
 from agentkernel.core.model import ExecutionMode
 from agentkernel.core.util.factory import AKConfigError
 from agentkernel.deployment.gcp import CloudRun, CloudRunAgentRunner
@@ -165,13 +165,14 @@ class TestCloudRunAgentRunner:
         assert TestClient(CloudRunAgentRunner.build_app(self._Receiver())).get("/health").json() == {"status": "ok"}
 
     @staticmethod
-    def _configure_runner(monkeypatch, transport: str, mode=None, message_type=None, session_type="redis"):
+    def _configure_runner(monkeypatch, transport: str, mode=None, message_type=None, session_type="redis", credentials=None):
         config = SimpleNamespace(
             execution=_ExecutionConfig(
                 mode=mode, message_type=message_type, queues=_QueuesConfig(type=transport, pubsub={}, input={"max_receive_count": 4})
             ),
             api=SimpleNamespace(host="127.0.0.1", port=8123),
             session=SimpleNamespace(type=session_type),
+            identity=SimpleNamespace(credentials=credentials) if credentials is not None else None,
         )
         monkeypatch.setattr("agentkernel.core.config.AKConfig.get", classmethod(lambda cls: config))
 
@@ -218,4 +219,29 @@ class TestCloudRunAgentRunner:
         self._configure_runner(monkeypatch, "pubsub", session_type="in_memory")
         with pytest.raises(AKConfigError, match="shared session store"):
             CloudRunAgentRunner.run()
+        assert served == {}
+
+    def test_run_refuses_a_credential_store_the_accepting_service_does_not_share(self, monkeypatch, served):
+        # What AgentRunner.run() refuses for a pull consumer (#603): the service that keeps a request's credential
+        # is never the one that runs its agent here.
+        self._configure_runner(monkeypatch, "pubsub", credentials=_CredentialsConfig(store={"type": "in_memory"}))
+        with pytest.raises(AKConfigError, match="identity.credentials.store.type in_memory cannot work on the pubsub transport"):
+            CloudRunAgentRunner.run()
+        assert served == {}
+
+    def test_run_builds_the_credentials_capability_before_it_serves(self, monkeypatch, served):
+        # A runner service authenticates nobody, so nothing else builds the capability until a run first asks for a
+        # token. A block that cannot be built (here an encryption key that is not set) stops the service instead.
+        from agentkernel.identity.credential.manager import CredentialManager
+
+        block = _CredentialsConfig(store={"type": "redis", "redis": {}}, encryption_key="AK_TEST_CLOUDRUN_CREDENTIAL_KEY")
+        self._configure_runner(monkeypatch, "pubsub", credentials=block)
+        monkeypatch.delenv("AK_TEST_CLOUDRUN_CREDENTIAL_KEY", raising=False)
+        CredentialManager.reset()
+
+        try:
+            with pytest.raises(AKConfigError, match="identity.credentials.encryption_key: secret 'AK_TEST_CLOUDRUN_CREDENTIAL_KEY' not found"):
+                CloudRunAgentRunner.run()
+        finally:
+            CredentialManager.reset()
         assert served == {}

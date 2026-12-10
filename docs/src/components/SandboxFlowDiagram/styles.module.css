@@ -545,6 +545,10 @@
   filter: invert(1);
 }
 
+.providerLogoImgMono {
+  filter: var(--ak-mono-filter);
+}
+
 .providerName {
   margin: 0;
   font-size: 0.875rem;

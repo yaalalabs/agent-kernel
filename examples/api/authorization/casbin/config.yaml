@@ -1,0 +1,27 @@
+# Who may call. The static provider maps one credential to one principal. The credential VALUES are not
+# written here: each key names a secret resolved when the app starts (an environment variable by default),
+# so export ALICE_TOKEN and BOB_TOKEN before `python app.py` and send that value as the bearer token.
+identity:
+  provider:
+    type: static
+    static:
+      principals:
+        ALICE_TOKEN:
+          subject: alice
+          groups: [support]
+        BOB_TOKEN:
+          subject: bob
+          groups: [finance]
+
+# What each caller may do: Casbin decides, in this process, from model.conf and policy.csv. Both are read
+# once at startup, relative to the working directory.
+authorization:
+  type: casbin
+  casbin:
+    model: model.conf
+    policy: policy.csv
+    # The tool policy is Open Agent Kernel's, the same under every authorizer: `refund` is offered at the
+    # admin level only, and any other tool at read.
+    tools:
+      - agent: triage
+        tiers: {refund: admin}

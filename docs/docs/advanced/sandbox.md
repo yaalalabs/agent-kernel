@@ -184,7 +184,7 @@ profiles:
 The mode is validated at startup against the provider's declared lifecycle capabilities
 (`provisions` / `attaches_external`), in both directions:
 
-| Profile mode | Provider can only provision (`e2b`, `daytona`, `local_subprocess`) | Provider supports both (`docker`, `kubernetes`) | Provider is attach-only (`ec2_ssm`) |
+| Profile mode | Provider can only provision (`e2b`, `daytona`, `boxd`, `local_subprocess`) | Provider supports both (`docker`, `kubernetes`) | Provider is attach-only (`ec2_ssm`) |
 |---|---|---|---|
 | `managed` (default) | OK | OK (`attach_to` must be unset) | **rejected** — attach-only providers require `environment: attached` |
 | `attached` | **rejected** — cannot attach to an existing environment | OK (`attach_to` required) | OK (`attach_to` required) |
@@ -271,6 +271,7 @@ image with a read-only root filesystem and no installer binaries.
 | `docker` | Enforced (`network_mode: none`). | Not enforceable; fails closed under `strict`. |
 | `e2b` | Enforced. | Enforced: a deny-all `deny_out` + `allow_out` exceptions (verified by the live egress gate). |
 | `daytona` | Enforced. | Mapped to Daytona's CIDR allow list; **not yet verified** for domain entries such as `pypi.org`. |
+| `boxd` | Enforced (egress allowlist `none`). | Enforced: the machine's egress allowlist, hostnames and public IPv4 addresses or CIDRs (verified by the live egress gate). |
 | `kubernetes` | Enforced only with `network_policy: true` (operator-asserted CNI support). | CIDR entries only, with `network_policy: true`; domain names fail closed under `strict`. |
 | `local_subprocess`, `ec2_ssm` | Not enforced. | Not enforced. |
 
@@ -279,7 +280,7 @@ image with a read-only root filesystem and no installer binaries.
 (a wheelhouse or npm cache) inside it (the offline installer prefixes are in the
 [posture table](#installer-prefixes-per-posture)). `deny` blocks all egress, so a sandbox under it
 cannot reach a network mirror; a mirror needs a policy that permits access to it.
-On `e2b`, `allowlist` is also a hard limit: it passes the live egress gate
+On `e2b` and `boxd`, `allowlist` is also a hard limit: it passes the live egress gate
 (`ak-py/tests/test_sandbox_egress_live.py`). Do not rely on it on `daytona` until the gate has
 passed against that provider.
 
@@ -312,7 +313,7 @@ profiles:
   restating `python` (the same rule as `package_installers`).
 - **Command-only profiles.** `policy.languages: []` disables `run_code` for a profile while
   `run_command` keeps working.
-- **`docker`, `kubernetes`, `ec2_ssm` and `daytona` use argv runtimes.** `local_subprocess` runs
+- **`docker`, `kubernetes`, `ec2_ssm`, `daytona` and `boxd` use argv runtimes.** `local_subprocess` runs
   `python` and `bash`.
 - **`daytona` runs `python` natively.** Daytona's SDK fixes `code_run`'s language per sandbox, so
   `python` always runs via `code_run`, so it is always declared and needs no `language_runtimes`
@@ -362,8 +363,8 @@ profiles:
   profile defined only through environment variables also needs its `__TYPE`, and the profile
   name is lowercased (`<NAME>` = `BUILDER` gives profile `builder`).
 - **The ecosystem must be permitted and supported.** `ecosystems` lists what the profile permits.
-  The provider's `package_installers` keys are what it supports, on `docker`, `kubernetes`, `e2b`
-  and `daytona`. `local_subprocess` and `ec2_ssm` do not install packages.
+  The provider's `package_installers` keys are what it supports, on `docker`, `kubernetes`, `e2b`,
+  `daytona` and `boxd`. `local_subprocess` and `ec2_ssm` do not install packages.
 - **`package_installers` replaces the default, it is not merged with it.** Adding `node` means
   restating `python`; an image with no `pip` may leave `python` out. Every argv prefix needs at least
   one token, and packages are appended as separate arguments (`e2b` and `daytona` receive the same
@@ -539,6 +540,7 @@ Providers available today:
 | `daytona` | `daytona` | `container` | Container sandboxes on the Daytona cloud (sync SDK via `to_thread`). Shell, files, `python` via native `code_run` plus extra languages via `language_runtimes`, package installs (default `pip install`, configurable via `package_installers`). Maps `deny`→block-all, `allowlist`→CIDR allow list, cpu/memory→`Resources` (image-based sandbox); `idle_timeout` becomes Daytona's native `auto_stop_interval`. Needs `DAYTONA_API_KEY` (name configurable via `api_key_env`). |
 | `ec2_ssm` | `aws` | `none` | **Attach-only** (requires `environment: attached`): executes on an existing EC2 instance via SSM Run Command — binds to `attach_to`, never provisions or disposes. Shell + code via `language_runtimes` (default `python3 -`, code on stdin); no policy enforcement beyond the execution timeout. Supports **user identity** (`sts:AssumeRole` + optional `run_as` OS user). No persistent shell: each command is its own process, so cwd/env/`sudo su` do not carry across commands (`stateful=False`); chain dependent steps (`cd /app && ./run.sh`). |
 | `kubernetes` | `kubernetes` | `container` | Pod per sandbox (`sleep infinity`) via the Kubernetes API; exec over the stream API, code through `language_runtimes` (default `python -c`), files as tar streams, package installs (default `pip install`, configurable via `package_installers`). Hardened container defaults (no privilege escalation, seccomp `RuntimeDefault`, all capabilities dropped) under your `security_context` overlays. Maps cpu/memory→requests=limits, fs→read-only rootfs + emptyDir workdir, and egress→per-pod NetworkPolicies only when `network_policy: true` asserts the cluster CNI enforces them. Supports **user identity** via RBAC impersonation (see Identity). Pods carry `activeDeadlineSeconds = 2 × idle_timeout` as the orphan ceiling; the pod ServiceAccount's RBAC is the security boundary. |
+| `boxd` | `boxd` | `micro_vm` | One boxd machine per sandbox: a KVM micro-VM running Ubuntu 24.04 by default (a machine from a `snapshot` keeps the system that snapshot captured), created `isolated` (no private network, no credentials inside), over the native async SDK. Shell, files, code through `language_runtimes` (default `python -c`), package installs (default `pip install --user --break-system-packages`, because Ubuntu's system Python refuses a plain `pip install`; configurable via `package_installers`). Maps `deny`→egress allowlist `none`, `allowlist`→the machine's egress allowlist, cpu/memory→the smallest machine size covering both (1 vCPU/4 GiB, 2/8, 4/16, 8/32); under `strict` a size larger than a set `cpu` or `memory_mb` fails closed, so only a size's own values pass (with `strict: false` the size rounds up, with a warning). The profile's `idle_timeout` becomes the machine's `auto_suspend_timeout` and twice it the machine's `auto_destroy_timeout`, so a machine nobody uses goes to standby and boxd deletes it after twice `idle_timeout` without use; destroying the session deletes it at once. A stopped machine is started on attach, within the exec's timeout when an exec finds it stopped. Under `strict`, attach refuses a machine larger than a set `cpu` or `memory_mb` (made under another policy). Isolation, egress and size are part of the create call, so they hold from the first boot. A machine whose egress allowlist is not the policy's is never handed out: create deletes it and attach sets the policy's allowlist again and waits until it is in force. A snapshot's own egress allowlist is combined with the policy's, so a profile that sets `snapshot` and `deny` or `allowlist` needs a snapshot saved without one, or with the same one. A profile that sets `snapshot` cannot also set cpu/memory: a restored machine keeps the snapshot's size. Needs `BOXD_API_KEY` (name configurable via `api_key_env`). |
 
 Additional providers (`bedrock_agentcore`) are planned in later iterations.
 
@@ -662,6 +664,41 @@ The instance must run the SSM agent, and the caller needs `ssm:SendCommand`,
 Isolation is `none`: commands run directly on the instance, so attach only to hosts you
 own. In user-identity mode the provider assumes the principal's `role_arn` and, when
 `run_as` is set, executes commands as that OS user.
+
+### `boxd` setup
+
+```bash
+uv add "agentkernel[boxd]"
+export BOXD_API_KEY=bxd_...
+```
+
+```yaml
+sandbox:
+  enabled: true
+  type: boxd
+  boxd:
+    region: fra                     # boxd region (fra, nyc); omitted = SDK default
+    # org: my-org                   # organization the machines are created in; omitted = the API key's
+    # snapshot: py-tools            # create each machine from a named boxd snapshot (a prepared machine)
+    # name_prefix: ak-sandbox-      # machine names are <prefix><12 random hex>
+    # labels: {team: ai}            # labels on every machine
+    # env: {APP_ENV: demo}          # environment variables for every execution
+    # create_timeout: 120           # seconds for a machine to run before provisioning fails
+    # api_key_env: BOXD_API_KEY     # key holding the API key: the environment, then the configured secret provider
+  broker:
+    flavor: thread
+```
+
+A sandbox from the default image is a full VM with Python, Node.js, Docker, `git` and `uv` installed
+and runs as the `boxd` user with passwordless `sudo` inside its own VM. A sandbox created from a
+`snapshot` has the tools, users and `sudo` setup that snapshot captured. Relative file paths resolve
+from `/home/boxd`, and uploads create missing parent directories. `close` leaves the machine for the
+session's next turn, with its files and background processes; destroying the session deletes it. As
+with every provider, a session idle for longer than `idle_timeout` is reset on its next use. The
+same `idle_timeout` is the machine's `auto_suspend_timeout`, so a machine whose session is never
+destroyed (for example when the process exits first) goes to standby and uses no compute, and twice
+it is the machine's `auto_destroy_timeout`, so boxd deletes that machine once it has been idle for
+twice `idle_timeout`. OAK never reattaches to it by then.
 
 ### Bring your own provider
 
@@ -861,6 +898,18 @@ sandbox:
         language_runtimes: {python: [python, -c]}
         package_installers: {python: [pip, install]}
         package_rules: {}
+      boxd:
+        api_key_env: BOXD_API_KEY
+        org: null                # null = the API key's organization
+        region: null             # null = the SDK default
+        snapshot: null           # named boxd snapshot to create machines from
+        name_prefix: ak-sandbox-
+        labels: {}               # labels on every machine
+        env: {}                  # environment variables for every execution
+        create_timeout: 120.0    # seconds for a machine to run
+        language_runtimes: {python: [python, -c]}
+        package_installers: {python: [pip, install, --user, --break-system-packages]}
+        package_rules: {}
 
   # Single-backend sugar (used only when `profiles` is empty): synthesizes profiles[default_profile]
   type: null                     # provider short name or dotted path
@@ -883,6 +932,7 @@ and `AK_SANDBOX__PROFILES__BUILDER__DOCKER__LANGUAGE_RUNTIMES='{"python":["pytho
 - [`sandbox/docker`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/sandbox/docker) — the `docker` provider: container-isolated execution with policy actually enforced (`network_egress: deny` → no network).
 - [`sandbox/daytona`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/sandbox/daytona) — the `daytona` provider: cloud container sandboxes with enforced network and resource policy (needs a Daytona API key).
 - [`sandbox/e2b`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/sandbox/e2b) — the `e2b` provider: Firecracker micro-VM sandboxes with a stateful Jupyter kernel and enforced network policy (needs an E2B API key).
+- [`sandbox/boxd`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/sandbox/boxd): the `boxd` provider: isolated micro-VM sandboxes with enforced network and resource policy (needs a boxd API key).
 - [`sandbox/identity`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/sandbox/identity): a REST app running sandboxed code under the authenticated end user's identity, end-to-end, with a bring-your-own resolver mapping the caller onto provider credentials.
 - [`sandbox/ec2-ssm`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/sandbox/ec2-ssm) — the `ec2_ssm` provider attaching to an existing EC2 instance over SSM (manual; needs a real instance).
 - [`sandbox/broker-kafka`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/sandbox/broker-kafka) — the `queue` broker flavor over Kafka: a worker running read-only kubectl pods in kind, RBAC as the boundary, bounded waits and `check_sandbox_task` recovery (needs Docker, kind, kubectl).
