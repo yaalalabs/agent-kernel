@@ -53,9 +53,9 @@ class LoadGenerator:
     async def run(self, schedule: BurstSchedule | SteadySchedule, test_type: str) -> LoadResult:
         self._base_wall, self._base_mono = datetime.now(UTC), time.monotonic()
         plans: list[list[tuple[float, RequestRecord]]] = []
-        for i, user in enumerate(self.users):
+        for i, (user, offsets) in enumerate(zip(self.users, schedule.plans(len(self.users)), strict=True)):
             plan = []
-            for offset in schedule.offsets(i + 1):
+            for offset in offsets:
                 request_id = uuid4().hex
                 record = RequestRecord(request_id, self.sessions[i], user, self._wall(self._base_mono + offset))
                 self._records[request_id] = record

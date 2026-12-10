@@ -171,7 +171,7 @@ key. Any key can also be set by an `AK_BENCH_`-prefixed environment variable, ne
 | `step_run.throughput_latency_window_s` | **required** | Span of the throughput and latency columns in `per-time-window.csv` (Tx/s, Rx/s, errors, timeouts, latency percentiles); must be > 0. Fetcher readings don't use it. Renamed from `time_window_s`, which is now refused |
 | `step_run.cooldown_poll_interval_s` | `10` | Time between two cool-down polls |
 | `step_run.cooldown_lookback_s` | `180` | How far back each cool-down check reads |
-| `steady_traffic.min_send_interval_s` / `max_send_interval_s` | `1` / `5` | Random gap between a client's requests (steady) |
+| `steady_traffic.min_send_interval_s` / `max_send_interval_s` | `1` / `5` | Random gap before each of a client's requests, its first included (steady) |
 | `steady_traffic.load_time_s` | `300` | How long steady load is sent |
 | `fetchers.default.poll_interval_s` | **required** | Poll interval of a during-step fetcher not listed by name; `0` = read again as soon as the last read returns |
 | `fetchers.<name>.poll_interval_s` | | Poll interval for the fetcher `<name>`; wins over the interval the host gives the fetcher; `0` allowed, as above. A name no host has is refused before deploy |

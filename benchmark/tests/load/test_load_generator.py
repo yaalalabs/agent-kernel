@@ -91,7 +91,7 @@ async def test_steady_returns_after_load_time_and_keeps_updating(run_log):
         await gen.connect()
         started = time.monotonic()
         result = await gen.run(SteadySchedule(0.1, 0.1, 0.35, random.Random(1)), "steady")
-        assert 0.35 <= time.monotonic() - started < 0.45
+        assert 0.45 <= time.monotonic() - started < 0.55  # first send after one 0.1 s gap, then 0.35 s of load
         assert (result.t_load_down - result.t_load_up).total_seconds() == pytest.approx(0.35)
         assert not gen.all_settled()  # the last sends' replies are still in flight
         await asyncio.sleep(0.3)

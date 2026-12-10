@@ -852,7 +852,8 @@ flowchart TD
 - Each step run starts only after the previous one has ended and its after-step fetch is done (one step at a time
   per deployment, see [the CLI](#selecting-what-to-run-cli)), so it starts from the minimum workers.
 - Steady: each gap between two sends of a client is random, uniform between a min and max send interval (defaults
-  1 s and 5 s, 3 s on average). Each client draws its own gaps. The next send is the previous **scheduled** send time
+  1 s and 5 s, 3 s on average). Each client draws its own gaps. The first send waits a gap too (one drawn gap
+  after the load starts, not at once), so the clients don't all send together at the start (a burst). The next send is the previous **scheduled** send time
   plus the gap, so the load stays open. Min / max interval and load time (default 5 min) are config values (`steady_traffic.min_send_interval_s`,
   `max_send_interval_s`, `load_time_s`) and
   recorded with the results; min = max gives a fixed interval.
