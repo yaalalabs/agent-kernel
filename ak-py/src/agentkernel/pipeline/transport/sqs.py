@@ -8,6 +8,7 @@ producers and ECS consumers (or vice versa) interoperate during a migration.
 """
 
 import hashlib
+import logging
 import re
 import threading
 from collections.abc import Mapping
@@ -20,6 +21,8 @@ from pydantic import BaseModel, ConfigDict
 from ...core.util.payload import PayloadCodec
 from ..envelope import QueueMessage, QueueName
 from .base import QueueTransport, TransportConsumer
+
+_log = logging.getLogger("ak.pipeline.transport.sqs")
 
 # SQS caps ReceiveMessage long polls at 20 s.
 SQS_MAX_WAIT_SECONDS = 20.0
@@ -233,7 +236,17 @@ class SQSTransportConsumer(TransportConsumer):
             AttributeNames=["All"],
             MessageAttributeNames=["All"],
         )
-        return [self._to_envelope(record) for record in response.get("Messages", [])]
+        messages = [self._to_envelope(record) for record in response.get("Messages", [])]
+        # Evidence for #1015: scheduled triggers are the only senders we ship without an id, yet a chat request arrived
+        # without one. FIFO names end in ".fifo".
+        if self._queue_url.endswith(".fifo"):
+            for message in messages:
+                if not message.dedup_id:
+                    _log.warning(
+                        f"FIFO message {message.message_id} on {self._queue_url} arrived without a MessageDeduplicationId; "
+                        "replies fall back to its MessageId"
+                    )
+        return messages
 
     def ack(self, message: QueueMessage) -> None:
         self._client.delete_message(QueueUrl=self._queue_url, ReceiptHandle=message.native["ReceiptHandle"])

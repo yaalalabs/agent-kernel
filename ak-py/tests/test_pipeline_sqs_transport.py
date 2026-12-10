@@ -169,6 +169,48 @@ class TestConsumer:
         sent = [call.kwargs["MessageDeduplicationId"] for call in client.send_message.call_args_list]
         assert sent == ["r1", "r1-2-0"]
 
+    def test_reply_to_a_record_without_a_dedup_id_carries_its_message_id(self, monkeypatch):
+        """Regression (#1015): with no MessageDeduplicationId on the input, every reply went out with
+        none, and the FIFO output queue rejected each one."""
+        record = _record()
+        del record["Attributes"]["MessageDeduplicationId"]
+        client = MagicMock()
+        client.receive_message.return_value = {"Messages": [record]}
+        [message] = self._consumer(monkeypatch, client).fetch(5, 20.0)
+        runner = AgentRunner(transport=SQSTransport(input_url=INPUT_URL, output_url=OUTPUT_URL), chat_service=MagicMock())
+
+        runner._send_to_output(message, {"result": "ok"}, 200)
+        runner._send_to_output(message, {"delta": "o"}, dedup_suffix="2-0")
+
+        sent = [call.kwargs["MessageDeduplicationId"] for call in client.send_message.call_args_list]
+        assert sent == ["mid-1", "mid-1-2-0"]
+
+    def test_a_fifo_record_without_a_dedup_id_is_logged(self, monkeypatch, caplog):
+        record = _record()
+        del record["Attributes"]["MessageDeduplicationId"]
+        client = MagicMock()
+        client.receive_message.return_value = {"Messages": [record]}
+
+        with caplog.at_level("WARNING", logger="ak.pipeline.transport.sqs"):
+            self._consumer(monkeypatch, client).fetch(5, 20.0)
+
+        [warning] = [r for r in caplog.records if r.name == "ak.pipeline.transport.sqs"]
+        assert warning.levelname == "WARNING"
+        assert "mid-1" in warning.getMessage()
+        assert INPUT_URL in warning.getMessage()
+
+    def test_a_standard_queue_record_is_not_logged(self, monkeypatch, caplog):
+        """A standard queue never returns a dedup id, so its absence says nothing."""
+        record = _record()
+        del record["Attributes"]["MessageDeduplicationId"]
+        client = MagicMock()
+        client.receive_message.return_value = {"Messages": [record]}
+
+        with caplog.at_level("WARNING", logger="ak.pipeline.transport.sqs"):
+            self._consumer(monkeypatch, client, queue_url="https://sqs.test/input").fetch(5, 20.0)
+
+        assert not [r for r in caplog.records if r.name == "ak.pipeline.transport.sqs"]
+
     def test_fetch_passes_long_poll_parameters(self, monkeypatch):
         client = MagicMock()
         client.receive_message.return_value = {}

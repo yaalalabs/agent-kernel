@@ -390,14 +390,26 @@ class AgentRunner:
             message.attributes.setdefault(ATTR_USER_ID, subject)
         return request_id
 
+    @staticmethod
+    def _reply_dedup_id(source: QueueMessage, suffix: str | None = None) -> str | None:
+        """The dedup id of a reply to ``source``: its dedup id, else its broker message id, plus the suffix.
+
+        SQS FIFO rejects a send with no dedup id, and every transport sets ``message_id`` on what it
+        receives, stable across redeliveries, so a redelivered plain reply still dedups (#1015).
+
+        :param source: The input message being replied to.
+        :param suffix: Appended as ``-<suffix>`` when given, to keep chunks of one reply distinct.
+        :return: The reply's dedup id, or None when the input carries neither id.
+        """
+        base = source.dedup_id or source.message_id
+        return f"{base}-{suffix}" if base and suffix else base
+
     def _send_to_output(self, source: QueueMessage, response_body, status_code: int | None = None, dedup_suffix: str | None = None) -> None:
         attributes = {key: value for key, value in source.attributes.items() if _is_forwarded(key)}
         if status_code is not None:
             attributes[ATTR_STATUS_CODE] = str(status_code)
 
-        dedup_id = source.dedup_id
-        if dedup_id and dedup_suffix:
-            dedup_id = f"{dedup_id}-{dedup_suffix}"
+        dedup_id = self._reply_dedup_id(source, dedup_suffix)
 
         group_id = source.group_id
         if group_id is None and isinstance(response_body, dict):
@@ -532,7 +544,7 @@ class RealtimeAgentRunner(AgentRunner):
             from ..realtime.pool import RealtimeConnectionPool  # lazy: see ``_get_extra_tasks``
 
             max_receive_count = AKConfig.get().execution.queues.input.max_receive_count
-            dedup_id = f"{message.dedup_id}-{message.receive_count}-error" if message.dedup_id else None
+            dedup_id = self._reply_dedup_id(message, f"{message.receive_count}-error")
             RealtimeConnectionPool.send_permanent_failure(
                 self._transport, message.attributes, message.group_id, dedup_id, f"Failed to process message after {max_receive_count} retries"
             )

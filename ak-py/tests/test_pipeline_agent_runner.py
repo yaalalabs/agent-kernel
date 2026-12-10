@@ -63,6 +63,22 @@ class TestAgentRunner:
         assert out.group_id == "s1"
         assert out.dedup_id == "d1"
 
+    def test_a_reply_falls_back_to_the_message_id_without_a_dedup_id(self):
+        """Regression (#1015): an SQS FIFO output queue rejects a reply with no dedup id."""
+        transport = InMemoryTransport()
+        chat_service = MagicMock()
+        chat_service.process_chat_request.return_value = (200, {"result": "ok:hi", "session_id": "s1"})
+
+        AgentRunner(transport=transport, chat_service=chat_service).process(_input_msg(dedup_id=None))
+
+        [out] = _fetch_output(transport)
+        assert out.dedup_id == "m1"
+
+    def test_an_input_with_neither_id_gets_a_reply_with_no_dedup_id(self):
+        """No uuid stands in: a random id would stop a redelivered reply from being dropped as a duplicate."""
+        assert AgentRunner._reply_dedup_id(QueueMessage(body="{}")) is None
+        assert AgentRunner._reply_dedup_id(QueueMessage(body="{}"), "1-0") is None
+
     def test_error_status_is_forwarded(self):
         transport = InMemoryTransport()
         chat_service = MagicMock()
@@ -261,6 +277,24 @@ class TestStreamAgentRunner:
         assert first.dedup_id == "d1-1-0"
         assert second.dedup_id == "d1-1-1"
         assert "status_code" not in first.attributes
+
+    def test_chunks_fall_back_to_the_message_id_without_a_dedup_id(self, monkeypatch):
+        """Regression (#1015): every SSE chunk was rejected by the SQS FIFO output queue."""
+        monkeypatch.setattr(QueueTransportFactory, "resolve_type", staticmethod(lambda: "in_memory"))
+        transport = InMemoryTransport()
+        chat_service = MagicMock()
+        chat_service.process_stream_chat_sync.return_value = iter(
+            [json.dumps({"delta": "he", "session_id": "s1"}), json.dumps({"done": True, "session_id": "s1"})]
+        )
+
+        StreamAgentRunner(transport=transport, chat_service=chat_service).process(_input_msg(dedup_id=None))
+
+        consumer = transport.create_consumer(QueueName.OUTPUT)
+        [first] = consumer.fetch(10, 0.5)
+        consumer.ack(first)
+        [second] = consumer.fetch(10, 0.5)
+        assert first.dedup_id == "m1-1-0"
+        assert second.dedup_id == "m1-1-1"
 
     def test_user_id_required_on_broker_transport(self, monkeypatch):
         """async + delta chunks over a broker are WebSocket-delivered, so the WS-entered marker
