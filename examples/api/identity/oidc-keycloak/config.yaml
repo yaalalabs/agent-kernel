@@ -1,0 +1,19 @@
+# Who may call: anyone holding an access token the Keycloak realm `ak` issued for this API.
+#
+# `oidc` serves any OpenID Connect issuer. The provider discovers the issuer's signing keys from
+# <issuer>/.well-known/openid-configuration the first time a token arrives, then checks each token's
+# signature, issuer, audience and expiry. No secret is needed: only public keys are read.
+identity:
+  provider:
+    type: oidc
+    issuer: http://localhost:8080/realms/ak   # exactly as the token's `iss` claim reads
+    audience: ak-api                          # the token's `aud` must include it (an audience mapper on the client adds it)
+    claims:
+      groups: realm_access.roles              # where Keycloak puts a user's realm roles: a nested claim, read by its dotted path
+  # Keycloak calls them roles; to Open Agent Kernel they are facts the issuer asserted, so they
+  # arrive as groups. The mapper decides which roles of your own each one grants.
+  role_mapper:
+    type: mapping
+    mapping:
+      ops: [admin]
+      finance: [reader]

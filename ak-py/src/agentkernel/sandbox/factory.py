@@ -17,7 +17,7 @@ from .errors import SandboxConfigError
 
 # Landed built-in provider short names (each an if/elif real-import branch in _build).
 # A new built-in adds its branch and its name here; anything else must be a dotted path.
-_BUILTIN_PROVIDER_NAMES = ["local_subprocess", "docker", "ec2_ssm", "e2b", "daytona", "kubernetes"]
+_BUILTIN_PROVIDER_NAMES = ["local_subprocess", "docker", "ec2_ssm", "e2b", "daytona", "kubernetes", "boxd"]
 
 # short name -> dotted path of the built-in broker flavor. Brokers stay on the
 # resolve_dotted-over-map form (not if/elif real imports) because flavors living outside
@@ -150,6 +150,14 @@ class SandboxProviderFactory:
 
             # The profile's idle_timeout sizes the pod's activeDeadlineSeconds orphan ceiling.
             return KubernetesSandboxProvider(config_block, idle_timeout=profile.idle_timeout)
+
+        if type_name == "boxd":
+            config_block = cls._require_block(profile_name, profile, type_name)
+            with require_extra("boxd", "sandbox provider 'boxd'"):
+                from .providers.boxd import BoxdSandboxProvider
+
+            # Native idle handling: idle_timeout maps onto the machine's auto_suspend_timeout, twice that onto auto_destroy_timeout.
+            return BoxdSandboxProvider(config_block, idle_timeout=profile.idle_timeout)
 
         if "." not in type_name:
             raise SandboxConfigError(

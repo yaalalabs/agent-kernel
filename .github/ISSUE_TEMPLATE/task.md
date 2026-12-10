@@ -6,22 +6,30 @@ labels: task
 assignees: amithad
 ---
 
-## Task Description
-A clear and concise description of the task to be completed.
+## Summary
+<!-- What and why, three sentences at most. -->
 
-## Objectives
-What are the specific goals or outcomes of this task?
+## Problem
+<!-- Point form. Evidence: path:line, error text, links. -->
 
-## Scope
-What is included and what is out of scope for this task?
+## Requirements
+<!-- What must be true for the user or caller. One testable point each. -->
+- **R1:**
 
-## Acceptance Criteria
-- [ ] Criterion 1
-- [ ] Criterion 2
-- [ ] Criterion 3
+## Design and technical requirements
+<!-- Constraints on the solution: areas touched, config, compatibility, performance, security, a known design direction. -->
+Spec set: required | not required (reason)
+Review stops: none | each step
+- **T1:**
 
-## Related Issues
-Are there any related issues or dependencies?
+## Definition of done
+<!-- Each item is checkable by a command, a test or an observable result. Every requirement has at least one. -->
+- [ ] **D1:**
+- [ ] **Standard items:** tests; `make lint-check-all`; docs; dev skills; bundled skills; changelog; example; migration note
 
-## Additional Context
-Add any other context, resources, or notes about the task here.
+## Out of scope
+
+## Open questions
+
+## References
+<!-- Related issues. The spec folder and pull requests are added as they appear. -->

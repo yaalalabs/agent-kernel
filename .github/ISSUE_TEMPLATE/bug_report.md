@@ -6,28 +6,46 @@ labels: bug
 assignees: amithad
 ---
 
-## Bug Description
-A clear and concise description of what the bug is.
+## Summary
+<!-- What and why, three sentences at most. -->
 
-## Steps to Reproduce
+## Problem
+
+### Steps to reproduce
 1. Go to '...'
 2. Execute '...'
 3. See error
 
-## Expected Behavior
-A clear and concise description of what you expected to happen.
+### Expected behaviour
 
-## Actual Behavior
-What actually happened.
+### Actual behaviour
 
-## Environment
+### Environment
 - Open Agent Kernel Version:
 - Python Version:
 - Operating System:
 - Additional context (dependencies, configurations):
 
-## Screenshots/Logs
-If applicable, add screenshots or error logs to help explain your problem.
+### Screenshots or logs
 
-## Additional Context
-Add any other context about the problem here.
+## Requirements
+<!-- What must be true for the user or caller. One testable point each. -->
+- **R1:**
+
+## Design and technical requirements
+<!-- Constraints on the solution: areas touched, config, compatibility, performance, security, a known design direction. -->
+Spec set: required | not required (reason)
+Review stops: none | each step
+- **T1:**
+
+## Definition of done
+<!-- Each item is checkable by a command, a test or an observable result. Every requirement has at least one. -->
+- [ ] **D1:**
+- [ ] **Standard items:** tests; `make lint-check-all`; docs; dev skills; bundled skills; changelog; example; migration note
+
+## Out of scope
+
+## Open questions
+
+## References
+<!-- Related issues. The spec folder and pull requests are added as they appear. -->

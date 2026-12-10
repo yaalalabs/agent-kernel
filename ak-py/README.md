@@ -11,8 +11,8 @@ Open Agent Kernel (OAK) is a lightweight **AI agent runtime** and adapter layer 
 - **Multi-Framework Support**: OpenAI Agents SDK, CrewAI, LangGraph, Google ADK, Smolagents, Pydantic AI, Microsoft Agent Framework, and the Claude Agent SDK
 - **Session Management**: Built-in session abstraction with pluggable storage backends
 - **Knowledge Bases**: Unified, capability-declaring `KnowledgeBase` interface with ChromaDB, Neo4j, Starburst/Trino and Open Knowledge Format bundle (local directory or S3) backends via `KnowledgeBuilder`
-- **Sandbox**: Execute agent-generated code and shell commands in an isolated, permission-bounded environment with pluggable providers (`local_subprocess`, `docker`, `kubernetes`, `e2b`, `daytona`, `ec2_ssm`), workload profiles, policy enforcement, per-user identity, and a queue-decoupled broker for long-running executions
-- **Identity and Access**: One configured identity provider (any OIDC issuer such as Auth0, Keycloak or Okta, Amazon Cognito, Microsoft Entra ID, Firebase, a static credential map, or your own by dotted path) authenticates every surface; tools, hooks, threads and scheduled tasks see the same `Principal`, and a role mapper derives roles from groups and claims. An optional `authorization` block grants principals a level on agents, so a caller runs and is listed only the agents it is granted or may see
+- **Sandbox**: Execute agent-generated code and shell commands in an isolated, permission-bounded environment with pluggable providers (`local_subprocess`, `docker`, `kubernetes`, `e2b`, `daytona`, `ec2_ssm`, `boxd`), workload profiles, policy enforcement, per-user identity, and a queue-decoupled broker for long-running executions
+- **Identity and Access**: One configured identity provider (any OIDC issuer such as Auth0, Keycloak or Okta, Amazon Cognito, Microsoft Entra ID, Firebase, a static credential map, or your own by dotted path) authenticates every surface; tools, hooks, threads and scheduled tasks see the same `Principal`, and a role mapper derives roles from groups and claims. An optional `authorization` block grants principals a level on agents, so a caller runs and is listed only the agents it is granted or may see, with the grants written in the block or held by a policy engine (Casbin, OpenFGA, or any decision point that speaks AuthZEN). A tool calls another service as the caller with a token exchanged for it (OAuth 2.0 Token Exchange)
 - **Secret Resolution**: `SecretManager` resolves API keys and passwords environment-first, falling back to a pluggable provider (`env`, `aws_ssm` for AWS SSM Parameter Store, `kubernetes` for Kubernetes Secrets mounted into the pod, or your own) with a TTL'd process cache
 - **Scheduled Tasks**: Deferred and recurring chat execution (`schedule.at`/`schedule.cron`) with a management REST API, five agent-facing tools, and pluggable provider (`local`, `eventbridge`) and store (`in_memory`, `redis`, `valkey`, `dynamodb`) backends
 - **Human in the Loop**: Pause a run for a person's approval or answer and resume from their decision — `status: "PAUSED"` with HTTP 202, a `resume` block carrying `approved`/`denied`/`cancelled` decisions, supported on OpenAI Agents SDK, LangGraph, Pydantic AI, Google ADK and Microsoft Agent Framework over REST, streaming and AG-UI
@@ -66,6 +66,7 @@ uv add "agentkernel[kubernetes]"       # kubernetes provider (pod per sandbox)
 uv add "agentkernel[e2b]"              # e2b cloud provider
 uv add "agentkernel[daytona]"          # daytona cloud provider
 uv add "agentkernel[aws]"              # ec2_ssm provider (boto3)
+uv add "agentkernel[boxd]"             # boxd cloud provider (micro-VMs)
 ```
 
 For the `aws_ssm` secret provider (AWS SSM Parameter Store):
@@ -403,13 +404,13 @@ Supported formats: `.yaml`, `.yml`, `.json`
 - **Field**: `logging.ak.level`
 - **Type**: string
 - **Default**: `WARNING`
-- **Description**: OAK logger level (INFO, DEBUG, ERROR, WARNING, CRITICAL)
+- **Description**: OAK logger level (TRACE, DEBUG, INFO, WARNING, ERROR, CRITICAL). `TRACE` adds one line per request-path stage for benchmarking
 - **Environment Variable**: `AK_LOGGING__AK__LEVEL`
 
 - **Field**: `logging.system.level`
 - **Type**: string
 - **Default**: `WARNING`
-- **Description**: System/root logger level (INFO, DEBUG, ERROR, WARNING, CRITICAL)
+- **Description**: System/root logger level (TRACE, DEBUG, INFO, WARNING, ERROR, CRITICAL)
 - **Environment Variable**: `AK_LOGGING__SYSTEM__LEVEL`
 
 #### Identity
@@ -462,7 +463,7 @@ identity:
 - **Description**: Optional. `mapping` (default) maps group names to roles, and the string or list values of the claim paths listed in `claims` (default `[]`: groups only, since a user sets many of their own claims), then appends the `pass_through` claim's value as roles; a dotted path selects a `RoleMapper` subclass, which reads settings of its own from `model_extra`. Without a mapper only a `static` entry's own roles exist. A grant of the `authorization` block names a role as `role:<name>`.
 
 - **Field**: `identity.credentials.encryption_key`, `identity.credentials.inbound_ttl`, `identity.credentials.store`, `identity.credentials.exchangers`
-- **Description**: Optional. Keeps the credential of each authenticated request that can start a run (not a `GET`, `HEAD` or `OPTIONS` request), encrypted with AES-GCM under the base64url 32-byte key the secret `encryption_key` names, for at most `inbound_ttl` seconds (default 300), and deletes it when the run ends; a tool gets a token for a downstream audience with `ToolContext.get().credentials.token_for(audience)`. `store.type` is `in_memory` (default; refused on a broker transport, on AWS Lambda with queues or WebSocket routes and on the ECS WebSocket API), `redis`, `valkey`, `dynamodb` or a dotted path, and every store but `in_memory` requires the key. Each exchanger serves one `audience`; only `passthrough` (forwards the inbound token unchanged, development only) ships, or bring a `TokenExchanger` by dotted path. Full reference: [Credentials for downstream calls](https://kernel.yaala.ai/docs/next/advanced/identity-and-access#credentials-for-downstream-calls).
+- **Description**: Optional. Keeps the credential of each authenticated request that can start a run (not a `GET`, `HEAD` or `OPTIONS` request), encrypted with AES-GCM under the base64url 32-byte key the secret `encryption_key` names, for at most `inbound_ttl` seconds (default 300), and deletes it when the run ends; a tool gets a token for a downstream audience with `ToolContext.get().credentials.token_for(audience)`. `store.type` is `in_memory` (default; refused on a broker transport, on AWS Lambda with queues or WebSocket routes and on the ECS WebSocket API), `redis`, `valkey`, `dynamodb` or a dotted path, and every store but `in_memory` requires the key. Each exchanger serves one `audience`: `passthrough` (forwards the inbound token unchanged, development only), `rfc8693` (OAuth 2.0 Token Exchange at the token endpoint its `rfc8693` block names, as the client the run's agent declares under `registry.agents.<id>.identity` or, for an agent that declares none, the block's default `client_id` and `client_secret_key`; needs `agentkernel[auth]`), or a `TokenExchanger` of your own by dotted path. Full reference: [Credentials for downstream calls](https://kernel.yaala.ai/docs/next/advanced/identity-and-access#credentials-for-downstream-calls).
 - **Environment Variable**: `AK_IDENTITY__CREDENTIALS__ENCRYPTION_KEY`, `AK_IDENTITY__CREDENTIALS__STORE__TYPE`, `AK_IDENTITY__CREDENTIALS__INBOUND_TTL`
 
 #### Authorization
@@ -489,7 +490,7 @@ authorization:
 - **Field**: `authorization.type`
 - **Type**: string
 - **Default**: `static`
-- **Description**: `static`, or a dotted path to an `Authorizer` subclass, which is handed the whole block and reads its own settings from `model_extra`. `casbin`, `openfga`, `cedar` and `authzen` are reserved names, not shipped yet
+- **Description**: `static`, `casbin`, `openfga`, `authzen`, or a dotted path to an `Authorizer` subclass, which is handed the whole block and reads its own settings from `model_extra`. `cedar` is a reserved name, not shipped yet
 - **Environment Variable**: `AK_AUTHORIZATION__TYPE`
 
 - **Field**: `authorization.static.grants`
@@ -501,6 +502,22 @@ authorization:
 - **Type**: list of `{agent, tiers, allow, deny}`
 - **Description**: The tool policy, one entry per agent. `tiers` maps a tool to the lowest level that is offered it (an unlisted tool is `read`, except the sandbox and schedule tools, `write_kb` and `update_agui_state`, which declare `write`); `allow`, when set, is the only tools the agent offers; `deny` wins over `allow`. The decision is published for each run (`ToolContext.get().access_level`, `Session.get_tool_filter()`) and narrows the tools and skills the catalog and A2A cards list. A call to a denied tool is not run on any supported framework (the OpenAI Agents SDK, Pydantic AI, Microsoft Agent Framework, the Claude Agent SDK, Google ADK, CrewAI, LangGraph and smolagents) or realtime call, and is answered with the reason, except on an OpenAI Agents SDK realtime call, which answers `Tool <name> not found`; on the OpenAI Agents SDK, Pydantic AI, the Claude Agent SDK and Microsoft Agent Framework the tool is also hidden from the model; tools the provider runs are logged, not gated. An agent with tools OAK cannot gate does not load under the block: a LangGraph tool not bound through `LangGraphToolBuilder.bind`, a smolagents code agent on a remote executor, and an OpenAI Agents SDK agent with `mcp_servers`, a handoff that does not hold its agent, or an SDK tool that runs in the process (a local `ShellTool`, `LocalShellTool`, `ApplyPatchTool`, `ComputerTool` or `CustomTool`). A policy naming a tool its agent does not have is a startup error
 - **Environment Variable**: `AK_AUTHORIZATION__STATIC__TOOLS` (a JSON list)
+
+- **Field**: `authorization.casbin.policy`, `authorization.casbin.model`
+- **Type**: string (a file path)
+- **Description**: The `casbin` authorizer (`agentkernel[casbin]`): the grants are rules in a Casbin policy file, read once at startup (a relative path is read from the working directory). With the packaged model a rule is `p, <subject>, <resource>, <level>`, such as `p, group:support, agent:support-triage, write`, and `g, <subject>, <subject>` gives the first subject what the second holds. `model` names a Casbin model of your own, whose request must be `(subject, resource, action)`
+- **Environment Variable**: `AK_AUTHORIZATION__CASBIN__POLICY`, `AK_AUTHORIZATION__CASBIN__MODEL`
+
+- **Field**: `authorization.openfga.api_url`, `authorization.openfga.store_id`, `authorization.openfga.authorization_model_id`, `authorization.openfga.api_token_key`, `authorization.openfga.timeout`, `authorization.openfga.membership_relation`
+- **Description**: The `openfga` authorizer (`agentkernel[openfga]`): the grants are relationship tuples in an OpenFGA store, asked with one batch check per decision (OpenFGA 1.8 or later). `api_url` and `store_id` are required; `authorization_model_id` defaults to the store's latest model, `api_token_key` names the secret holding the API token, `timeout` is seconds per request (default 5; a request is not retried) and `membership_relation` (default `member`) is the relation between a caller and its groups, roles and provider, which travel with each check and are never written to the store. A reference model for the default names is packaged (`OpenFGAAuthorizer.PACKAGED_MODEL`)
+- **Environment Variable**: `AK_AUTHORIZATION__OPENFGA__API_URL`, `AK_AUTHORIZATION__OPENFGA__STORE_ID`, and so on
+
+- **Field**: `authorization.authzen.pdp_url`, `authorization.authzen.token_key`, `authorization.authzen.timeout`, `authorization.authzen.batch_size`, `authorization.authzen.subject_properties`
+- **Description**: The `authzen` authorizer (`agentkernel[auth]`): asks any policy decision point that speaks the OpenID Authorization API 1.0, such as Cerbos, at `{pdp_url}/access/v1/evaluation` and `/access/v1/evaluations`. `token_key` names the secret sent as a bearer token, `timeout` is seconds per request (default 5), `batch_size` the most evaluations in one request (default 50), and `subject_properties` the property each fact about the caller is sent as (`subjects`, `groups`, `roles`, `provider`, `namespace`, `anonymous`; null leaves one out)
+- **Environment Variable**: `AK_AUTHORIZATION__AUTHZEN__PDP_URL`, `AK_AUTHORIZATION__AUTHZEN__TOKEN_KEY`, and so on
+
+- **Field**: `authorization.<engine>.tools`, `authorization.<engine>.mapping`
+- **Description**: Under `casbin`, `openfga` and `authzen`. `tools` is the tool policy, as `authorization.static.tools`. An engine is asked whether a subject (`*`, `authenticated`, `user:<subject>`, `group:<name>`, `role:<name>`, `provider:<name>`) holds a level (`read`, `write`, `admin`) on a resource (`agent:<id>`, or `tag:<name>` for a tag the agent carries), and the caller holds the highest level it says yes to. `mapping` (`subject`, `resource`, `levels`) renames any of those to what a policy that already exists calls it, such as `subject.user: "employee:{subject}"` or `levels.write: operator`, and null leaves one out. With `mapping.tool` (`resource`, `action`, `names`) the engine decides each tool call itself, and `tools` must then be empty. An engine that cannot answer approves nothing: the request fails and the run does not start
 
 What a caller gets with the block: an agent it may not see answers like one that does not exist (a 404 on
 REST chat, AG-UI and every A2A route of the agent; an MCP tool that is not listed), an agent it sees and
@@ -1203,7 +1220,9 @@ served on, in code (`Module.describe`) or in this block.
     description the agent's framework keeps for it (OpenAI `handoff_description`, the `description` of ADK,
     Pydantic AI, MAF, Claude and smolagents agents) is used. `visibility` (`private`, `internal`,
     `public`) says who may see an agent without holding a level on it once an `authorization` block
-    exists, and changes nothing without one. An unknown key under an agent, or under `registry`, is a startup error. Each process applies its
+    exists, and changes nothing without one. `identity` (`subject`, `client_id`, `client_secret_key`) is how the
+    agent identifies itself: the client an `rfc8693` token exchange is made as, its secret named by key and
+    resolved through the secret capability. An unknown key under an agent, or under `registry`, is a startup error. Each process applies its
     own block to the agents it reads from the registry, so a restriction set where a surface is served holds for
     agents another process hosts
 
@@ -1290,8 +1309,8 @@ on the queue pipeline rather than inside the SSE request; same routes and events
 start unless the configured stores can serve a run from the runner process.
 `AGUIRequestHandler` refuses to construct without an `identity` block and answers an anonymous request
 with a 401, since AG-UI runs agents on a caller's behalf and has no anonymous mode. Only agents whose runner declares
-`supports_streaming = True` are reachable (currently OpenAI Agents SDK, LangGraph, Google ADK, Pydantic AI
-and Microsoft Agent Framework — not CrewAI or Smolagents). See `examples/api/agui`.
+`supports_streaming = True` are reachable (currently every built-in adapter: OpenAI Agents SDK, LangGraph, Google ADK,
+Pydantic AI, Microsoft Agent Framework, Claude Agent SDK, CrewAI and Smolagents). See `examples/api/agui`.
 
 - **Agents reachable**: every streaming-capable agent, unless its descriptor's `surfaces` leaves `agui` out (see
   [Agent Registry Configuration](#agent-registry-configuration)). The `agui.agents` list and `AK_AGUI__AGENTS`
@@ -1556,7 +1575,7 @@ Configure input and output guardrails to validate agent requests and responses f
   - **Model**
     - **Field**: `guardrail.input.model`
     - **Default**: `gpt-6-luna`
-    - **Description**: LLM model to use for guardrail validation (OpenAI only)
+    - **Description**: Not used by the built-in OpenAI guardrail, whose checks take their models from the config_path file; left for custom guardrails
     - **Environment Variable**: `AK_GUARDRAIL__INPUT__MODEL`
 
   - **ID**
@@ -1594,7 +1613,7 @@ Configure input and output guardrails to validate agent requests and responses f
   - **Model**
     - **Field**: `guardrail.output.model`
     - **Default**: `gpt-6-luna`
-    - **Description**: LLM model to use for guardrail validation (OpenAI only)
+    - **Description**: Not used by the built-in OpenAI guardrail, whose checks take their models from the config_path file; left for custom guardrails
     - **Environment Variable**: `AK_GUARDRAIL__OUTPUT__MODEL`
 
   - **ID**
@@ -1741,7 +1760,7 @@ Key fields:
   (container isolation; `sandbox-docker` extra), `kubernetes` (pod per sandbox; `kubernetes`
   extra), `e2b` (managed micro-VMs; `e2b` extra),
   `daytona` (cloud containers; `daytona` extra), `ec2_ssm` (attach to an existing EC2
-  instance via SSM; `aws` extra), or a dotted path to your own `SandboxProvider`.
+  instance via SSM; `aws` extra), `boxd` (isolated micro-VMs; `boxd` extra), or a dotted path to your own `SandboxProvider`.
 - **`scope`** — `per_call` (fresh per execution), `per_session` (persists across turns),
   `per_runtime` (one shared sandbox per profile).
 - **`environment`** — `managed` (default; the provider creates and disposes sandboxes) or
@@ -1896,11 +1915,9 @@ export AK_TEST__LLM__EMBEDDING_MODEL=text-embedding-3-small
 # Guardrails configuration
 export AK_GUARDRAIL__INPUT__ENABLED=false
 export AK_GUARDRAIL__INPUT__TYPE=openai
-export AK_GUARDRAIL__INPUT__MODEL=gpt-6-luna
 export AK_GUARDRAIL__INPUT__CONFIG_PATH=/path/to/guardrails_input.json
 export AK_GUARDRAIL__OUTPUT__ENABLED=false
 export AK_GUARDRAIL__OUTPUT__TYPE=openai
-export AK_GUARDRAIL__OUTPUT__MODEL=gpt-6-luna
 export AK_GUARDRAIL__OUTPUT__CONFIG_PATH=/path/to/guardrails_output.json
 # Walled AI guardrails
 export WALLED_API_KEY=your-walledai-api-key
@@ -2304,5 +2321,5 @@ SPDX-License-Identifier: Apache-2.0
 
 ## Contributing
 
-Contributions are welcome! Please feel free to submit a Pull Request.
+Contributions are welcome. Every change starts from a GitHub issue: [CONTRIBUTING.md](https://github.com/yaalalabs/agent-kernel/tree/develop/CONTRIBUTING.md) covers the workflow from the issue to the pull request.
 

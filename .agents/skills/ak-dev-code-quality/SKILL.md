@@ -146,10 +146,12 @@ test: add unit tests for CosmosDB session store
 - Keep the description under 72 characters
 - Use imperative mood ("add feature" not "added feature")
 - No period at the end
-- Reference issue numbers when applicable: `feat: add telegram integration (#123)`
+- Reference the issue number: `feat: add telegram integration (#123)`. A PR opened by automation may have none
 - PR titles follow the same format. `.github/workflows/pr-title-check.yaml` fails the PR otherwise, and because `develop` is squash-merge only the title becomes the commit subject
 
 ## Pull Request Process
+
+Use `ak-dev-raise-pr` to raise a PR. It merges `develop`, verifies the issue's definition of done, and fills the PR template by the rules below. Every PR needs an issue, except one opened by automation (`ak-dev-sdlc`, *Issue Gate*).
 
 ### Base Branch
 
@@ -170,7 +172,7 @@ Branch from and target `develop`, not `main` — CI (`.github/workflows/code-qua
 - **Add a changelog fragment**: a change users of OAK would notice adds `changelog.d/<issue>.<type>.md` (types `breaking`, `added`, `changed`, `deprecated`, `removed`, `fixed`, `security`), written for users in one to three sentences; never edit `CHANGELOG.md`. `.github/workflows/changelog-check.yaml` fails `feat`/`fix`/`perf`/`refactor`/`build`/`chore` PRs without one and `!` titles without a `breaking` one; a maintainer's `no-changelog` label skips it. Use `ak-dev-sync-changelog-from-branch` to write it; the rules are in CONTRIBUTING.md, "Changelog entries"
 - **Add examples** — for new features, add or update examples
 - **Conventional title**: `type: description` or `type(scope): description` using one of the commit types above; the PR Title Check workflow blocks anything else
-- **Fill in the PR template** — description, type of change, testing done
+- **Fill in the PR template**: description, type of change, the definition of done with evidence, deviations, testing done
 
 ### Review Workflow
 
@@ -304,8 +306,13 @@ Feature logic is written as classes, not as procedural module-level functions. T
 
 The following log levels are supported (in order of verbosity):
 
+- **TRACE** (`agentkernel.core.TRACE`, value 5): one line per request-path stage (`TraceStage`), for benchmarking
 - **DEBUG**: Detailed information for diagnosing problems
 - **INFO**: General information about program execution
 - **WARNING**: Something unexpected happened
 - **ERROR**: Due to a more serious problem, the software has not been able to perform some function
 - **CRITICAL**: A serious error, indicating that the program itself may be unable to continue running
+
+A trace point is one `%`-style call, nothing else: `self._log.log(TRACE, "[%s] request_id=%s", TraceStage.AGENT_DONE, request_id)`.
+Only trace lines carry a `[STAGE]` tag; `TraceLine.parse` (`core/logger.py`) reads them back, so the call shape and the parser change together.
+An optional message goes before the id, never after: `"[%s] message=\"%s\" request_id=%s"`. A client can supply the request id, so it is always the last field and parses to end of line.
