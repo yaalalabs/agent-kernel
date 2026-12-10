@@ -1309,8 +1309,8 @@ on the queue pipeline rather than inside the SSE request; same routes and events
 start unless the configured stores can serve a run from the runner process.
 `AGUIRequestHandler` refuses to construct without an `identity` block and answers an anonymous request
 with a 401, since AG-UI runs agents on a caller's behalf and has no anonymous mode. Only agents whose runner declares
-`supports_streaming = True` are reachable (currently OpenAI Agents SDK, LangGraph, Google ADK, Pydantic AI
-and Microsoft Agent Framework — not CrewAI or Smolagents). See `examples/api/agui`.
+`supports_streaming = True` are reachable (currently every built-in adapter: OpenAI Agents SDK, LangGraph, Google ADK,
+Pydantic AI, Microsoft Agent Framework, Claude Agent SDK, CrewAI and Smolagents). See `examples/api/agui`.
 
 - **Agents reachable**: every streaming-capable agent, unless its descriptor's `surfaces` leaves `agui` out (see
   [Agent Registry Configuration](#agent-registry-configuration)). The `agui.agents` list and `AK_AGUI__AGENTS`
@@ -1575,7 +1575,7 @@ Configure input and output guardrails to validate agent requests and responses f
   - **Model**
     - **Field**: `guardrail.input.model`
     - **Default**: `gpt-6-luna`
-    - **Description**: LLM model to use for guardrail validation (OpenAI only)
+    - **Description**: Not used by the built-in OpenAI guardrail, whose checks take their models from the config_path file; left for custom guardrails
     - **Environment Variable**: `AK_GUARDRAIL__INPUT__MODEL`
 
   - **ID**
@@ -1613,7 +1613,7 @@ Configure input and output guardrails to validate agent requests and responses f
   - **Model**
     - **Field**: `guardrail.output.model`
     - **Default**: `gpt-6-luna`
-    - **Description**: LLM model to use for guardrail validation (OpenAI only)
+    - **Description**: Not used by the built-in OpenAI guardrail, whose checks take their models from the config_path file; left for custom guardrails
     - **Environment Variable**: `AK_GUARDRAIL__OUTPUT__MODEL`
 
   - **ID**
@@ -1915,11 +1915,9 @@ export AK_TEST__LLM__EMBEDDING_MODEL=text-embedding-3-small
 # Guardrails configuration
 export AK_GUARDRAIL__INPUT__ENABLED=false
 export AK_GUARDRAIL__INPUT__TYPE=openai
-export AK_GUARDRAIL__INPUT__MODEL=gpt-6-luna
 export AK_GUARDRAIL__INPUT__CONFIG_PATH=/path/to/guardrails_input.json
 export AK_GUARDRAIL__OUTPUT__ENABLED=false
 export AK_GUARDRAIL__OUTPUT__TYPE=openai
-export AK_GUARDRAIL__OUTPUT__MODEL=gpt-6-luna
 export AK_GUARDRAIL__OUTPUT__CONFIG_PATH=/path/to/guardrails_output.json
 # Walled AI guardrails
 export WALLED_API_KEY=your-walledai-api-key
@@ -2323,5 +2321,5 @@ SPDX-License-Identifier: Apache-2.0
 
 ## Contributing
 
-Contributions are welcome! Please feel free to submit a Pull Request.
+Contributions are welcome. Every change starts from a GitHub issue: [CONTRIBUTING.md](https://github.com/yaalalabs/agent-kernel/tree/develop/CONTRIBUTING.md) covers the workflow from the issue to the pull request.
 

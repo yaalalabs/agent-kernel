@@ -68,10 +68,13 @@ After this change
 
 ### What is still a mystery
 
-- Every input sender we ship sets a dedup id:
+- Every chat-request sender we ship sets a dedup id:
   - `RequestProducer` defaults it to the request id (`pipeline/producer.py:48`).
   - The ECS WebSocket path sets it to the request id
     (`deployment/aws/containerized/core/api/websocket_api.py:382`).
+- Scheduled triggers are the known senders without one: both schedule providers enqueue with no
+  dedup id (`schedule/provider/eventbridge.py:174`, `schedule/provider/local.py:230`). The input in
+  #1015 was an SSE chat request, not a trigger.
 - The SQS consumer asks for all attributes (`sqs.py:233`) and reads the id back (`sqs.py:250`).
 - The same code passed in CI minutes earlier.
 - So why the id was missing is not known. This change makes the runner cope with it and leaves a
@@ -110,15 +113,8 @@ After this change
 
 ### 4. Tests
 
-- `ak-py/tests/test_pipeline_sqs_transport.py`: a new regression test next to the #870 one
-  (`:158`).
-  - A fetched SQS record with no `MessageDeduplicationId` and `MessageId` `mid-1`.
-  - `send_message` must get `mid-1` for a plain reply and `mid-1-2-0` for a chunk.
-- `ak-py/tests/test_pipeline_agent_runner.py`: a new `StreamAgentRunner` test next to
-  `test_fans_out_chunks_with_dedup_suffix` (`:244`).
-  - Input with `dedup_id=None`, `message_id="m1"` → chunk ids `m1-1-0`, `m1-1-1`, …
-- The WARNING: fires for a `.fifo` queue URL, stays quiet for a standard one.
-- Existing tests must pass unchanged, including the ids `r1`, `r1-2-0`, `d1-1-0` and `d1-4-error`.
+- The fallback on every reply path, the WARNING on FIFO queues only, and existing ids unchanged.
+  The cases are listed in `spec.md`, "Testing".
 
 ## Behaviour changes
 
@@ -149,7 +145,8 @@ After this change
     - Scheduled triggers. EventBridge Scheduler sends them with no dedup id
       (`schedule/provider/eventbridge.py:174`) and relies on content-based dedup on the input
       queue (`ak-deployment/ak-aws/containerized/queue_mode.tf:12-15`). The SQS docs do not say
-      whether such a message comes back with an id on receive.
+      whether such a message comes back with an id on receive. The local schedule provider also
+      sends none (`schedule/provider/local.py:230`).
     - A different boto3/botocore in the hand-built image.
     - A second producer writing to the same input queue.
 - **Serverless runner: not in this change.**

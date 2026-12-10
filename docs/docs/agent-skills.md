@@ -13,6 +13,7 @@ Agent Skills are machine-readable guides that coding agents discover and follow 
 Each skill is a `SKILL.md` file with:
 - **YAML frontmatter**: name, description, metadata for discovery (~100 tokens)
 - **Markdown body**: step-by-step instructions, code templates, checklists (under 5000 tokens)
+- **Reference files** (some skills): long material kept beside `SKILL.md`, which the agent reads only when the skill points to it
 
 ## Installing Skills
 
@@ -132,7 +133,7 @@ Set up testing and debug common issues. Covers test modes (score, llm, fallback)
 
 ## Developer Skills: Accelerating Contributions with AI
 
-OAK doesn't just expose its capabilities as skills for users; it also exposes its internals as skills for contributors. The `.agents/skills/` folder at the repository root contains twenty-one developer skills that teach coding assistants how to work on the OAK codebase itself.
+OAK doesn't just expose its capabilities as skills for users; it also exposes its internals as skills for contributors. The `.agents/skills/` folder at the repository root contains twenty-five developer skills that teach coding assistants how to work on the OAK codebase itself.
 
 When a contributor opens the repository in a coding assistant (Copilot, Claude Code, Cursor, etc.), these skills are automatically discovered. The assistant immediately understands the architecture, adapter patterns, testing conventions, and code quality standards, eliminating the onboarding curve for new contributors.
 
@@ -155,8 +156,12 @@ When a contributor opens the repository in a coding assistant (Copilot, Claude C
 | `ak-dev-sync-docs-from-branch` | How to inspect branch commits plus uncommitted changes, then update root docs, package docs, website docs, deployment READMEs, and example READMEs so documentation matches the implemented behavior |
 | `ak-dev-sync-changelog-from-branch` | How to decide whether a branch changes anything users of OAK would notice, then add `changelog.d/<issue>.<type>.md` fragments written for users (never an edit to `CHANGELOG.md`) and check them the way the Changelog Check workflow and the release will |
 | `ak-dev-sync-skills-and-docs-from-commit` | How to process a specific commit hash (typically merged to develop), update dev/user skills and documentation based on that commit delta, and support automation PR flows with loop prevention |
-| `ak-dev-write-spec` | How to spec a planned change under `docs/specs/<issue-number>-<short-title>/` in three ordered stages: a concise point-form design spec (`design.md`) reviewed first, then a detailed implementation spec (`spec.md`), then a concise iteration-by-iteration plan (`plan.md`) the PR review checks the code against — plus an optional `research/` subfolder preserving the supporting investigation the design cites |
-| `ak-dev-review-pr` | Given a PR number or URL, fetch it with the GitHub CLI, review the delta against the architecture/code-quality/testing skills, dedupe findings, and post a single batched review with inline comments |
+| `ak-dev-sdlc` | The development flow from a GitHub issue to a merged pull request: which stage an issue is in and which skill runs next, plus the rules every stage shares (issue gate, review stops, definition of done, develop sync, consistency, writing rules, handover block) |
+| `ak-dev-create-issue` | How to capture the requirements for a change and create or complete its GitHub issue in the standard structure: summary, problem, numbered requirements, design and technical requirements, and a checkable definition of done |
+| `ak-dev-write-spec` | How to spec a planned change under `docs/specs/<issue-number>-<short-title>/` from its issue, in three ordered stages: a design spec (`design.md`) with the design decisions and the definition of done, an implementation spec (`spec.md`) written for the agent that implements it, and an iteration-by-iteration plan (`plan.md`) with a progress list, plus an optional `research/` subfolder for the investigation the design cites |
+| `ak-dev-implement-issue` | How to implement an issue on its branch: follow the plan iteration by iteration (or the issue's requirements when no spec set is needed), verify each iteration, then run the docs, skills and changelog syncs |
+| `ak-dev-raise-pr` | How to raise the pull request for a finished branch: merge `develop` and re-check the work, verify every definition-of-done item with evidence, bring the issue and the spec documents in line with what was built, then push and open the PR with a complete description |
+| `ak-dev-review-pr` | Given a PR number or URL, fetch it and its linked issue with the GitHub CLI, review the delta against the issue's requirements and definition of done, the spec documents, and the architecture, code-quality, testing and security rules, check that issue, PR description, docs and code agree, and post a single batched review with short, plainly worded inline comments |
 | `ak-dev-testing-conventions` | Pytest patterns, async testing, mocking external services, pluggable `AKEvaluator` test backends, CI/CD test workflows |
 | `ak-dev-code-quality` | Formatting with `black`/`isort`, ruff typing rules, Python style rules (classes over script-style functions, configuration-field rules), commit conventions, PR checklist, review workflow |
 
@@ -169,6 +174,7 @@ A first-time contributor doesn't need to spend hours reading source code to unde
 - *"Add Microsoft Teams integration"* → The assistant reads `ak-dev-new-messaging-integration` and scaffolds the handler, webhook routes, config, and example.
 - *"Add a new sandbox provider for X"* → The assistant reads `ak-dev-new-sandbox-provider` and implements the `Sandbox`/`SandboxProvider` ABCs, declares capabilities honestly, and wires the factory, config, and contract tests.
 - *"Add a RabbitMQ transport for queue mode"* → The assistant reads `ak-dev-new-queue-transport` and implements the `QueueTransport`/`TransportConsumer` ABCs against the queue-semantics contract, wires the factory, config, and extras, and runs the `QueueTransportContract` suite against a fake and a live broker.
+- *"Take issue #123 to a pull request"* → The assistant loads `ak-dev-sdlc`, finds the stage the issue is in, and runs the next skill: spec, implementation, then the pull request.
 
 The skills carry the same architectural knowledge the core team has: patterns, conventions, where things go, how components interact. Contributors ship features faster because their coding assistant already understands the codebase.
 

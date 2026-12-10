@@ -1,13 +1,10 @@
 ---
 name: ak-dev-new-identity-provider
 description: >
-  Step-by-step guide for adding a new built-in identity provider to Open Agent Kernel's identity layer
-  (beyond oidc, cognito, entra, firebase and static). Use this skill when a credential type or
-  issuer needs a short `identity.provider.type` name of its own. It starts with the check that
-  most issuers (Auth0, Keycloak, Okta, Google) are an `oidc` configuration, not a subclass. Covers
-  the IdentityProvider contract, deriving from the OIDC family, the config sub-block, factory
-  registration behind the `auth` extra, the dotted-path bring-your-own path, the role mapper, the
-  IdentityProviderContract test suite, and docs.
+  Step-by-step guide for adding a new built-in identity provider to Open Agent Kernel's identity
+  layer (beyond oidc, cognito, entra, firebase and static). Use this skill when a credential type or
+  issuer needs a short `identity.provider.type` name of its own. It starts with the check that most
+  issuers (Auth0, Keycloak, Okta, Google) are an `oidc` configuration, not a subclass.
 license: Apache-2.0
 metadata:
   author: yaalalabs
@@ -21,7 +18,7 @@ This guide walks through adding a built-in provider to the identity layer
 (`identity/provider/cognito.py`) as the reference for a token issuer, since it derives from the
 OIDC family and changes only what Cognito does differently. Use `StaticIdentityProvider`
 (`identity/provider/static.py`) as the reference for a credential that is not a JWT. The
-`ak-dev-architecture` skill's *Identity and Access* section covers the principal, the
+`ak-dev-architecture` skill's *Identity and Access* file (`references/identity.md`) covers the principal, the
 `RequestAuthenticator` and the surfaces this guide builds on.
 
 ## Existing Providers
@@ -191,12 +188,13 @@ pins every dependency with.
 
 ### 6. Documentation
 
-- `docs/docs/advanced/identity-and-access.md`: a row in the providers table and a subsection with
-  the configuration block, what is validated, the extra and how to get a test token.
+- `docs/docs/advanced/identity-and-access.md`: a row in the providers table, its *Example* column
+  included, and a subsection with the configuration block, what is validated, the extra and how to get a
+  test token.
 - `docs/docs/core-concepts/configuration.md`: the new sub-block and the `type` value.
 - `ak-py/README.md` (its *Identity* configuration fields) and the root `README.md` (the *Identity
   and Access* bullet), which list the providers by name.
-- `ak-dev-architecture/SKILL.md`, *Identity and Access*: the provider in the built-ins list and
+- `ak-dev-architecture/references/identity.md` (*Identity and Access*): the provider in the built-ins list and
   the factory mapping.
 - The bundled skills that list the providers: `ak-add-capabilities` (its *Identity* section) and
   `ak-cloud-deploy` (*Deploying the Identity Provider*), with their `evals/evals.json` when an
@@ -213,6 +211,16 @@ pins every dependency with.
   look) and the identity provider node of the Mermaid diagram under *How it fits together* in
   `docs/docs/advanced/identity-and-access.md`. Logo sourcing and the build check are in
   `ak-dev-sync-docs-from-branch`.
+- An example where the provider belongs, whose agent has a `whoami` tool and whose app a `whoami` route,
+  the test comparing both with the claims of the token it sends. A hosted issuer's example runs in its
+  cloud (`aws-serverless/openai-cognito`, `azure-containerized/openai-entra`,
+  `gcp-containerized/openai-firebase`): its Terraform creates the issuer's side (a user pool, an app
+  registration, Identity Platform), and its suite reads what CI does not pass beyond `AK_TEST_ENDPOINT`
+  from `terraform output -json` in `deploy/`, skipping when neither has it. Register it in the weekly
+  tier of `.github/integration-test-config.yaml` (an issuer that runs locally in a container goes in
+  `.github/test-config.yaml`, as `api/identity/oidc-keycloak` does), note any permission the CI login
+  needs in `.github/INTEGRATION_TESTS.md`, and link it from the identity page's *Examples*,
+  `docs/docs/examples/overview.md` and the bundled skills' example lists.
 
 ## Gotchas
 
@@ -249,5 +257,6 @@ pins every dependency with.
 - [ ] `IdentityProviderContract` subclass plus provider-specific tests on a fake transport (`tests/test_identity_oidc.py` or `tests/test_identity_providers.py`)
 - [ ] Factory tests (`TestFactoryBranches` in `test_identity_oidc.py` for a token issuer, `TestIdentityProviderFactory` in `test_identity_providers.py` otherwise)
 - [ ] Docs: `identity-and-access.md`, `configuration.md`, `ak-py/README.md`, root `README.md`, architecture skill, bundled skills and evals, landing inventories
+- [ ] An example in the provider's deployment, registered in CI and linked from the docs and the bundled skills
 - [ ] `cd ak-py && uv run pytest tests/test_identity_*.py` and `make lint-check-all` clean
-- [ ] Changelog fragment `changelog.d/<issue>.added.md` (`+<short-slug>.added.md` when the PR has no issue; `.breaking.md` only when existing code, config or deployments stop working), written for users with `ak-dev-sync-changelog-from-branch`
+- [ ] Changelog fragment `changelog.d/<issue>.added.md` (`.breaking.md` only when existing code, config or deployments stop working), written for users with `ak-dev-sync-changelog-from-branch`

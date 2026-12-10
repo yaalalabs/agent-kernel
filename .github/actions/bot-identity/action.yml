@@ -1,0 +1,54 @@
+# The commit identity of the GitHub App behind a job's token: the login `<slug>[bot]` and the
+# id-based noreply address, which links the commits to the bot account (#1031). The slug comes from
+# the `app-slug` output of actions/create-github-app-token, so the identity follows whichever App
+# the APP_ID and APP_PRIVATE_KEY secrets belong to, and nothing here names the App or its owner.
+name: Bot identity
+description: Name and noreply address of a GitHub App's bot account, optionally set as the git identity
+inputs:
+  app-slug:
+    description: The App's slug, from the `app-slug` output of actions/create-github-app-token
+    required: true
+  token:
+    description: A token that can read public user data; the App token works
+    required: true
+  git-config:
+    description: "Also set user.name and user.email with git config: none, local or global"
+    required: false
+    default: none
+outputs:
+  name:
+    description: The bot's login, `<slug>[bot]`
+    value: ${{ steps.identity.outputs.name }}
+  email:
+    description: The bot's id-based noreply address, `<id>+<slug>[bot]@users.noreply.github.com`
+    value: ${{ steps.identity.outputs.email }}
+runs:
+  using: composite
+  steps:
+    # Inputs go through env, never inline ${{ }} in the script, to avoid script injection.
+    - id: identity
+      shell: bash
+      env:
+        APP_SLUG: ${{ inputs.app-slug }}
+        GH_TOKEN: ${{ inputs.token }}
+        GIT_CONFIG_SCOPE: ${{ inputs.git-config }}
+      run: |
+        set -euo pipefail
+        if [ -z "$APP_SLUG" ]; then
+          echo "::error::app-slug is empty; pass the app-slug output of actions/create-github-app-token"
+          exit 1
+        fi
+        case "$GIT_CONFIG_SCOPE" in
+          none|local|global) ;;
+          *) echo "::error::git-config must be none, local or global, not '$GIT_CONFIG_SCOPE'"; exit 1 ;;
+        esac
+        name="${APP_SLUG}[bot]"
+        id=$(gh api "users/${APP_SLUG}%5Bbot%5D" --jq .id)
+        email="${id}+${name}@users.noreply.github.com"
+        if [ "$GIT_CONFIG_SCOPE" != none ]; then
+          git config "--$GIT_CONFIG_SCOPE" user.name "$name"
+          git config "--$GIT_CONFIG_SCOPE" user.email "$email"
+        fi
+        echo "name=$name" >> "$GITHUB_OUTPUT"
+        echo "email=$email" >> "$GITHUB_OUTPUT"
+        echo "Commit identity: $name <$email>"

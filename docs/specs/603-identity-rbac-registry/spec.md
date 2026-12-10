@@ -4081,6 +4081,70 @@ exchange, across the same surfaces.
       test that takes a client-credentials token for `api://<client id>/.default` and asserts the
       subject and `tid` (skipped when its variables are unset); the two GCP `openai-auth` examples gain
       the bring-your-own provider for `X-Forwarded-Authorization`.
+      - As built (iteration 36, 2026-12-04), the six that run locally:
+        - `oidc-keycloak`: Keycloak 26.2 in development mode, the realm `ak` imported from
+          `keycloak/realm.json` (the clients `ak-api`, with an audience mapper, and `other-app`,
+          without one; `alice` in `ops`, `bob` in `finance`). The fixture uses a realm that already
+          answers on `localhost:8080`, else starts the compose stack, and skips without a docker
+          daemon. Refused tokens: one changed after signing, one of the `master` realm (the bootstrap
+          admin through `admin-cli`), one taken through `other-app`.
+        - `custom-provider`: `ApiKeyProvider` keeps the default bearer scheme, where the plan had it
+          return `("apiKey", {"in": "header"})`: a key travels as the bearer token, the one header
+          every surface reads, and the card builder renders any scheme but `openIdConnect` as HTTP
+          bearer anyway (`core/builder.py`). The provider block lists the key ids still accepted,
+          each with its facts, so a key is revoked by removing its id. Its test file also runs
+          `IdentityProviderContract` over the provider.
+        - `principal-in-tools`: two agents over the same tools, `assistant` (open) and `support-desk`
+          (behind the hook), so the anonymous run and the hook's two refusals are separate cases.
+        - `protocols`: MCP answers 401 with no token and A2A runs anonymous, both asserted; a refused
+          token is a 401 on the A2A card as well.
+        - `cli/openai-identity`: the token in `AK_CLI_TOKEN`, an anonymous session with none, and
+          `--token` with a refused one.
+        - `sandbox/identity-provider`: its copy of the demo provider also exposes the caller's groups
+          (`SANDBOX_GROUPS`). Since the review of #1054 it also has an `authorization` block, one
+          `static` grant of `write` on `coder` to `*`, for the session ownership that comes with it:
+          the `per_session` sandbox is created under its first caller's identity and reattached for
+          whoever continues the session, so another caller sending the session's id is refused with
+          a 403.
+        - Run in the building session with a scripted stand-in for the model (no OpenAI key there)
+          and, for Keycloak, a stand-in issuer serving the example's own realm file (no docker
+          daemon there): the realm import itself and a real model's answers are first exercised by
+          CI or a local run with both.
+      - As built (iteration 39, 2026-12-07), the three in their clouds and the GCP pair:
+        - Each new example's agent, `assistant`, has a `whoami` tool, and the app a `whoami` route (under
+          the custom router prefix: `/custom/whoami` on the app, `/api/v1/whoami` at the gateway). The route
+          shows what the edge authenticated, the tool what reached the run; the tests take the expected
+          subject and claims from the token they send.
+        - `openai-cognito`: `config.yaml` sets `token_use: access`, and the three
+          `AK_IDENTITY__PROVIDER__*` values reach the authorizer as well as the request handler, since every
+          Lambda loads `config.yaml`. The app client is public; the test user's password is a
+          `random_password`, its welcome message suppressed, and the test reads both from the stack's
+          outputs. The test also asserts that an id token is refused (401).
+        - `openai-entra`: two app registrations, the API (v2 tokens, `api://<client id>`, a service
+          principal) and a test client whose secret lapses after 30 days; Terraform owns both, so
+          `Application.ReadWrite.OwnedBy` is enough. `config.yaml` adds a `static` authorization block
+          granting `authenticated` write on `assistant`: an agent is private by default, so a caller
+          without a token runs as the anonymous principal and gets the unknown agent's 404. A Microsoft
+          Graph token is refused (401). The route reports `oid`, `tid` and `azp`.
+        - `openai-firebase`: queue mode, so the principal reaches the tool on the runner through the run
+          request; the same authorization block. Identity Platform cannot be deleted (destroying the stack
+          drops it from the state only) and enabling it again fails, so a variable,
+          `identity_platform_enabled` (default false), adds an `import` block for a project where it is
+          already on. Terraform owns the sign-in settings (email and password), and the web API key is the
+          one Identity Platform creates (`client[0].api_key`). The test signs up a user of its own and
+          deletes it.
+        - The GCP pair: `ForwardedCallerProvider(OIDCIdentityProvider)`, `name = "google"`, reads `issuer`,
+          `audience` and `jwks_uri` from the block's own fields, which every provider block has, not from
+          `model_extra`. A request with a token in `Authorization` and no `X-Forwarded-Authorization` is
+          refused, so the gateway's own token never authenticates anyone. A request with no
+          `Authorization` header runs as the anonymous principal without reaching the provider; Cloud Run
+          (`allow_unauthenticated_invocation = false`) admits one only from a caller allowed to invoke it,
+          its IAM token in `X-Serverless-Authorization`, so the `authorization` block grants the three
+          agents to `authenticated` alone and such a request gets the unknown agent's 404 (the review of
+          #1054). The custom routes' `overwrite_path` values were `/app` and
+          `/app_info`, which the app does not serve (its routes are under `/custom`); they are
+          `/custom/app` and `/custom/app_info` now. `gcp-serverless/openai` and
+          `gcp-serverless/openai-firestore` keep the old paths (outside #603).
     - Authorizers. `api/authorization/static`, `api/authorization/casbin`, `api/authorization/openfga`
       and `api/authorization/authzen` serve the same two agents (`triage` with tools `lookup_ticket`
       and `refund`, `refund` tiered `admin`; `billing`, private) to the same two static-provider users
@@ -4090,6 +4154,23 @@ exchange, across the same surfaces.
       test asserts the same table: alice runs `triage` and is offered `lookup_ticket` and not `refund`;
       bob gets the unknown agent's 404 for `billing`, which he may not see; an anonymous caller is
       refused; the catalog lists only what each caller may see.
+      - As built (iteration 37, 2026-12-07):
+        - The grants: `group:support` write on `triage`, `group:finance` read on `triage`, `user:alice`
+          read on `billing`. So both users are offered `lookup_ticket` and neither `refund`, alice sees
+          both agents and bob `triage` alone, and the anonymous caller gets `404` and an empty catalog.
+          Six tests: each caller's catalog, a run by alice whose tool reports her, `refund` never
+          running, bob's `404`, the anonymous caller, a refused token's `401`.
+        - `casbin` names a `model.conf` that is a copy of the packaged model, to show where a model of
+          the operator's own goes.
+        - `openfga`: the store is seeded by `seed.py` (create the store, write the packaged model as
+          JSON, write the tuples under `OpenFGAAuthorizer.encode` names), which the test calls and an
+          operator runs to get the two ids `config.yaml` leaves to the environment. OpenFGA is published
+          on port 8089, not 8080, which the Keycloak example takes.
+        - `authzen`: the Cerbos policy matches `P.attr.subjects` under the role `user`, the one Cerbos
+          gives a subject that sends no `cerbos.roles` (its type), so it is written in the static
+          grants' names and `subject_properties` keeps its defaults. No `tag` kind: neither agent
+          carries a tag. `policies/agent_test.yaml` is Cerbos's own test of the table, which the server
+          ignores and `cerbos compile` runs.
     - An existing policy system (`api/authorization/existing-model`, design 13.5). An OpenFGA container
       and a `model.fga` written in an enterprise's names: types `employee`, `job_role` (relation
       `member`) and `ai_agent`, with relations `viewer`, `operator` and `owner` (each implying the one
@@ -4106,6 +4187,20 @@ exchange, across the same surfaces.
       `lookup_invoice` alone, and a call to `refund` is answered `Tool 'refund' is refused by the
       openfga policy`; carol gets the unknown agent's 404. The store holds no tuple in Open Agent
       Kernel's default names, so the table passing is the mapping working.
+      - As built (iteration 37b, 2026-12-07):
+        - The static provider issues the job roles directly (`roles` on each principal, no role
+          mapper); the README points at `identity.role_mapper.pass_through` for an `oidc` deployment.
+          The memberships are not written to the store: they travel as contextual tuples
+          (`employee:alice member job_role:FIN_APPROVER`).
+        - `seed.py` creates the store, writes `model.json` (`model.fga` as the API takes it; the README
+          names `fga model transform`) and the five grant tuples, and prints the two ids `config.yaml`
+          leaves to the environment, as the `openfga` example's does. OpenFGA is on port 8089.
+        - `subject.authenticated` is null as well: its OpenFGA default (`access:authenticated`) names a type
+          the model lacks, and OpenFGA refuses such a check, which fails the request.
+        - The refusal reason is asserted through the authorizer `config.yaml` builds, asked in the test
+          process of the same store for bob (authenticated by the configured provider): a denied tool is
+          not offered to the model, so no run reaches the gate's answer. Over HTTP, bob's run makes no
+          refund. A sixth test covers a caller with no token (an empty catalog, a 404).
     - A proprietary policy system (`api/authorization/custom-engine`, design 13.5). No container.
       `acme_policy.py` stands in for a proprietary service: `AcmePolicy.may(subjects, action, resource)`
       over a `policy.json` in the service's own names, recording each question it is asked.
@@ -4115,6 +4210,21 @@ exchange, across the same surfaces.
       one call to `AcmePolicy.may`. The same agent, users and table as `existing-model`. The test also
       asserts that every recorded question is in the service's names, and that a policy service that
       raises stops the run (a 500, no tool run): an engine that cannot answer never approves.
+      - As built (iteration 37b, 2026-12-07):
+        - Acme's names: `employees/{subject}`, `roles/{name}`, `agents/{id}`, the levels `agents.view`,
+          `agents.operate` and `agents.own`, and the tools as the permissions `invoices.read` and
+          `refunds.create` on `agents/{agent}`. Every other subject form and `resource.tag` are null.
+          `policy.json` holds role bindings (`members`, `resource`, `permissions`).
+        - The record is an audit log the service keeps, one JSON line per question with its answer, in the
+          file the block's `audit_log` setting names; the test points it at a file of its own with
+          `AK_AUTHORIZATION__AUDIT_LOG`, which reaches the block's extras like any setting.
+        - `AcmePolicy` reads the policy for every question, as the service would answer from its current
+          policy. So the failing service is a second app (port 8001) whose policy file, present at startup,
+          is deleted once it serves: the chat is a 500 naming `acme could not answer: FileNotFoundError`.
+          A policy file missing at startup is an `AKConfigError` naming `authorization.policy_file`.
+        - `_allowed` asks the service on a worker thread (`asyncio.to_thread`), since it blocks.
+        - The refusal reason (`Tool 'refund' is refused by the acme policy`) is asserted as in
+          `existing-model`, through the authorizer `config.yaml` builds, in the test process.
     - Downstream credentials (`api/identity/token-exchange`). A compose stack of Keycloak 26.2 or later
       (realm `ak`: a public client `ak-api` that users sign in to, a confidential client
       `ak-agent` with standard token exchange enabled, a client `orders-api` as the downstream
@@ -4128,9 +4238,52 @@ exchange, across the same surfaces.
       credential is in the store encrypted under `ak:cred:` during the run and gone after it (the
       exchanged token stays cached, encrypted, until 30 seconds before it expires), and that an
       anonymous run's tool reports `CredentialError`.
+      - As built (iteration 38, 2026-12-07):
+        - The compose stack is Keycloak 26.2 (on port 8180, clear of `oidc-keycloak`'s 8080) and Redis
+          7.4. The orders API (`orders_api.py`: FastAPI, PyJWT against the realm's keys) is a process
+          the test starts beside `app.py`, not a compose service: it needs no image, and it reaches the
+          realm at the `localhost` address the tokens name as their issuer.
+        - What Keycloak's standard token exchange requires of the realm (read from its source at tag
+          `26.2.0`, `StandardTokenExchangeProvider` and `TokenManager`): `ak-api`'s tokens carry
+          `ak-agent` in `aud` (a requester not in the subject token's audience is refused,
+          `access_denied`), and `ak-agent` has an audience mapper for `orders-api` (the new token's
+          audience is the requester's own cut down to the ones requested, and one it lacks is refused).
+          Standard token exchange is on by default in 26.2; the client attribute
+          `standard.token.exchange.enabled` turns it on per client.
+        - The realm adds `ak-console`, a sign-in app whose tokens name `ak-api` but not `ak-agent`: the
+          app accepts them, Keycloak refuses to exchange them, and the tool reports `access_denied`.
+        - The store is watched through Redis's `MONITOR` stream, since the inbound credential lives only
+          for the run: written once with an expiry no longer than `inbound_ttl` and holding no part of
+          the token, read once, deleted when the run ends (the route's second delete finds nothing). The
+          exchanged token is written encrypted with an expiry no longer than its lifetime (300 seconds,
+          `accessTokenLifespan`), and a second run with the same token reads it and writes nothing.
+        - The orders API answers with the user and the client the token was issued to (`azp`), so the
+          test sees `requested-by=ak-agent`; it refuses the user's own token (`InvalidAudienceError`).
+          6 tests.
     - CI: the local suites join `.github/test-config.yaml`; the cloud suites the weekly tier of
       `.github/integration-test-config.yaml`. The docs' examples list, the supported-providers
       table, the authorization section and the bundled skills link each new example.
+      - As built (iteration 40, 2026-12-07):
+        - The local suites are `api` entries (the CLI one `cli`), whatever they start: the e2e runner
+          treats every local type alike, and its runners have docker, so the five container suites
+          run there rather than skip.
+        - The weekly runner sets `TF_VAR_identity_platform_enabled=true` for an example that declares
+          the variable when the Identity Toolkit admin API returns the project's configuration, so
+          the Firebase example's first run creates Identity Platform and every later one imports it.
+          A 404, or a 403 `SERVICE_DISABLED` while the API is off, leaves the default (create). Any
+          other answer says nothing either way: it leaves the variable as it was, with a warning, and the
+          runner asks again before its next attempt (the review of #1054).
+        - What the CI login needs for the three cloud suites (Cognito resources; the Graph permission
+          `Application.ReadWrite.OwnedBy` for the Entra app registrations; Identity Platform and the
+          Identity Toolkit API) is recorded in `.github/INTEGRATION_TESTS.md`, not granted by the
+          change.
+        - The supported-providers table gains an *Example* column; the identity page's examples list
+          is grouped (providers, the principal, authorization, downstream credentials, then the
+          deployments on `static`). The GCP guides and the identity page no longer say the GCP apps
+          run as the anonymous principal, the Azure Container Apps guide gains an Entra section, and
+          the examples overview lists the new examples.
+        - `ak-dev-new-identity-provider` and `ak-dev-new-authorizer` gain an example step, the shape
+          these examples set.
 - **Supported providers, wherever they are listed**: the docs site, the READMEs, the user skills
   and the examples name Auth0 as a supported identity provider served by the `oidc` type (decided
   2026-11-10), with its configuration spelled out rather than implied: `issuer:

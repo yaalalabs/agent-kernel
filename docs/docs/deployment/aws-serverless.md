@@ -358,7 +358,7 @@ identity:
       groups: https://<your namespace>/roles       # the namespaced claim an Auth0 Action sets; omit if you set none
 ```
 
-The `oidc`, `cognito`, `entra` and `firebase` providers need the `auth` extra (`agentkernel[auth]`: PyJWT, cryptography, httpx) in the authorizer package; `static` needs nothing extra. See [examples/aws-serverless/openai-auth](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai-auth) for the static block, the documented Auth0 block and a test that takes a token from the tenant.
+The `oidc`, `cognito`, `entra` and `firebase` providers need the `auth` extra (`agentkernel[auth]`: PyJWT, cryptography, httpx) in the authorizer package; `static` needs nothing extra. See [examples/aws-serverless/openai-auth](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai-auth) for the static block, the documented Auth0 block and a test that takes a token from the tenant. [examples/aws-serverless/openai-cognito](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai-cognito) runs the `cognito` provider on a user pool its Terraform creates; the three `AK_IDENTITY__PROVIDER__*` values reach the request handler as well as the authorizer, since both load the same `config.yaml`.
 
 ### WebSocket Connection Handler Authentication
 

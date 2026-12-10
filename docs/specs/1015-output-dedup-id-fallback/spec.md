@@ -177,6 +177,12 @@ fixture):
    - Same record on `https://sqs.test/input` (no `.fifo`).
    - Assert no WARNING.
 
+**`ak-py/tests/test_pipeline_agent_runner.py`**, rule 3 of the helper:
+
+7. `TestAgentRunner.test_an_input_with_neither_id_gets_a_reply_with_no_dedup_id`
+   - `AgentRunner._reply_dedup_id(QueueMessage(body="{}"))`, with and without a suffix.
+   - Assert both are `None`.
+
 ### Existing tests that must pass unchanged
 
 - `test_reply_sent_from_a_fetched_record_carries_its_dedup_id` (`test_pipeline_sqs_transport.py:158`):
@@ -202,7 +208,7 @@ Then the whole suite: `cd ak-py && uv run pytest`.
 | design.md requirement | Covered by |
 |---|---|
 | Base id is `dedup_id or message_id`, same ids when `dedup_id` is set | Design §1, tests 1, 2, 4, existing tests |
-| Neither set → `None` | Design §1 rule 3 |
+| Neither set → `None` | Design §1 rule 3, test 7 |
 | Deterministic ids, stable across redelivery | Design §1, Behavioural change 1 |
 | Fallback in `_send_to_output` only, callers unchanged | Design §2 |
 | Realtime permanent-failure path uses the same rule | Design §2, test 3 |

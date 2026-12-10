@@ -237,7 +237,8 @@ class SQSTransportConsumer(TransportConsumer):
             MessageAttributeNames=["All"],
         )
         messages = [self._to_envelope(record) for record in response.get("Messages", [])]
-        # Evidence for #1015: every producer sets an id, yet one arrived without it. FIFO names end in ".fifo".
+        # Evidence for #1015: scheduled triggers are the only senders we ship without an id, yet a chat request arrived
+        # without one. FIFO names end in ".fifo".
         if self._queue_url.endswith(".fifo"):
             for message in messages:
                 if not message.dedup_id:

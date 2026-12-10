@@ -74,6 +74,11 @@ class TestAgentRunner:
         [out] = _fetch_output(transport)
         assert out.dedup_id == "m1"
 
+    def test_an_input_with_neither_id_gets_a_reply_with_no_dedup_id(self):
+        """No uuid stands in: a random id would stop a redelivered reply from being dropped as a duplicate."""
+        assert AgentRunner._reply_dedup_id(QueueMessage(body="{}")) is None
+        assert AgentRunner._reply_dedup_id(QueueMessage(body="{}"), "1-0") is None
+
     def test_error_status_is_forwarded(self):
         transport = InMemoryTransport()
         chat_service = MagicMock()

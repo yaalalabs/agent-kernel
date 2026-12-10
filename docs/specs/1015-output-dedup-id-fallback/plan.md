@@ -1,6 +1,6 @@
 # #1015: Every reply on the output queue gets a dedup id — Implementation Plan
 
-Three short iterations. Each one leaves the branch green.
+Four short iterations. Each one leaves the branch green.
 
 ## Iteration 1: The fallback
 
@@ -24,9 +24,9 @@ Three short iterations. Each one leaves the branch green.
 
 ## Iteration 3: Tests
 
-- **Goal:** the six new tests from spec "Testing" exist and pass.
+- **Goal:** the seven new tests from spec "Testing" exist and pass.
 - **Files:**
-  - `ak-py/tests/test_pipeline_agent_runner.py` (tests 1, 2)
+  - `ak-py/tests/test_pipeline_agent_runner.py` (tests 1, 2, 7)
   - `ak-py/tests/test_pipeline_protocol_routing.py` (test 3)
   - `ak-py/tests/test_pipeline_sqs_transport.py` (tests 4, 5, 6)
 - **Verify:** `cd ak-py && uv run pytest`, then `make lint-check`.
@@ -40,9 +40,9 @@ Three short iterations. Each one leaves the branch green.
   `{dedup}-{receive_count}-{i}`. Add that `{dedup}` is the input's dedup id, or its message id when
   it has none.
 - **Skills:**
-  - `.agents/skills/ak-dev-architecture/SKILL.md:1633` (the `agent_runner.py` row) says
+  - `.agents/skills/ak-dev-architecture/references/pipeline.md` (the `agent_runner.py` row) says
     "per-chunk dedup suffixes `{dedup}-{receive_count}-{i}`". Add the same fallback note.
-  - `.agents/skills/ak-dev-testing-conventions/SKILL.md`: the `test_pipeline_agent_runner.py` and
+  - `.agents/skills/ak-dev-testing-conventions/test-files.md`: the `test_pipeline_agent_runner.py` and
     `test_pipeline_sqs_transport.py` rows gain "the `message_id` fallback for an input with no dedup
     id (#1015)".
 - **No update needed** (checked): `docs/docs/architecture/execution-flow.md:352` speaks of dedup ids
@@ -50,4 +50,5 @@ Three short iterations. Each one leaves the branch green.
   change.
 - **Confirm** with `ak-dev-sync-docs-from-branch` and `ak-dev-sync-skills-from-branch` before merge.
 - **Follow-up issue:** open the root-cause issue named in design.md Decisions (scheduler lead,
-  boto3 version, second producer, serverless runner).
+  including the local provider, boto3 version, second producer, serverless runner) and link it in
+  the PR description before merge.

@@ -656,8 +656,8 @@ registry:
 
 #### AG-UI Server
 
-Stream any streaming-capable agent (OpenAI Agents SDK, LangGraph, Google ADK, Pydantic AI, Microsoft Agent Framework,
-Claude Agent SDK — not CrewAI or Smolagents) to a frontend over the [AG-UI protocol](https://github.com/ag-ui-protocol/ag-ui):
+Stream any streaming-capable agent (all built-in adapters support it) to a frontend over the
+[AG-UI protocol](https://github.com/ag-ui-protocol/ag-ui):
 text, tool calls, reasoning, and an optional shared JSON state, all as one typed event stream.
 
 1. Update `pyproject.toml`:
@@ -858,7 +858,7 @@ module.run_options(agent, options_for, max_turns=25, hooks=ProgressHooks())
 | Google ADK | the per-run `App` (`plugins`), the per-run `Runner(...)` constructor (services) and `run_async` (`run_config`; copied with `streaming_mode=SSE` on a streamed run, `message_type: delta`) | `RunConfig(max_llm_calls=...)` | `plugins=[BasePlugin()]` | `agent`, `app`, `app_name`, `node`, `session_service`, `auto_create_session`, `user_id`, `session_id`, `new_message`, `state_delta`, `invocation_id`, `yield_user_message` |
 | Pydantic AI | `agent.run` / `run_stream_events` (`event_stream_handler` is dropped on a streamed run, `message_type: delta`, with one warning) | `UsageLimits(request_limit=...)` | `event_stream_handler` | `user_prompt`, `message_history`, `deps` |
 | Microsoft Agent Framework | `agent.run` (including `stream=True`); model settings nest inside `options` | native function-invocation configuration on the client | native middleware on the agent or client | `messages`, `session`, `stream` |
-| CrewAI | the per-run `Crew(...)` constructor (`verbose=False` is an overridable default; agents resolve by `role`; `max_rpm` is a forwarded rate limit) | `max_iter` on the native `Agent` (needs nothing from OAK) | `step_callback` / `task_callback` | `agents`, `tasks`, `memory` |
+| CrewAI | the per-run `Crew(...)` constructor (`verbose=False` is an overridable default; agents resolve by `role`; `max_rpm` is a forwarded rate limit; `stream` is set by the runner) | `max_iter` on the native `Agent` (needs nothing from OAK) | `step_callback` / `task_callback` | `agents`, `tasks`, `memory`, `stream` |
 | smolagents | `agent.run` | `max_steps` | `step_callbacks` on the agent constructor (needs nothing from OAK) | `task`, `reset`, `additional_args`, `stream`, `return_full_result` |
 | Claude Agent SDK | the run's `ClaudeAgentOptions` (any field; a name that is not a field is rejected) | `max_turns` (and `max_budget_usd`) | native `hooks` | `resume`, `session_id`, `continue_conversation`, `fork_session`, `resume_session_at`, `resume_drops_turn`, `session_store`, `session_store_flush`, `enable_file_checkpointing`, `include_partial_messages`, and the `ak` entry of `mcp_servers` |
 
@@ -1453,7 +1453,7 @@ def ask(state):
     choice = interrupt({"question": "Which method?", "options": ["Card", "Credit"]})
 
 # Pydantic AI — needs DeferredToolRequests among its output types, or neither axis can pause
-agent = Agent(model="openai:gpt-4.1-mini", output_type=[str, DeferredToolRequests])
+agent = Agent(model="openai:gpt-6-luna", output_type=[str, DeferredToolRequests])
 
 @agent.tool(name="ask_size")
 def ask_size(ctx: RunContext, q: str) -> str:
@@ -1590,8 +1590,9 @@ for the run (see Identity; a profile left on `agent` mode keeps running as the a
 identity must be derived differently. A run for a messaging or realtime sender (a `messaging:` or
 `realtime:` principal, whose subject is a platform id) resolves to agent mode like an anonymous run,
 so a `user`-mode profile refuses it; see the
-[Sandbox guide](https://kernel.yaala.ai/docs/advanced/sandbox) and the
-`examples/sandbox/identity` example.
+[Sandbox guide](https://kernel.yaala.ai/docs/advanced/sandbox), `examples/sandbox/identity-provider`
+(user mode with the default resolver, configuration alone) and `examples/sandbox/identity` (a custom
+resolver).
 
 ---
 
@@ -1715,9 +1716,15 @@ Slack as on REST. A bring-your-own provider subclasses `agentkernel.identity.Ide
 (`name`, `async authenticate(credential, context)` returning a `Principal` or raising
 `AuthenticationError`, `security_scheme()`), is selected by its dotted path in `identity.provider.type`,
 and can be checked with the `agentkernel.identity.provider.testing.IdentityProviderContract` pytest
-suite. See `examples/api/thread-openai` (two users), `examples/api/agui` (one credential),
-`examples/aws-serverless/openai-auth` (the static block and an Auth0 block in its README) and the
-`ak-cloud-deploy` skill for where the block lives on each deployment target.
+suite. Examples: `examples/api/identity/oidc-keycloak` (`oidc` against a Keycloak realm, with Auth0
+and Okta configurations beside it), `examples/api/identity/custom-provider` (a provider of your own),
+`examples/api/identity/principal-in-tools` (the principal in tools and a hook),
+`examples/api/identity/protocols` (MCP and A2A), `examples/cli/openai-identity` (the CLI),
+`examples/aws-serverless/openai-cognito`, `examples/azure-containerized/openai-entra` and
+`examples/gcp-containerized/openai-firebase` (the cloud providers in their deployments),
+`examples/api/thread-openai` (two users), `examples/api/agui` (one credential) and
+`examples/aws-serverless/openai-auth` (the static block and an Auth0 block in its README). The
+`ak-cloud-deploy` skill says where the block lives on each deployment target.
 
 **Granting access (optional):** authenticating a caller does not limit which agents it runs. An
 `authorization` block does. Without it nothing is restricted; with it the policy denies by default,
@@ -1855,6 +1862,10 @@ Tell the user:
 - A policy system that is none of these is an `EngineAuthorizer` subclass with one method
   (`async _allowed(question) -> bool`), named by its dotted path in `authorization.type`.
 
+Examples: `examples/api/authorization/static`, `casbin`, `openfga` and `authzen` (the same policy in
+each backend's form), `existing-model` (a `mapping` onto an OpenFGA model in an enterprise's names) and
+`custom-engine` (an `EngineAuthorizer` subclass for a policy service of its own).
+
 **Credentials for downstream calls (optional):** an `identity.credentials` block keeps each
 authenticated request's credential, encrypted, until its run ends; a tool asks
 `await ToolContext.get().credentials.token_for(audience)` and returns `CredentialError` as its
@@ -1914,6 +1925,9 @@ async def list_orders(customer_id: str) -> str:
         return f"Cannot reach the orders API: {error}"   # anonymous caller, no exchanger, a refused exchange, store down, ...
     ...  # call the API with Authorization: Bearer <token>
 ```
+
+Example: `examples/api/identity/token-exchange` (Keycloak's standard token exchange, a Redis store,
+and an orders API that accepts only tokens issued for it).
 
 ---
 

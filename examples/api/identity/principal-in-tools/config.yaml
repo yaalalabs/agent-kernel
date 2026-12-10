@@ -1,0 +1,25 @@
+# Who may call. The static provider maps one credential to one principal. The credential VALUES are
+# not written here: each key names a secret the secret capability resolves when the app starts (an
+# environment variable by default), so export ALICE_TOKEN and BOB_TOKEN before `python app.py` and
+# send that value as the bearer token.
+identity:
+  provider:
+    type: static
+    static:
+      principals:
+        ALICE_TOKEN:
+          subject: alice
+          groups: [support]
+          claims:
+            email: alice@example.com
+        BOB_TOKEN:
+          subject: bob
+          groups: [finance]
+          claims:
+            email: bob@example.com
+  # Roles are derived, never issued by the provider: the mapper turns each group into the roles it grants.
+  role_mapper:
+    type: mapping
+    mapping:
+      support: [agent-user]
+      finance: [reader]

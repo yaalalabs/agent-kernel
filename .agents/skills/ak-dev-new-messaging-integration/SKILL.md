@@ -1,11 +1,9 @@
 ---
 name: ak-dev-new-messaging-integration
 description: >
-  Step-by-step guide for adding a new messaging platform integration to Open Agent Kernel (OAK).
-  Use this skill when you need to add support for a new chat platform (beyond Slack,
-    WhatsApp, Messenger, Instagram, Telegram, Teams, Gmail). Covers writing the
-  inbound/outbound adapter pair, hosting it, webhook verification, attachments, configuration,
-  and examples.
+  Step-by-step guide for adding a new messaging platform integration to Open Agent Kernel (OAK). Use
+  this skill when you need to add support for a new chat platform (beyond Slack, WhatsApp,
+  Messenger, Instagram, Telegram, Teams, Gmail).
 license: Apache-2.0
 metadata:
   author: yaalalabs
@@ -357,4 +355,4 @@ Then the features page: the **Messaging channels** capability under Connect in `
 - [ ] Documentation in `docs/docs/integrations/<platform>.md`
 - [ ] Landing page inventories: integration item (`HomeSections/integrations.data.tsx`), `pick()` chip on the Messaging channels card (`ArchitectureOverview/data.tsx`), the channel list in the Connect stage's points (`HomeSections/index.tsx`)
 - [ ] The Messaging channels capability on `docs/src/pages/features.tsx` (count and `more` link) and the README/intro roll calls
-- [ ] Changelog fragment `changelog.d/<issue>.added.md` (`+<short-slug>.added.md` when the PR has no issue; `.breaking.md` only when existing code, config or deployments stop working), written for users with `ak-dev-sync-changelog-from-branch`
+- [ ] Changelog fragment `changelog.d/<issue>.added.md` (`.breaking.md` only when existing code, config or deployments stop working), written for users with `ak-dev-sync-changelog-from-branch`

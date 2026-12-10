@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'win32'",
@@ -37,6 +37,11 @@ api = [
     { name = "gunicorn" },
     { name = "httpx" },
     { name = "uvicorn" },
+]
+auth = [
+    { name = "cryptography" },
+    { name = "httpx" },
+    { name = "pyjwt" },
 ]
 openai = [
     { name = "openai-agents" },
@@ -1148,7 +1153,7 @@ name = "gcp-serverless-openai-auth"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
-    { name = "agentkernel", extra = ["api", "openai", "pubsub", "redis"] },
+    { name = "agentkernel", extra = ["api", "auth", "openai", "pubsub", "redis"] },
 ]
 
 [package.dev-dependencies]
@@ -1160,7 +1165,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "agentkernel", extras = ["openai", "api", "redis", "pubsub"], specifier = ">=0.10.2" }]
+requires-dist = [{ name = "agentkernel", extras = ["openai", "api", "redis", "pubsub", "auth"], specifier = ">=0.10.2" }]
 
 [package.metadata.requires-dev]
 dev = [
