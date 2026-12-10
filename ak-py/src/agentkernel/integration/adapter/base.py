@@ -17,6 +17,7 @@ import hashlib
 import json
 import uuid
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
@@ -26,7 +27,9 @@ from pydantic import BaseModel, Field
 from ...core.event import PausedInterruption
 from ...core.model import AgentPausedReplyAny, AgentReply, AgentReplyText, AgentRequestUnion, AgentRequestVoice, StreamChunk
 
-if TYPE_CHECKING:  # typing only; producer.py imports this module
+if TYPE_CHECKING:  # typing only; producer.py imports this module, and base.py must load without FastAPI
+    from fastapi import APIRouter
+
     from .producer import IntegrationProducer
 
 ATTACHMENTS_DISABLED_ERROR = (
@@ -577,3 +580,17 @@ class EdgeLifecycleAdapter(ABC):
     def should_start(self, session_id: str) -> bool:
         """Whether a started connection gets an edge; every one by default."""
         return True
+
+    def bind_host(self, start_edge: Callable[[str], None]) -> None:
+        """Called once by the host with a function that starts the edge for a session, as a start event does (``should_start`` applies).
+
+        Keep it when the platform can reveal a live connection without a lifecycle event (a media socket that arrives after the
+        process restarted, say); nothing by default.
+        """
+
+    def extend_router(self, router: "APIRouter") -> None:
+        """Add routes the platform needs beyond its webhook (an inbound media websocket, say); none by default.
+
+        The host is mounted outside the identity dependency (``authenticates_itself``), so every route added here
+        must authenticate its own callers.
+        """

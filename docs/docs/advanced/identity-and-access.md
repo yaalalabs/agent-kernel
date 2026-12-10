@@ -700,8 +700,8 @@ The levels are ordered: `read`, then `write`, then `admin`. Any level runs the a
 which of the agent's tools the caller is offered ([Tool policy](#tool-policy)).
 
 Every caller needs a grant, not only the ones that send a token. A Slack user arrives as a
-`messaging:slack` principal, a LiveKit caller as `realtime:livekit`, and a CLI run without `--token`
-as the anonymous principal, so grant them through `provider:messaging:slack`, `provider:realtime:livekit`
+`messaging:slack` principal, a LiveKit caller as `realtime:livekit`, a Google Meet, Zoom or Teams meeting through Attendee as `realtime:attendee` (every voice in the meeting shares that one principal), and a CLI run without `--token`
+as the anonymous principal, so grant them through `provider:messaging:slack`, `provider:realtime:livekit`, `provider:realtime:attendee`
 or `*` when they should reach an agent.
 
 ### Visibility
@@ -1274,6 +1274,7 @@ listings, at the cost of deciding tool by tool.
 | CLI | `--token <credential>` or `AK_CLI_TOKEN` | Runs anonymous | Exits with `Authentication failed` |
 | Messaging integrations | The platform's own verification; the webhook routes skip the identity dependency, so a platform token in `Authorization` (Teams) reaches it | A `messaging:<platform>` principal: the platform user id as subject, the workspace or tenant as namespace, platform facts in claims. A webhook whose verification secret is unset (`whatsapp.app_secret`, `messenger.app_secret`, `instagram.app_secret`, `telegram.webhook_secret`) logs a warning and runs its deliveries anonymous | n/a |
 | LiveKit realtime | The gateway's own verification | A `realtime:<gateway>` principal | n/a |
+| Attendee realtime (experimental) | The webhook's HMAC signature and the media socket's per-join token | A `realtime:attendee` principal scoped by the session: subject `meeting` for the mixed audio, the sender's uuid for public chat (anonymous when the webhook has none) | A webhook is refused with `401`; a media socket is closed with `1008` |
 
 Two consequences for request bodies: `user_id` is not a request field any more (a body carrying it is a
 `400` with `user_id is not a request field; the acting user comes from the credential`), and the thread

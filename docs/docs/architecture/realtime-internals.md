@@ -2,7 +2,7 @@
 title: Realtime Voice Internals
 ---
 
-Open Agent Kernel (OAK) uses a native live agent session for each call. The OpenAI Agents SDK or Google ADK decides which agent speaks, runs that agent's tools, and handles handoffs. OAK carries audio and text between that session and the LiveKit room.
+Open Agent Kernel (OAK) uses a native live agent session for each call. The OpenAI Agents SDK or Google ADK decides which agent speaks, runs that agent's tools, and handles handoffs. OAK carries audio and text between that session and the LiveKit room. The [Attendee](../integrations/attendee.md) edge (experimental) carries a Google Meet call the same way; this page describes the LiveKit edge.
 
 ```mermaid
 flowchart LR

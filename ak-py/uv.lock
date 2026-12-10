@@ -108,6 +108,10 @@ api = [
     { name = "httpx" },
     { name = "uvicorn" },
 ]
+attendee = [
+    { name = "fastapi" },
+    { name = "httpx" },
+]
 auth = [
     { name = "cryptography" },
     { name = "httpx" },
@@ -328,6 +332,7 @@ requires-dist = [
     { name = "e2b-code-interpreter", marker = "extra == 'e2b'", specifier = ">=2.8.0,<3.0.0" },
     { name = "fastapi", marker = "extra == 'a2a'", specifier = ">=0.118.0,<0.142.0" },
     { name = "fastapi", marker = "extra == 'api'", specifier = ">=0.118.0,<0.142.0" },
+    { name = "fastapi", marker = "extra == 'attendee'", specifier = ">=0.118.0,<0.142.0" },
     { name = "fastapi", marker = "extra == 'instagram'", specifier = ">=0.118.0,<0.142.0" },
     { name = "fastapi", marker = "extra == 'messenger'", specifier = ">=0.118.0,<0.142.0" },
     { name = "fastapi", marker = "extra == 'slack'", specifier = ">=0.118.0,<0.142.0" },
@@ -344,6 +349,7 @@ requires-dist = [
     { name = "google-cloud-pubsub", marker = "extra == 'pubsub'", specifier = ">=2.43.0,<3.0.0" },
     { name = "gunicorn", marker = "extra == 'api'", specifier = ">=23.0.0,<27.0.0" },
     { name = "httpx", marker = "extra == 'api'", specifier = ">=0.27.0,<0.29.0" },
+    { name = "httpx", marker = "extra == 'attendee'", specifier = ">=0.27.0,<0.29.0" },
     { name = "httpx", marker = "extra == 'auth'", specifier = ">=0.27.0,<0.29.0" },
     { name = "httpx", marker = "extra == 'instagram'", specifier = ">=0.27.0,<0.29.0" },
     { name = "httpx", marker = "extra == 'logfire'", specifier = ">=0.27.0,<0.29.0" },
@@ -407,7 +413,7 @@ requires-dist = [
     { name = "valkey", marker = "extra == 'valkey'", specifier = ">=6.0.0,<7.0.0" },
     { name = "walledai", marker = "extra == 'walledai'", specifier = ">=4.9.3,<5.0.0" },
 ]
-provides-extras = ["auth", "casbin", "openfga", "langfuse", "openllmetry", "logfire", "cloudwatch", "crewai", "langgraph", "smolagents", "pydanticai", "maf", "claude", "cli", "livekit", "aws", "azure", "redis", "valkey", "kafka", "nats", "pubsub", "thread", "agui", "cron", "neo4j", "chromadb", "trino", "openai", "adk", "walledai", "api", "slack", "whatsapp", "messenger", "instagram", "telegram", "teams", "gmail", "gcp", "test", "a2a", "mcp", "multimodal", "sandbox-docker", "e2b", "daytona", "kubernetes", "boxd", "opik", "jev"]
+provides-extras = ["auth", "casbin", "openfga", "langfuse", "openllmetry", "logfire", "cloudwatch", "crewai", "langgraph", "smolagents", "pydanticai", "maf", "claude", "cli", "livekit", "attendee", "aws", "azure", "redis", "valkey", "kafka", "nats", "pubsub", "thread", "agui", "cron", "neo4j", "chromadb", "trino", "openai", "adk", "walledai", "api", "slack", "whatsapp", "messenger", "instagram", "telegram", "teams", "gmail", "gcp", "test", "a2a", "mcp", "multimodal", "sandbox-docker", "e2b", "daytona", "kubernetes", "boxd", "opik", "jev"]
 
 [package.metadata.requires-dev]
 dev = [

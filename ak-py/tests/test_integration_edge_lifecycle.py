@@ -89,6 +89,75 @@ def _send(client, action, session="call_1"):
     return client.post("/fake/webhook", json={"action": action, "session": session})
 
 
+class _ExtendedLifecycle(_Lifecycle):
+    """Adds one route beyond the webhook through ``extend_router``."""
+
+    def __init__(self):
+        super().__init__()
+        self.extended = []
+
+    def extend_router(self, router):
+        self.extended.append(router)
+
+        async def media():
+            return {"media": True}
+
+        router.add_api_route("/fake/media", media, methods=["GET"])
+
+
+class _BoundLifecycle(_Lifecycle):
+    """Keeps the start function the host binds, as an adapter that can reveal a live connection without a webhook does."""
+
+    def bind_host(self, start_edge):
+        self.start_edge = start_edge
+
+
+def test_the_host_binds_a_start_function_that_starts_an_edge_like_a_start_event():
+    adapter = _BoundLifecycle()
+    _client(adapter)
+
+    adapter.start_edge("call_9")
+
+    (runner,) = _Runner.created
+    assert runner.started.wait(5)
+    assert runner.adapter.session_id == "call_9"
+    runner.stop()
+
+
+def test_the_bound_start_function_honours_should_start():
+    adapter = _BoundLifecycle(starts=lambda session_id: False)
+    _client(adapter)
+
+    adapter.start_edge("call_9")
+
+    assert _Runner.created == []
+
+
+def test_an_adapter_that_does_not_bind_the_host_is_unaffected():
+    _, client = _client(_Lifecycle())
+
+    assert _send(client, "start").json() == {"status": "ok"}
+    (runner,) = _Runner.created
+    assert runner.started.wait(5)
+    runner.stop()
+
+
+def test_the_default_router_has_only_the_webhook_route():
+    handler, _ = _client(_Lifecycle())
+
+    assert [(route.path, sorted(route.methods)) for route in handler.get_router().routes] == [("/fake/webhook", ["POST"])]
+
+
+def test_extend_router_is_called_once_per_router_and_mounts_after_the_webhook():
+    adapter = _ExtendedLifecycle()
+    handler, client = _client(adapter)
+
+    assert [route.path for route in handler.get_router().routes] == ["/fake/webhook", "/fake/media"]
+    assert len(adapter.extended) == 2  # one for the router `_client` built, one for the call above
+    assert client.get("/fake/media").json() == {"media": True}
+    assert _send(client, "end").json() == {"status": "ok"}
+
+
 def test_start_runs_one_edge_for_the_session():
     _, client = _client(_Lifecycle())
 

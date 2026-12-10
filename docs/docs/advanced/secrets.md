@@ -270,6 +270,7 @@ and WebSocket fields always use their `AK_*` name:
 | `teams.app_password` | `AK_TEAMS__APP_PASSWORD` | `/ak/<prefix>/ak_teams__app_password` |
 | `gmail.client_id`, `client_secret` | `AK_GMAIL__CLIENT_ID`, `AK_GMAIL__CLIENT_SECRET` | `/ak/<prefix>/ak_gmail__client_id`, `/ak/<prefix>/ak_gmail__client_secret` |
 | `livekit.api_key`, `api_secret` | `AK_LIVEKIT__API_KEY`, `AK_LIVEKIT__API_SECRET` | `/ak/<prefix>/ak_livekit__api_key`, `/ak/<prefix>/ak_livekit__api_secret` |
+| `attendee.api_key`, `webhook_secret` | `AK_ATTENDEE__API_KEY`, `AK_ATTENDEE__WEBHOOK_SECRET` | `/ak/<prefix>/ak_attendee__api_key`, `/ak/<prefix>/ak_attendee__webhook_secret` |
 | `websocket_api.push_auth_token` | `AK_WEBSOCKET_API__PUSH_AUTH_TOKEN` | `/ak/<prefix>/ak_websocket_api__push_auth_token` |
 
 **Naming the keys yourself.** Every messaging integration reads its credentials in its adapter's

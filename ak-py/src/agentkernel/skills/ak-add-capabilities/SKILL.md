@@ -1762,7 +1762,8 @@ Tell the user what changes once the block exists:
 - A session is continued only by the principal that owns it, and a scheduled occurrence whose owner
   lost access is skipped, with the reason in the task's `last_error`.
 - Every caller needs a grant: a messaging sender through `provider:messaging:<platform>`, a LiveKit
-  caller through `provider:realtime:livekit`, a caller with no credential (and a CLI run without
+  caller through `provider:realtime:livekit`, a Google Meet/Zoom/Teams meeting through Attendee (experimental; every voice in the
+  meeting shares one principal) through `provider:realtime:attendee`, a caller with no credential (and a CLI run without
   `--token`) through `*`.
 - The tool policy is published for each run (`ToolContext.get().access_level`) and narrows the tools
   and skills the listings show. A call to a denied tool is not run on any supported framework or
