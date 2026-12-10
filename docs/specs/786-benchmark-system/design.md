@@ -1264,7 +1264,8 @@ flowchart TD
      so the line joins the readings on either side; the failure is in the run log); a span value flat from its period
      start to its period end (clipped to the step), without dots, labelled "one value per <period_s> s", with a dotted
      line at each exact period edge (2026-12-07, run 20261207T054836Z). Tx / Rx and latency are drawn from the window
-     rows.
+     rows. Tier panels here and in `05-resource-usage.png` follow the request's path, hard-coded: request_handler,
+     runner, response_handler, then any other tier (deployment.json lists them A to Z; decided 2026-12-10).
   4. `04-every-request.png` (steady only): every request's latency vs send time, per-window percentiles, timeouts on
      the timeout line.
   5. `05-resource-usage.png`: CPU % and memory percentiles of each reading (or period), one row of panels per tier (Lambda:

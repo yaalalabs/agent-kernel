@@ -7,7 +7,7 @@ from test_results import at, build, deployment, host, step_dir  # noqa: F401  (f
 
 from ak_bench.fetchers.core.cost import CostInfo, CostItem
 from ak_bench.fetchers.core.fetcher_schedule import FetcherSchedule
-from ak_bench.hosts.host import Host
+from ak_bench.hosts.host import Deployment, Host
 from ak_bench.results.common.keyed_csv import KeyedCsv
 from ak_bench.results.graphs.cost_graph import CostReport
 from ak_bench.results.graphs.plots import Plots
@@ -190,6 +190,15 @@ def test_a_held_count_and_queue_are_drawn_as_steps_without_dots(host, deployment
         assert lines and all(line.get_drawstyle() == "steps-post" and line.get_marker() in ("None", None, "") for line in lines)
     finally:
         plt.close(fig)
+
+
+def test_tiers_are_drawn_in_the_request_path_order():
+    # deployment.json lists them alphabetically (Terraform sorts keys); a tier not in TIER_ORDER goes last
+    resources = {"api": {}, "request_handler": {}, "response_handler": {}, "runner": {}}
+    tiered = Deployment("ws://127.0.0.1:1", resources, {}, {}, {})
+
+    assert StepPlots._tiers(tiered) == ["request_handler", "runner", "response_handler", "api"]
+    assert StepPlots._tiers(Deployment("ws://127.0.0.1:1", {}, {}, {}, {})) == [""]
 
 
 def test_cost_graph_only_when_cost_csv_exists(tmp_path, run_log):
