@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any
 
 _LAZY_EXPORTS = {
     "AttributionResolver": ".attribution",
+    "BudgetChangeAuthorizer": ".budget",
+    "BudgetChangeAuthorizerFactory": ".budget",
     "GatewayAttributionError": ".errors",
     "UnsupportedCapabilityError": ".errors",
     "UsageRetrievalError": ".errors",
@@ -17,9 +19,17 @@ _LAZY_EXPORTS = {
     "LLMGateway": ".gateway.base",
     "LLMGatewayFactory": ".gateway.base",
     "LiteLLMGateway": ".gateway.litellm",
+    "DynamoDBUserKeyStore": ".keys.dynamodb",
+    "InMemoryUserKeyStore": ".keys.in_memory",
+    "UserKeyManager": ".keys.manager",
+    "RedisUserKeyStore": ".keys.redis",
+    "UserKeyStore": ".keys.store",
+    "UserKeyStoreFactory": ".keys.store",
+    "ValkeyUserKeyStore": ".keys.valkey",
     "Attribution": ".model",
     "Budget": ".model",
     "BudgetChange": ".model",
+    "CostManager": ".manager",
     "KeyRecord": ".model",
     "ModelUsage": ".model",
     "UsageCursor": ".model",
@@ -32,10 +42,18 @@ __all__ = sorted(_LAZY_EXPORTS)
 
 if TYPE_CHECKING:  # pragma: no cover: static resolution only, preserves laziness at runtime
     from .attribution import AttributionResolver
+    from .budget import BudgetChangeAuthorizer, BudgetChangeAuthorizerFactory
     from .errors import GatewayAttributionError, UnsupportedCapabilityError, UsageRetrievalError
     from .gateway.agentgateway import AgentgatewayGateway
     from .gateway.base import GatewayCapabilities, LLMGateway, LLMGatewayFactory
     from .gateway.litellm import LiteLLMGateway
+    from .keys.dynamodb import DynamoDBUserKeyStore
+    from .keys.in_memory import InMemoryUserKeyStore
+    from .keys.manager import UserKeyManager
+    from .keys.redis import RedisUserKeyStore
+    from .keys.store import UserKeyStore, UserKeyStoreFactory
+    from .keys.valkey import ValkeyUserKeyStore
+    from .manager import CostManager
     from .model import Attribution, Budget, BudgetChange, KeyRecord, ModelUsage, UsageCursor, UsageQuery, UsageReport, UserKey
 
 

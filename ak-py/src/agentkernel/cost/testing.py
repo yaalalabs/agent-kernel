@@ -1,24 +1,33 @@
-"""Public testing helpers for LLM gateways (#954).
+"""Public testing helpers for cost management (#954).
 
 ``LLMGatewayContract`` is a reusable pytest suite asserting what every ``LLMGateway`` must honour, read against the
 gateway's own declared capabilities, so the same suite runs over a fake, a mocked admin API and a live gateway.
-Subclass it in a test module and override its fixtures; it is deliberately NOT named ``Test*`` so pytest does not
-collect it on its own.
+``UserKeyStoreContract`` does the same for a ``UserKeyStore`` backend, and ``BudgetChangeAuthorizerContract`` for a
+``BudgetChangeAuthorizer``. Subclass one in a test module and override its fixtures; none is named ``Test*``, so
+pytest does not collect it on its own.
 
 This module imports ``pytest``, so it is only meant to be imported from test code and is left out of
 ``agentkernel.cost``'s exports.
 """
 
+import os
 import re
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from ..core.model import Principal
 from ..core.util.error_util import GatewayError
+from ..identity.authz.base import Decision
+from ..identity.credential.store import CredentialCipher
+from ..identity.errors import CredentialError
+from .budget import BudgetChangeAuthorizer
 from .errors import UnsupportedCapabilityError, UsageRetrievalError
 from .gateway.base import LLMGateway
-from .model import Attribution, Budget, UsageCursor, UsageQuery
+from .keys.store import UserKeyStore
+from .model import Attribution, Budget, BudgetChange, KeyRecord, UsageCursor, UsageQuery
 
 _MAX_PAGES = 50
 
@@ -135,6 +144,20 @@ class LLMGatewayContract:
         finally:
             gateway.revoke_user_key(user_id)
 
+    def test_contract_revoke_key_value_revokes_only_that_key(self, gateway: LLMGateway) -> None:
+        if not gateway.instance_capabilities.user_keys:
+            pytest.skip("the gateway does not declare user_keys")
+        user_id, key = f"contract|{uuid.uuid4().hex}", f"sk-ak-contract-{uuid.uuid4().hex}"
+        try:
+            gateway.create_user_key(user_id, None, key)
+            gateway.revoke_key_value(user_id, f"sk-ak-contract-{uuid.uuid4().hex}")
+            assert self.live_keys(gateway, user_id) == 1
+            gateway.revoke_key_value(user_id, key)
+            assert self.live_keys(gateway, user_id) == 0
+            gateway.revoke_key_value(user_id, key)  # already gone
+        finally:
+            gateway.revoke_user_key(user_id)
+
     # 5. error_from returns the gateway's own message for a recorded refusal
 
     def test_contract_a_refusal_is_relayed(self, gateway: LLMGateway, refusal: tuple[BaseException, int, str]) -> None:
@@ -166,3 +189,197 @@ class LLMGatewayContract:
             pytest.skip("the gateway does not declare user_budgets")
         with pytest.raises(ValueError):
             gateway.validate_duration("not-a-duration")
+
+
+class UserKeyStoreContract:
+    """Reusable contract suite for ``UserKeyStore`` backends.
+
+    Subclass in a backend's tests and override ``make_store``: a function taking a ``CredentialCipher`` and returning a
+    store over the same backend on every call, so a second store can read, or fail to read, what the first wrote. Every
+    check uses a fresh user id, so a backend needs no clearing between checks.
+    """
+
+    @pytest.fixture
+    def make_store(self) -> Callable[[CredentialCipher], UserKeyStore]:
+        raise NotImplementedError("override make_store in the backend's test class")
+
+    @pytest.fixture
+    def cipher(self) -> CredentialCipher:
+        return CredentialCipher(os.urandom(CredentialCipher.KEY_BYTES))
+
+    @pytest.fixture
+    def store(self, make_store: Callable[[CredentialCipher], UserKeyStore], cipher: CredentialCipher) -> UserKeyStore:
+        return make_store(cipher)
+
+    @staticmethod
+    def _user() -> str:
+        return f"https://issuer.example|{uuid.uuid4().hex}"
+
+    @staticmethod
+    def _record(active: bool = False) -> KeyRecord:
+        return KeyRecord(key=f"sk-ak-contract-{uuid.uuid4().hex}", alias=f"ak-{uuid.uuid4().hex}", active=active)
+
+    def test_contract_an_unknown_user_has_no_record(self, store: UserKeyStore) -> None:
+        assert store.get(self._user()) is None
+
+    def test_contract_a_record_reads_back_with_its_real_key(self, store: UserKeyStore) -> None:
+        user, record = self._user(), self._record()
+        assert store.put_if_absent(user, record) == record
+        held = store.get(user)
+        assert (held.key.get_secret_value(), held.alias, held.active) == (record.key.get_secret_value(), record.alias, False)
+
+    def test_contract_the_stored_value_holds_neither_the_key_nor_the_alias(self, store: UserKeyStore) -> None:
+        user, record = self._user(), self._record()
+        store.put_if_absent(user, record)
+        stored = store._read(store.store_key(user))
+        assert record.key.get_secret_value().encode() not in stored and record.alias.encode() not in stored
+        assert user.encode() not in store.store_key(user).encode()
+
+    def test_contract_the_first_record_wins(self, store: UserKeyStore) -> None:
+        user, first, second = self._user(), self._record(), self._record()
+        store.put_if_absent(user, first)
+        won = store.put_if_absent(user, second)
+        assert won.key.get_secret_value() == first.key.get_secret_value()
+        assert store.get(user).key.get_secret_value() == first.key.get_secret_value()
+
+    def test_contract_mark_active_keeps_the_key(self, store: UserKeyStore) -> None:
+        user, record = self._user(), self._record()
+        store.put_if_absent(user, record)
+        assert store.mark_active(user, record.key.get_secret_value())
+        held = store.get(user)
+        assert (held.key.get_secret_value(), held.active) == (record.key.get_secret_value(), True)
+
+    def test_contract_mark_active_leaves_an_unknown_user_without_a_record(self, store: UserKeyStore) -> None:
+        user = self._user()
+        assert not store.mark_active(user, "sk-ak-never-stored")
+        assert store.get(user) is None
+
+    def test_contract_a_record_copied_to_another_user_does_not_decrypt(self, store: UserKeyStore) -> None:
+        alice, bob = self._user(), self._user()
+        store.put_if_absent(alice, self._record())
+        store._write_if_absent(store.store_key(bob), store._read(store.store_key(alice)))
+        with pytest.raises(CredentialError):
+            store.get(bob)
+
+    def test_contract_a_changed_byte_is_detected(self, store: UserKeyStore) -> None:
+        user = self._user()
+        store.put_if_absent(user, self._record())
+        stored = bytearray(store._read(store.store_key(user)))
+        stored[-1] ^= 0x01
+        assert store._replace_if(store.store_key(user), store._read(store.store_key(user)), bytes(stored))
+        with pytest.raises(CredentialError):
+            store.get(user)
+
+    def test_contract_another_key_cannot_read_it(self, make_store: Callable[[CredentialCipher], UserKeyStore], store: UserKeyStore) -> None:
+        user = self._user()
+        store.put_if_absent(user, self._record())
+        with pytest.raises(CredentialError):
+            make_store(CredentialCipher(os.urandom(CredentialCipher.KEY_BYTES))).get(user)
+
+    def test_contract_delete_removes_the_record_and_returns_it(self, store: UserKeyStore) -> None:
+        user, record = self._user(), self._record()
+        store.put_if_absent(user, record)
+        removed = store.delete(user)
+        assert removed is not None and removed.key.get_secret_value() == record.key.get_secret_value()
+        assert store.get(user) is None and store.delete(self._user()) is None
+
+    def test_contract_mark_active_is_true_for_a_key_already_active(self, store: UserKeyStore) -> None:
+        user, record = self._user(), self._record(active=True)
+        store.put_if_absent(user, record)
+        assert store.mark_active(user, record.key.get_secret_value())
+
+    def test_contract_mark_active_refuses_another_key(self, store: UserKeyStore) -> None:
+        user, record = self._user(), self._record()
+        store.put_if_absent(user, record)
+        assert not store.mark_active(user, "sk-ak-another-value")
+        assert store.get(user).active is False
+
+    def test_contract_a_delete_during_activation_is_not_undone(self, store: UserKeyStore, monkeypatch: pytest.MonkeyPatch) -> None:
+        user, record = self._user(), self._record()
+        store.put_if_absent(user, record)
+        read = store._read
+
+        def read_then_forget(key: str) -> bytes | None:
+            held = read(key)
+            monkeypatch.setattr(store, "_read", read)
+            store.delete(user)  # another process forgets the user between the read and the write
+            return held
+
+        monkeypatch.setattr(store, "_read", read_then_forget)
+        assert not store.mark_active(user, record.key.get_secret_value())
+        assert store.get(user) is None
+
+    def test_contract_a_record_replaced_during_activation_is_not_overwritten(self, store: UserKeyStore, monkeypatch: pytest.MonkeyPatch) -> None:
+        user, first, second = self._user(), self._record(), self._record()
+        store.put_if_absent(user, first)
+        read = store._read
+
+        def read_then_replace(key: str) -> bytes | None:
+            held = read(key)
+            monkeypatch.setattr(store, "_read", read)
+            store.delete(user)
+            store.put_if_absent(user, second)  # forgotten and given a new key between the read and the write
+            return held
+
+        monkeypatch.setattr(store, "_read", read_then_replace)
+        assert not store.mark_active(user, first.key.get_secret_value())
+        held = store.get(user)
+        assert (held.key.get_secret_value(), held.active) == (second.key.get_secret_value(), False)
+
+
+class BudgetChangeAuthorizerContract:
+    """Reusable contract suite for ``BudgetChangeAuthorizer`` implementations.
+
+    Subclass in a test module and override ``authorizer``, plus ``allowed_change`` and ``refused_change``: a change
+    the rule allows for ``principal``, and one it refuses. An authorizer that allows nothing returns None from
+    ``allowed_change``, and the check that needs it is skipped.
+    """
+
+    @pytest.fixture
+    def authorizer(self) -> BudgetChangeAuthorizer:
+        raise NotImplementedError("override the `authorizer` fixture")
+
+    @pytest.fixture
+    def principal(self) -> Principal:
+        return Principal(subject="alice", provider="static", namespace="static")
+
+    @pytest.fixture
+    def allowed_change(self) -> BudgetChange | None:
+        raise NotImplementedError("override the `allowed_change` fixture, or return None if the rule allows nothing")
+
+    @pytest.fixture
+    def refused_change(self) -> BudgetChange:
+        raise NotImplementedError("override the `refused_change` fixture")
+
+    @pytest.mark.asyncio
+    async def test_contract_every_change_gets_a_decision(
+        self,
+        authorizer: BudgetChangeAuthorizer,
+        principal: Principal,
+        allowed_change: BudgetChange | None,
+        refused_change: BudgetChange,
+    ) -> None:
+        changes = [change for change in (allowed_change, refused_change) if change is not None]
+        for change in changes + [change.model_copy(update={"current": None}) for change in changes]:
+            assert isinstance(await authorizer.authorize(principal, change), Decision)
+
+    @pytest.mark.asyncio
+    async def test_contract_the_allowed_change_is_allowed(
+        self, authorizer: BudgetChangeAuthorizer, principal: Principal, allowed_change: BudgetChange | None
+    ) -> None:
+        if allowed_change is None:
+            pytest.skip("the authorizer allows no change")
+        assert (await authorizer.authorize(principal, allowed_change)).allowed
+
+    @pytest.mark.asyncio
+    async def test_contract_a_refusal_says_why(self, authorizer: BudgetChangeAuthorizer, principal: Principal, refused_change: BudgetChange) -> None:
+        decision = await authorizer.authorize(principal, refused_change)
+        assert not decision.allowed and decision.reason
+
+    @pytest.mark.asyncio
+    async def test_contract_the_change_is_left_as_it_was(
+        self, authorizer: BudgetChangeAuthorizer, principal: Principal, refused_change: BudgetChange
+    ) -> None:
+        before = refused_change.model_dump()
+        await authorizer.authorize(principal, refused_change)
+        assert refused_change.model_dump() == before

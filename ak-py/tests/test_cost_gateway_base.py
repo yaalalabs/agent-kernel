@@ -57,7 +57,10 @@ class _FakeAdminAPI:
             self.keys[body["alias"]] = (body["user_id"], body["key"])
             return httpx.Response(200, json={"alias": body["alias"]})
         if request.method == "DELETE" and path.startswith("/keys/"):
-            return httpx.Response(200 if self.keys.pop(path.removeprefix("/keys/"), None) else 404, json={})
+            alias, key = path.removeprefix("/keys/"), request.url.params.get("key")
+            if key is not None and self.keys.get(alias, (None, None))[1] != key:
+                return httpx.Response(404, json={})  # by value: another key under the alias is left alone
+            return httpx.Response(200 if self.keys.pop(alias, None) else 404, json={})
         if request.method == "GET" and path == "/usage":
             offset, limit = int(request.url.params["offset"]), int(request.url.params["limit"])
             rows = [row for row in self.rows if row["user_id"] == request.url.params["user_id"]]
@@ -93,6 +96,9 @@ class _FakeGateway(LLMGateway):
 
     def revoke_user_key(self, user_id: str) -> None:
         self._request("revoke user key", "DELETE", f"/keys/{self.alias_for(user_id)}", accept=frozenset({404}))
+
+    def revoke_key_value(self, user_id: str, key: str) -> None:
+        self._request("revoke user key", "DELETE", f"/keys/{self.alias_for(user_id)}", params={"key": key}, accept=frozenset({404}), redact=(key,))
 
     def fetch_usage(self, query: UsageQuery) -> UsageReport:
         offset = int(query.position or 0)

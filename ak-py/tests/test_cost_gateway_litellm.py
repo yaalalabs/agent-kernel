@@ -72,12 +72,14 @@ class _FakeProxy:
                 200, json={"key": params["key"], "info": {"user_id": held["user_id"], "key_alias": held["alias"], "status": held["status"]}}
             )
         if route == "POST /key/delete":
-            gone = [digest for digest, k in self.keys.items() if k["alias"] in body["key_aliases"]]
+            # By alias, or by key: the key itself or its hash.
+            hashed = {hashlib.sha256(k.encode()).hexdigest() if k.startswith("sk-") else k for k in body.get("keys") or []}
+            gone = [digest for digest, k in self.keys.items() if k["alias"] in (body.get("key_aliases") or []) or digest in hashed]
             if not gone:
                 return _envelope(404, "Key not found.", "not_found")
             for digest in gone:
                 del self.keys[digest]
-            return httpx.Response(200, json={"deleted_keys": body["key_aliases"]})
+            return httpx.Response(200, json={"deleted_keys": body.get("key_aliases") or body["keys"]})
         if route == "POST /user/update":
             self.users[body["user_id"]] |= {"max_budget": body["max_budget"], "budget_duration": body["budget_duration"]}
             return httpx.Response(200, json={"user_id": body["user_id"]})
@@ -279,6 +281,13 @@ class TestRevoke:
 
     def test_a_key_already_gone_is_fine(self, gateway):
         gateway.revoke_user_key(ALICE)
+
+    def test_a_key_is_revoked_by_value_through_its_hash(self, gateway, proxy):
+        gateway.create_user_key(ALICE, None, KEY)
+        gateway.revoke_key_value(ALICE, KEY)
+        sent = proxy.sent("POST /key/delete")[0].content.decode()
+        assert json.loads(sent) == {"keys": [hashlib.sha256(KEY.encode()).hexdigest()]} and KEY not in sent
+        assert not proxy.keys
 
 
 class TestFetchUsage:

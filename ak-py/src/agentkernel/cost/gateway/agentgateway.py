@@ -136,6 +136,10 @@ class AgentgatewayGateway(LLMGateway):
         # An update replaces the whole record, so the key value is sent again. Keeping the budget's name and window
         # keeps the usage counted so far.
         record = self._kept(user_id)
+        if record["value"].get("key") != key:
+            # The key was rotated since the caller read it: writing it back would replace the new key with the old.
+            alias = self.alias_for(user_id)
+            raise GatewayAdminError("update budget", None, f"Agentgateway holds a different key for {alias}; read the user's key again")
         self._request("update budget", "PUT", f"{self._KEYS}/{record['id']}", json={"value": self._value(user_id, key, budget)}, redact=(key,))
         return budget
 
@@ -154,6 +158,12 @@ class AgentgatewayGateway(LLMGateway):
         self._ensure_checked()
         for record in self._records(self.alias_for(user_id)):
             self._request("revoke user key", "DELETE", f"{self._KEYS}/{record['id']}", accept=frozenset({404}))
+
+    def revoke_key_value(self, user_id: str, key: str) -> None:
+        self._ensure_checked()
+        for record in self._records(self.alias_for(user_id)):
+            if record["value"].get("key") == key:
+                self._request("revoke user key", "DELETE", f"{self._KEYS}/{record['id']}", accept=frozenset({404}))
 
     def _records(self, alias: str) -> list[dict[str, Any]]:
         """The ``llm.apiKey`` records named ``alias``, oldest first."""
