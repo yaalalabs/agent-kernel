@@ -36,22 +36,24 @@ def load(path: Path) -> BenchConfig:
     return BenchConfig.get()
 
 
-def test_defaults_equal_786_example(tmp_path):
+def test_example_lists_every_key(tmp_path):
     config = load(write(tmp_path, REQUIRED))
     example = yaml.safe_load(EXAMPLE.read_text())
 
     assert config.hosts is None and config.modes is None and config.message_types is None and config.mock_agent is None
     assert config.test_types == example["test_types"]
     assert config.load_steps == example["load_steps"]
-    assert config.step_run.model_dump() == example["step_run"]
-    assert config.steady_traffic.model_dump() == example["steady_traffic"]
+    # the example may set a run's value in place of a default (its comment names the default), but lists every key
+    assert config.step_run.model_dump().keys() == example["step_run"].keys()
+    assert config.steady_traffic.model_dump().keys() == example["steady_traffic"].keys()
     assert config.host_settings == {}
 
 
 def test_example_file_loads():
     config = load(EXAMPLE)
-    assert config.hosts == ["ecs", "lambda"]
-    assert config.mock_agent.delays() == (1, 5)
+    example = yaml.safe_load(EXAMPLE.read_text())
+    assert config.hosts == example["hosts"]
+    assert config.mock_agent.delays() == (example["mock_agent"]["min_delay"], example["mock_agent"]["max_delay"])
 
 
 def test_example_fetcher_keys_fit_the_lambda_host():
@@ -165,7 +167,8 @@ def test_check_names_refuses_unknown_name_listing_known():
     [
         ({"min_delay": 1, "max_delay": 5}, (1, 5)),
         ({"min_delay": 2, "max_delay": 2}, (2, 2)),
-        ({}, None),
+        ({}, (2, 4)),
+        ({"min_delay": 1}, (1, 4)),
     ],
 )
 def test_mock_agent_delays(block, result):
@@ -175,11 +178,10 @@ def test_mock_agent_delays(block, result):
 @pytest.mark.parametrize(
     "block, key",
     [
-        ({"min_delay": 1}, "mock_agent.max_delay is missing"),
-        ({"max_delay": 1}, "mock_agent.min_delay is missing"),
         ({"min_delay": -1, "max_delay": 1}, "mock_agent.min_delay must not be negative"),
         ({"min_delay": 0, "max_delay": -1}, "mock_agent.max_delay must not be negative"),
         ({"min_delay": 5, "max_delay": 1}, "mock_agent.min_delay .* greater"),
+        ({"min_delay": 5}, "mock_agent.min_delay .* greater"),
     ],
 )
 def test_mock_agent_refusals(block, key):
@@ -187,10 +189,10 @@ def test_mock_agent_refusals(block, key):
         MockAgentConfig(**block).delays()
 
 
-def test_mock_agent_half_set_loads(tmp_path):
-    # A half-set block is a deploy refusal, not a load error: step / plot / post-run must still load the file.
-    config = load(write(tmp_path, {**REQUIRED, "mock_agent": {"min_delay": 1}}))
-    assert config.mock_agent.min_delay == 1
+def test_mock_agent_bad_block_loads(tmp_path):
+    # A bad block is a deploy refusal, not a load error: step / plot / post-run must still load the file.
+    config = load(write(tmp_path, {**REQUIRED, "mock_agent": {"min_delay": 5}}))
+    assert config.mock_agent.min_delay == 5
 
 
 def test_fast_config(fast_config):

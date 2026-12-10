@@ -239,7 +239,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
      1 → 10 → 100 → 1000; for each, a steady step run, then a burst step run. Every step run is the four-part step
      above, with its own live tracking and its own after-step fetch (when the host has `after_step` fetchers), and writes its own raw files (the client's
      `client-requests.csv` and each fetcher's file) and `step-metadata.json`.
-  3. **`after-all-steps`:** wait what's left of `after_all_steps_wait_s` (default 0) since the last step ended (the
+  3. **`after-all-steps`:** wait what's left of `after_all_steps_wait_s` (default 900, 15 min) since the last step ended (the
      deploy start if no step ran; skipped when the list is empty; the same from `run` and by hand), then run each
      per-step fetcher of the `after_all_steps` list over every step's own range into its step folder, and each
      whole-run fetcher once over (deploy start, now) into the deployment folder.
@@ -499,7 +499,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
     before_window_s: 60
     max_cooldown_s: 2700           # 45 min
     after_step_wait_s: 60          # wait before the after-step fetch
-    after_all_steps_wait_s: 0      # after-all-steps waits this long after the last step ended; at least the slowest fetcher's data delay
+    after_all_steps_wait_s: 900    # 15 min; after-all-steps waits this long after the last step ended; at least the slowest fetcher's data delay
     client_timeout_s: 300
     throughput_latency_window_s: 1 # no default
     cooldown_poll_interval_s: 10   # time between two cool-down polls (step-end check)
@@ -524,8 +524,8 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
       max_cooldown_s: 2700         # optional, overrides step_run.max_cooldown_s
 
   mock_agent:                      # left out = the real agent; read by deploy
-    min_delay: 1                   # no default (seconds)
-    max_delay: 5                   # no default (seconds)
+    min_delay: 2                   # seconds
+    max_delay: 4                   # seconds
   ```
 
   - Loaded with pydantic-settings' own YAML source, not AK's internal config loader (decided 2026-11-24, #912).
@@ -686,7 +686,7 @@ graph LR
 
 3. After all steps
    ▶ ak-bench after-all-steps --deployment D      (refused after teardown; can be run again: re-reads, replaces)
-   ├─ 3.1 Wait       until after_all_steps_wait_s (0 s; Lambda: 300 s) since the latest step's `ended` (deploy start
+   ├─ 3.1 Wait       until after_all_steps_wait_s (900 s; Lambda: at least 300 s) since the latest step's `ended` (deploy start
    │                 if no step ran), only what's left (in run: the full wait; by hand: usually none);
    │                 skipped when the host has no after_all_steps fetchers
    ├─ 3.2 Per step   only with per-step after_all_steps fetchers; for each step in state.json: each per_step = True
@@ -754,7 +754,7 @@ flowchart TD
         end
 
         MORE{"More step runs?"}
-        WAIT["<b>3.1 · Wait</b> · until after_all_steps_wait_s (default 0) since the last step ended, only what's left<br/>skipped when the host has no after_all_steps fetchers"]
+        WAIT["<b>3.1 · Wait</b> · until after_all_steps_wait_s (default 900) since the last step ended, only what's left<br/>skipped when the host has no after_all_steps fetchers"]
         AAS["<b>3 · After all steps</b> · ak-bench after-all-steps<br/>per step: per-step fetchers over [step start, step end], into its step folder;<br/>(Lambda: traces, START / END worker count, Lambda Insights)<br/>whole run: per_step = False fetchers over [deploy start, now] (empty on AWS)"]
         PLOT["<b>4 · Plot</b> · ak-bench plot: each step's CSVs<br/>from its raw files, then graphs (PNG)"]
         FIN["<b>5 · Finish</b> · ak-bench finish: tear down (destroy.sh)<br/>prints whether post-run is needed; reads no data, draws nothing"]
@@ -1086,7 +1086,7 @@ flowchart TD
   the runner): `MockRunner(Runner)` and a `MockAgent(Agent)` that uses it, registered with the runtime like any agent
   (same shape as `DummyRunner` / `DummyAgent` in `ak-py/tests/test_pipeline_request_handler.py`). No AK code change.
   - `run()` waits a random delay per request, `await asyncio.sleep(random.uniform(min_delay, max_delay))` (min / max
-    are `mock_agent.min_delay` / `max_delay`, recorded; no defaults; min = max gives a fixed delay), where the LLM
+    are `mock_agent.min_delay` / `max_delay`, recorded; defaults 2 s and 4 s; min = max gives a fixed delay), where the LLM
     call would be.
   - **Delay set at deploy** (decided 2026-11-06): `deploy` reads min / max from `ak-bench.yaml` and passes them to
     `deploy.sh`, which sets them as environment variables (`AK_BENCH_MOCK_AGENT_MIN_DELAY_S`,
@@ -1099,9 +1099,9 @@ flowchart TD
     it's created. Fixed for the deployment: changing them takes a new `deploy`, so they're in `run-metadata.json`,
     not `step-metadata.json`.
   - **Mock or real agent** (decided 2026-11-06): `ak-bench.yaml` has a `mock_agent` block with `min_delay` and
-    `max_delay` (seconds). Both set: the mock agent. Block left out, or neither set: `deploy` sets no delay
-    variables and the app runs its real agent (with its LLM call). Only one set: `deploy` refuses, naming the missing
-    key. The run metadata records which agent ran.
+    `max_delay` (seconds, defaults 2 and 4; changed 2026-12-11 from no defaults). Block present: the mock agent.
+    Block left out: `deploy` sets no delay variables and the app runs its real agent (with its LLM call). The run
+    metadata records which agent ran.
   - Returns `AgentReplyAny(content={"echo": <prompt>})`. The prompt carries the client's `request_id`.
   - Keeps no per-request state on `self`; does no timing (stage times come from the trace logs); adds nothing to the
     session (no history, no framework context).

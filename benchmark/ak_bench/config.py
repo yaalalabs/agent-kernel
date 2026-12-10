@@ -24,7 +24,7 @@ class StepRunConfig(BaseModel):
     before_window_s: float = 60
     max_cooldown_s: float = 2700
     after_step_wait_s: float = 60
-    after_all_steps_wait_s: float = Field(default=0, ge=0)  # counted from the last step's end; at least the slowest fetcher's data delay
+    after_all_steps_wait_s: float = Field(default=900, ge=0)  # counted from the last step's end; at least the slowest fetcher's data delay
     client_timeout_s: float = 300
     throughput_latency_window_s: float = Field(ge=1e-6)  # timedelta rounds anything smaller to 0
     cooldown_poll_interval_s: float = 10
@@ -89,17 +89,13 @@ class HostSettings(BaseModel):
 class MockAgentConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    min_delay: float | None = None
-    max_delay: float | None = None
+    min_delay: float = 2
+    max_delay: float = 4
 
-    def delays(self) -> tuple[float, float] | None:
-        """(min, max) for the mock agent, None for the real agent. Checked here, not by Pydantic, because it is a deploy refusal."""
-        if self.min_delay is None and self.max_delay is None:
-            return None
+    def delays(self) -> tuple[float, float]:
+        """(min, max) for the mock agent. Checked here, not by Pydantic, because it is a deploy refusal."""
         for key in ("min_delay", "max_delay"):
             value = getattr(self, key)
-            if value is None:
-                raise BenchConfigError(f"mock_agent.{key} is missing; set both min_delay and max_delay, or neither for the real agent")
             if value < 0:
                 raise BenchConfigError(f"mock_agent.{key} must not be negative (got {value})")
         if self.min_delay > self.max_delay:

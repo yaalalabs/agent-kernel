@@ -65,7 +65,7 @@ The stages of a benchmark run, and the command that runs each (`run` chains 0–
 
 3. After all steps
    ▶ ak-bench after-all-steps --deployment D      (refused after teardown; can be run again: re-reads, replaces)
-   ├─ 3.1 Wait       what is left of after_all_steps_wait_s (0 s default, 300 s for Lambda) since the last step ended
+   ├─ 3.1 Wait       what is left of after_all_steps_wait_s (900 s default; at least 300 s for Lambda) since the last step ended
    │                 (since deploy_started if no step ran); in run and by hand; skipped without after_all_steps fetchers
    ├─ 3.2 Per step   each per-step fetcher over each step's [started, ended] → raw files in that step folder
    │                 (every fetcher writes its own <family>.<fetcher>.csv, e.g. resource-usage.aws.lambda_insights.csv; a re-run
@@ -154,7 +154,7 @@ uv run ak-bench post-run --deployment <id>    # later, once the bill is in
 
 ## Configuration (`ak-bench.yaml`)
 
-[ak-bench.example.yaml](ak-bench.example.yaml) lists every key with its default. Unknown keys are refused, naming the
+[ak-bench.example.yaml](ak-bench.example.yaml) lists every key, with its default unless its comment gives the default. Unknown keys are refused, naming the
 key. Any key can also be set by an `AK_BENCH_`-prefixed environment variable, nested keys joined with `__`
 (`AK_BENCH_STEP_RUN__THROUGHPUT_LATENCY_WINDOW_S=5`); it wins over the file.
 
@@ -166,7 +166,7 @@ key. Any key can also be set by an `AK_BENCH_`-prefixed environment variable, ne
 | `step_run.before_window_s` | `60` | Recording time before load starts |
 | `step_run.max_cooldown_s` | `2700` | Longest cool-down before the step ends anyway |
 | `step_run.after_step_wait_s` | `60` | Wait before the after-step fetch; only when the host has after-step fetchers |
-| `step_run.after_all_steps_wait_s` | `0` | How long `after-all-steps` waits after the last step ended (it waits only what is left), in `run` and by hand; skipped when the host has no after-all-steps fetchers. Set it to at least the slowest fetcher's data delay |
+| `step_run.after_all_steps_wait_s` | `900` | How long `after-all-steps` waits after the last step ended (it waits only what is left), in `run` and by hand; skipped when the host has no after-all-steps fetchers. Set it to at least the slowest fetcher's data delay |
 | `step_run.client_timeout_s` | `300` | A request with no reply by then is a timeout |
 | `step_run.throughput_latency_window_s` | **required** | Span of the throughput and latency columns in `per-time-window.csv` (Tx/s, Rx/s, errors, timeouts, latency percentiles); must be > 0. Fetcher readings don't use it. Renamed from `time_window_s`, which is now refused |
 | `step_run.cooldown_poll_interval_s` | `10` | Time between two cool-down polls |
@@ -176,7 +176,7 @@ key. Any key can also be set by an `AK_BENCH_`-prefixed environment variable, ne
 | `fetchers.default.poll_interval_s` | **required** | Poll interval of a during-step fetcher not listed by name; `0` = read again as soon as the last read returns |
 | `fetchers.<name>.poll_interval_s` | | Poll interval for the fetcher `<name>`; wins over the interval the host gives the fetcher; `0` allowed, as above. A name no host has is refused before deploy |
 | `host_settings.<host>.max_cooldown_s` | | Overrides `step_run.max_cooldown_s` for that host; other keys go to `deploy.sh` as `AK_BENCH_HOST_SETTINGS`. Don't leave `AK_BENCH_HOST_SETTINGS` exported in your shell: ak-bench reads it as `host_settings` |
-| `mock_agent.min_delay` / `max_delay` | | Both set: mock agent sleeping a random delay in [min, max]. Block left out: real agent. Only one set, a negative value, or min > max: `deploy` refuses |
+| `mock_agent.min_delay` / `max_delay` | `2` / `4` | Block present: mock agent sleeping a random delay in [min, max]. Block left out: real agent. A negative value or min > max: `deploy` refuses |
 
 ### `per-time-window.csv`
 

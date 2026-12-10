@@ -290,8 +290,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
     code starts with **120 s** and R2 replaces it. `log_delay_s` of `aws.lambda_log_streams`: the same.
   - Side effect to know: a read only returns minutes older than `metric_delay_s`, so if `after_all_steps_wait_s`
     (counted from the last step's end) is shorter, the last minute or so of the last step's cool-down is never stored
-    and its worker-count graph ends early. Lambda runs set `after_all_steps_wait_s` to 300 s (testing checklist; the example config keeps the default 0 and
-    names 300 s in its comment).
+    and its worker-count graph ends early. Lambda runs set `after_all_steps_wait_s` to 300 s (testing checklist; the default and the example config are 900 s).
     Earlier steps are read long after they ended, so every minute of them is known.
   - Written, not bound (2026-12-09): `aws.lambda_invocations` replaced it on the Lambda host.
 - **`LambdaInvocationsScalingInfoFetcher`** (`scaling/lambda_invocations.py`, bound 2026-12-09):
