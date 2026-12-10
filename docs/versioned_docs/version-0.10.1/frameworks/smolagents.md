@@ -162,6 +162,6 @@ The framework's own human-in-the-loop facility does not intersect what OAK wraps
 
 ## Example
 
-See [examples/cli/smolagents](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/smolagents) for complete examples.
+See [examples/cli/smolagents](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/smolagents) for complete examples.
 
-For per-agent native run options, see [examples/cli/smolagents-run-options](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/smolagents-run-options) (`max_steps`, with progress via the native `step_callbacks` constructor argument and a deterministic `Run stats:` line on every reply).
+For per-agent native run options, see [examples/cli/smolagents-run-options](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/smolagents-run-options) (`max_steps`, with progress via the native `step_callbacks` constructor argument and a deterministic `Run stats:` line on every reply).

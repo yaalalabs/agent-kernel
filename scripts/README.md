@@ -58,7 +58,7 @@ publication (one Pro seat). The real authors from the post's `authors` frontmatt
 (*"By A & B"*) and in a linked byline at the top of the post body.
 
 **Original source and date:** each post's `originalArticleURL` (canonical) points at its
-kernel.yaala.ai page, and `publishedAt` is backdated to the date it went live on the
+openagentkernel.ai page, and `publishedAt` is backdated to the date it went live on the
 website - the frontmatter `date` when set, otherwise the `YYYY-MM-DD-` filename prefix
 (the same rule Docusaurus uses). A footer line also links back to the website.
 
@@ -94,7 +94,7 @@ python scripts/sync_blogs/hashnode.py --post 2026-09-14-scheduled-tasks.md
 **Options:**
 - `--blog-dir`: directory of blog markdown files (default: `docs/blog`)
 - `--state-file`: path to the sync-state JSON file (default: `<blog-dir>/.hashnode-sync-state.json`)
-- `--site-url`: canonical site origin used for `originalArticleURL` and for absolutizing image/link paths (default: `https://kernel.yaala.ai`)
+- `--site-url`: canonical site origin used for `originalArticleURL` and for absolutizing image/link paths (default: `https://openagentkernel.ai`)
 - `--preview`: write the rendered Markdown and post metadata to `<post>.hashnode-preview.md`; no API calls
 - `--dry-run`: print what would be published or updated without writing to Hashnode or the state file
 - `--find-publication HOST`: print the id of the publication at `HOST`, then exit
@@ -141,10 +141,10 @@ runnable locally.
 under a DEV organization (`DEVTO_ORGANIZATION_ID`). DEV has no subtitle field, so the real
 authors from `docs/blog/authors.json` are credited in a linked byline at the top of the body.
 
-**Original source and date:** each article's `canonical_url` points at its kernel.yaala.ai
+**Original source and date:** each article's `canonical_url` points at its openagentkernel.ai
 page. DEV's API cannot backdate an article, so the date the post went live on the website
 (frontmatter `date`, else the `YYYY-MM-DD-` filename prefix) is stated in the
-*"Originally published at kernel.yaala.ai on ..."* footer instead.
+*"Originally published at openagentkernel.ai on ..."* footer instead.
 
 **Tags:** DEV allows at most 4 tags per article, lowercase alphanumeric only, so the first 4
 frontmatter tags are used with non-alphanumerics removed (`ai-agents` -> `aiagents`).
@@ -175,7 +175,7 @@ python scripts/sync_blogs/devto.py --post 2026-09-14-scheduled-tasks.md
 **Options:**
 - `--blog-dir`: directory of blog markdown files (default: `docs/blog`)
 - `--state-file`: path to the sync-state JSON file (default: `<blog-dir>/.devto-sync-state.json`)
-- `--site-url`: canonical site origin used for `canonical_url` and for absolutizing image/link paths (default: `https://kernel.yaala.ai`)
+- `--site-url`: canonical site origin used for `canonical_url` and for absolutizing image/link paths (default: `https://openagentkernel.ai`)
 - `--preview`: write the rendered Markdown and article metadata to `<post>.devto-preview.md`; no API calls
 - `--dry-run`: print what would be published or updated without writing to DEV or the state file
 - `--find-organization USERNAME`: print the id of the DEV organization at `dev.to/USERNAME`, then exit
@@ -250,7 +250,7 @@ When running immediately after publishing to PyPI, the new package version may n
 
 ## update_terraform_versions.py
 
-Updates Terraform module versions for all `yaalalabs/ak-*` modules in `.tf` files.
+Updates Terraform module versions for all OAK modules (`open-agent-kernel/ak-*`) in `.tf` files.
 
 **Usage:**
 ```bash
@@ -268,22 +268,22 @@ python scripts/update_terraform_versions.py --version 0.2.0-b5 --exclude .terraf
 ```
 
 **Options:**
-- `--version`: New version to set for all yaalalabs/ak-* modules (required)
+- `--version`: New version to set for all `open-agent-kernel/ak-*` modules (required)
 - `--directories`: Directories to search for .tf files (default: ak-deployment examples e2e)
 - `--exclude`: Patterns to exclude from search (default: .terraform)
 - `--dry-run`: Show what would be changed without making modifications
 
 **What it does:**
 - Scans all `.tf` files in specified directories
-- Finds module declarations with `source = "yaalalabs/ak-*"` or `source = "app.terraform.io/yaalalabs/ak-*"`
+- Finds module declarations with `source = "open-agent-kernel/ak-*"`, optionally prefixed with `app.terraform.io/` or `registry.terraform.io/`
 - Updates the corresponding `version` attribute to the specified version
-- Skips non-yaalalabs modules (like terraform-aws-modules)
+- Skips modules from other namespaces (like terraform-aws-modules); the namespace is `REGISTRY_NAMESPACE` in the script
 - Excludes `.terraform` directories by default
 
 ## update_chart_versions.py
 
 Pins the published Helm chart version wherever it is installed from: every
-`oci://ghcr.io/yaalalabs/charts/agent-kernel --version X.Y.Z` reference in `.md`, `.yaml`, and `.yml` files under the examples, the chart README and `Chart.yaml` description, the docs site source, and the bundled `ak-cloud-deploy` skill, in the root `README.md` (what GitHub renders on the chart's GHCR package page), plus the `CHART_VERSION="X.Y.Z"` variable in the k8s examples' `deploy/deploy.sh` scripts (only `.sh` files that name the chart qualify), and the top-level `version` and `appVersion` keys of the chart's own `Chart.yaml` (the one whose top-level `name` is `agent-kernel`; the indented dependency versions are untouched, and so are the version keys of any other chart that merely mentions the install command), so a checkout renders the same chart labels as the published artifact. The publish workflow runs it for each release (before the wheel is built, so the skill inside it carries the new pin), so every surface installs the chart version that release publishes.
+`oci://ghcr.io/open-agent-kernel/charts/agent-kernel --version X.Y.Z` reference in `.md`, `.yaml`, and `.yml` files under the examples, the chart README and `Chart.yaml` description, the docs site source, and the bundled `ak-cloud-deploy` skill, in the root `README.md` (what GitHub renders on the chart's GHCR package page), plus the `CHART_VERSION="X.Y.Z"` variable in the k8s examples' `deploy/deploy.sh` scripts (only `.sh` files that name the chart qualify), and the top-level `version` and `appVersion` keys of the chart's own `Chart.yaml` (the one whose top-level `name` is `agent-kernel`; the indented dependency versions are untouched, and so are the version keys of any other chart that merely mentions the install command), so a checkout renders the same chart labels as the published artifact. The publish workflow runs it for each release (before the wheel is built, so the skill inside it carries the new pin), so every surface installs the chart version that release publishes.
 
 **Usage:**
 ```bash
@@ -308,12 +308,12 @@ python scripts/update_chart_versions.py --version 0.9.1 --directories examples
 
 **What it does:**
 - Scans `.md`, `.yaml`, `.yml`, and `.sh` files in the specified directories (an entry that names a file is scanned as given)
-- Rewrites only the version token after `oci://ghcr.io/yaalalabs/charts/agent-kernel --version` (and inside `CHART_VERSION="..."` in deploy scripts that reference the chart), leaving prose, shell continuations, and comment markers as they are
+- Rewrites only the version token after `oci://ghcr.io/open-agent-kernel/charts/agent-kernel --version` (and inside `CHART_VERSION="..."` in deploy scripts that reference the chart), leaving prose, shell continuations, and comment markers as they are
 - Leaves references already at the target version, and installs from a local chart path, untouched
 
 ## redirect_site.py
 
-Builds the static site that keeps `kernel.yaala.ai` links working after the site moves to `openagentkernel.ai`
+Builds the static site that keeps links to the old docs host working after the site moves to `openagentkernel.ai`
 (#1031). The input is a Docusaurus build of the docs site; the output is published by hand from its own repository
 with GitHub Pages. It is run once, in the cutover preparation, not by a workflow.
 
@@ -331,7 +331,7 @@ python scripts/redirect_site.py --build /tmp/pages/build --out <dir>
 - `--build`: The Docusaurus build (required; it must have an `index.html`)
 - `--out`: The output directory (required; empty apart from `.git`, and neither inside the build nor containing it)
 - `--new-origin`: Where visitors are sent (default: `https://openagentkernel.ai`)
-- `--old-host`: The host the site is served at, written to `CNAME` and `robots.txt` (default: `kernel.yaala.ai`)
+- `--old-host`: The host the site is served at, written to `CNAME` and `robots.txt` (default: the old docs host, `OLD_HOST` in the script)
 
 **What it does:**
 - Turns every page into a stub that sends the visitor to the same path, query and fragment on the new origin (a script, then a canonical link and a meta refresh for clients without script)
@@ -342,6 +342,36 @@ python scripts/redirect_site.py --build /tmp/pages/build --out <dir>
 - Prints the counts of stub pages, copied files, rewritten files and files left out
 
 Tests: `cd scripts && python test_redirect_site.py`.
+
+## legacy_references.py
+
+Fails when a tracked file still points at a location OAK left in #1031: the old docs host, the old GitHub
+organization, its chart registry and its Terraform namespace. CI runs it in the `lint` job of
+`.github/workflows/code-quality.yml`, after `make lint-check-all`.
+
+**Usage:**
+```bash
+# Every tracked file (git ls-files)
+python scripts/legacy_references.py
+
+# Only the files given
+python scripts/legacy_references.py README.md docs/docs/intro.md
+```
+
+**Options:**
+- `paths`: Files to check (default: every tracked file)
+- `--root`: The repository root (default: the parent of `scripts/`)
+
+**What it does:**
+- Matches each line against `PATTERNS` and prints `path:line: text` for each hit; when there are hits, it adds
+  their count and the new locations on stderr
+- Skips the files in `EXCLUDED` (the spec documents, `CHANGELOG.md`, the blog sync state, and the redirect and
+  guard scripts with their tests), files that are missing and files that are not UTF-8
+- Exits 1 when it finds a hit, 0 otherwise
+
+The current locations are listed in `AGENTS.md`, "Where OAK lives".
+
+Tests: `cd scripts && python test_legacy_references.py`.
 
 ## Provisioning
 

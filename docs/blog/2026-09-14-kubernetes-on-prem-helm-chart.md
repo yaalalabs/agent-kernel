@@ -57,7 +57,7 @@ Each image has a one-line entry point:
 | agent-runner | register your agent modules, then `AgentRunner.run()` |
 | ws-gateway | `WebSocketGateway.run(auth_validator=...)` |
 
-The [end-to-end example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/k8s/openai-queue-mode) builds all three from `python:3.12-slim` and walks the deployment on k3d, microk8s, and k3s. Kubernetes is not even required to exercise the wire behavior: the same pipeline runs as two local processes over docker compose under `examples/transport/nats`.
+The [end-to-end example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/k8s/openai-queue-mode) builds all three from `python:3.12-slim` and walks the deployment on k3d, microk8s, and k3s. Kubernetes is not even required to exercise the wire behavior: the same pipeline runs as two local processes over docker compose under `examples/transport/nats`.
 
 ## Three Flavors, Zero Forked Templates
 
@@ -114,8 +114,8 @@ Metrics and tracing ship as documented recipes rather than chart dependencies: a
 You need Helm 3.14 or newer (Helm 4 works too), a cluster on Kubernetes 1.29 or later, and your application images loaded where the cluster can pull them.
 
 ```bash
-helm pull oci://ghcr.io/yaalalabs/charts/agent-kernel --untar   # unpacks the flavor values files
-helm install ak oci://ghcr.io/yaalalabs/charts/agent-kernel \
+helm pull oci://ghcr.io/open-agent-kernel/charts/agent-kernel --untar   # unpacks the flavor values files
+helm install ak oci://ghcr.io/open-agent-kernel/charts/agent-kernel \
   -f agent-kernel/values-dev.yaml \
   --set ioHandler.image.repository=<io image> \
   --set agentRunner.image.repository=<runner image> --set image.tag=<tag>
@@ -130,10 +130,10 @@ Without a `--version` flag Helm resolves the latest published chart; add one to 
 
 Agent Kernel is open source under Apache 2.0.
 
-- On-Prem / Kubernetes deployment guide: https://kernel.yaala.ai/docs/deployment/onprem-kubernetes
-- Chart README, with values, prerequisites, and flavors: https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-k8s
-- End-to-end example on k3d, microk8s, and k3s: https://github.com/yaalalabs/agent-kernel/tree/develop/examples/k8s/openai-queue-mode
-- The chart on GHCR: https://github.com/yaalalabs/agent-kernel/pkgs/container/charts%2Fagent-kernel
-- Queue Mode Guide: https://kernel.yaala.ai/docs/advanced/queue-mode-guide
+- On-Prem / Kubernetes deployment guide: https://openagentkernel.ai/docs/deployment/onprem-kubernetes
+- Chart README, with values, prerequisites, and flavors: https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-k8s
+- End-to-end example on k3d, microk8s, and k3s: https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/k8s/openai-queue-mode
+- The chart on GHCR: https://github.com/open-agent-kernel/agent-kernel/pkgs/container/charts%2Fagent-kernel
+- Queue Mode Guide: https://openagentkernel.ai/docs/advanced/queue-mode-guide
 
 `helm install` it on the cluster you already trust, and let the agents come to the data instead of the other way round.

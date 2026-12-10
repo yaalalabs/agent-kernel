@@ -63,13 +63,13 @@ Skills tell a coding assistant how to do a task. To let it look things up as wel
 
 | File | What it holds | Use it when |
 |------|---------------|-------------|
-| [`llms.txt`](https://kernel.yaala.ai/llms.txt) | A summary of OAK and a link to every docs page, with one line on each | The assistant can open links: it reads the index and fetches the pages it needs |
-| [`llms-full.txt`](https://kernel.yaala.ai/llms-full.txt) | Every docs page in one file | The assistant cannot browse, or you want the whole docs in one upload |
+| [`llms.txt`](https://openagentkernel.ai/llms.txt) | A summary of OAK and a link to every docs page, with one line on each | The assistant can open links: it reads the index and fetches the pages it needs |
+| [`llms-full.txt`](https://openagentkernel.ai/llms-full.txt) | Every docs page in one file | The assistant cannot browse, or you want the whole docs in one upload |
 
 Paste the address into a chat, or add it as a docs source where your tool supports that:
 
 ```text
-https://kernel.yaala.ai/llms.txt
+https://openagentkernel.ai/llms.txt
 ```
 
 `llms-full.txt` is large (over 1 MB), more than many assistants can read in one message, so upload it as a file or give it to a tool that indexes documents. Both files describe the latest release and are rebuilt with the site.
@@ -197,24 +197,24 @@ The skills carry the same architectural knowledge the core team has: patterns, c
 
 ## Real-World Use Cases
 
-The [`use-cases/`](https://github.com/yaalalabs/agent-kernel/tree/develop/use-cases) directory in the repository contains complete agent projects built using this exact workflow. Each project starts from a `SPEC.md` describing the agent's purpose, and the coding assistant uses the OAK skills to generate all code, configuration, and deployment files.
+The [`use-cases/`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/use-cases) directory in the repository contains complete agent projects built using this exact workflow. Each project starts from a `SPEC.md` describing the agent's purpose, and the coding assistant uses the OAK skills to generate all code, configuration, and deployment files.
 
 **Example: Waste Sorting Assistant**
 
-The [`waste-sorting-assistant`](https://github.com/yaalalabs/agent-kernel/tree/develop/use-cases/waste-sorting-assistant) is a domain-specific agent that recommends waste disposal categories based on item material and local recycling rules. It demonstrates:
+The [`waste-sorting-assistant`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/use-cases/waste-sorting-assistant) is a domain-specific agent that recommends waste disposal categories based on item material and local recycling rules. It demonstrates:
 - OpenAI Agents SDK agent with custom tools
 - OAK session memory for region-specific rules
 - AWS Lambda deployment with DynamoDB-backed session persistence
 
 **Example: Mathru — Maternal Health Companion**
 
-The [`mathru-phm-companion`](https://github.com/yaalalabs/agent-kernel/tree/develop/use-cases/mathru-phm-companion) is a WhatsApp agent that helps expectant mothers track clinic schedules and report symptoms, and helps their assigned Public Health Midwife triage escalations. It demonstrates:
+The [`mathru-phm-companion`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/use-cases/mathru-phm-companion) is a WhatsApp agent that helps expectant mothers track clinic schedules and report symptoms, and helps their assigned Public Health Midwife triage escalations. It demonstrates:
 - Multi-agent handoffs via the OpenAI Agents module, with role-based routing
 - WhatsApp integration as the sole user interface, with session memory keyed on the sender's phone number
 - Input/output guardrails for content safety
 - A SQLite-backed store for registrations and escalations
 
-See [`use-cases/README.md`](https://github.com/yaalalabs/agent-kernel/tree/develop/use-cases/README.md) for the full workflow to build your own agent from a spec file.
+See [`use-cases/README.md`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/use-cases/README.md) for the full workflow to build your own agent from a spec file.
 
 ## Compatibility
 

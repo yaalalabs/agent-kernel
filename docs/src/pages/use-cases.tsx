@@ -12,7 +12,7 @@ import styles from './use-cases.module.css';
    a project in the repository, or a guide with a working example. What the runtime can do is the
    Features page's job, and is not repeated here. */
 
-const REPO = 'https://github.com/yaalalabs/agent-kernel/tree/develop';
+const REPO = 'https://github.com/open-agent-kernel/agent-kernel/tree/develop';
 
 type PageLink = { label: string; to: string };
 

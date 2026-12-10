@@ -1,6 +1,6 @@
 ## AWS Serverless WebSocket Streaming + OpenAI Example
 
-This example deploys **Open Agent Kernel (OAK)** on AWS using the `yaalalabs/ak-serverless/aws` Terraform module with **event streaming over WebSocket**.
+This example deploys **Open Agent Kernel (OAK)** on AWS using the `open-agent-kernel/ak-serverless/aws` Terraform module with **event streaming over WebSocket**.
 
 Instead of buffering the full agent response and sending it once (`async` with the default `complete` message type), `async` + `delta` forwards each stream event as a separate `STREAM_CHUNK` message through the WebSocket connection as soon as it is produced.
 

@@ -74,7 +74,7 @@ Pre-execution hooks run **before** an agent processes a prompt. They can:
 The built in REST and Lambda servers automatically packs any properties in the request body, other than ["session_id", "prompt", "agent"] as AgentRequestAny objects (with the key name). 
 These will be passed to PreHooks and will be ignored by the LLM agents
 
-A complete example is provided [here](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/openai)
+A complete example is provided [here](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/openai)
 :::
 
 ### Post-Execution Hooks (PostHook)
@@ -172,7 +172,7 @@ it only works from inside a hook or a tool — where an agent is actually execut
 no `session.set(...)` call needed. See
 [Session → Accessing the current framework session](../core-concepts/session.md#framework-session-access)
 for the full contract, and
-[`examples/cli/session-context`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/session-context)
+[`examples/cli/session-context`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/session-context)
 for the complete `HistoryTrimHook` example, which caps the OpenAI Agents SDK's raw conversation history
 after every turn.
 
@@ -205,7 +205,7 @@ Pre-execution hooks may likewise halt execution by returning an `AgentReplyAny`
 log or render replies as text keep working unchanged. See the per-framework
 configuration in the [framework docs](../frameworks/overview).
 
-See [examples/api/openai_structured](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/openai_structured) for a complete example with a post-execution hook that modifies a structured reply.
+See [examples/api/openai_structured](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/openai_structured) for a complete example with a post-execution hook that modifies a structured reply.
 
 ### Streaming Hooks (`on_stream_event`)
 
@@ -866,7 +866,7 @@ if __name__ == "__main__":
 
 See the complete hooks demonstration in the repository:
 
-📁 **[examples/api/hooks/](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/hooks)**
+📁 **[examples/api/hooks/](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/hooks)**
 
 This example includes:
 - `hooks.py` - GuardRailHook, RAGHook, and DisclaimerHook implementations
@@ -886,7 +886,7 @@ This example includes:
 
 See the complete `Session.get_framework_session()` demonstration in the repository:
 
-📁 **[examples/cli/session-context/](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/session-context)**
+📁 **[examples/cli/session-context/](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/session-context)**
 
 This example includes:
 - `hooks.py` - `HistoryTrimHook` implementation
@@ -1177,4 +1177,4 @@ Execution hooks provide powerful extension points for:
 - Each hook receives modifications from previous hooks
 - Keep hooks focused, fast, and error-resistant
 
-Get started with the [complete working example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/hooks) to see hooks in action!
+Get started with the [complete working example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/hooks) to see hooks in action!

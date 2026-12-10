@@ -20,7 +20,7 @@
 
 set -euo pipefail
 
-CHART_REF="oci://ghcr.io/yaalalabs/charts/agent-kernel"
+CHART_REF="oci://ghcr.io/open-agent-kernel/charts/agent-kernel"
 # The published chart version; scripts/update_chart_versions.py pins it to each release.
 CHART_VERSION="0.10.2"
 

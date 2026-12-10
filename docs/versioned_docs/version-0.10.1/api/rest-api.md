@@ -194,7 +194,7 @@ Every thread route, the chat routes included, serves authenticated callers only:
 
 You can pass additional properties in the request body. These will be automatically passed to the PreHooks with the key name, to be handled by the your code. These will not be passed to the Agents as input.
 
-In the following example, **locale (string)** and **additional_context (dict)** will be passed to PreHooks as two **AgentRequestAny** objects with names "locale" and "additional_context". A complete example is provided [here](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/openai)
+In the following example, **locale (string)** and **additional_context (dict)** will be passed to PreHooks as two **AgentRequestAny** objects with names "locale" and "additional_context". A complete example is provided [here](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/openai)
 
 ```json
 {
@@ -354,7 +354,7 @@ with open("document.pdf", "rb") as pdf_file, open("photo.jpg", "rb") as image_fi
 }
 ```
 
-A detailed example with tests are provided [here](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/openai)
+A detailed example with tests are provided [here](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/openai)
 
 ### Choosing the right method
 
@@ -470,7 +470,7 @@ with httpx.stream("POST", "http://localhost:8000/api/v1/chat", json={
 
 **Framework support:** OpenAI Agents SDK, Google ADK, LangGraph, Pydantic AI, Microsoft Agent Framework, and the Claude Agent SDK support token streaming. CrewAI and smolagents declare `supports_streaming = False` and raise `NotImplementedError` when `execution.message_type: delta` is used; keep `message_type: complete` (the default) for those frameworks instead.
 
-For WebSocket-based streaming on AWS Lambda (serverless), see the [AWS Serverless deployment guide](/docs/deployment/aws-serverless#websocket-configuration) and the [streaming-openai example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai).
+For WebSocket-based streaming on AWS Lambda (serverless), see the [AWS Serverless deployment guide](/docs/deployment/aws-serverless#websocket-configuration) and the [streaming-openai example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai).
 
 
 ## Authentication
@@ -511,7 +511,7 @@ Groups, roles (through a `role_mapper`), the principal on every other surface an
 
 ### Example Implementation
 
-See [examples/aws-serverless/openai-auth](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai-auth) for the `static` provider on an API Gateway authorizer, with an Auth0 configuration documented beside it, and [examples/aws-containerized/crewai-auth](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/crewai-auth) for the same on ECS.
+See [examples/aws-serverless/openai-auth](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/openai-auth) for the `static` provider on an API Gateway authorizer, with an Auth0 configuration documented beside it, and [examples/aws-containerized/crewai-auth](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/crewai-auth) for the same on ECS.
 
 ## Best Practices
 

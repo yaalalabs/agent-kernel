@@ -17,7 +17,7 @@ This module creates a single AWS SQS queue with optional dead-letter queue suppo
 
 ```hcl
 module "processing_queue" {
-  source = "yaalalabs/ak-common/aws//modules/sqs"
+  source = "open-agent-kernel/ak-common/aws//modules/sqs"
 
   prefix               = "agent-kernel-dev-processing"
   queue_name           = "requests"
@@ -37,7 +37,7 @@ module "processing_queue" {
 
 ```hcl
 module "chat_queue" {
-  source = "yaalalabs/ak-common/aws//modules/sqs"
+  source = "open-agent-kernel/ak-common/aws//modules/sqs"
 
   prefix               = "agent-kernel-prod-chat"
   queue_name           = "messages"

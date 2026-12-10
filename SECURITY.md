@@ -21,7 +21,7 @@ The OAK team takes security bugs seriously. We appreciate your efforts to respon
 
 Instead, please report security vulnerabilities by:
 
-1. **Email**: Send details to agentkernel@yaalalabs.com
+1. **Email**: Send details to security@openagentkernel.ai
    - Use a descriptive subject line (e.g., "Security: [Brief Description]")
    - Include detailed information about the vulnerability
    - Do not include exploit code unless specifically requested
@@ -117,6 +117,6 @@ It does not apply to:
 
 ## Questions
 
-If you have questions about this security policy or OAK's security practices, please contact agentkernel@yaalalabs.com.
+If you have questions about this security policy or OAK's security practices, please contact security@openagentkernel.ai.
 
 Thank you for helping keep OAK and our users safe!

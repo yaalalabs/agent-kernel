@@ -206,7 +206,7 @@ If you want to contribute to Agent Kernel or modify the source code:
 
 ```bash
 # Clone the repository
-git clone https://github.com/yaalalabs/agent-kernel.git
+git clone https://github.com/open-agent-kernel/agent-kernel.git
 cd agent-kernel/ak-py
 
 # Install in development mode
@@ -287,7 +287,7 @@ Now that you have Agent Kernel installed, proceed to the [Quick Start Guide](./q
 
 If you encounter installation issues:
 
-1. Check the [GitHub Issues](https://github.com/yaalalabs/agent-kernel/issues)
+1. Check the [GitHub Issues](https://github.com/open-agent-kernel/agent-kernel/issues)
 2. Search for existing solutions
 3. Open a new issue with your error details
 

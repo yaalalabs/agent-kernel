@@ -4,7 +4,7 @@ sidebar_position: 6
 
 # GCP Serverless (Cloud Run)
 
-Deploy Agent Kernel agents as serverless containers on **GCP Cloud Run** with scale-to-zero capability. Uses the [`yaalalabs/ak-serverless/google`](https://registry.terraform.io/modules/yaalalabs/ak-serverless/google) Terraform module.
+Deploy Agent Kernel agents as serverless containers on **GCP Cloud Run** with scale-to-zero capability. Uses the [`open-agent-kernel/ak-serverless/google`](https://registry.terraform.io/modules/open-agent-kernel/ak-serverless/google) Terraform module.
 
 ## Overview
 
@@ -71,7 +71,7 @@ dependencies = [
 
 ```hcl
 module "serverless_agent" {
-  source  = "yaalalabs/ak-serverless/google"
+  source  = "open-agent-kernel/ak-serverless/google"
   version = "0.2.14"
 
   project_id           = var.project_id
@@ -100,7 +100,7 @@ module "serverless_agent" {
 
 ```hcl
 module "serverless_agent" {
-  source  = "yaalalabs/ak-serverless/google"
+  source  = "open-agent-kernel/ak-serverless/google"
   version = "0.2.14"
 
   project_id           = var.project_id
@@ -128,7 +128,7 @@ When `create_firestore_db = true`, the module automatically injects:
 
 ```hcl
 module "serverless_agent" {
-  source  = "yaalalabs/ak-serverless/google"
+  source  = "open-agent-kernel/ak-serverless/google"
   version = "0.2.14"
 
   project_id           = var.project_id
@@ -219,9 +219,9 @@ terraform apply
 
 See working examples in the repository:
 
-- [`examples/gcp-serverless/openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai) — Basic deployment with Redis
-- [`examples/gcp-serverless/openai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-auth) — With JWT authentication
-- [`examples/gcp-serverless/openai-firestore`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-firestore) — With Firestore sessions
+- [`examples/gcp-serverless/openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-serverless/openai) — Basic deployment with Redis
+- [`examples/gcp-serverless/openai-auth`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-serverless/openai-auth) — With JWT authentication
+- [`examples/gcp-serverless/openai-firestore`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-serverless/openai-firestore) — With Firestore sessions
 
 ## Teardown
 

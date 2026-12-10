@@ -223,10 +223,10 @@ this injection cannot displace a caller-supplied value.
 
 ## Example
 
-See [examples/cli/pydanticai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/pydanticai)
+See [examples/cli/pydanticai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/pydanticai)
 for a complete triage/math/weather delegation-via-tool example.
 
 For per-run context/state carried across turns, see
-[examples/cli/pydanticai_context](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/pydanticai_context)
+[examples/cli/pydanticai_context](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/pydanticai_context)
 — a cart kept in the framework context, mutated by native `RunContext` tools alongside an Agent Kernel
 tool that uses `ToolContext`, so the two tool styles are shown side by side.

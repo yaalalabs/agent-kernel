@@ -6,13 +6,13 @@ name: agent-kernel
 # scripts/update_chart_versions.py pins the versions in it to each release.
 description: >-
   Agent Kernel queue-execution pipeline on Kubernetes. Install with Helm, not docker pull:
-  helm pull oci://ghcr.io/yaalalabs/charts/agent-kernel --version 0.10.2 --untar
+  helm pull oci://ghcr.io/open-agent-kernel/charts/agent-kernel --version 0.10.2 --untar
   (unpacks the flavor values files), then
-  helm install ak oci://ghcr.io/yaalalabs/charts/agent-kernel --version 0.10.2
+  helm install ak oci://ghcr.io/open-agent-kernel/charts/agent-kernel --version 0.10.2
   -f agent-kernel/values-<flavor>.yaml (flavors: dev, baremetal, eks).
   Deploys an io-handler Deployment (Request + Response Handler), an agent-runner Deployment,
   and an optional WebSocket gateway tier, with condition-gated Valkey and NATS backing
-  services. Guide: https://kernel.yaala.ai/docs/deployment/onprem-kubernetes
+  services. Guide: https://openagentkernel.ai/docs/deployment/onprem-kubernetes
 type: application
 # Both versions are the Agent Kernel release the chart ships with:
 # scripts/update_chart_versions.py pins them to each release before the tag is cut, and
@@ -21,9 +21,9 @@ type: application
 version: 0.10.2
 appVersion: "0.10.2"
 kubeVersion: ">=1.29.0-0"
-home: https://github.com/yaalalabs/agent-kernel
+home: https://github.com/open-agent-kernel/agent-kernel
 sources:
-  - https://github.com/yaalalabs/agent-kernel
+  - https://github.com/open-agent-kernel/agent-kernel
 keywords:
   - agent-kernel
   - agents

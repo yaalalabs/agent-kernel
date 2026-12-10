@@ -51,7 +51,7 @@ Same agent code. Every cloud. That's the point.
 
 ```hcl
 module "agent_kernel_gcp" {
-  source  = "yaalalabs/ak-serverless/google"
+  source  = "open-agent-kernel/ak-serverless/google"
   version = "0.5.1"
 
 }

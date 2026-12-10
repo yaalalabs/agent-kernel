@@ -100,7 +100,7 @@ queue_mode     = true
 execution_mode = "rest_sync"   # or rest_async | async | stream
 ```
 
-The `yaalalabs/ak-containerized/aws` and `yaalalabs/ak-serverless/aws` Terraform modules provision the queues, IAM policies, response store, and (for ECS) the scaling stack automatically. Your agent definitions never reference a queue, a consumer thread, or a retry count — they run exactly as they do against the in-memory transport on your laptop.
+The `open-agent-kernel/ak-containerized/aws` and `open-agent-kernel/ak-serverless/aws` Terraform modules provision the queues, IAM policies, response store, and (for ECS) the scaling stack automatically. Your agent definitions never reference a queue, a consumer thread, or a retry count — they run exactly as they do against the in-memory transport on your laptop.
 
 ## What's Next
 
@@ -110,8 +110,8 @@ SQS + Lambda and SQS + ECS validate a shape that generalizes: input queue, indep
 
 Agent Kernel is open source under Apache 2.0.
 
-- Queue Mode Guide: https://kernel.yaala.ai/docs/advanced/queue-mode-guide
-- AWS Containerized Deployment: https://kernel.yaala.ai/docs/deployment/aws-containerized
-- GitHub: https://github.com/yaalalabs/agent-kernel
+- Queue Mode Guide: https://openagentkernel.ai/docs/advanced/queue-mode-guide
+- AWS Containerized Deployment: https://openagentkernel.ai/docs/deployment/aws-containerized
+- GitHub: https://github.com/open-agent-kernel/agent-kernel
 
 `pip install agentkernel` and let the queue absorb your next traffic spike instead of your Agent Runner.

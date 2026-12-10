@@ -29,7 +29,7 @@ Perfect for serverless Cloud Functions, Cloud Run services, and any containerize
 ```hcl
 module "docker_image" {
   source = "../common/modules/artifact-registry"
-  # source = "yaalalabs/ak-common/google//modules/artifact-registry"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/artifact-registry"  # uncomment for registry
 
   project_id    = "my-gcp-project"
   region        = "us-central1"
@@ -55,7 +55,7 @@ resource "google_cloud_run_v2_service" "service" {
 ```hcl
 module "docker_image" {
   source = "../common/modules/artifact-registry"
-  # source = "yaalalabs/ak-common/google//modules/artifact-registry"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/artifact-registry"  # uncomment for registry
 
   project_id    = var.project_id
   region        = var.region

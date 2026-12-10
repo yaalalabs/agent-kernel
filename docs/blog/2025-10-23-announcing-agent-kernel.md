@@ -106,7 +106,7 @@ Built with enterprise needs in mind:
 ## 🛠️ Get Started
 
 <div style={{display: 'flex', gap: '1rem', flexWrap: 'wrap', margin: '2rem 0'}}>
-  <a href="https://github.com/yaalalabs/agent-kernel" target="_blank" style={{textDecoration: 'none'}}>
+  <a href="https://github.com/open-agent-kernel/agent-kernel" target="_blank" style={{textDecoration: 'none'}}>
     <img src="https://img.shields.io/badge/GitHub-181717?style=for-the-badge&logo=github&logoColor=white" alt="GitHub" />
   </a>
   <a href="https://pypi.org/project/agentkernel/" target="_blank" style={{textDecoration: 'none'}}>
@@ -115,7 +115,7 @@ Built with enterprise needs in mind:
   <a href="https://discord.gg/snrPzb46uu" target="_blank" style={{textDecoration: 'none'}}>
     <img src="https://img.shields.io/badge/Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" />
   </a>
-  <a href="https://registry.terraform.io/modules/yaalalabs" target="_blank" style={{textDecoration: 'none'}}>
+  <a href="https://registry.terraform.io/modules/open-agent-kernel" target="_blank" style={{textDecoration: 'none'}}>
     <img src="https://img.shields.io/badge/Terraform-7B42BC?style=for-the-badge&logo=terraform&logoColor=white" alt="Terraform" />
   </a>
 </div>
@@ -133,11 +133,11 @@ Check out our [Quick Start Guide](/docs/quick-start) to build your first agent i
 
 ## 📚 Resources
 
-- **Documentation**: [kernel.yaala.ai](https://kernel.yaala.ai/)
+- **Documentation**: [openagentkernel.ai](https://openagentkernel.ai/)
 - **Examples**: [/examples](/docs/examples/basic-agent)
-- **GitHub Repository**: [github.com/yaalalabs/agent-kernel](https://github.com/yaalalabs/agent-kernel)
+- **GitHub Repository**: [github.com/open-agent-kernel/agent-kernel](https://github.com/open-agent-kernel/agent-kernel)
 
-**Want to contribute?** Check out our [GitHub repository](https://github.com/yaalalabs/agent-kernel) to see how you can get involved. We welcome contributions of all kinds - from code and documentation to bug reports and feature requests!
+**Want to contribute?** Check out our [GitHub repository](https://github.com/open-agent-kernel/agent-kernel) to see how you can get involved. We welcome contributions of all kinds - from code and documentation to bug reports and feature requests!
 
 ## 🎯 What's Next?
 
@@ -156,7 +156,7 @@ We're just getting started! Our roadmap includes:
 We'd love to hear from you! Whether you're building your first agent or deploying a complex multi-agent system, we're here to help:
 
 - **Discord**: Join our [community server](https://discord.gg/snrPzb46uu) for discussions and support
-- **GitHub**: [Star the repo](https://github.com/yaalalabs/agent-kernel), open issues, or submit PRs
+- **GitHub**: [Star the repo](https://github.com/open-agent-kernel/agent-kernel), open issues, or submit PRs
 - **Website**: Learn more about Yaala Labs at [www.yaalalabs.com](https://www.yaalalabs.com)
 
 ## 📄 License

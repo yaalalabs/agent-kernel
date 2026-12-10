@@ -317,4 +317,4 @@ Or explore specific use cases:
 
 ---
 
-**Questions?** Check out our [GitHub Discussions](https://github.com/yaalalabs/agent-kernel/discussions)!
+**Questions?** Check out our [GitHub Discussions](https://github.com/open-agent-kernel/agent-kernel/discussions)!

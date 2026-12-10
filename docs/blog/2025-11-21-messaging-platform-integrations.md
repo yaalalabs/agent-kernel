@@ -224,7 +224,7 @@ Agent Kernel is **open source**, and we're actively looking for contributors to 
 
 Adding a new messaging platform integration is straightforward:
 
-1. **Fork the Repository** - Start with [our GitHub repo](https://github.com/yaalalabs/agent-kernel)
+1. **Fork the Repository** - Start with [our GitHub repo](https://github.com/open-agent-kernel/agent-kernel)
 
 2. **Follow the Pattern** - Check existing implementations in `src/agentkernel/`:
    - `slack/` - Slack integration example
@@ -239,8 +239,8 @@ Adding a new messaging platform integration is straightforward:
 
 ### Resources
 
-- [Contributing Guide](https://github.com/yaalalabs/agent-kernel/blob/develop/CONTRIBUTING.md) - How to contribute
-- [Developer Guide](https://github.com/yaalalabs/agent-kernel/blob/develop/DEVELOPER_GUIDE.md) - Setup and workflow
+- [Contributing Guide](https://github.com/open-agent-kernel/agent-kernel/blob/develop/CONTRIBUTING.md) - How to contribute
+- [Developer Guide](https://github.com/open-agent-kernel/agent-kernel/blob/develop/DEVELOPER_GUIDE.md) - Setup and workflow
 - [Discord Community](https://discord.gg/snrPzb46uu) - Get help from maintainers
 
 Contributors get credited in docs, featured in our community showcase, and help shape Agent Kernel's future!
@@ -252,7 +252,7 @@ Contributors get credited in docs, featured in our community showcase, and help 
 We'd love to hear about what you're building with Agent Kernel's messaging integrations!
 
 💬 [Join our Discord](https://discord.gg/snrPzb46uu) - Get help and share your projects  
-⭐ [Star us on GitHub](https://github.com/yaalalabs/agent-kernel) - Follow development  
+⭐ [Star us on GitHub](https://github.com/open-agent-kernel/agent-kernel) - Follow development  
 📖 [Read the Docs](/docs) - Comprehensive guides and API reference
 
 ## What's Next?
@@ -267,4 +267,4 @@ We're working on Instagram, Gmail, Telegram, and more! Stay tuned for updates.
 → [Get Started with WhatsApp](/docs/integrations/whatsapp)  
 → [Get Started with Messenger](/docs/integrations/messenger)
 
-Questions? [Join our Discord](https://discord.gg/snrPzb46uu) or [open an issue on GitHub](https://github.com/yaalalabs/agent-kernel/issues).
+Questions? [Join our Discord](https://discord.gg/snrPzb46uu) or [open an issue on GitHub](https://github.com/open-agent-kernel/agent-kernel/issues).

@@ -3,7 +3,7 @@ locals {
 }
 
 module "serverless_agents" {
-  source  = "yaalalabs/ak-serverless/aws"
+  source  = "open-agent-kernel/ak-serverless/aws"
   version = "0.9.1"
 
   providers = { aws = aws, docker = docker }

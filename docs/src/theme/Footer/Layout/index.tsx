@@ -34,7 +34,7 @@ const SOCIAL_LINKS: SocialLink[] = [
     icon: <PypiIcon />,
   },
   {
-    href: 'https://registry.terraform.io/namespaces/yaalalabs',
+    href: 'https://registry.terraform.io/namespaces/open-agent-kernel',
     label: 'Terraform Registry',
     icon: <SiTerraform aria-hidden="true" />,
   },

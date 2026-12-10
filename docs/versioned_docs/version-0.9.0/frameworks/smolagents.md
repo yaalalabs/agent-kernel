@@ -136,4 +136,4 @@ Smolagents **round-trips a filtered subset** of the reserved [`framework_context
 
 ## Example
 
-See [examples/cli/smolagents](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/smolagents) for complete examples.
+See [examples/cli/smolagents](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/smolagents) for complete examples.

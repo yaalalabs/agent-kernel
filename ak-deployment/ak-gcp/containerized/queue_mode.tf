@@ -36,7 +36,7 @@ locals {
 }
 
 module "pubsub" {
-  source = "yaalalabs/ak-common/google//modules/pubsub"
+  source = "open-agent-kernel/ak-common/google//modules/pubsub"
   count  = var.queue_mode ? 1 : 0
 
   project_id                     = var.project_id
@@ -54,7 +54,7 @@ module "pubsub" {
 # The runner's own image, when it is packaged separately. Its own prefix: the Artifact Registry
 # repository is named after the prefix.
 module "agent_runner_docker_image" {
-  source = "yaalalabs/ak-common/google//modules/artifact-registry"
+  source = "open-agent-kernel/ak-common/google//modules/artifact-registry"
   count  = var.queue_mode && var.agent_runner.package_path != null ? 1 : 0
 
   project_id  = var.project_id
@@ -64,7 +64,7 @@ module "agent_runner_docker_image" {
 }
 
 module "agent_runner" {
-  source = "yaalalabs/ak-common/google//modules/agent-runner"
+  source = "open-agent-kernel/ak-common/google//modules/agent-runner"
   count  = var.queue_mode ? 1 : 0
 
   project_id            = var.project_id

@@ -12,7 +12,7 @@ dependencies of their official charts, and deployment flavors (dev, baremetal, A
 values files over one set of templates.
 
 The chart lives at
-[`ak-deployment/ak-k8s`](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-k8s)
+[`ak-deployment/ak-k8s`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-k8s)
 and is published as an OCI artifact.
 
 ## Topology
@@ -41,18 +41,18 @@ in-process locally and over SQS on AWS, split into the two-process topology: the
 configuration, not code.
 
 A2A and MCP are served by the io-handler and executed by the agent-runner through the same queues;
-see the example's [A2A and MCP section](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/k8s/openai-queue-mode#a2a-and-mcp)
+see the example's [A2A and MCP section](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/k8s/openai-queue-mode#a2a-and-mcp)
 for the setup (agents loaded in both images, `mcp.stateless_http` for older 2025-11-25 MCP clients when several io-handler replicas run).
 
 ## Quick Start
 
 Build your application images (the
-[`examples/k8s/openai-queue-mode`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/k8s/openai-queue-mode)
+[`examples/k8s/openai-queue-mode`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/k8s/openai-queue-mode)
 example walks this end to end on k3d, microk8s, and k3s), load them into your cluster, then:
 
 ```bash
-helm pull oci://ghcr.io/yaalalabs/charts/agent-kernel --version 0.10.2 --untar   # unpacks the flavor values files
-helm install ak oci://ghcr.io/yaalalabs/charts/agent-kernel --version 0.10.2 \
+helm pull oci://ghcr.io/open-agent-kernel/charts/agent-kernel --version 0.10.2 --untar   # unpacks the flavor values files
+helm install ak oci://ghcr.io/open-agent-kernel/charts/agent-kernel --version 0.10.2 \
   -f agent-kernel/values-dev.yaml \
   --set ioHandler.image.repository=<io image> \
   --set agentRunner.image.repository=<runner image> --set image.tag=<tag>
@@ -116,13 +116,13 @@ executes agents only (`agent-runner`, or `io-handler` in the single-process prof
 still wins. New keys and rotated values reach the mount without a restart. For the lookup rules,
 key naming, rotation and security notes, see the
 [Secret Resolution guide](../advanced/secrets.md) and the
-[chart README](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-k8s).
+[chart README](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-k8s).
 
 The credentials of a `static` identity provider resolve the same way: each key under
 `identity.provider.static.principals` names a secret, never a value. The io-handler and ws-gateway
 tiers build the provider, and the mount reaches only the agent-executing tier, so in the split
 topology deliver the credential through `extraEnv` from a Secret: the per-tier `ioHandler.extraEnv`
-and `wsGateway.extraEnv` keep it off the agent runner, as [examples/k8s/openai-queue-mode](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/k8s/openai-queue-mode)
+and `wsGateway.extraEnv` keep it off the agent runner, as [examples/k8s/openai-queue-mode](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/k8s/openai-queue-mode)
 does with its `demo-credentials` Secret and `DEMO_AUTH_TOKEN`. In the single-process profile the
 io handler is that tier and can read the credential from its mount. An `oidc`, `cognito`, `entra` or
 `firebase` provider needs no secret, only the `auth` extra in the image; see
@@ -166,7 +166,7 @@ user's connections on whichever gateway pod holds them, and io/runner pods roll 
 dropping a single connection. See the
 [WebSocket delivery section of the Queue Mode Guide](../advanced/queue-mode-guide#websocket-delivery-on-the-pipeline-async)
 for the mechanism and the
-[chart README](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-k8s)
+[chart README](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-k8s)
 for the values.
 
 ## Sandbox Worker Tier
@@ -183,7 +183,7 @@ The tier also installs **standalone**: when the rest of OAK runs outside the clu
 (Lambda mode, ECS), disable `ioHandler` and `agentRunner` and this chart deploys only the
 sandbox worker; the agent side and the worker then meet solely on the shared sandbox queues
 and response store. See the
-[chart README's sandbox worker section](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-k8s)
+[chart README's sandbox worker section](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-k8s)
 for the values and the agent-side mirror configuration.
 
 **Upgrade the sandbox worker before the agent tier.** The worker enforces the sandbox
@@ -205,11 +205,11 @@ OpenTelemetry Collector funnel for the Langfuse/OpenLLMetry/Logfire/CloudWatch t
 chart dependencies. Air-gapped installs set `global.imageRegistry` (application images and
 Valkey) plus `global.image.registry` (the NATS subchart) and mirror the per-release
 `images.txt` manifest. Both are covered in the
-[chart README](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-k8s).
+[chart README](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-k8s).
 
 ## Next Steps
 
-- [The end-to-end example (k3d / microk8s / k3s)](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/k8s/openai-queue-mode)
-- [Chart README: values, prerequisites, flavors, publishing](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-k8s)
+- [The end-to-end example (k3d / microk8s / k3s)](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/k8s/openai-queue-mode)
+- [Chart README: values, prerequisites, flavors, publishing](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-k8s)
 - [Queue Mode Guide](../advanced/queue-mode-guide)
 - [Deployment Overview](./overview)

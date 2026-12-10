@@ -4,7 +4,7 @@
 # /api/v1/app - Custom endpoint created via a direct route addition
 # /api/v1/app_info - Custom endpoint created by a custom handler
 module "containered_agents" {
-  source  = "yaalalabs/ak-containerized/aws"
+  source  = "open-agent-kernel/ak-containerized/aws"
   version = "0.10.2"
 
   providers = { aws = aws, docker = docker }

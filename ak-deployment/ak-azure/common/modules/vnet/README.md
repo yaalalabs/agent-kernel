@@ -31,7 +31,7 @@ Perfect for serverless architectures, Azure Functions requiring VNet integration
 
 ```hcl
 module "vnet" {
-  source = "yaalalabs/ak-common/azurerm//modules/vnet"
+  source = "open-agent-kernel/ak-common/azurerm//modules/vnet"
 
   resource_group_name  = "myapp-prod-rg"
   location            = "East US"
@@ -51,7 +51,7 @@ module "vnet" {
 
 ```hcl
 module "vnet" {
-  source = "yaalalabs/ak-common/azurerm//modules/vnet"
+  source = "open-agent-kernel/ak-common/azurerm//modules/vnet"
 
   resource_group_name  = var.resource_group_name
   location            = var.region
@@ -76,7 +76,7 @@ resource "azurerm_linux_function_app" "api" {
 
 # Redis in infrastructure subnet (subnet 1)
 module "redis" {
-  source = "yaalalabs/ak-common/azurerm//modules/redis"
+  source = "open-agent-kernel/ak-common/azurerm//modules/redis"
 
   prefix              = "${var.prefix}-cache"
   resource_group_name = var.resource_group_name
@@ -228,7 +228,7 @@ module "vnet" {
 
 ```hcl
 module "vnet" {
-  source = "yaalalabs/ak-common/azurerm//modules/vnet"
+  source = "open-agent-kernel/ak-common/azurerm//modules/vnet"
   
   prefix              = "myapp-prod"
   resource_group_name = var.resource_group_name

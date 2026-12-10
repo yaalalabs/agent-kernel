@@ -4,7 +4,7 @@ Update the published Helm chart version in example install commands.
 
 The examples, the docs site, the bundled ak-cloud-deploy skill, the chart's own Chart.yaml
 description, and the root README (what GitHub renders on the chart's GHCR package page) install
-the Agent Kernel chart from its OCI artifact: `oci://ghcr.io/yaalalabs/charts/agent-kernel
+the Agent Kernel chart from its OCI artifact: `oci://ghcr.io/open-agent-kernel/charts/agent-kernel
 --version X.Y.Z` in READMEs and docs pages, and a `CHART_VERSION="X.Y.Z"` variable in the
 examples' deploy/deploy.sh scripts. The chart's own Chart.yaml also carries the release in its
 version and appVersion keys, so a checkout renders the same chart labels as the published
@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 from typing import List, Tuple
 
-CHART_REF = "oci://ghcr.io/yaalalabs/charts/agent-kernel"
+CHART_REF = "oci://ghcr.io/open-agent-kernel/charts/agent-kernel"
 
 # Chart versions are SemVer 2 (Helm rejects anything else): the release tag minus its "v",
 # so prereleases arrive hyphenated (1.0.0-a1), never in PEP 440 form (1.0.0a1).

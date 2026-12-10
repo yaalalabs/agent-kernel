@@ -2,7 +2,7 @@
 
 Guidance for AI coding agents (Claude Code, Cursor, Copilot, Codex, Windsurf, etc.) working
 **on** the Open Agent Kernel codebase itself. If you're building an agent *with* OAK, see
-the [README](README.md) and [kernel.yaala.ai/docs](https://kernel.yaala.ai/docs) instead — this
+the [README](README.md) and [openagentkernel.ai/docs](https://openagentkernel.ai/docs) instead. This
 file is for contributors to this repo.
 
 ## Two skill sets — don't confuse them
@@ -44,7 +44,7 @@ ak-deployment/           Terraform modules per cloud (aws / azure / gcp) x (serv
 examples/                Runnable sample apps per framework/deployment combo
 use-cases/               End-to-end agents built from a SPEC.md using the bundled skills
 e2e/                     Messaging integration e2e harness: deployable app + Terraform + pytest suite driven against real platform accounts (see e2e/README.md)
-docs/                    Docusaurus site (kernel.yaala.ai/docs) — versioned_docs/ are frozen, don't edit old versions
+docs/                    Docusaurus site (openagentkernel.ai/docs); versioned_docs/ are frozen, don't edit old versions
 .agents/skills/          Dev skills (see table above)
 ```
 
@@ -171,13 +171,16 @@ When you write or update documentation, READMEs, skills or website copy:
   first mention on a page (as "Open Agent Kernel (OAK)" where the sentence allows). Use "OAK" after
   that, in sub-headings and in diagram labels.
 - **Identifiers are not renamed.** The package is still `agentkernel`, the CLI is `ak`, classes keep
-  their `AK` prefix (`AKConfig`) and environment variables keep `AK_`. Repository paths, the
-  `yaalalabs/agent-kernel` URL and `kernel.yaala.ai` are unchanged.
+  their `AK` prefix (`AKConfig`) and environment variables keep `AK_`. Repository paths are unchanged.
+- **Where OAK lives.** The site is `https://openagentkernel.ai`, the repository is
+  `open-agent-kernel/agent-kernel`, the Helm chart is `oci://ghcr.io/open-agent-kernel/charts/agent-kernel` and the
+  Terraform modules are `open-agent-kernel/ak-*`. Use these in new text. `scripts/legacy_references.py` rejects the
+  old locations, and CI runs it on every pull request.
 - **The company is named only in legal text.** "Yaala Labs" appears in the privacy, cookie and terms
   pages, in `NOTICE`, in copyright lines (the READMEs and the website footer) and nowhere else: not in
   page metadata, sign-off lines, docs or package metadata, where the author is "Open Agent Kernel".
-  The `yaalalabs` identifiers (the GitHub organisation, the Terraform and container registries, the
-  email addresses) stay, as do released doc versions and published blog posts.
+  The `yaalalabs` identifiers that remain (`author: yaalalabs` in the bundled skills and the
+  `yaalalabs/ak-openai-demo` Docker Hub image) stay, as do the text of released doc versions and published blog posts.
 - **Quote product output exactly.** Strings the code emits still carry the old name, for example the
   OpenAPI title `Agent Kernel REST API`, trace span names such as `Agent Kernel OpenAI` and the
   `AgentKernel` service name. Code blocks and quoted output keep them as emitted.

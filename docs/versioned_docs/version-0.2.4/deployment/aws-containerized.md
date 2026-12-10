@@ -34,7 +34,7 @@ graph TB
 
 ## Deployment
 
-Refer to [example ECS implementation](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/crewai) which leverages Agent Kernel's [terraform module](https://registry.terraform.io/modules/yaalalabs/ak-containerized/aws) for ECS deployment.
+Refer to [example ECS implementation](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/crewai) which leverages Agent Kernel's [terraform module](https://registry.terraform.io/modules/open-agent-kernel/ak-containerized/aws) for ECS deployment.
 
 ## Advantages
 
@@ -80,4 +80,4 @@ Agent Kernel provides a health endpoint:
 
 ## Example Deployment
 
-See [examples/aws-containerized](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized)
+See [examples/aws-containerized](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized)

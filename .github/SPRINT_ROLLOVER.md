@@ -1,7 +1,7 @@
 # Sprint rollover: "Start new iteration"
 
 The **Start new iteration** workflow ([`workflows/start-new-iteration.yaml`](workflows/start-new-iteration.yaml))
-does for the [Open Agent Kernel project board](https://github.com/orgs/yaalalabs/projects/3) what Jira's
+does for the [Open Agent Kernel project board](https://github.com/orgs/open-agent-kernel/projects/1) what Jira's
 "Complete sprint" does. In one run it:
 
 1. creates the new iteration on the board's **Iteration** field, or uses it if an iteration with that
@@ -284,7 +284,7 @@ The run checks everything before it writes. Any of these fails it with nothing c
     Pick dates after the last sprint, or edit the old sprint by hand first;
 - the `Iteration`/`Status` fields, or the `Done`/`Canceled` options, missing from the board. The error
   lists what was found;
-- `project yaalalabs/3 not found or not readable with this token`: usually a missing App permission;
+- `project open-agent-kernel/1 not found or not readable with this token`: usually a missing App permission;
 - `missing environment variables: …` or `GH_TOKEN is not set`: a broken workflow file.
 
 ### API errors
@@ -394,7 +394,7 @@ at start that the fields and status options exist.
 | Variable | Value | Meaning |
 | --- | --- | --- |
 | `PROJECT_OWNER` | `${{ github.repository_owner }}` | Org that owns the board |
-| `PROJECT_NUMBER` | `3` | Project number |
+| `PROJECT_NUMBER` | `1` | Project number |
 | `PROJECT_REPOSITORY` | `${{ github.repository }}` | The only repo whose issues are in scope |
 | `ITERATION_FIELD` | `Iteration` | Iteration field name |
 | `STATUS_FIELD` | `Status` | Single-select Status field name |
@@ -405,7 +405,7 @@ at start that the fields and status options exist.
 
 ## Prerequisite: GitHub App permissions
 
-API calls use a token minted from the org's `agent-kernel-ci` GitHub App (`secrets.APP_ID` /
+API calls use a token minted from the org's `open-agent-kernel-ci` GitHub App (`secrets.APP_ID` /
 `secrets.APP_PRIVATE_KEY`, with `actions/create-github-app-token@v3`), because the default
 `GITHUB_TOKEN` cannot write org-level Projects. The App needs:
 
@@ -413,12 +413,11 @@ API calls use a token minted from the org's `agent-kernel-ci` GitHub App (`secre
 - Repository → **Issues: Read and write** (close issues);
 - to be installed on this repository.
 
-As of 2026-10-04 the App had only `contents: write`, `metadata: read`, `pull_requests: write` and
-`workflows: write`. An org owner adds the two permissions in the App settings, then accepts them on the
-installation. To check:
+The App has had both since it was created on 2026-12-02. A permission added later is set by an org owner in
+the App settings and then accepted on the installation. To check:
 
 ```bash
-gh api /apps/agent-kernel-ci --jq .permissions   # expect organization_projects: write, issues: write
+gh api /apps/open-agent-kernel-ci --jq .permissions   # expect organization_projects: write, issues: write
 ```
 
 ## Local development
@@ -429,7 +428,7 @@ python3 -m unittest discover -s .github/scripts/tests
 
 # Dry run against the real board with your own token (needs the read:project scope:
 # gh auth refresh -s read:project)
-GH_TOKEN=$(gh auth token) PROJECT_OWNER=yaalalabs PROJECT_NUMBER=3 PROJECT_REPOSITORY=yaalalabs/agent-kernel \
+GH_TOKEN=$(gh auth token) PROJECT_OWNER=open-agent-kernel PROJECT_NUMBER=1 PROJECT_REPOSITORY=open-agent-kernel/agent-kernel \
   ITERATION_FIELD=Iteration STATUS_FIELD=Status DONE_STATUS=Done CANCELED_STATUS=Canceled \
   ITERATION_TITLE_FORMAT="AK Sprint {n}" \
   python3 .github/scripts/start_new_iteration.py --previous-iteration "AK Sprint 13" \

@@ -411,10 +411,11 @@ Mechanical replacements, applied to every tracked file outside the exclusions:
 | `img.shields.io/github/actions/workflow/status/yaalalabs/agent-kernel` (`README.md:19`) | `.../open-agent-kernel/agent-kernel` |
 | `yaalalabs.github.io/agent-kernel` (`docs/README.md:133`) | `openagentkernel.ai` |
 | `ghcr.io/yaalalabs/charts` | `ghcr.io/open-agent-kernel/charts` |
-| `registry.terraform.io/modules/yaalalabs/`, `registry.terraform.io/namespaces/yaalalabs` | the same with `open-agent-kernel` |
+| `registry.terraform.io/modules/yaalalabs/`, `registry.terraform.io/namespaces/yaalalabs`, and `registry.terraform.io/modules/yaalalabs` with no trailing slash (`README.md:201`, `docs/docusaurus.config.js:504`, `docs/blog/2025-10-23-announcing-agent-kernel.md:118`) | the same with `open-agent-kernel` |
 | Terraform sources `yaalalabs/ak-<name>/<provider>` (`.tf`, docs, skills, evals) | `open-agent-kernel/ak-<name>/<provider>` |
 | `agentkernel@yaalalabs.com` | per file, section 6 |
 | `privacy@yaalalabs.com` | `privacy@openagentkernel.ai` |
+| Link text `[yaalalabs/agent-kernel]` (`docs/docs/intro.md:309`, every versioned `intro.md`, `docs/blog/2026-01-13-guardrails-content-safety.md:458`) | `[open-agent-kernel/agent-kernel]` |
 
 - Exclusions: `docs/specs/**`, `CHANGELOG.md` (released sections; new sections come from the updated
   `towncrier.toml`), `docs/blog/.devto-sync-state.json`, and the old-host constants of `scripts/redirect_site.py`
@@ -430,23 +431,31 @@ Mechanical replacements, applied to every tracked file outside the exclusions:
   - `scripts/sync_blogs/utils/common.py:12`: `DEFAULT_SITE_URL = "https://openagentkernel.ai"`
   - `scripts/sync_blogs/devto.py:401` and `scripts/sync_blogs/hashnode.py:317`: the footer label is
     `urlparse(site_url).netloc` instead of the literal host; the docstrings at `devto.py:10` and `hashnode.py:11`
-    follow
+    say "the site (`--site-url`)"
   - `scripts/update_terraform_versions.py`: a module constant `REGISTRY_NAMESPACE = "open-agent-kernel"` builds both
     source patterns (`:60`, `:148`), and the docstring and messages say "OAK modules". Sources in the old namespace
-    are no longer bumped, because no new version is published there.
+    are no longer bumped, because no new version is published there. `scripts/README.md:253-280` follows.
+  - `scripts/deploy/inject_dependencies.py`: `REGISTRY_TO_LOCAL_ROOTS` and the restored sources use the new
+    namespace (mechanical), and `_is_yaalalabs_source` becomes `_is_oak_source`, matching `open-agent-kernel/`
+    (`:204-206`, `:277`)
   - `scripts/update_chart_versions.py:22`: `CHART_REF` with the new registry
   - `ak-deployment/ak-k8s/chart/Chart.yaml`: `description` install lines and guide URL, `home`, `sources`
   - `ak-py/pyproject.toml`: author email `hello@openagentkernel.ai`, URLs at `:23-27`
   - `towncrier.toml:13-14`: the release and issue link templates
   - `.github/workflows/start-new-iteration.yaml:40`: `PROJECT_NUMBER: "1"`;
     `.github/SPRINT_ROLLOVER.md:4,287,397,408,421,432`: the new board's link and number, the App name
-    `open-agent-kernel-ci`, and the local-run example (the owner row changed in PR A)
+    `open-agent-kernel-ci`, and the local-run example (the owner row changed in PR A); the App permission note
+    (`:415-421`) says the new App has had both permissions since it was created
   - `AGENTS.md:174-175`: of "Repository paths, the `yaalalabs/agent-kernel` URL and `kernel.yaala.ai` are
     unchanged.", only "Repository paths are unchanged." stays; the URL and the domain are replaced by a bullet giving
     today's locations (site, repository, chart, Terraform namespace) and saying that the
-    old ones are rejected by `scripts/legacy_references.py`, without writing them out
-  - `README.md`: one sentence under the existing note about the former name, saying OAK moved to its own GitHub
-    organization and domain in December 2026 and that old links redirect
+    old ones are rejected by `scripts/legacy_references.py`, without writing them out. `AGENTS.md:179` lists only
+    the `yaalalabs` identifiers that remain (`author: yaalalabs` in the bundled skills, the
+    `yaalalabs/ak-openai-demo` Docker Hub image)
+  - `DEVELOPER_GUIDE.md:136`: the `COPILOT_REVIEW_PAT` resource owner is "the repository's organization"
+  - `README.md`: the README had no note about the former name, so a two-sentence note goes before "Why OAK": OAK
+    was previously called Agent Kernel, and in December 2026 it moved to its own GitHub organization and to
+    `openagentkernel.ai`; old links and install coordinates keep working
 - Changelog fragment `changelog.d/1031.changed.md`, for users: the docs moved to `openagentkernel.ai`, the repository
   to `open-agent-kernel/agent-kernel`; Helm and Terraform users should change to
   `oci://ghcr.io/open-agent-kernel/charts/agent-kernel` and `open-agent-kernel/ak-*`, because new versions are
@@ -457,13 +466,18 @@ Mechanical replacements, applied to every tracked file outside the exclusions:
 - `scripts/legacy_references.py`, class `LegacyReferenceCheck`:
   - `PATTERNS`: compiled regexes for `kernel\.yaala\.ai`, `github\.com[/:]yaalalabs/agent-kernel`,
     `yaalalabs\.github\.io/agent-kernel`, `ghcr\.io/yaalalabs/`,
-    `registry\.terraform\.io/(modules|namespaces)/yaalalabs`, `"yaalalabs/ak-`,
+    `registry\.terraform\.io/(modules|namespaces)/yaalalabs`, `yaalalabs/ak-(common|serverless|containerized)\b`
+    (sources in backticks and prose too, which docs and skills use),
     `(agentkernel|privacy)@yaalalabs\.com`, `shields\.io/[^\s)"']*yaalalabs/agent-kernel`,
     `github\.com/orgs/yaalalabs/projects/3`
   - `EXCLUDED`: the glob list of section 13
-  - `find(paths: Iterable[Path]) -> list[LegacyReference]`, where `LegacyReference` is a dataclass (`path`, `line`,
-    `text`). Files that do not decode as UTF-8 are skipped.
-  - CLI: with no arguments, it checks `git ls-files`, prints `path:line: text` for each hit, and exits 1 if any
+  - `LegacyReferenceCheck(root: Path = REPO_ROOT)`, with `tracked_files()` (`git ls-files -z` under `root`),
+    `is_excluded(path)` and `find(paths: Iterable[Path]) -> list[LegacyReference]`, where `LegacyReference` is a
+    dataclass (`path`, `line`, `text`). Excluded, missing and non-UTF-8 files are skipped; `text` is cut at
+    `MAX_TEXT` (200) characters.
+  - CLI, `main(argv)`: with no paths, it checks `git ls-files`; given paths, only those; `--root` sets the
+    repository root. It prints `path:line: text` for each hit and, when there are hits, their count and the new
+    locations on stderr, and exits 1
 - CI: a step "Check for old OAK locations" in the `lint` job of `.github/workflows/code-quality.yml`, after
   `make lint-check-all`. It runs on every pull request to `develop`, so the open pull requests are caught when next
   pushed.
@@ -517,7 +531,7 @@ Mechanical replacements, applied to every tracked file outside the exclusions:
 | `.github/workflows/code-quality.yml` | A, B | runs the new script tests |
 | Every file with an old reference (section 13) | B | rewritten |
 | `scripts/legacy_references.py` (new), `code-quality.yml` | B | guard |
-| `scripts/update_terraform_versions.py`, `scripts/update_chart_versions.py`, `scripts/sync_blogs/*` | B | new coordinates |
+| `scripts/update_terraform_versions.py`, `scripts/update_chart_versions.py`, `scripts/sync_blogs/*`, `scripts/deploy/inject_dependencies.py` | B | new coordinates |
 | `docs/blog/<date>-oak-moves-home.md` (new) | C | announcement |
 
 Verified unchanged: `dependency-update-copilot.yml` and `test-trusted-pr.yaml` mint App tokens without `owner`, so
@@ -602,11 +616,13 @@ New and changed tests, in the style of the existing script tests (plain `test_*`
   - also: a path a URL cannot hold raw is percent-encoded and HTML-escaped; a feed without entries gets the
     announcement before its closing tag, and one with neither is refused; the summary counts each kind of file; an
     output directory with files in it, or inside the build, is refused
-- `scripts/test_legacy_references.py` (new): each pattern is found in a sample line; excluded paths and
-  `www.yaalalabs.com` are not reported; the exit code is 1 with hits and 0 without.
+- `scripts/test_legacy_references.py` (new): each pattern is found in a sample line; the new locations and
+  `www.yaalalabs.com` are not reported; excluded, binary and missing files are skipped; the exit code is 1 with
+  hits and 0 without; `tracked_files()` lists what `git ls-files` lists.
 - `scripts/test_update_terraform_versions.py`: fixtures use `open-agent-kernel/ak-*`;
-  `test_skip_non_yaalalabs_modules` becomes `test_skip_other_namespaces` and also asserts that `yaalalabs/ak-*`
-  sources are left alone; `test_update_app_terraform_io` uses the new namespace.
+  `test_skip_non_yaalalabs_modules` becomes `test_skip_other_namespaces` and also asserts that a module from
+  another namespace (`other-org/ak-common/aws`) is left alone, since a `yaalalabs/ak-*` fixture would trip the guard;
+  `test_update_app_terraform_io` uses the new namespace.
 - `scripts/test_update_chart_versions.py:11`: `CHART` uses the new registry.
 - Board item move: no unit test, since it runs once. It is rehearsed before the window (plan, iteration 7): a second
   `copyProjectV2` of the old board, the script run into it, its check passing, then the rehearsal board deleted.

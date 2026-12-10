@@ -252,7 +252,7 @@ if __name__ == "__main__":
 - IAM for IO container task role: `sqs:SendMessage` on Input Queue; `sqs:ReceiveMessage / DeleteMessage / ChangeMessageVisibility` on Output Queue; `dynamodb:PutItem / GetItem / Query / DeleteItem` on Response Store
 - IAM for Agent Runner task role: `sqs:ReceiveMessage / DeleteMessage / ChangeMessageVisibility` on Input Queue; `sqs:SendMessage` on Output Queue
 
-All of these are provisioned automatically by the `yaalalabs/ak-containerized/aws` Terraform module when `queue_mode = true`.
+All of these are provisioned automatically by the `open-agent-kernel/ak-containerized/aws` Terraform module when `queue_mode = true`.
 
 ### Required Environment Variables
 
@@ -293,7 +293,7 @@ policy. The recommended approach is **backlog-per-task target tracking**:
 3. An ECS Target Tracking policy scales the Agent Runner service to keep
    `BacklogPerTask` at or below `backlog_target`.
 
-The `scaling_config` block in the `yaalalabs/ak-containerized/aws` module provisions
+The `scaling_config` block in the `open-agent-kernel/ak-containerized/aws` module provisions
 this automatically. See the [AWS Containerized deployment docs](../deployment/aws-containerized.md#auto-scaling-for-resilience) for details.
 
 ### Key Differences vs Lambda

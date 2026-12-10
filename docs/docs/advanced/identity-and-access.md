@@ -160,12 +160,12 @@ first, the way Auth0 issues custom claims), or dotted segments into a nested cla
 
 | `type` | What it validates | Settings | Notes | Example |
 | --- | --- | --- | --- | --- |
-| `oidc` | A signed JWT from any OpenID Connect issuer: signature against the issuer's JWK set, `iss`, `aud`, `exp` and `nbf` | `issuer`, `audience`; optional `jwks_uri`, `claims` | Auth0, Keycloak, Okta and any other issuer. `namespace` is the issuer. | [`api/identity/oidc-keycloak`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/identity/oidc-keycloak) |
-| `cognito` | An Amazon Cognito user pool token | `cognito.region`, `cognito.user_pool_id`, `audience` (the app client id); `cognito.token_use` `access` (default) or `id` | Groups come from `cognito:groups`. | [`aws-serverless/openai-cognito`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai-cognito) |
-| `entra` | A Microsoft Entra ID v2.0 token (v1 tokens are refused) | `entra.tenant_id`, `audience` (the application id) | The subject is `oid`; the `tid` claim must match the tenant. `roles` and `wids` stay in `claims`. | [`azure-containerized/openai-entra`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/azure-containerized/openai-entra) |
-| `firebase` | A Firebase Authentication id token | `firebase.project_id` | Issuer, audience and Google's JWK set are derived from the project. Groups default to the application's `roles` custom claim. | [`gcp-containerized/openai-firebase`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-containerized/openai-firebase) |
-| `static` | A credential from a configured map | `static.principals` | For development, tests and the CLI. The keys name secrets; see below. | [`api/identity/principal-in-tools`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/identity/principal-in-tools) |
-| a dotted path | Whatever your class accepts | The whole `identity.provider` block | See bring your own provider. | [`api/identity/custom-provider`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/identity/custom-provider) |
+| `oidc` | A signed JWT from any OpenID Connect issuer: signature against the issuer's JWK set, `iss`, `aud`, `exp` and `nbf` | `issuer`, `audience`; optional `jwks_uri`, `claims` | Auth0, Keycloak, Okta and any other issuer. `namespace` is the issuer. | [`api/identity/oidc-keycloak`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/identity/oidc-keycloak) |
+| `cognito` | An Amazon Cognito user pool token | `cognito.region`, `cognito.user_pool_id`, `audience` (the app client id); `cognito.token_use` `access` (default) or `id` | Groups come from `cognito:groups`. | [`aws-serverless/openai-cognito`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/openai-cognito) |
+| `entra` | A Microsoft Entra ID v2.0 token (v1 tokens are refused) | `entra.tenant_id`, `audience` (the application id) | The subject is `oid`; the `tid` claim must match the tenant. `roles` and `wids` stay in `claims`. | [`azure-containerized/openai-entra`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/azure-containerized/openai-entra) |
+| `firebase` | A Firebase Authentication id token | `firebase.project_id` | Issuer, audience and Google's JWK set are derived from the project. Groups default to the application's `roles` custom claim. | [`gcp-containerized/openai-firebase`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-containerized/openai-firebase) |
+| `static` | A credential from a configured map | `static.principals` | For development, tests and the CLI. The keys name secrets; see below. | [`api/identity/principal-in-tools`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/identity/principal-in-tools) |
+| a dotted path | Whatever your class accepts | The whole `identity.provider` block | See bring your own provider. | [`api/identity/custom-provider`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/identity/custom-provider) |
 
 ### Any OpenID Connect issuer (`oidc`)
 
@@ -591,7 +591,7 @@ What to know:
   other type (the default type is `passthrough`, which would forward the caller's own token), a key the
   block does not take, half a default client and an unusable `token_endpoint` each stop the application.
 
-[`examples/api/identity/token-exchange`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/identity/token-exchange) runs this flow end to end: Keycloak's standard token exchange, a
+[`examples/api/identity/token-exchange`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/identity/token-exchange) runs this flow end to end: Keycloak's standard token exchange, a
 Redis store, and an orders API that accepts only tokens issued for it.
 
 ### Bring your own exchanger
@@ -673,8 +673,8 @@ Everything from [Visibility](#visibility) to the [tool policy](#tool-policy) bel
 of them decides.
 
 Four examples serve the same two agents to the same two users, one per backend:
-[`examples/api/authorization/static`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/authorization/static), [`examples/api/authorization/casbin`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/authorization/casbin),
-[`examples/api/authorization/openfga`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/authorization/openfga) and [`examples/api/authorization/authzen`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/authorization/authzen).
+[`examples/api/authorization/static`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/authorization/static), [`examples/api/authorization/casbin`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/authorization/casbin),
+[`examples/api/authorization/openfga`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/authorization/openfga) and [`examples/api/authorization/authzen`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/authorization/authzen).
 
 ### Grants
 
@@ -1127,9 +1127,9 @@ wrote a rule for. Add a `tool` block to the mapping when your policy does hold a
   `update_agui_state`) keep it: the level decides them, not the engine.
 - A `tools` list beside `mapping.tool` stops the application. One of the two decides.
 
-[`examples/api/authorization/existing-model`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/authorization/existing-model) plugs OAK into an OpenFGA model written in an enterprise's own
+[`examples/api/authorization/existing-model`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/authorization/existing-model) plugs OAK into an OpenFGA model written in an enterprise's own
 names through this `mapping`. A policy system that is none of the three is reached with a short class of
-your own, as [`examples/api/authorization/custom-engine`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/authorization/custom-engine) reaches a policy service no built-in speaks: see
+your own, as [`examples/api/authorization/custom-engine`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/authorization/custom-engine) reaches a policy service no built-in speaks: see
 [Bring your own authorizer](#bring-your-own-authorizer).
 
 ### Startup checks
@@ -1335,7 +1335,7 @@ credential of a static provider reaches that process as an environment variable 
   Cloud Run with its own token in `Authorization` and forwards the caller's header as
   `X-Forwarded-Authorization`, which the built-in providers do not read. A provider of your own can,
   since `context.headers` carries it: the `openai-auth` examples
-  ([containerized](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-containerized/openai-auth), [serverless](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-auth))
+  ([containerized](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-containerized/openai-auth), [serverless](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-serverless/openai-auth))
   subclass `OIDCIdentityProvider` to verify the forwarded token, keep
   `allow_unauthenticated_invocation = false` so that only callers allowed to invoke the service (the
   gateway's service account, and whoever holds `run.routes.invoke` on it) reach Cloud Run, and grant the
@@ -1343,7 +1343,7 @@ credential of a static provider reaches that process as an environment variable 
   `Authorization` header, runs as the anonymous principal and is refused. The
   guides say when the forwarded headers can be trusted. A service called on its Cloud Run URL directly
   reads `Authorization` as any other, as
-  [`examples/gcp-containerized/openai-firebase`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-containerized/openai-firebase) does.
+  [`examples/gcp-containerized/openai-firebase`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-containerized/openai-firebase) does.
 
 ## Migrating from `agentkernel.auth`
 
@@ -1369,51 +1369,51 @@ or migrate them outside the system.
 
 ### Identity providers
 
-- [`examples/api/identity/oidc-keycloak`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/identity/oidc-keycloak)
+- [`examples/api/identity/oidc-keycloak`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/identity/oidc-keycloak)
   : the `oidc` provider against a Keycloak realm the suite starts in docker, realm roles read from
   `realm_access.roles` and turned into roles by a `mapping` role mapper; `config.auth0.yaml` and
   `config.okta.yaml` are the same app on Auth0 and Okta.
-- [`examples/api/identity/custom-provider`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/identity/custom-provider)
+- [`examples/api/identity/custom-provider`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/identity/custom-provider)
   : a provider of your own, by dotted path, for signed API keys that yield `kind: service` principals.
-- [`examples/aws-serverless/openai-cognito`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai-cognito)
+- [`examples/aws-serverless/openai-cognito`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/openai-cognito)
   : the authorizer Lambda on `cognito`; its Terraform creates the user pool, app client, group and test user.
-- [`examples/azure-containerized/openai-entra`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/azure-containerized/openai-entra)
+- [`examples/azure-containerized/openai-entra`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/azure-containerized/openai-entra)
   : `entra` on Azure Container Apps; its Terraform registers the API (v2 tokens) and a client to test with.
-- [`examples/gcp-containerized/openai-firebase`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-containerized/openai-firebase)
+- [`examples/gcp-containerized/openai-firebase`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-containerized/openai-firebase)
   : `firebase` in queue mode, Identity Platform's email and password sign-in, the principal reaching the
   tool on the runner.
-- [`examples/gcp-containerized/openai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-containerized/openai-auth)
-  and [`examples/gcp-serverless/openai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-auth)
+- [`examples/gcp-containerized/openai-auth`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-containerized/openai-auth)
+  and [`examples/gcp-serverless/openai-auth`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-serverless/openai-auth)
   : behind API Gateway, a provider of their own that verifies the caller's Google identity token from
   `X-Forwarded-Authorization`.
 
 ### The principal in the application
 
-- [`examples/api/identity/principal-in-tools`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/identity/principal-in-tools)
+- [`examples/api/identity/principal-in-tools`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/identity/principal-in-tools)
   : tools reading `ToolContext.principal` (with its `actor`) and the session's owner, and a hook reading
   `session.get_principal()`.
-- [`examples/api/identity/protocols`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/identity/protocols)
+- [`examples/api/identity/protocols`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/identity/protocols)
   : an MCP client and an A2A client sending the same bearer token to one agent.
-- [`examples/cli/openai-identity`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/openai-identity)
+- [`examples/cli/openai-identity`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/openai-identity)
   : the CLI as a signed-in caller, the token in `AK_CLI_TOKEN` or `--token`.
-- [`examples/sandbox/identity-provider`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/sandbox/identity-provider)
+- [`examples/sandbox/identity-provider`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/sandbox/identity-provider)
   : sandboxed code running as the caller with configuration alone (`identity.mode: user`, the default
-  resolver), and [`examples/sandbox/identity`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/sandbox/identity) with a custom resolver as the override of the default.
+  resolver), and [`examples/sandbox/identity`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/sandbox/identity) with a custom resolver as the override of the default.
 
 ### Authorization
 
-- [`examples/api/authorization/static`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/authorization/static), [`examples/api/authorization/casbin`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/authorization/casbin),
-  [`examples/api/authorization/openfga`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/authorization/openfga) and [`examples/api/authorization/authzen`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/authorization/authzen)
+- [`examples/api/authorization/static`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/authorization/static), [`examples/api/authorization/casbin`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/authorization/casbin),
+  [`examples/api/authorization/openfga`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/authorization/openfga) and [`examples/api/authorization/authzen`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/authorization/authzen)
   : the same policy in each backend's own form, and the same answers for each caller.
-- [`examples/api/authorization/existing-model`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/authorization/existing-model)
+- [`examples/api/authorization/existing-model`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/authorization/existing-model)
   : an OpenFGA model written in an enterprise's names, reached through a `mapping`, with the tools
   decided by the engine.
-- [`examples/api/authorization/custom-engine`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/authorization/custom-engine)
+- [`examples/api/authorization/custom-engine`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/authorization/custom-engine)
   : an `EngineAuthorizer` subclass for a policy service no built-in speaks.
 
 ### Credentials for downstream calls
 
-- [`examples/api/identity/token-exchange`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/identity/token-exchange)
+- [`examples/api/identity/token-exchange`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/identity/token-exchange)
   : a tool calling an orders API with a token Keycloak exchanged for it, the caller's credential kept in
   Redis for the run.
 
@@ -1424,30 +1424,30 @@ These run on the `static` provider with its credential read from the environment
 the AWS and Kubernetes deployments (a sensitive `demo_auth_token` Terraform variable, or the
 `demo-credentials` Secret on Kubernetes).
 
-- [`examples/aws-serverless/openai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai-auth)
+- [`examples/aws-serverless/openai-auth`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/openai-auth)
   : the authorizer Lambda on the static provider, with the Auth0 `oidc` configuration documented beside it.
-- [`examples/api/thread-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/thread-openai)
-  and [`examples/api/multimodal/thread-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/multimodal/thread-openai)
+- [`examples/api/thread-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/thread-openai)
+  and [`examples/api/multimodal/thread-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/multimodal/thread-openai)
   : two users whose threads stay their own.
-- [`examples/api/schedule-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/schedule-openai)
-  and [`examples/aws-serverless/schedule-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/schedule-openai)
+- [`examples/api/schedule-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/schedule-openai)
+  and [`examples/aws-serverless/schedule-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/schedule-openai)
   : scheduled tasks owned by the authenticated caller; the serverless one adds an authorizer Lambda and reads the owner with `Lambda.principal`.
-- [`examples/api/agui`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/agui),
-  [`examples/api/hitl`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/hitl) and
-  [`examples/api/a2ui-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/a2ui-openai)
+- [`examples/api/agui`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/agui),
+  [`examples/api/hitl`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/hitl) and
+  [`examples/api/a2ui-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/a2ui-openai)
   : single-user API demos, the a2ui frontend sending the bearer token.
-- [`examples/aws-containerized/openai-websocket`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-websocket),
-  [`openai-stream`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-stream),
-  [`openai-stream-queue-mode`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-stream-queue-mode) and
-  [`openai-websocket-scalable`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-websocket-scalable)
+- [`examples/aws-containerized/openai-websocket`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-websocket),
+  [`openai-stream`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-stream),
+  [`openai-stream-queue-mode`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-stream-queue-mode) and
+  [`openai-websocket-scalable`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-websocket-scalable)
   : ECS WebSocket handshakes authenticated with `?token=`, custom routes reading the principal.
-- [`examples/aws-containerized/crewai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/crewai-auth)
-  and [`examples/aws-containerized/openai-schedule`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-schedule)
+- [`examples/aws-containerized/crewai-auth`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/crewai-auth)
+  and [`examples/aws-containerized/openai-schedule`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-schedule)
   : ECS REST services on the static provider.
-- [`examples/aws-serverless/slack-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/slack-openai)
+- [`examples/aws-serverless/slack-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/slack-openai)
   : the authorizer with a webhook bypass for Slack's signed deliveries.
-- [`examples/aws-serverless/websocket-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/websocket-openai)
-  and [`examples/aws-serverless/streaming-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai)
+- [`examples/aws-serverless/websocket-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/websocket-openai)
+  and [`examples/aws-serverless/streaming-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai)
   : the `$connect` Lambda on `WebsocketConnectionHandler.handler`.
-- [`examples/k8s/openai-queue-mode`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/k8s/openai-queue-mode)
+- [`examples/k8s/openai-queue-mode`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/k8s/openai-queue-mode)
   : the credential delivered through a Secret and the io and gateway tiers' `extraEnv`, sent by the WebSocket and protocol clients.

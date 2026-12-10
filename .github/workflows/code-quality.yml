@@ -29,6 +29,11 @@ jobs:
       - name: Run lint checks
         run: make lint-check-all
 
+      # Fails when a tracked file still points at a location OAK left in #1031 (old docs host, GitHub org,
+      # chart registry or Terraform namespace). The patterns and exclusions are in the script.
+      - name: Check for old OAK locations
+        run: python scripts/legacy_references.py
+
       # New script tests go here, not in test-reusable.yaml's script-tests: that job also runs from privileged
       # triggers on a checkout_ref, which CodeQL flags (actions/cache-poisoning/poisonable-step); this workflow
       # runs only on pull_request with a read-only token.
@@ -38,3 +43,7 @@ jobs:
       - name: Test the redirect site script
         working-directory: scripts
         run: python test_redirect_site.py
+
+      - name: Test the old OAK locations check
+        working-directory: scripts
+        run: python test_legacy_references.py

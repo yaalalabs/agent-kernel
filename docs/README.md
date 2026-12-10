@@ -130,7 +130,7 @@ The documentation is automatically deployed to GitHub Pages when changes are pus
 
 The workflow is defined in `.github/workflows/deploy-docs.yml`.
 
-**URL**: `https://yaalalabs.github.io/agent-kernel/`
+**URL**: `https://openagentkernel.ai/`
 
 ### Manual Deployment
 
@@ -206,5 +206,5 @@ The docs UI uses `gsap` for client-side animations. `gsap` is distributed under 
 
 - [Docusaurus Documentation](https://docusaurus.io/docs)
 - [Mermaid Documentation](https://mermaid.js.org/)
-- [OAK GitHub](https://github.com/yaalalabs/agent-kernel)
+- [OAK GitHub](https://github.com/open-agent-kernel/agent-kernel)
 

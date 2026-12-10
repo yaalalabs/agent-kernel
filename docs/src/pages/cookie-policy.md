@@ -4,7 +4,7 @@
 
 ## Introduction
 
-This Cookie Policy explains how Yaala Labs ("we", "us", or "our") uses cookies on the Open Agent Kernel documentation website at [kernel.yaala.ai](https://kernel.yaala.ai), and how you can control them.
+This Cookie Policy explains how Yaala Labs ("we", "us", or "our") uses cookies on the Open Agent Kernel documentation website at [openagentkernel.ai](https://openagentkernel.ai), and how you can control them.
 
 ## What Are Cookies?
 
@@ -43,7 +43,7 @@ Consent is not a condition of accessing this site. You may browse all documentat
 
 You may withdraw or change your consent at any time:
 
-1. **Clear local storage:** Open your browser's developer tools, go to Application > Local Storage > `https://kernel.yaala.ai`, and delete the `ak_cookie_consent` entry. The consent banner will reappear on your next visit.
+1. **Clear local storage:** Open your browser's developer tools, go to Application > Local Storage > `https://openagentkernel.ai`, and delete the `ak_cookie_consent` entry. The consent banner will reappear on your next visit.
 2. **Delete cookies:** Use your browser's cookie management tools to delete `_ga` and `_ga_TFXXDHX2H5` cookies for this domain.
 3. **Google opt-out:** Install [Google's Analytics Opt-out Browser Add-on](https://tools.google.com/dlpage/gaoptout) to block Google Analytics across all sites you visit.
 
@@ -59,7 +59,7 @@ We may update this Cookie Policy to reflect changes in our practices or applicab
 
 ## Contact
 
-If you have questions about this Cookie Policy, please open an issue on our [GitHub repository](https://github.com/yaalalabs/agent-kernel/issues) or email us at [privacy@yaalalabs.com](mailto:privacy@yaalalabs.com).
+If you have questions about this Cookie Policy, please open an issue on our [GitHub repository](https://github.com/open-agent-kernel/agent-kernel/issues) or email us at [privacy@openagentkernel.ai](mailto:privacy@openagentkernel.ai).
 
 ## Related Policies
 

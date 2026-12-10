@@ -28,7 +28,7 @@ Perfect for agent session storage, document data, key-value storage, and any wor
 ```hcl
 module "firestore" {
   source = "../common/modules/firestore"
-  # source = "yaalalabs/ak-common/google//modules/firestore"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/firestore"  # uncomment for registry
 
   project_id    = "my-gcp-project"
   region        = "us-central1"
@@ -41,7 +41,7 @@ module "firestore" {
 ```hcl
 module "firestore" {
   source = "../common/modules/firestore"
-  # source = "yaalalabs/ak-common/google//modules/firestore"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/firestore"  # uncomment for registry
 
   project_id    = var.project_id
   region        = var.region

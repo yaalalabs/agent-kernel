@@ -10,8 +10,8 @@
 directory = "changelog.d"
 filename = "CHANGELOG.md"
 start_string = "<!-- towncrier release notes start -->\n"
-title_format = "## [{version}](https://github.com/yaalalabs/agent-kernel/releases/tag/v{version}) - {project_date}"
-issue_format = "[#{issue}](https://github.com/yaalalabs/agent-kernel/issues/{issue})"
+title_format = "## [{version}](https://github.com/open-agent-kernel/agent-kernel/releases/tag/v{version}) - {project_date}"
+issue_format = "[#{issue}](https://github.com/open-agent-kernel/agent-kernel/issues/{issue})"
 orphan_prefix = "+"
 underlines = ["", "", ""]
 ignore = ["README.md"]

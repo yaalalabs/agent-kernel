@@ -26,8 +26,8 @@ const TARGETS: Target[] = [
     description: 'Serverless or containerized deployments with Terraform modules.',
     modes: ['AWS Lambda (serverless)', 'AWS ECS on Fargate (containerized)'],
     modules: [
-      { kind: 'terraform', name: 'AWS serverless', url: 'https://registry.terraform.io/modules/yaalalabs/ak-serverless/aws' },
-      { kind: 'terraform', name: 'AWS containerized', url: 'https://registry.terraform.io/modules/yaalalabs/ak-containerized/aws' },
+      { kind: 'terraform', name: 'AWS serverless', url: 'https://registry.terraform.io/modules/open-agent-kernel/ak-serverless/aws' },
+      { kind: 'terraform', name: 'AWS containerized', url: 'https://registry.terraform.io/modules/open-agent-kernel/ak-containerized/aws' },
     ],
   },
   {
@@ -36,8 +36,8 @@ const TARGETS: Target[] = [
     description: 'Cloud Run serverless or containerized deployments with Firestore session storage.',
     modes: ['Cloud Run (serverless)', 'Cloud Run (containerized)'],
     modules: [
-      { kind: 'terraform', name: 'GCP serverless', url: 'https://registry.terraform.io/modules/yaalalabs/ak-serverless/google' },
-      { kind: 'terraform', name: 'GCP containerized', url: 'https://registry.terraform.io/modules/yaalalabs/ak-containerized/google' },
+      { kind: 'terraform', name: 'GCP serverless', url: 'https://registry.terraform.io/modules/open-agent-kernel/ak-serverless/google' },
+      { kind: 'terraform', name: 'GCP containerized', url: 'https://registry.terraform.io/modules/open-agent-kernel/ak-containerized/google' },
     ],
   },
   {
@@ -52,8 +52,8 @@ const TARGETS: Target[] = [
     // One module serves both: the serverless variant is the same Container Apps deployment with
     // `container_min_replicas = 0`.
     modules: [
-      { kind: 'terraform', name: 'Azure serverless', url: 'https://registry.terraform.io/modules/yaalalabs/ak-containerized/azurerm' },
-      { kind: 'terraform', name: 'Azure containerized', url: 'https://registry.terraform.io/modules/yaalalabs/ak-containerized/azurerm' },
+      { kind: 'terraform', name: 'Azure serverless', url: 'https://registry.terraform.io/modules/open-agent-kernel/ak-containerized/azurerm' },
+      { kind: 'terraform', name: 'Azure containerized', url: 'https://registry.terraform.io/modules/open-agent-kernel/ak-containerized/azurerm' },
     ],
   },
   {
@@ -67,7 +67,7 @@ const TARGETS: Target[] = [
       'Air-gapped installs (mirrored images)',
     ],
     modules: [
-      { kind: 'helm', name: 'Helm chart', url: 'https://github.com/yaalalabs/agent-kernel/pkgs/container/charts%2Fagent-kernel' },
+      { kind: 'helm', name: 'Helm chart', url: 'https://github.com/open-agent-kernel/agent-kernel/pkgs/container/charts%2Fagent-kernel' },
     ],
   },
 ];

@@ -34,14 +34,14 @@ Example, `changelog.d/629.added.md`:
 ```markdown
 Defer a chat to a later time or a cron cadence with a `schedule` block on the chat request, and
 list, pause or cancel schedules through `/api/v1/schedules`. See
-[Scheduling](https://kernel.yaala.ai/docs/advanced/scheduling).
+[Scheduling](https://openagentkernel.ai/docs/advanced/scheduling).
 ```
 
 Example, `changelog.d/984.breaking.md`:
 
 ```markdown
 Remove the Azure Functions deployment target. To migrate, deploy to Azure Container Apps
-([Azure containerized](https://kernel.yaala.ai/docs/deployment/azure-containerized)).
+([Azure containerized](https://openagentkernel.ai/docs/deployment/azure-containerized)).
 ```
 
 Preview what the next release will say: `uvx towncrier@26.9.0 build --draft --version next`.

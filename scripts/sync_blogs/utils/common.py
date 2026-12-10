@@ -9,7 +9,7 @@ from pathlib import Path
 import yaml
 
 DEFAULT_BLOG_DIR = Path("docs/blog")
-DEFAULT_SITE_URL = "https://kernel.yaala.ai"
+DEFAULT_SITE_URL = "https://openagentkernel.ai"
 AUTHORS_FILENAME = "authors.json"
 FILENAME_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})-")
 FRONTMATTER_RE = re.compile(r"^---\n(.*?)\n---\n(.*)$", re.DOTALL)

@@ -11,11 +11,11 @@ const config = {
   title: 'Open Agent Kernel',
   tagline: 'The Operating System for Scalable & Compliant Enterprise AI Agents.',
   favicon: 'img/favicon.ico',
-  url: 'https://kernel.yaala.ai',
+  url: 'https://openagentkernel.ai',
   baseUrl: '/',
 
   // GitHub pages deployment config.
-  organizationName: 'yaalalabs',
+  organizationName: 'open-agent-kernel',
   projectName: 'agent-kernel',
   trailingSlash: false,
 
@@ -101,7 +101,7 @@ const config = {
       tagName: 'meta',
       attributes: {
         property: 'og:url',
-        content: 'https://kernel.yaala.ai',
+        content: 'https://openagentkernel.ai',
       },
     },
     {
@@ -189,9 +189,9 @@ const config = {
         author: {
           '@type': 'Organization',
           name: 'Open Agent Kernel',
-          url: 'https://kernel.yaala.ai',
+          url: 'https://openagentkernel.ai',
         },
-        url: 'https://kernel.yaala.ai',
+        url: 'https://openagentkernel.ai',
         keywords: 'Open Agent Kernel, OAK, Agent Kernel, agentkernel, agent os, agent operating system, agent runtime, enterprise agents, agent deployment, compliant agents, scalable production agents, AI agent framework, AI agent runtime, AI agent deployment, agentic AI, enterprise AI agents, multi-cloud AI agents, framework-agnostic AI, LangGraph, OpenAI Agents, CrewAI, Google ADK, Smolagents, LiveKit, AWS, Azure, GCP, knowledge bases, AI agent guardrails, AI agent observability',
         featureList: [
           'Framework-neutral runtime: OpenAI Agents, LangGraph, CrewAI, Google ADK, Smolagents',
@@ -220,7 +220,7 @@ const config = {
         '@type': 'WebSite',
         name: 'Open Agent Kernel',
         alternateName: ['OAK', 'Agent Kernel'],
-        url: 'https://kernel.yaala.ai/',
+        url: 'https://openagentkernel.ai/',
       }),
     },
     {
@@ -237,25 +237,25 @@ const config = {
             '@type': 'SiteNavigationElement',
             position: 1,
             name: 'Features',
-            url: 'https://kernel.yaala.ai/features',
+            url: 'https://openagentkernel.ai/features',
           },
           {
             '@type': 'SiteNavigationElement',
             position: 2,
             name: 'Use Cases',
-            url: 'https://kernel.yaala.ai/use-cases',
+            url: 'https://openagentkernel.ai/use-cases',
           },
           {
             '@type': 'SiteNavigationElement',
             position: 3,
             name: 'Documentation',
-            url: 'https://kernel.yaala.ai/docs',
+            url: 'https://openagentkernel.ai/docs',
           },
           {
             '@type': 'SiteNavigationElement',
             position: 4,
             name: 'Blog',
-            url: 'https://kernel.yaala.ai/blog',
+            url: 'https://openagentkernel.ai/blog',
           },
         ],
       }),
@@ -270,10 +270,10 @@ const config = {
         '@type': 'Organization',
         name: 'Open Agent Kernel',
         alternateName: 'OAK',
-        url: 'https://kernel.yaala.ai',
-        logo: 'https://kernel.yaala.ai/img/logo.svg',
+        url: 'https://openagentkernel.ai',
+        logo: 'https://openagentkernel.ai/img/logo.svg',
         sameAs: [
-          'https://github.com/yaalalabs/agent-kernel',
+          'https://github.com/open-agent-kernel/agent-kernel',
         ],
         description: 'Open Agent Kernel (OAK) is the open-source operating system for scalable, compliant enterprise AI agents.',
       }),
@@ -319,7 +319,7 @@ const config = {
           routeBasePath: '/docs',
           sidebarPath: './sidebars.js',
           editUrl:
-            'https://github.com/yaalalabs/agent-kernel/tree/develop/docs/',
+            'https://github.com/open-agent-kernel/agent-kernel/tree/develop/docs/',
           includeCurrentVersion: true,
         },
         blog: {
@@ -337,7 +337,7 @@ const config = {
             xslt: true,
           },
           editUrl:
-            'https://github.com/yaalalabs/agent-kernel/tree/develop/docs/',
+            'https://github.com/open-agent-kernel/agent-kernel/tree/develop/docs/',
           onInlineTags: 'warn',
           onInlineAuthors: 'warn',
           onUntruncatedBlogPosts: 'warn',
@@ -383,13 +383,13 @@ const config = {
               })
               .map((item) => {
               // Set highest priority for key landing pages
-              if (item.url === 'https://kernel.yaala.ai/' ||
-                item.url === 'https://kernel.yaala.ai/docs/next' ||
-                item.url === 'https://kernel.yaala.ai/docs/next/quick-start' ||
-                item.url === 'https://kernel.yaala.ai/docs/next/installation' ||
-                item.url === 'https://kernel.yaala.ai/features' ||
-                item.url === 'https://kernel.yaala.ai/use-cases' ||
-                item.url === 'https://kernel.yaala.ai/blog') {
+              if (item.url === 'https://openagentkernel.ai/' ||
+                item.url === 'https://openagentkernel.ai/docs/next' ||
+                item.url === 'https://openagentkernel.ai/docs/next/quick-start' ||
+                item.url === 'https://openagentkernel.ai/docs/next/installation' ||
+                item.url === 'https://openagentkernel.ai/features' ||
+                item.url === 'https://openagentkernel.ai/use-cases' ||
+                item.url === 'https://openagentkernel.ai/blog') {
                 return { ...item, priority: 1.0, changefreq: 'daily' };
               }
               // High priority for blog posts
@@ -423,11 +423,11 @@ const config = {
         },
         {
           property: 'og:image',
-          content: 'https://kernel.yaala.ai/img/card.png',
+          content: 'https://openagentkernel.ai/img/card.png',
         },
         {
           name: 'twitter:image',
-          content: 'https://kernel.yaala.ai/img/card.png',
+          content: 'https://openagentkernel.ai/img/card.png',
         },
       ],
       image: 'img/card.png',
@@ -450,7 +450,7 @@ const config = {
           },
           { to: '/blog', label: 'Blog', position: 'left' },
           {
-            href: 'https://github.com/yaalalabs/agent-kernel',
+            href: 'https://github.com/open-agent-kernel/agent-kernel',
             position: 'right',
             className: 'header-github-link',
             'aria-label': 'GitHub repository',
@@ -492,8 +492,8 @@ const config = {
             title: 'Community',
             items: [
               { label: 'Discord', href: 'https://discord.gg/snrPzb46uu' },
-              { label: 'GitHub', href: 'https://github.com/yaalalabs/agent-kernel' },
-              { label: 'Issues', href: 'https://github.com/yaalalabs/agent-kernel/issues' },
+              { label: 'GitHub', href: 'https://github.com/open-agent-kernel/agent-kernel' },
+              { label: 'Issues', href: 'https://github.com/open-agent-kernel/agent-kernel/issues' },
             ],
           },
           {
@@ -501,7 +501,7 @@ const config = {
             items: [
               { label: 'Blog', to: '/blog' },
               { label: 'PyPI', href: 'https://pypi.org/project/agentkernel/' },
-              { label: 'Terraform', href: 'https://registry.terraform.io/modules/yaalalabs' },
+              { label: 'Terraform', href: 'https://registry.terraform.io/modules/open-agent-kernel' },
             ],
           },
           {

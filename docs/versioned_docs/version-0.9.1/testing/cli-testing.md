@@ -178,7 +178,7 @@ await test.expect(["Hello! How can I help?"])  # Uses configured mode
 Opik's `score` mode uses its `LevenshteinRatio` metric, an offline string-similarity check that
 never calls an LLM; `llm` mode uses its `GEval` judge, which runs locally against the LLM configured
 under `llm:`. Neither mode requires an Opik Cloud account, API key, or self-hosted server. See
-[`examples/cli/opik-evaluator`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/opik-evaluator)
+[`examples/cli/opik-evaluator`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/opik-evaluator)
 for a complete working example.
 
 ### Bring your own evaluator
@@ -193,7 +193,7 @@ Implement `evaluate_by_score(case)` and `evaluate_by_llm(case)`, both synchronou
 returning `AKEvaluationResult`. Raise `AKMetricNotSupported` from a method your backend can't
 provide, and `AKEvaluationError` on a backend failure (missing credentials, transport error) —
 never return a `0.0` for either. See `agentkernel.test.core.evaluator` for the interface and
-payload models, and [`examples/cli/custom-evaluator`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/custom-evaluator)
+payload models, and [`examples/cli/custom-evaluator`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/custom-evaluator)
 for a complete working example (a stdlib-only token-overlap scorer plus a raw `litellm` judge, no
 DeepEval dependency at all).
 

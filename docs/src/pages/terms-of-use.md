@@ -26,7 +26,7 @@ You may not:
 
 ## Open Source Software
 
-OAK is an open-source project. The use of the OAK software itself is governed by the license included in the project repository (see the [LICENSE file](https://github.com/yaalalabs/agent-kernel/blob/develop/LICENSE)). These Terms of Use apply specifically to the documentation website.
+OAK is an open-source project. The use of the OAK software itself is governed by the license included in the project repository (see the [LICENSE file](https://github.com/open-agent-kernel/agent-kernel/blob/develop/LICENSE)). These Terms of Use apply specifically to the documentation website.
 
 ## Intellectual Property
 
@@ -76,7 +76,7 @@ If you contribute to the OAK project through GitHub or other means, your contrib
 
 ## Contact
 
-For questions about these Terms of Use, please open an issue on our [GitHub repository](https://github.com/yaalalabs/agent-kernel/issues).
+For questions about these Terms of Use, please open an issue on our [GitHub repository](https://github.com/open-agent-kernel/agent-kernel/issues).
 
 ## Severability
 

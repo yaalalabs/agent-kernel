@@ -28,7 +28,7 @@ Perfect for storing Lambda deployment packages, application data, logs, and any 
 
 ```hcl
 module "app_storage" {
-  source = "yaalalabs/ak-common/aws//modules/s3"
+  source = "open-agent-kernel/ak-common/aws//modules/s3"
 
   region               = "us-west-2"
   prefix               = "myapp-dev"
@@ -48,7 +48,7 @@ resource "aws_kms_key" "s3_encryption" {
 }
 
 module "prod_storage" {
-  source = "yaalalabs/ak-common/aws//modules/s3"
+  source = "open-agent-kernel/ak-common/aws//modules/s3"
 
   region               = "us-west-2"
   prefix               = "myapp-prod"
@@ -69,7 +69,7 @@ module "prod_storage" {
 ```hcl
 # Lambda deployment packages
 module "lambda_packages" {
-  source = "yaalalabs/ak-common/aws//modules/s3"
+  source = "open-agent-kernel/ak-common/aws//modules/s3"
 
   region               = "us-west-2"
   prefix               = "myapp-prod"
@@ -83,7 +83,7 @@ module "lambda_packages" {
 
 # Application data storage
 module "app_data" {
-  source = "yaalalabs/ak-common/aws//modules/s3"
+  source = "open-agent-kernel/ak-common/aws//modules/s3"
 
   region               = "us-west-2"
   prefix               = "myapp-prod"
@@ -163,7 +163,7 @@ The module configures two primary bucket policies:
 
 ```hcl
 module "dev_storage" {
-  source = "yaalalabs/ak-common/aws//modules/s3"
+  source = "open-agent-kernel/ak-common/aws//modules/s3"
 
   region               = "us-west-2"
   prefix               = "myapp-dev"
@@ -176,7 +176,7 @@ module "dev_storage" {
 
 ```hcl
 module "prod_storage" {
-  source = "yaalalabs/ak-common/aws//modules/s3"
+  source = "open-agent-kernel/ak-common/aws//modules/s3"
 
   region               = "us-west-2"
   prefix               = "myapp-prod"
@@ -205,7 +205,7 @@ module "prod_storage" {
 
 ```hcl
 module "lambda_storage" {
-  source = "yaalalabs/ak-common/aws//modules/s3"
+  source = "open-agent-kernel/ak-common/aws//modules/s3"
 
   region               = "us-west-2"
   prefix               = "myapp-prod"
@@ -226,7 +226,7 @@ resource "aws_s3_object" "lambda_package" {
 
 ```hcl
 module "data_storage" {
-  source = "yaalalabs/ak-common/aws//modules/s3"
+  source = "open-agent-kernel/ak-common/aws//modules/s3"
 
   region               = "us-west-2"
   prefix               = "myapp-prod"

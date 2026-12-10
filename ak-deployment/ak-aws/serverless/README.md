@@ -48,7 +48,7 @@ provider "docker" {
 }
 
 module "python_api" {
-  source    = "yaalalabs/ak-serverless/aws"
+  source    = "open-agent-kernel/ak-serverless/aws"
   version   = "0.8.1"
   providers = { aws = aws, docker = docker }
 
@@ -62,7 +62,7 @@ module "python_api" {
 
 ```hcl
 module "python_api" {
-  source    = "yaalalabs/ak-serverless/aws"
+  source    = "open-agent-kernel/ak-serverless/aws"
   providers = { aws = aws, docker = docker }
 
   region              = "us-west-2"
@@ -123,7 +123,7 @@ resource "aws_lambda_layer_version" "dependencies" {
 
 # Deploy Node.js function with layer
 module "nodejs_api" {
-  source = "yaalalabs/ak-serverless/aws"
+  source = "open-agent-kernel/ak-serverless/aws"
 
   region              = "us-west-2"
   prefix              = "myapp-prod"
@@ -154,7 +154,7 @@ module "nodejs_api" {
 
 ```hcl
 module "websocket_api" {
-  source = "yaalalabs/ak-serverless/aws"
+  source = "open-agent-kernel/ak-serverless/aws"
 
   region              = "us-west-2"
   prefix              = "myapp-prod-chat"
@@ -218,7 +218,7 @@ output "websocket_url" {
 ```hcl
 # Use ECR module to build image
 module "container_image" {
-  source = "yaalalabs/ak-common/aws//modules/ecr"
+  source = "open-agent-kernel/ak-common/aws//modules/ecr"
 
   region        = "us-west-2"
   prefix        = "myapp-prod-api"
@@ -227,7 +227,7 @@ module "container_image" {
 
 # Deploy Lambda with container image
 module "container_api" {
-  source = "yaalalabs/ak-serverless/aws"
+  source = "open-agent-kernel/ak-serverless/aws"
 
   region              = "us-west-2"
   prefix              = "myapp-prod"
@@ -259,7 +259,7 @@ Use pre-built artifacts (S3 ZIPs for handlers, ECR image for agent runner) in qu
 
 ```hcl
 module "scalable_agents" {
-  source = "yaalalabs/ak-serverless/aws"
+  source = "open-agent-kernel/ak-serverless/aws"
 
   region               = "us-west-2"
   prefix               = "myapp-prod-scalable"
@@ -325,7 +325,7 @@ This pattern is recommended for production: build and upload artifacts in CI/CD,
 ```hcl
 # Upload package to S3
 module "lambda_package" {
-  source = "yaalalabs/ak-common/aws//modules/lambda-package"
+  source = "open-agent-kernel/ak-common/aws//modules/lambda-package"
 
   region           = "us-west-2"
   prefix           = "myapp-prod-api"
@@ -335,7 +335,7 @@ module "lambda_package" {
 
 # Deploy with code signing
 module "secure_api" {
-  source = "yaalalabs/ak-serverless/aws"
+  source = "open-agent-kernel/ak-serverless/aws"
 
   region              = "us-west-2"
   prefix              = "myapp-prod"
@@ -363,7 +363,7 @@ module "secure_api" {
 
 ```hcl
 module "serverless_api_dynamodb" {
-  source = "yaalalabs/ak-serverless/aws"
+  source = "open-agent-kernel/ak-serverless/aws"
 
   region              = "us-west-2"
   prefix              = "myapp-prod"
@@ -397,7 +397,7 @@ module "serverless_api_dynamodb" {
 
 ```hcl
 module "serverless_api_auth" {
-  source = "yaalalabs/ak-serverless/aws"
+  source = "open-agent-kernel/ak-serverless/aws"
 
   region              = "us-west-2"
   prefix              = "myapp-prod"
@@ -449,7 +449,7 @@ exchanger, each of those functions builds it, so the request-handler and `$conne
 `auth` extra in their package and the secret of the exchanger's default client
 (`rfc8693.client_secret_key`) as well as the agent runner does; an agent's own client secret is read
 only by the agent runner. See [Credentials for
-downstream calls](https://kernel.yaala.ai/docs/next/advanced/identity-and-access#credentials-for-downstream-calls).
+downstream calls](https://openagentkernel.ai/docs/next/advanced/identity-and-access#credentials-for-downstream-calls).
 
 ## 📥 Inputs
 
@@ -563,7 +563,7 @@ When using `execution_mode = "async"`, you can customize WebSocket routes:
 **Example WebSocket Routes Configuration**:
 ```hcl
 module "websocket_api" {
-  source = "yaalalabs/ak-serverless/aws"
+  source = "open-agent-kernel/ak-serverless/aws"
 
   execution_mode = "async"
 
@@ -1006,7 +1006,7 @@ module "api" {
 ```hcl
 # Chat endpoint
 module "chat_api" {
-  source = "yaalalabs/ak-serverless/aws"
+  source = "open-agent-kernel/ak-serverless/aws"
   
   prefix         = "chat"
   function_name  = "handler"
@@ -1017,7 +1017,7 @@ module "chat_api" {
 
 # Process endpoint
 module "process_api" {
-  source = "yaalalabs/ak-serverless/aws"
+  source = "open-agent-kernel/ak-serverless/aws"
   
   prefix         = "process"
   function_name  = "handler"
@@ -1035,7 +1035,7 @@ module "process_api" {
 
 ```hcl
 module "event_processor" {
-  source = "yaalalabs/ak-serverless/aws"
+  source = "open-agent-kernel/ak-serverless/aws"
   
   # ... basic config
   
@@ -1053,7 +1053,7 @@ module "event_processor" {
 ```hcl
 # V1 API
 module "api_v1" {
-  source      = "yaalalabs/ak-serverless/aws"
+  source      = "open-agent-kernel/ak-serverless/aws"
   prefix      = "api"
   api_version = "v1"
   # ... config
@@ -1061,7 +1061,7 @@ module "api_v1" {
 
 # V2 API (backward compatible)
 module "api_v2" {
-  source      = "yaalalabs/ak-serverless/aws"
+  source      = "open-agent-kernel/ak-serverless/aws"
   prefix      = "api"
   api_version = "v2"
   # ... config with new features
@@ -1072,7 +1072,7 @@ module "api_v2" {
 
 ```hcl
 module "async_api" {
-  source = "yaalalabs/ak-serverless/aws"
+  source = "open-agent-kernel/ak-serverless/aws"
 
   region               = "us-west-2"
   prefix               = "myapp-prod"
@@ -1124,7 +1124,7 @@ Swap `create_redis_response_store = true` for `create_dynamodb_response_store = 
 
 The module supports a Lambda-based API Gateway authorizer. The authorizer Lambda runs the framework's `APIGatewayAuthorizer` (`handler = APIGatewayAuthorizer().handle`, the whole file), which authenticates every request's bearer token through the identity provider named by the `identity` block in the `config.yaml` packaged beside it (`static`, `oidc` for Auth0, Keycloak, Okta or any OpenID Connect issuer, `cognito`, `entra`, `firebase`, or a dotted path to your own provider); an accepted token yields an Allow policy whose context carries the principal for the request handler, a refused, expired or malformed token a 401 (the authorizer raises `Unauthorized`), and a request with no token a Deny (403). There is no validator code to write, and the module's contract is unchanged: `handler_path` names your entry point and `package_path` your package.
 
-Auth0 needs no provider of its own: it is an `oidc` configuration (the tenant's issuer with the trailing slash, the API identifier as the audience), with the `auth` extra in the authorizer package. See [Identity and Access](https://kernel.yaala.ai/docs/next/advanced/identity-and-access) for the block.
+Auth0 needs no provider of its own: it is an `oidc` configuration (the tenant's issuer with the trailing slash, the API identifier as the audience), with the `auth` extra in the authorizer package. See [Identity and Access](https://openagentkernel.ai/docs/next/advanced/identity-and-access) for the block.
 
 ### Authorizer Setup
 

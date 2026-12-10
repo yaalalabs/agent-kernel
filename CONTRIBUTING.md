@@ -124,7 +124,7 @@ automation with no issue uses `+<short-slug>.<type>.md`, which is rendered witho
 
 - say what changed in their terms (config key, API field, CLI flag, deployment target), not how
   it was built
-- link the docs page when there is one (`https://kernel.yaala.ai/docs/...`)
+- link the docs page when there is one (`https://openagentkernel.ai/docs/...`)
 - in a `breaking` fragment, say what to change, starting "To migrate, ..."
 - name the surface when it is not the Python package: "Helm chart: ...", "Terraform: ..."
 - the issue link is added for you

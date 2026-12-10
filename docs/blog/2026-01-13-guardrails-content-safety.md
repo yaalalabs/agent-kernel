@@ -442,7 +442,7 @@ We've created comprehensive guides to get you started:
 - **[Guardrails Overview](/docs/advanced/guardrails)** - Architecture and concepts
 - **[OpenAI Guardrails Guide](/docs/advanced/guardrails-openai)** - Complete setup and configuration
 - **[AWS Bedrock Guide](/docs/advanced/guardrails-bedrock)** - IAM setup, policies, and best practices
-- **[Working Examples](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/guardrail)** - Copy-paste ready code
+- **[Working Examples](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/guardrail)** - Copy-paste ready code
 
 ## Join the Community
 
@@ -455,10 +455,10 @@ Guardrails are just the beginning. With Agent Kernel's pluggable architecture, w
 - Request features and vote on priorities
 
 **Connect with us:**
-- **GitHub:** [yaalalabs/agent-kernel](https://github.com/yaalalabs/agent-kernel)
+- **GitHub:** [open-agent-kernel/agent-kernel](https://github.com/open-agent-kernel/agent-kernel)
 - **Discord:** [Join our community](https://discord.gg/snrPzb46uu)
-- **Issues:** [Report bugs or suggest features](https://github.com/yaalalabs/agent-kernel/issues)
-- **Discussions:** [Ask questions and share ideas](https://github.com/yaalalabs/agent-kernel/discussions)
+- **Issues:** [Report bugs or suggest features](https://github.com/open-agent-kernel/agent-kernel/issues)
+- **Discussions:** [Ask questions and share ideas](https://github.com/open-agent-kernel/agent-kernel/discussions)
 
 ## The Future is Safe AI
 
@@ -478,4 +478,4 @@ Ready to build safer AI? [Get started with guardrails today →](/docs/advanced/
 
 **Built with ❤️ by [Yaala Labs](https://www.yaalalabs.com/)**
 
-*Have questions about guardrails? Join our [Discord community](https://discord.gg/snrPzb46uu) or open an [issue on GitHub](https://github.com/yaalalabs/agent-kernel/issues).*
+*Have questions about guardrails? Join our [Discord community](https://discord.gg/snrPzb46uu) or open an [issue on GitHub](https://github.com/open-agent-kernel/agent-kernel/issues).*

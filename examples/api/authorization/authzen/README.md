@@ -99,4 +99,4 @@ catalog for each caller, a run by alice, `refund` never running, bob's `404` for
 caller's `404` and empty catalog, and a refused token's `401`. `OPENAI_API_KEY` must be exported. Docker must be running: the tests start the compose stack and stop it again, and skip when there is
 no docker daemon.
 
-See [Identity and access](https://kernel.yaala.ai/docs/advanced/identity-and-access) for every setting.
+See [Identity and access](https://openagentkernel.ai/docs/advanced/identity-and-access) for every setting.

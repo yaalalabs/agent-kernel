@@ -50,7 +50,7 @@ Key inputs (see `variables.tf` for full list):
 ### Basic Redis for Development
 ```hcl
 module "production_redis" {
-  source = "yaalalabs/ak-common/azurerm//modules/redis"
+  source = "open-agent-kernel/ak-common/azurerm//modules/redis"
 
   prefix                   = var.prefix
   resource_group_name      = var.resource_group_name

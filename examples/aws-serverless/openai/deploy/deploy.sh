@@ -3,7 +3,7 @@ set -eo pipefail # exit if any command in this script fails
 
 # All three Lambdas deploy as container images built and pushed by Terraform itself (package_type
 # = "Image", package_path pointing at each dist_* directory via the module's own
-# yaalalabs/ak-common/aws//modules/ecr submodule), so Docker must be running but no manual
+# open-agent-kernel/ak-common/aws//modules/ecr submodule), so Docker must be running but no manual
 # docker/ECR/S3 steps are needed here — just build each dist_* directory and run terraform apply.
 #
 # Pass `local` as the first argument to install agentkernel from ../../../ak-py/dist instead of PyPI.

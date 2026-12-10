@@ -2,7 +2,7 @@
 # Langfuse traces), and the response handler stores the reply. The request handler also serves /eval and /check,
 # and runs the grading when /eval invokes it asynchronously with START_GRADE.
 module "serverless_agents" {
-  source  = "yaalalabs/ak-serverless/aws"
+  source  = "open-agent-kernel/ak-serverless/aws"
   version = "0.10.2"
 
   providers            = { aws = aws, docker = docker }

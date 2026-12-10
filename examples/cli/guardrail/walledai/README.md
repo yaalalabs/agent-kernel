@@ -151,5 +151,5 @@ export OPENAI_API_KEY=your-openai-api-key
 ## Additional Resources
 
 - [Walled AI Documentation](https://walled.ai/)
-- [OAK Documentation](https://github.com/yaalalabs/agent-kernel/blob/develop/ak-py/README.md)
+- [OAK Documentation](https://github.com/open-agent-kernel/agent-kernel/blob/develop/ak-py/README.md)
 

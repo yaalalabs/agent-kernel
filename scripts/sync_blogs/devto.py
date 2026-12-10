@@ -7,7 +7,7 @@ a DEV organization); the real authors from `authors.json` are credited in a byli
 the top of the body. The Docusaurus site stays the source of truth:
 
   - A blog file that has never been synced gets a new DEV article, published
-    immediately, pointing its canonical URL back at kernel.yaala.ai.
+    immediately, pointing its canonical URL back at the site (`--site-url`).
   - A blog file that was already synced and then edited gets its DEV article
     updated in place.
   - What has already been synced is tracked in a small JSON state file next to
@@ -398,7 +398,8 @@ def render_markdown(path: Path, frontmatter: dict, body: str, site_url: str, aut
     canonical_url = build_canonical_url(site_url, frontmatter["slug"])
     published_on = resolve_post_date(path, frontmatter)
     when = f" on {published_on.strftime('%B')} {published_on.day}, {published_on.year}" if published_on else ""
-    body += f"\n\n---\n\n*Originally published at [kernel.yaala.ai]({canonical_url}){when}.*\n"
+    site_host = urllib.parse.urlparse(site_url).netloc
+    body += f"\n\n---\n\n*Originally published at [{site_host}]({canonical_url}){when}.*\n"
     return body, canonical_url
 
 

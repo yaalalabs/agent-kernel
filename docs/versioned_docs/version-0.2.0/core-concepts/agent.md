@@ -402,4 +402,4 @@ agent = runtime.get_agent(agent_name)
 
 ---
 
-**Need help?** Check the [API Reference](../api/rest-api) or [open an issue](https://github.com/yaalalabs/agent-kernel/issues)!
+**Need help?** Check the [API Reference](../api/rest-api) or [open an issue](https://github.com/open-agent-kernel/agent-kernel/issues)!

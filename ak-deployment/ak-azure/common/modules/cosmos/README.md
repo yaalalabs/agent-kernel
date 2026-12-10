@@ -43,7 +43,7 @@ Key inputs (see `variables.tf` for full list):
 ### Basic table (serverless, session store)
 ```hcl
 module "session_table" {
-  source = "yaalalabs/ak-common/azurerm//modules/cosmos"
+  source = "open-agent-kernel/ak-common/azurerm//modules/cosmos"
 
   prefix              = var.prefix
   table_name          = "session_store"
@@ -61,7 +61,7 @@ module "session_table" {
 ### Production table with enhanced security and backup
 ```hcl
 module "orders_table" {
-  source = "yaalalabs/ak-common/azurerm//modules/cosmos"
+  source = "open-agent-kernel/ak-common/azurerm//modules/cosmos"
 
   prefix              = "${var.prefix}-orders"
   table_name          = "orders_data"
@@ -89,7 +89,7 @@ module "orders_table" {
 ### Provisioned throughput with autoscale
 ```hcl
 module "high_volume_table" {
-  source = "yaalalabs/ak-common/azurerm//modules/cosmos"
+  source = "open-agent-kernel/ak-common/azurerm//modules/cosmos"
 
   prefix              = "${var.prefix}-analytics"
   table_name          = "events"

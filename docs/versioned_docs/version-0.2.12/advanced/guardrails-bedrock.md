@@ -366,10 +366,10 @@ AWS Bedrock Guardrails pricing (as of 2026):
 - [OpenAI Guardrails](./guardrails-openai) - Alternative provider
 - [Guardrails Overview](./guardrails)
 - [Configuration Guide](../core-concepts/configuration)
-- [Working Example](https://github.com/yaalalabs/agent-kernel/tree/main/examples/cli/guardrail/bedrock)
+- [Working Example](https://github.com/open-agent-kernel/agent-kernel/tree/main/examples/cli/guardrail/bedrock)
 
 ## Support
 
-- **Issues**: [GitHub Issues](https://github.com/yaalalabs/agent-kernel/issues)
-- **Discussions**: [GitHub Discussions](https://github.com/yaalalabs/agent-kernel/discussions)
-- **Examples**: [Repository Examples](https://github.com/yaalalabs/agent-kernel/tree/main/examples)
+- **Issues**: [GitHub Issues](https://github.com/open-agent-kernel/agent-kernel/issues)
+- **Discussions**: [GitHub Discussions](https://github.com/open-agent-kernel/agent-kernel/discussions)
+- **Examples**: [Repository Examples](https://github.com/open-agent-kernel/agent-kernel/tree/main/examples)
