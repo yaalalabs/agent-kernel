@@ -17,7 +17,6 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from ..api.handler import AuthorisedRESTRequestHandler
-from ..core.config import AKConfig
 from ..core.util.error_util import GatewayAdminError
 from .attribution import AttributionResolver
 from .errors import UnsupportedCapabilityError
@@ -60,14 +59,7 @@ class CostRESTRequestHandler(AuthorisedRESTRequestHandler):
         self._log = logging.getLogger("ak.cost.handler")
 
     def get_router(self) -> APIRouter:
-        """
-        Returns the APIRouter instance. Builds cost management as the routes are mounted, so a ``cost`` block that
-        cannot be built fails the app build rather than the first request.
-
-        :raises AKConfigError: If the ``cost`` block cannot be built.
-        """
-        if getattr(AKConfig.get(), "cost", None) is not None:
-            CostManager.get()
+        """Returns the APIRouter instance. ``RESTAPI.build_app`` builds cost management before mounting it."""
         router = APIRouter()
 
         @router.put(self.BUDGETS_PATH)

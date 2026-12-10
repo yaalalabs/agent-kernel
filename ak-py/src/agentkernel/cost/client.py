@@ -50,7 +50,7 @@ class GatewayLiteLLM:
 
         :raises AKConfigError: If the ``cost`` block cannot be built.
         """
-        if getattr(AKConfig.get(), "cost", None) is None:
+        if AKConfig.get().cost is None:
             return None
         from .manager import CostManager
 
@@ -154,7 +154,7 @@ class GatewayLiteLLM:
         """Raises the gateway's own refusal as ``GatewayError``, the key redacted; returns for any other error."""
         found = self._manager.gateway.error_from(error)
         if found is not None:
-            raise GatewayError(found.status_code, found.message.replace(call["api_key"], self._REDACTED)) from error
+            raise GatewayError(found.status_code, found.message.replace(call["api_key"], self._REDACTED)) from None
 
 
 class GatewayLiteLLMModule:

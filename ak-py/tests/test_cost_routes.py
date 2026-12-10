@@ -231,8 +231,3 @@ class TestMounting:
         monkeypatch.setattr(IdentityProviderFactory, "get", classmethod(lambda cls: None))
         with pytest.raises(AKConfigError, match="identity block"):
             CostRESTRequestHandler()
-
-    def test_a_cost_block_that_cannot_be_built_fails_the_mount(self, static_identity, monkeypatch):
-        monkeypatch.setattr(AKConfig.get(), "cost", _cost(gateway="NoSuchGateway"))
-        with pytest.raises(AKConfigError):
-            CostRESTRequestHandler().get_router()

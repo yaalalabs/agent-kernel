@@ -136,7 +136,7 @@ class AgentRunner:
 
         :raises AKConfigError: If the ``cost`` block cannot be built.
         """
-        if getattr(AKConfig.get(), "cost", None) is None:
+        if AKConfig.get().cost is None:
             return
         from ..cost.manager import CostManager
 

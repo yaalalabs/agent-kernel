@@ -111,7 +111,7 @@ class GatewayChatClient(FunctionInvocationLayer, ChatMiddlewareLayer, ChatTeleme
         for content in message.contents:
             if content.type == "text":
                 parts.append({"type": "text", "text": content.text})
-            elif content.type in ("data", "uri"):
+            elif content.type in ("data", "uri") and (content.media_type or "").startswith("image/"):
                 parts.append({"type": "image_url", "image_url": {"url": content.uri}})
             elif content.type == "function_call":
                 arguments = content.arguments if isinstance(content.arguments, str) else json.dumps(content.arguments or {})
