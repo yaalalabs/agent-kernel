@@ -2,7 +2,7 @@
 SSE streaming test for the Pydantic AI streaming example.
 
 The shared `agentkernel.test` JSON request/response client cannot drive Server-Sent Events, so this
-test starts `app.py` (which runs with `execution.mode: rest_sync` and `execution.message_type: delta`
+test starts `app.py` (which runs with `execution.mode: rest_streaming`
 from config.yaml) and consumes the `text/event-stream` body directly with httpx: it POSTs to
 /api/v1/chat and asserts the frame contract, stated here rather than by reference so this file
 stands on its own:

@@ -45,9 +45,9 @@ def _input_record(routing: dict | None = None, endpoint_url: str | None = None, 
     }
 
 
-def _config(mode, message_type=None):
+def _config(mode):
     config = MagicMock()
-    config.execution = _ExecutionConfig(mode=mode, message_type=message_type)
+    config.execution = _ExecutionConfig(mode=mode)
     return config
 
 
@@ -103,7 +103,7 @@ class TestRunner:
 
     def test_a_non_integration_websocket_record_keeps_its_endpoint_url(self):
         with (
-            patch(f"{RUNNER_MODULE}.AKConfig.get", return_value=_config(ExecutionMode.ASYNC)),
+            patch(f"{RUNNER_MODULE}.AKConfig.get", return_value=_config(ExecutionMode.WEBSOCKET)),
             patch.object(ServerlessAgentRunner, "_get_chat_service", return_value=_chat_service()),
             patch(f"{RUNNER_MODULE}.SQSHandler.send_message_to_output_queue") as send,
         ):
@@ -220,9 +220,9 @@ def handler_sinks():
     store = MagicMock()
     ws = MagicMock()
 
-    def _set_mode(mode, message_type=None):
+    def _set_mode(mode):
         ak_config = MagicMock()
-        ak_config.get.return_value = _config(mode, message_type)
+        ak_config.get.return_value = _config(mode)
         return patch(f"{HANDLER_MODULE}.AKConfig", ak_config)
 
     with (
@@ -233,18 +233,18 @@ def handler_sinks():
 
 
 ALL_MODES = [
-    (ExecutionMode.REST_SYNC, None),
-    (ExecutionMode.REST_ASYNC, None),
-    (ExecutionMode.ASYNC, None),
-    (ExecutionMode.ASYNC, "delta"),
+    ExecutionMode.REST,
+    ExecutionMode.REST_POLLING,
+    ExecutionMode.WEBSOCKET,
+    ExecutionMode.WEBSOCKET_STREAMING,
 ]
 
 
 class TestResponseHandler:
-    @pytest.mark.parametrize("mode, message_type", ALL_MODES)
-    def test_an_integration_reply_is_delivered_to_the_platform_in_every_mode(self, adapter, handler_sinks, mode, message_type):
+    @pytest.mark.parametrize("mode", ALL_MODES)
+    def test_an_integration_reply_is_delivered_to_the_platform_in_every_mode(self, adapter, handler_sinks, mode):
         set_mode, store, ws = handler_sinks
-        with set_mode(mode, message_type):
+        with set_mode(mode):
             ResponseHandler.process_message(_output_record(RECORDING_ROUTING))
 
         assert adapter.delivered == [(AgentReplyText(response="hello from the agent"), SLACK_REPLY_CONTEXT)]
@@ -254,7 +254,7 @@ class TestResponseHandler:
     @pytest.mark.parametrize("status_code", ["400", "500"])
     def test_an_error_status_sends_the_generic_message(self, adapter, handler_sinks, status_code):
         set_mode, store, _ = handler_sinks
-        with set_mode(ExecutionMode.REST_ASYNC):
+        with set_mode(ExecutionMode.REST_POLLING):
             ResponseHandler.process_message(_output_record(RECORDING_ROUTING, body={"error": "boom"}, status_code=status_code))
 
         assert adapter.errors == [(_RecordingOutboundAdapter.ERROR_MESSAGE, SLACK_REPLY_CONTEXT)]
@@ -263,7 +263,7 @@ class TestResponseHandler:
 
     def test_an_unparseable_status_takes_the_success_path(self, adapter, handler_sinks):
         set_mode, _, _ = handler_sinks
-        with set_mode(ExecutionMode.REST_ASYNC):
+        with set_mode(ExecutionMode.REST_POLLING):
             ResponseHandler.process_message(_output_record(RECORDING_ROUTING, status_code="not-a-number"))
 
         assert [reply.response for reply, _ in adapter.delivered] == ["hello from the agent"]
@@ -272,7 +272,7 @@ class TestResponseHandler:
     def test_a_failed_delivery_is_retried(self, adapter, handler_sinks):
         set_mode, store, _ = handler_sinks
         adapter.fail_with = ConnectionError("slack is down")
-        with set_mode(ExecutionMode.REST_ASYNC):
+        with set_mode(ExecutionMode.REST_POLLING):
             result = ResponseHandler.handle({"Records": [_output_record(RECORDING_ROUTING)]}, None)
 
         assert result["batchItemFailures"] == [{"itemIdentifier": "m1"}]
@@ -282,7 +282,7 @@ class TestResponseHandler:
 class TestPermanentFailure:
     def test_an_integration_user_gets_the_error_message(self, adapter, handler_sinks):
         set_mode, store, ws = handler_sinks
-        with set_mode(ExecutionMode.REST_ASYNC):
+        with set_mode(ExecutionMode.REST_POLLING):
             ResponseHandler.on_permanent_failure(_output_record(RECORDING_ROUTING))
 
         assert adapter.errors == [(_RecordingOutboundAdapter.ERROR_MESSAGE, SLACK_REPLY_CONTEXT)]
@@ -292,14 +292,14 @@ class TestPermanentFailure:
     def test_an_adapter_failure_is_swallowed(self, adapter, handler_sinks, caplog):
         set_mode, store, _ = handler_sinks
         adapter.fail_with = ConnectionError("slack is down")
-        with set_mode(ExecutionMode.REST_ASYNC), caplog.at_level(logging.ERROR, logger="ak.aws.responsehandler"):
+        with set_mode(ExecutionMode.REST_POLLING), caplog.at_level(logging.ERROR, logger="ak.aws.responsehandler"):
             ResponseHandler.on_permanent_failure(_output_record(RECORDING_ROUTING))
 
         # The delivery was attempted and its failure logged, not raised.
         assert "slack is down" in caplog.text
         store.add_message.assert_not_called()
 
-    @pytest.mark.parametrize("mode", [ExecutionMode.REST_SYNC, ExecutionMode.REST_ASYNC])
+    @pytest.mark.parametrize("mode", [ExecutionMode.REST, ExecutionMode.REST_POLLING])
     def test_rest_modes_store_a_500_record_with_the_system_group_id(self, handler_sinks, mode):
         set_mode, store, _ = handler_sinks
         with set_mode(mode):
@@ -314,7 +314,7 @@ class TestPermanentFailure:
 
     def test_async_broadcasts_a_system_response(self, handler_sinks):
         set_mode, _, ws = handler_sinks
-        with set_mode(ExecutionMode.ASYNC):
+        with set_mode(ExecutionMode.WEBSOCKET):
             ResponseHandler.on_permanent_failure(_output_record(endpoint_url="https://ws.example/prod"))
 
         kwargs = ws.broadcast.call_args.kwargs
@@ -322,9 +322,9 @@ class TestPermanentFailure:
         assert kwargs["message"]["session_id"] == "s1"
         assert kwargs["user_id"] == "u1"
 
-    def test_async_delta_broadcasts_an_error_chunk(self, handler_sinks):
+    def test_websocket_streaming_broadcasts_an_error_chunk(self, handler_sinks):
         set_mode, _, ws = handler_sinks
-        with set_mode(ExecutionMode.ASYNC, "delta"):
+        with set_mode(ExecutionMode.WEBSOCKET_STREAMING):
             ResponseHandler.on_permanent_failure(_output_record(endpoint_url="https://ws.example/prod"))
 
         kwargs = ws.broadcast.call_args.kwargs
@@ -340,7 +340,7 @@ class TestMissingExtra:
         IntegrationAdapterFactory.reset()
         monkeypatch.setitem(sys.modules, "agentkernel.integration.slack.adapter", None)
 
-        with set_mode(ExecutionMode.REST_ASYNC), caplog.at_level(logging.INFO, logger="ak.aws.responsehandler"):
+        with set_mode(ExecutionMode.REST_POLLING), caplog.at_level(logging.INFO, logger="ak.aws.responsehandler"):
             result = ResponseHandler.handle({"Records": [_output_record(ROUTING)]}, None)
 
         IntegrationAdapterFactory.reset()
@@ -452,11 +452,11 @@ class TestEndToEnd:
         from agentkernel.integration.adapter.webhook import WebhookRESTRequestHandler
         from agentkernel.integration.slack.adapter import SlackInboundAdapter
 
-        # The environment the ak-serverless module gives the request handler (queue_mode, rest_async).
+        # The environment the ak-serverless module gives the request handler (queue_mode, rest_polling).
         for key, value in {
             "SLACK_BOT_TOKEN": "xoxb-test-token",
             "SLACK_SIGNING_SECRET": self.SIGNING_SECRET,
-            "AK_EXECUTION__MODE": "rest_async",
+            "AK_EXECUTION__MODE": "rest_polling",
             "AK_EXECUTION__QUEUES__TYPE": "sqs",
             "AK_EXECUTION__QUEUES__INPUT__URL": IN_URL,
             "AK_EXECUTION__QUEUES__OUTPUT__URL": OUT_URL,

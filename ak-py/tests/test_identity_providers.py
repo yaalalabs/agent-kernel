@@ -527,7 +527,7 @@ class TestRequestAuthenticator:
 
     @pytest.mark.parametrize("method", ["GET", "HEAD", "OPTIONS"])
     def test_a_request_that_only_reads_keeps_nothing(self, provider, credentials, method):
-        # A catalog listing or a REST_ASYNC poll starts no run, so nothing would release what it kept.
+        # A catalog listing or a rest_polling poll starts no run, so nothing would release what it kept.
         manager = credentials()
 
         principal = self._seen_principal(RequestAuthenticator(provider, manager), {"Authorization": "Bearer alice-secret"}, method)

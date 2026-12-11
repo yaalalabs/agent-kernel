@@ -18,7 +18,7 @@ module "serverless_agents" {
 
   # Execution mode
   queue_mode     = true
-  execution_mode = "rest_sync"
+  execution_mode = "rest"
 
   # Secret resolution: grants ssm:GetParameter on /ak/<prefix>/* and injects AK_SECRET__PREFIX, so the
   # agent runner resolves OPENAI_API_KEY from /ak/<prefix>/openai_api_key (config.yaml `secret:` block)

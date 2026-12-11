@@ -7,7 +7,7 @@ sidebar_position: 6
 Deploy agents to Azure Container Apps for consistent, low-latency execution.
 
 :::note Supported execution modes
-Container Apps runs Open Agent Kernel's built-in REST server (`RESTAPI.run`), so it supports synchronous JSON REST **and SSE event streaming** (`execution.mode: rest_sync` with `execution.message_type: delta`) with any built-in framework adapter (OpenAI Agents SDK, CrewAI, LangGraph, Google ADK, Smolagents, Pydantic AI, Microsoft Agent Framework, Claude Agent SDK). Queue-based execution and WebSocket delivery are currently AWS-only; see the [Deployment Overview](./overview#execution-modes).
+Container Apps runs Open Agent Kernel's built-in REST server (`RESTAPI.run`), so it supports synchronous JSON REST **and SSE event streaming** (`execution.mode: rest_streaming`) with any built-in framework adapter (OpenAI Agents SDK, CrewAI, LangGraph, Google ADK, Smolagents, Pydantic AI, Microsoft Agent Framework, Claude Agent SDK). Queue-based execution and WebSocket delivery are currently AWS-only; see the [Deployment Overview](./overview#execution-modes).
 :::
 
 ## Architecture
@@ -310,7 +310,7 @@ module "agent" {
 ```
 
 Your `config.yaml` declares `execution.queues.type: servicebus` and `execution.response_store.type: redis`; the
-module injects the queue URLs and the Redis URL. Supported modes are `rest_sync` and `rest_async`. WebSocket
+module injects the queue URLs and the Redis URL. Supported modes are `rest` and `rest_polling`. WebSocket
 delivery and scheduling are not supported yet (scheduling is tracked in #952). See the
 [Queue Mode Guide](../advanced/queue-mode-guide#running-queue-mode-on-azure-service-bus) and
 [examples/azure-containerized/openai-queue-mode](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/azure-containerized/openai-queue-mode).

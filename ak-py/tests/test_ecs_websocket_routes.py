@@ -19,14 +19,14 @@ from agentkernel.identity import IdentityProviderFactory
 U1 = Principal(subject="u1", provider="static", namespace="static")
 
 
-def _fake_config(mode=ExecutionMode.REST_SYNC, message_type=None):
+def _fake_config(mode=ExecutionMode.REST):
     """Minimal AKConfig stand-in exposing only what the WS handlers/register read."""
     return SimpleNamespace(
         websocket_api=SimpleNamespace(
             endpoint_url="https://abc.execute-api.us-east-1.amazonaws.com/prod",
             connection_table=SimpleNamespace(table_name="ak-connections", ttl=3600),
         ),
-        execution=_ExecutionConfig(mode=mode, message_type=message_type),
+        execution=_ExecutionConfig(mode=mode),
         identity=None,
         registry=None,
         authorization=None,
@@ -347,7 +347,7 @@ def test_run_builds_default_handlers(monkeypatch, static_identity):
 
 
 # --------------------------------------------------------------------------------------------------
-# async + delta: direct (non-queue) chat path
+# websocket_streaming: direct (non-queue) chat path
 # --------------------------------------------------------------------------------------------------
 
 
@@ -421,8 +421,8 @@ async def test_process_chat_direct_stream_broadcasts_error_chunk_on_exception():
 
 
 @pytest.mark.asyncio
-async def test_handle_chat_async_delta_routes_to_direct_stream(monkeypatch):
-    monkeypatch.setattr("agentkernel.core.config.AKConfig.get", classmethod(lambda cls: _fake_config(mode=ExecutionMode.ASYNC, message_type="delta")))
+async def test_handle_chat_websocket_streaming_routes_to_direct_stream(monkeypatch):
+    monkeypatch.setattr("agentkernel.core.config.AKConfig.get", classmethod(lambda cls: _fake_config(mode=ExecutionMode.WEBSOCKET_STREAMING)))
     handler = _make_handler()
     ws_mock = MagicMock()
     handler.get_websocket_handler = lambda: ws_mock
@@ -451,11 +451,11 @@ async def test_handle_chat_async_delta_routes_to_direct_stream(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_handle_chat_queue_mode_unaffected_by_delta_setting(monkeypatch):
-    """Regression: queue mode must still enqueue, even when execution.message_type is delta."""
+async def test_handle_chat_queue_mode_unaffected_by_a_streaming_mode(monkeypatch):
+    """Regression: queue mode must still enqueue, even when execution.mode streams."""
 
     def _fake_config_queue_stream():
-        cfg = _fake_config(mode=ExecutionMode.ASYNC, message_type="delta")
+        cfg = _fake_config(mode=ExecutionMode.WEBSOCKET_STREAMING)
         cfg.execution.queues.input.url = "https://sqs.test/input"
         return cfg
 

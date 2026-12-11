@@ -55,17 +55,17 @@ declared by the application rather than inferred from the queue URLs a deploymen
 | `pubsub` | ✅ (`uv add "agentkernel[pubsub]"`) | Google Cloud: the edge pulls replies; on Cloud Run the agent runner is pushed to |
 | `servicebus` | ✅ (`uv add "agentkernel[azure]"`) | Two-process topology on Azure Container Apps (edge + agent runner) |
 
-Delivery sub-modes (`execution.mode` + `execution.message_type`):
+Delivery modes (`execution.mode`):
 
-| Mode | Message type | What the caller does | How they get the response |
-|------|--------------|---------------------|---------------------------|
-| **REST Sync** (also when unset) | `complete` (default) | POST → wait | Same HTTP response (server awaits the response store) |
-| **REST Sync** (also when unset) | `delta` | POST once | SSE token chunks on the same response (REST surface) |
-| **REST Async** | `complete` only | POST → get a `request_id` | Later GET with the `request_id` |
-| **Async** | `complete` (default) | WebSocket frame | WebSocket `CHAT_RESPONSE` push (the pipeline's `/ws` route, or API Gateway on AWS) |
-| **Async** | `delta` | WebSocket frame | WebSocket `STREAM_CHUNK` frames, ending with `done: true` (the pipeline's `/ws` route, or API Gateway on AWS) |
+| Mode | What the caller does | How they get the response |
+|------|---------------------|---------------------------|
+| `rest` (also when unset) | POST → wait | Same HTTP response (server awaits the response store) |
+| `rest_streaming` | POST once | SSE token chunks on the same response (REST surface) |
+| `rest_polling` | POST → get a `request_id` | Later GET with the `request_id` |
+| `websocket` | WebSocket frame | WebSocket `CHAT_RESPONSE` push (the pipeline's `/ws` route, or API Gateway on AWS) |
+| `websocket_streaming` | WebSocket frame | WebSocket `STREAM_CHUNK` frames, ending with `done: true` (the pipeline's `/ws` route, or API Gateway on AWS) |
 
-`execution.mode: stream` was removed: use REST Sync with `delta` for SSE, or Async with `delta` for
+`execution.mode: stream` was removed: use `rest_streaming` for SSE, or `websocket_streaming` for
 WebSocket chunks.
 
 :::note
@@ -106,8 +106,7 @@ transports remain the production choice for multi-process deployments.
 
 ```yaml
 execution:
-  mode: rest_sync          # rest_sync (default when unset) | rest_async
-  message_type: complete   # complete (default) | delta for SSE under rest_sync
+  mode: rest          # rest (default when unset) | rest_polling
   queues:
     type: in_memory        # mandatory in a declared queues block
     input:
@@ -119,7 +118,7 @@ execution:
       ack_wait: 300        # seconds before an unacknowledged message is redelivered
       dedup_window: 300    # seconds within which duplicate request ids are dropped
   response_store:
-    retry_count: 60        # with delay: how long a rest_sync caller waits (60 × 1s)
+    retry_count: 60        # with delay: how long a rest caller waits (60 × 1s)
     delay: 1
 ```
 
@@ -127,7 +126,7 @@ execution:
 Unlike the old inline path (which waited indefinitely), the pipeline bounds its waits, so two
 knobs matter for slow, LLM-bound agent turns:
 
-- **`response_store.retry_count × delay`** is how long a `rest_sync` caller (or the SSE bridge
+- **`response_store.retry_count × delay`** is how long a `rest` caller (or the SSE bridge
   between chunks) waits before returning a 504/error frame. The local default is 60 × 1 s.
 - **`queues.in_memory.ack_wait`** (default 300 s) is when an unacknowledged message is
   redelivered and the run executed again, up to `max_receive_count`. Redelivery exists to rescue
@@ -138,16 +137,16 @@ On startup:
 
 ```
 ak.api.http - INFO - in_memory queue transport resolved: starting the single-process pipeline topology
-ak.pipeline.io_handler - INFO - IOHandler starting: mode=rest_sync, message_type=complete, transport=in_memory, topology=single-process, websocket=off
+ak.pipeline.io_handler - INFO - IOHandler starting: mode=rest, transport=in_memory, topology=single-process, websocket=off
 ```
 
-All three REST delivery options work locally: `rest_sync`, `rest_async` accept-then-poll, and
-`rest_sync` with `message_type: delta` over SSE: switchable per run with `AK_EXECUTION__MODE` and
-`AK_EXECUTION__MESSAGE_TYPE`. The WebSocket mode (`async`, either message type) works
+All three REST delivery options work locally: `rest`, `rest_polling` accept-then-poll, and
+`rest_streaming` over SSE: switchable per run with `AK_EXECUTION__MODE` and
+`AK_EXECUTION__MODE`. The WebSocket modes (`websocket`, `websocket_streaming`) work
 locally too: boot with `IOHandler.run()` instead of `RESTAPI.run()` (the gateway
 handlers are co-hosted in the single process; the mode needs an `identity` block in `config.yaml`,
 since the handshake authenticates through it) and see
-[WebSocket Delivery on the Pipeline](#websocket-delivery-on-the-pipeline-async). See
+[WebSocket Delivery on the Pipeline](#websocket-delivery-on-the-pipeline). See
 [`examples/api/openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/openai)
 for curl walkthroughs of each, and [Local Deployment](../deployment/local) for the local flow
 diagram.
@@ -191,7 +190,7 @@ store it, whatever `execution.mode` is, because these callers wait for one whole
   [`authorization`](./identity-and-access.md#authorization) block, give the IO process and the agent
   runners the same block. The runner enforces every run; the IO process answers a refused request
   before queueing it and filters what it lists.
-- **Wait budget**: the same `execution.response_store.retry_count × delay` as `rest_sync` (60 × 1 s
+- **Wait budget**: the same `execution.response_store.retry_count × delay` as `rest` (60 × 1 s
   without a block). Replies arrive on the next poll, so expect at least one `delay` of latency.
 - **Rolling upgrades** in a WebSocket mode: upgrade the agent runners first. A runner from before
   this change does not forward `protocol`, so the reply would be routed by mode and the A2A/MCP
@@ -206,7 +205,7 @@ pre-provisioned by your cluster tooling (Strimzi CRs or the chart), never create
 
 ```yaml
 execution:
-  mode: rest_sync
+  mode: rest
   queues:
     type: kafka
     kafka:
@@ -273,7 +272,7 @@ declarative streams. Install the extra (`uv add "agentkernel[nats]"`) and config
 
 ```yaml
 execution:
-  mode: rest_sync
+  mode: rest
   queues:
     type: nats
     nats:
@@ -334,7 +333,7 @@ extra (`uv add "agentkernel[azure]"`) and configure it:
 
 ```yaml
 execution:
-  mode: rest_sync
+  mode: rest
   queues:
     type: servicebus
     input:
@@ -377,7 +376,7 @@ The broker for queue mode on GCP: serverless, nothing to run, and it scales to z
 
 ```yaml
 execution:
-  mode: rest_sync
+  mode: rest
   queues:
     type: pubsub
     pubsub:
@@ -436,7 +435,7 @@ Pub/Sub provides less than the pipeline's contract, so the transport fills the g
 
 ---
 
-## WebSocket Delivery on the Pipeline (Async)
+## WebSocket Delivery on the Pipeline
 
 On AWS, WebSocket delivery leans on API Gateway plus a DynamoDB connections table. The pipeline
 ports that model to Kubernetes with a dedicated **WebSocket Gateway** tier: gateway pods own the
@@ -477,8 +476,8 @@ The flow:
    message, and no REST hop is involved.
 3. Whichever pod's Response Handler consumes the reply looks the user up in the connection
    store and POSTs one frame per connection to the owning gateway pod's `/internal/push`:
-   full replies as `CHAT_RESPONSE` frames with `message_type: complete`, one `STREAM_CHUNK` frame
-   per token chunk with `message_type: delta` (terminated by a chunk with `done: true`). On the `in_memory`
+   full replies as `CHAT_RESPONSE` frames under `websocket`, one `STREAM_CHUNK` frame
+   per token chunk under `websocket_streaming` (terminated by a chunk with `done: true`). On the `in_memory`
    transport the recorded endpoint is the sentinel `local` and delivery short-circuits
    in-process.
 
@@ -515,8 +514,7 @@ websocket_api:
   push_auth_token: <shared-secret>   # authenticates pod-to-pod pushes; the chart provisions it as a Secret
   # push_port: 8000                  # optional; defaults to api.port
 execution:
-  mode: async
-  message_type: delta                # or complete (the default): one CHAT_RESPONSE per reply
+  mode: websocket_streaming  # or complete (the default): one CHAT_RESPONSE per reply
   queues:
     type: nats                       # any broker transport; in_memory co-hosts in IOHandler instead
 ```
@@ -537,13 +535,13 @@ deletes the stale mapping and keeps delivering to the user's other connections, 
 `GoneException`; a reply that reaches no connection at all retries up to `max_receive_count`
 and is then dropped with an error log: bounded, never a crash loop.
 
-No single process serves SSE and WebSocket together: `rest_sync` with `message_type: delta`
-serves SSE only, and `async` (either message type) serves `/ws` only, its REST chat route
-answering `400`. On the `in_memory` transport `async` needs `IOHandler.run()` with an `identity` block.
-`async` with `delta` on a broker requires the authenticated principal's subject on the queue message
+No single process serves SSE and WebSocket together: `rest_streaming`
+serves SSE only, and the websocket modes serve `/ws` only, its REST chat route
+answering `400`. On the `in_memory` transport a websocket mode needs `IOHandler.run()` with an `identity` block.
+`websocket_streaming` on a broker requires the authenticated principal's subject on the queue message
 (the `USER_ID` routing attribute); a message without it is retried, then fails permanently.
 
-SSE (`rest_sync` with `delta`) on a broker takes two things from the response store, not one — the
+SSE (`rest_streaming`) on a broker takes two things from the response store, not one — the
 store must be able to stream chunks, **and** a second process must be able to read what the runner
 wrote:
 
@@ -572,8 +570,8 @@ graph TB
     IQ -->|Event Source Mapping| AR["Agent Runner Lambda<br/>scales 1:1 with queue batches"]
     AR -->|SendMessage| OQ[/Output SQS FIFO Queue/]
     OQ -->|Event Source Mapping| RSH[Response Handler Lambda]
-    RSH -->|rest_sync / rest_async| RS[(DynamoDB / Redis / Valkey<br/>Response Store)]
-    RSH -->|"async (WebSocket)"| WS[WebSocket API Gateway<br/>PostToConnection]
+    RSH -->|rest / rest_polling| RS[(DynamoDB / Redis / Valkey<br/>Response Store)]
+    RSH -->|"websocket / websocket_streaming"| WS[WebSocket API Gateway<br/>PostToConnection]
     RS -.->|poll| RH
     IQ -. "visibility timeout retries,<br/>DLQ after maxReceiveCount" .- IQ
 
@@ -582,15 +580,15 @@ graph TB
     style RSH fill:#FF5E32,stroke:#fff,stroke-width:2px,color:#02284F
 ```
 
-With `execution_mode = "async"` and `message_type = "delta"` the Agent Runner Lambda (`ServerlessStreamAgentRunner`) sends **one output-queue message per token chunk**, and the Response Handler broadcasts each as a `STREAM_CHUNK` WebSocket message.
+With `execution_mode = "websocket_streaming"` the Agent Runner Lambda (`ServerlessStreamAgentRunner`) sends **one output-queue message per token chunk**, and the Response Handler broadcasts each as a `STREAM_CHUNK` WebSocket message.
 
 - **Messaging-integration dispatch.** A message with an `integration` attribute keeps its return
   address (`integration` plus the `reply_*` context) through both queues. The Response Handler
   delivers it to the platform before looking at the execution mode, so it never reaches the response
-  store or the WebSocket, and under `message_type: delta` it still runs as one reply.
+  store or the WebSocket, and under a streaming mode it still runs as one reply.
 - **Webhooks in.** A `LambdaWebhookHost(WebhookRESTRequestHandler(...))`, registered with
   `Lambda.register`, serves a platform's webhook route on the Request Handler Lambda, in
-  `rest_sync`/`rest_async` with the `sqs` transport. See
+  `rest`/`rest_polling` with the `sqs` transport. See
   [Messaging integrations on AWS Lambda](../deployment/aws-serverless.md#messaging-integrations).
 
 ### SQS Queue Design
@@ -639,7 +637,7 @@ Lambda) stores it on the response record. On the way back out:
 A response that never arrived is the one case the two surfaces differ on: the REST surfaces answer
 504 (sync) / 404 (poll), the Lambda router keeps its `NOT_FOUND` error body under a 200.
 
-### REST Sync Flow
+### `rest` Flow
 
 1. Client sends `POST /api/v1/chat`.
 2. **Request Handler Lambda** puts the message on the Input Queue, then **polls DynamoDB**
@@ -657,9 +655,9 @@ Failure handling:
 - If the Response Handler fails to write DynamoDB, the message stays on the Output Queue
   and is retried.
 
-### REST Async Flow
+### `rest_polling` Flow
 
-Same as REST Sync except:
+Same as `rest` except:
 
 1. The `POST` returns immediately (202) with a `request_id`.
 2. The client polls `GET /api/v1/chat?request_id=...&session_id=...` (query params, no path
@@ -667,7 +665,7 @@ Same as REST Sync except:
 3. `request_id` is the only lookup key. `session_id` is optional and used only for
    logging/error messages: it is not validated against the stored reply.
 
-### WebSocket (Async) Mode
+### WebSocket Modes
 
 1. Client connects via WebSocket (API Gateway WebSocket).
 2. **WS Connection Handler Lambda** stores the connection ID in DynamoDB.
@@ -739,10 +737,10 @@ graph TB
 ```
 
 :::note
-**WebSocket delivery is available on ECS in `async` mode, with `message_type` `complete` or
-`delta`**: see [WebSocket (Async) Mode in ECS](#websocket-async-mode-in-ecs) below. `rest_sync` and
-`rest_async` always deliver replies through the response store; `async` always pushes over
-the WebSocket connection instead. **`rest_sync` with `message_type: delta` (SSE) also works in queue
+**WebSocket delivery is available on ECS in the `websocket` and `websocket_streaming`
+modes**: see [WebSocket Modes in ECS](#websocket-modes-in-ecs) below. `rest` and
+`rest_polling` always deliver replies through the response store; the websocket modes always push over
+the WebSocket connection instead. **`rest_streaming` (SSE) also works in queue
 mode**, because the ECS gateway is a REST API that streams rather than an HTTP API that buffers; it needs a Redis or Valkey response store, because DynamoDB cannot stream chunks.
 :::
 
@@ -750,17 +748,17 @@ mode**, because the ECS gateway is a REST API that streams rather than an HTTP A
 
 | Class | Container | Role |
 |-------|-----------|------|
-| `IOHandler` | IO container | Entrypoint (`IOHandler.run()` in REST modes; `AWSWebsocketAPI.run()` hands off to it in `async` mode): starts Thread 1 (REST/WebSocket API) + Thread 2 (`ResponseHandler`) via `ThreadRunner` |
+| `IOHandler` | IO container | Entrypoint (`IOHandler.run()` in REST modes; `AWSWebsocketAPI.run()` hands off to it in the websocket modes): starts Thread 1 (REST/WebSocket API) + Thread 2 (`ResponseHandler`) via `ThreadRunner` |
 | `RequestHandler` | IO container / Thread 1 (REST modes) | Shared pipeline handler. FastAPI: `POST /api/v1/chat` enqueues; `GET /api/v1/chat?request_id=...&session_id=...` polls (query params only, no path segment) |
-| `ECSWebSocketRequestHandler` / `ECSWebSocketSystemRequestHandler` | IO container / Thread 1 (WebSocket mode) | Chat + custom routes, and `$connect`/`$disconnect`/`$default` respectively: see [WebSocket (Async) Mode in ECS](#websocket-async-mode-in-ecs) |
-| `ResponseHandler` | IO container / Thread 2 | Shared pipeline class; runs `output.no_of_consumers` (default 2) threads polling Output Queue → response store, or a WebSocket push in `async` mode |
-| `AgentRunner` | Agent Runner container | Shared pipeline class; runs `input.no_of_consumers` (default 5) threads polling Input Queue, running the agent, sending to Output Queue. Dispatches to `StreamAgentRunner` (`delta`) or `RealtimeAgentRunner` (`realtime`) |
+| `ECSWebSocketRequestHandler` / `ECSWebSocketSystemRequestHandler` | IO container / Thread 1 (WebSocket mode) | Chat + custom routes, and `$connect`/`$disconnect`/`$default` respectively: see [WebSocket Modes in ECS](#websocket-modes-in-ecs) |
+| `ResponseHandler` | IO container / Thread 2 | Shared pipeline class; runs `output.no_of_consumers` (default 2) threads polling Output Queue → response store, or a WebSocket push in the websocket modes |
+| `AgentRunner` | Agent Runner container | Shared pipeline class; runs `input.no_of_consumers` (default 5) threads polling Input Queue, running the agent, sending to Output Queue. Dispatches to `StreamAgentRunner` (the streaming modes) or `RealtimeAgentRunner` (`realtime`) |
 | `ECSSQSConsumer` | custom consumers | Extends `RawQueueConsumer`; spins up `num_consumers` poll-loop threads via `ThreadRunner`, with the shared `ConsumerLoop` (`agentkernel.pipeline.consumer`) machinery. No longer used by the built-in ECS containers; kept as a base for your own SQS consumers |
 | `ConsumerLoop` | shared (pipeline) | The generic consumer machinery every transport uses: batch fetch, receive-count check, permanent-failure-then-ack flow, `ThreadRunner` wiring |
 | `RawQueueConsumer` | shared (Lambda + ECS) | Internal abstract base (`deployment/aws/core/raw_queue_consumer.py`) declaring `poll`, `process_message`, `on_permanent_failure`, `delete_message`; also the base of `LambdaSQSConsumer` (the Lambda-side equivalent, which leaves `poll`/`delete_message` unimplemented since the SQS Event Source Mapping handles those for Lambda) |
 | `ThreadRunner` | both | Runs N callables as peer threads; on a crash it either exits immediately or, if the failing task opts into `graceful=True` (the SQS consumer pools do), sets a shared `shutdown_event` and waits for sibling tasks in that same `run()` call to finish before calling `os._exit(1)` |
 
-### Request Flow: REST Sync
+### Request Flow: `rest`
 
 ```mermaid
 sequenceDiagram
@@ -786,9 +784,9 @@ sequenceDiagram
     T1-->>C: 200 JSON on same connection (504 on timeout)
 ```
 
-### Request Flow: REST Async
+### Request Flow: `rest_polling`
 
-Identical infrastructure to REST Sync. The difference is purely in `RequestHandler`:
+Identical infrastructure to `rest`. The difference is purely in `RequestHandler`:
 
 - `POST /api/v1/chat` returns **202 Accepted** with a `request_id` immediately after
   enqueuing (Thread 1 does not wait on DynamoDB).
@@ -797,9 +795,9 @@ Identical infrastructure to REST Sync. The difference is purely in `RequestHandl
   nothing is there yet (`session_id` is optional and used only for logging, not validated
   against the stored reply).
 
-### WebSocket (Async) Mode in ECS
+### WebSocket Modes in ECS
 
-Set `execution_mode = "async"` (with `queue_mode = true`, and `message_type = "delta"` for
+Set `execution_mode = "websocket"` (with `queue_mode = true`, or `"websocket_streaming"` for
 chunk-by-chunk delivery) to combine the queue
 pipeline above with a WebSocket API Gateway instead of the REST API gateway:
 
@@ -808,26 +806,26 @@ pipeline above with a WebSocket API Gateway instead of the REST API gateway:
    `identity` block is mandatory in this mode) and stores the principal, keyed `user_id` (its
    subject) ↔ `connection_id`, in a DynamoDB connections table.
 2. A `chat` frame (`{"route": "chat", "body": {...}}`) is enqueued to the Input Queue exactly
-   like REST Async: the framework never runs the agent inline in this mode.
-3. `AgentRunner` processes it with `message_type: complete` exactly as in REST modes, then forwards the
-   connection's `endpoint_url` as a custom SQS attribute to the Output Queue. With `message_type: delta`,
+   like `rest_polling`: the framework never runs the agent inline in this mode.
+3. `AgentRunner` processes it under `websocket` exactly as in REST modes, then forwards the
+   connection's `endpoint_url` as a custom SQS attribute to the Output Queue. Under `websocket_streaming`,
    `AgentRunner.run()` dispatches to `StreamAgentRunner` instead: it runs the agent via
    `ChatService.process_stream_chat_sync()` and sends **one Output Queue message per streamed
    chunk** (each carrying the forwarded `endpoint_url`), instead of one message for the full
    reply.
-4. `ResponseHandler` branches on `execution.mode` and `message_type`: `complete` pushes a `CHAT_RESPONSE` over the
+4. `ResponseHandler` branches on `execution.mode`: `websocket` pushes a `CHAT_RESPONSE` over the
    WebSocket connection via `PostToConnection` (through `AWSWebSocketHandler`, using the DynamoDB
-   connection table `$connect` writes); `delta` pushes each Output Queue message as its
+   connection table `$connect` writes); `websocket_streaming` pushes each Output Queue message as its
    own `STREAM_CHUNK` (using the forwarded `endpoint_url` + `user_id`), terminated by a chunk with
-   `"done": true`. Neither message type falls back to the response store: that path only runs for
-   `rest_sync`/`rest_async`.
+   `"done": true`. Neither mode falls back to the response store: that path only runs for
+   `rest`/`rest_polling`.
 5. Custom routes (registered with `AWSWebsocketAPI.register`) bypass the queue entirely: they
    are answered directly by Thread 1, the same as chat frames in direct (non-queue) WebSocket
    mode.
 
 Direct (non-queue) WebSocket mode works the same way minus the queue hop: `chat` runs the agent
 inline via `ChatService` and the reply is pushed immediately, no `AgentRunner` or Output Queue
-involved. With `message_type: delta`, direct-mode chat runs
+involved. Under `websocket_streaming`, direct-mode chat runs
 `ChatService.process_stream_chat_async()` and broadcasts each chunk as it's produced instead of
 waiting for the full reply.
 
@@ -841,7 +839,7 @@ for the direct-mode variant).
 
 ### Entrypoint Code
 
-**IO container, `app_rest_service.py`** (no agent definitions; in `async` mode call
+**IO container, `app_rest_service.py`** (no agent definitions; in the websocket modes call
 `AWSWebsocketAPI.run()` from `agentkernel.aws` instead):
 
 ```python
@@ -943,7 +941,7 @@ this automatically. See the [AWS Containerized deployment docs](../deployment/aw
 | `nats` (recommended on-prem) | ✅ | JetStream work-queue streams, partitioned per-session ordering, server-side delivery counts and dedup. Needs the `nats` extra and an `execution.queues.nats` block |
 | `pubsub` | ✅ | Google Cloud Pub/Sub: ordering keys for per-session order, delivery counts and dedup in a key store, dead-letter topics, pull consumer plus a push receiver for Cloud Run. Needs the `pubsub` extra and an `execution.queues.pubsub` block; see [Running Queue Mode on Google Cloud Pub/Sub](#running-queue-mode-on-google-cloud-pubsub) |
 | `servicebus` | ✅ | Azure Service Bus session queues: per-session ordering, server-side delivery counts and dedup, managed identity. Needs the `azure` extra; see [Running Queue Mode on Azure Service Bus](#running-queue-mode-on-azure-service-bus) |
-| WebSocket delivery (`async`, `complete` or `delta`) | ✅ | Gateway tier (`WebSocketGateway.run()`, authenticating the handshake through the `identity` block; co-hosted by `IOHandler` on `in_memory`) + session-backed shared connection store; see [WebSocket Delivery on the Pipeline](#websocket-delivery-on-the-pipeline-async) |
+| WebSocket delivery (`websocket`, `websocket_streaming`) | ✅ | Gateway tier (`WebSocketGateway.run()`, authenticating the handshake through the `identity` block; co-hosted by `IOHandler` on `in_memory`) + session-backed shared connection store; see [WebSocket Delivery on the Pipeline](#websocket-delivery-on-the-pipeline) |
 | Kubernetes Helm chart (baremetal + EKS) | ✅ | Two-Deployment topology (io-handler + agent-runner, optional ws-gateway), KEDA queue-depth autoscaling, NACK/Strimzi-provisioned brokers; see [On-Prem / Kubernetes](../deployment/onprem-kubernetes) |
 
 **AWS deployment components:**
@@ -956,5 +954,5 @@ this automatically. See the [AWS Containerized deployment docs](../deployment/aw
 | Output Queue Consumer | ✅ `modules/response-handler/` (separate Lambda) | ✅ `ResponseHandler` (Thread 2 in IO container) |
 | DynamoDB Response Store | ✅ serverless stack | ✅ containerized stack |
 | Thread management | N/A | ✅ `ThreadRunner` (`deployment/common/thread_runner.py`) |
-| WebSocket Mode (`async`) | ✅ `modules/websocket-api-gateway/` + `modules/ws-connection-handler/` | ✅ WebSocket API Gateway + VPC Link V1/NLB + DynamoDB connections table (`api_gateway_ws.tf`); direct and queue variants both supported |
-| Streaming (`async` + `message_type: delta`) | ✅ `ServerlessStreamAgentRunner` → one SQS message per chunk → WebSocket `STREAM_CHUNK` | ✅ `StreamAgentRunner` → one SQS message per chunk → WebSocket `STREAM_CHUNK` (queue mode); `ChatService.process_stream_chat_async` inline (direct mode) |
+| WebSocket modes | ✅ `modules/websocket-api-gateway/` + `modules/ws-connection-handler/` | ✅ WebSocket API Gateway + VPC Link V1/NLB + DynamoDB connections table (`api_gateway_ws.tf`); direct and queue variants both supported |
+| Streaming (`websocket_streaming`) | ✅ `ServerlessStreamAgentRunner` → one SQS message per chunk → WebSocket `STREAM_CHUNK` | ✅ `StreamAgentRunner` → one SQS message per chunk → WebSocket `STREAM_CHUNK` (queue mode); `ChatService.process_stream_chat_async` inline (direct mode) |

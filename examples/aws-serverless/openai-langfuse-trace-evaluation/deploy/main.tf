@@ -14,7 +14,7 @@ module "serverless_agents" {
   product_display_name = "AK OpenAI Langfuse Trace Evaluation Serverless Example"
 
   queue_mode     = true
-  execution_mode = "rest_sync"
+  execution_mode = "rest"
 
   # Session and response stores use the base deployment's Redis cluster (config.yaml)
   create_redis_cluster        = false

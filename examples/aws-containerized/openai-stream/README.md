@@ -1,15 +1,15 @@
 # Open Agent Kernel running OpenAI Agents SDK based agents in AWS ECS over WebSocket (no queue, streaming)
 
 This package demonstrates Open Agent Kernel running agents built with the OpenAI Agents SDK, deployed
-on AWS ECS and exposed over a **WebSocket API in direct (non-queue) mode, with `async` + `delta`** —
+on AWS ECS and exposed over a **WebSocket API in direct (non-queue) mode, with `websocket_streaming`** —
 the agent runs inline in the same container that handles the WebSocket connection, and its reply
 is delivered token-by-token as a sequence of `STREAM_CHUNK` messages instead of one final
 `CHAT_RESPONSE`.
 
-- `openai-websocket` (direct WebSocket mode, `async`) — see that example for the auth/wire-protocol
-  basics of non-streaming direct mode; this one is identical except for `execution.message_type` and
+- `openai-websocket` (direct WebSocket mode, `websocket`) — see that example for the auth/wire-protocol
+  basics of non-streaming direct mode; this one is identical except for `execution.mode` and
   the streamed reply
-- `openai-stream-queue-mode` (queue-based WebSocket mode, `async` + `delta`) — see that example if you need the Agent
+- `openai-stream-queue-mode` (queue-based WebSocket mode, `websocket_streaming`) — see that example if you need the Agent
   Runner to scale independently of ingress; this one trades that horizontal scalability for lower
   latency and a single container to operate
 
@@ -22,8 +22,8 @@ Unlike the queue-based streaming example, there is only **one** ECS service here
   message, terminated by a chunk with `"done": true`.
 
 No application code changes are needed to go from complete to delta replies in direct mode — `app.py`
-is identical to `openai-websocket`'s; only `config.yaml` (`execution.message_type: delta`) and
-`deploy/main.tf` (`message_type = "delta"`) differ.
+is identical to `openai-websocket`'s; only `execution.mode` differs, in `config.yaml` and in
+`deploy/main.tf`.
 
 ## Deployed Resources
 
@@ -154,11 +154,11 @@ shows an Auth0 block. No code changes: the handshake is the framework's.
 
 ## Execution mode
 
-`config.yaml` sets `execution.mode: async` and `execution.message_type: delta`. There is no REST
-response store in WebSocket (`async`) mode — replies are always pushed over the connection, never
-polled. `deploy/main.tf` also sets `message_type = "delta"`, which Terraform injects as
-`AK_EXECUTION__MESSAGE_TYPE` and which overrides `config.yaml`. To deliver the full agent reply as
-one `CHAT_RESPONSE` message instead, remove `message_type` (or set it to `complete`) in both files —
+`config.yaml` sets `execution.mode: websocket_streaming`. There is no REST
+response store in the WebSocket modes — replies are always pushed over the connection, never
+polled. `deploy/main.tf` sets the same `execution_mode = "websocket_streaming"`, which Terraform
+injects as `AK_EXECUTION__MODE` and which overrides `config.yaml`. To deliver the full agent reply
+as one `CHAT_RESPONSE` message instead, use `websocket` in both files —
 see [`openai-websocket`](../openai-websocket).
 
 ## Prerequisites

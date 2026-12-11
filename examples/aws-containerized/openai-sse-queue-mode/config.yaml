@@ -8,10 +8,9 @@ session:
     table_name: "ak-oai-sse-q-dev-session_store"
 
 execution:
-  # SSE: the chat route answers text/event-stream instead of JSON. rest_sync is what makes the
-  # request wait for the reply; delta is what makes the reply arrive chunk by chunk.
-  mode: rest_sync
-  message_type: delta
+  # SSE: the chat route answers text/event-stream instead of JSON, the reply arriving chunk by
+  # chunk on the connection the caller is already holding.
+  mode: rest_streaming
   queues:
     # The transport every component of this deployment runs on. Mandatory: the queue URLs
     # below are injected per component, so only this declaration tells each process which

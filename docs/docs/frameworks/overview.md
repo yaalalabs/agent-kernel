@@ -41,7 +41,7 @@ Not every OAK capability is available on every framework:
 
 | Capability | OpenAI Agents | CrewAI | LangGraph | Google ADK | Smolagents | Pydantic AI | MAF | Claude Agent SDK |
 |------------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| Token streaming (`execution.message_type: delta`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Token streaming (a streaming `execution.mode`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Structured output (`AgentReplyAny`) | ✅ `output_type` | ✅ module-level `output_pydantic`/`output_json` | ✅ `response_format` | ✅ `output_schema` | ✅ dict/Pydantic `final_answer` | ✅ `output_type` | ✅ `options["response_format"]` | ✅ `output_format` |
 | Portable tools (`ToolBuilder`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Multimodal attachments | ✅ | ✅* | ✅* | ✅ | ✅* | ✅* | ✅* | ✅* |

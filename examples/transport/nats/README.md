@@ -110,7 +110,7 @@ Delete a consumer and start again to see the failure message.
 uv run pytest -s
 ```
 
-The suite brings the stack up, starts both processes, exercises `rest_sync` including a multi-turn
+The suite brings the stack up, starts both processes, exercises `rest` including a multi-turn
 session, checks that both streams exist with one consumer per partition, and then feeds the runner
 a message it cannot parse to prove the retry and termination path against a real server: it asserts
 the wire shape while the message lingers through its retries, then that JetStream removes it once

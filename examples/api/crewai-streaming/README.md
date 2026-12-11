@@ -1,7 +1,7 @@
 # Agent Kernel streaming CrewAI Agents over SSE
 
 This package contains a demo of Agent Kernel streaming a CrewAI agent's response as it is produced.
-With `execution.mode: rest_sync` and `execution.message_type: delta` in `config.yaml`,
+With `execution.mode: rest_streaming` in `config.yaml`,
 `POST /api/v1/chat` returns a Server-Sent Events (SSE) stream instead of a single JSON body — each
 frame carries one typed **stream event** as the model produces it, driven by `CrewAIRunner.stream()`
 (CrewAI's `Crew(stream=True)` / `kickoff_async()` under the hood).
@@ -47,5 +47,5 @@ final `done` frame.
 
 CrewAI's streaming API exposes text and tool-call fragments but no tool result. A crew that calls a
 tool therefore streams `tool_call_start`, `tool_call_args` and `tool_call_end`; no
-`tool_call_result` frame is emitted. Structured output remains a non-streaming feature — use the
-default `execution.message_type: complete` when you need an `AgentReplyAny`.
+`tool_call_result` frame is emitted. Structured output remains a non-streaming feature — use a whole-reply mode such as
+`execution.mode: rest` when you need an `AgentReplyAny`.

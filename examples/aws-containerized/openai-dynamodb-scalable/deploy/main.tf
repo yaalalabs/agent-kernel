@@ -37,7 +37,7 @@ module "containerized_agents" {
   # ---- Queue Mode ----
   # Enable queue-based execution for scalable, async processing
   queue_mode     = true
-  execution_mode = "rest_sync" # "rest_sync" | "rest_async"
+  execution_mode = "rest" # "rest" | "rest_streaming" | "rest_polling"
 
   # ---- Secret Resolution ----
   # Grants ssm:GetParameter on /ak/<prefix>/* and injects AK_SECRET__PREFIX, so the agent runner

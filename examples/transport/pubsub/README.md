@@ -112,7 +112,7 @@ python pubsub_tester.py provision                   # create the objects explici
 uv run pytest -s
 ```
 
-The suite brings the stack up, starts both processes, exercises `rest_sync` including a multi-turn
+The suite brings the stack up, starts both processes, exercises `rest` including a multi-turn
 session, checks the topics and subscriptions that were provisioned, and then feeds the runner a
 message it cannot parse to prove the retry and dead-letter path: the message is retried
 `max_receive_count` times and then copied to `agent-input-dlq` with an `ak-error` attribute. It

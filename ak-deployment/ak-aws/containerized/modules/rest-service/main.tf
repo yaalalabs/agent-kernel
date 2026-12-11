@@ -50,15 +50,16 @@ locals {
         AK_EXECUTION__RESPONSE_STORE__VALKEY__URL = var.valkey_url
       } : {},
     ) : {},
-    # WebSocket mode (async) — push responses over the connection
+    # The mode is injected in every mode: it is the whole reply contract since #1045, so a
+    # REST mode that only lived in the image's config.yaml would ignore execution_mode here.
+    {
+      AK_EXECUTION__MODE = var.execution_mode
+    },
+    # WebSocket modes additionally need the connection table and the management endpoint.
     var.websocket_mode ? {
-      AK_EXECUTION__MODE                             = var.execution_mode
       AK_WEBSOCKET_API__CONNECTION_TABLE__TABLE_NAME = var.websocket_connections_table_name
       AK_WEBSOCKET_API__ENDPOINT_URL                 = var.websocket_endpoint_url
     } : {},
-    var.message_type != null ? {
-      AK_EXECUTION__MESSAGE_TYPE = var.message_type
-    } : {}
   )
 
   alb_security_group_id         = var.alb_security_group_id != null ? var.alb_security_group_id : aws_security_group.ecs_alb[0].id

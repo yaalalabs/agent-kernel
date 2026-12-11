@@ -16,7 +16,7 @@ schedule:
 # queue-mode pipeline. With the in_memory transport all five components run in this one process —
 # which is what makes the local provider usable here; a broker transport would split them.
 execution:
-  mode: rest_sync
+  mode: rest
   queues:
     type: in_memory
 

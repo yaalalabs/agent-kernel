@@ -155,7 +155,7 @@ Add `examples/transport/<name>/`: a two-process app (`IOHandler.run()` / `AgentR
 behind one `app.py`), a `config.yaml` with commented tuning values, a docker compose stack
 with a healthcheck (the CI job relies on `up -d --wait <service>`), a `<name>_tester.py`
 harness (bring the stack up, provision what OAK deliberately does not, inspect
-queues), and an `app_test.py` covering rest_sync, a multi-turn session, and the
+queues), and an `app_test.py` covering rest, a multi-turn session, and the
 retry-to-permanent-failure path. Register it in `.github/test-config.yaml` under the
 containerized e2e tests.
 

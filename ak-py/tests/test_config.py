@@ -36,7 +36,7 @@ from agentkernel.core.config import (
     _ThreadValkeyConfig,
     _ToolPolicyConfig,
 )
-from agentkernel.core.model import AccessLevel, ExecutionMode, ReplyMessageType
+from agentkernel.core.model import AccessLevel, ExecutionMode
 from agentkernel.core.util.factory import AKConfigError
 
 
@@ -170,7 +170,9 @@ def test_valkey_config_yaml_and_env_override(tmp_path, monkeypatch):
 
 
 def test_response_store_valkey_config(tmp_path, monkeypatch):
-    yaml_text = "execution:\n" "  mode: rest_async\n" "  response_store:\n" "    type: valkey\n" "    valkey:\n" "      url: valkey://example:6379\n"
+    yaml_text = (
+        "execution:\n" "  mode: rest_polling\n" "  response_store:\n" "    type: valkey\n" "    valkey:\n" "      url: valkey://example:6379\n"
+    )
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text(yaml_text)
     monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", str(cfg_path))
@@ -565,103 +567,122 @@ class TestA2UIConfig:
         assert config.a2ui.agents == ["expenses"]
 
 
-_MODES = [None, "rest_sync", "rest_async", "async", "realtime"]
-_REJECTED_PAIRS = {("rest_async", "delta"), ("realtime", "complete")}
+_MODES = ["rest", "rest_streaming", "rest_polling", "websocket", "websocket_streaming", "realtime"]
 
 
-class TestExecutionMessageType:
+class TestExecutionMode:
+    """One name per working reply mode; every removed spelling fails at load (#1045)."""
+
     @pytest.mark.parametrize("mode", _MODES)
-    @pytest.mark.parametrize("message_type", [None, "complete", "delta"])
-    def test_mode_message_type_matrix(self, mode, message_type):
-        data = {k: v for k, v in (("mode", mode), ("message_type", message_type)) if v is not None}
-        if (mode, message_type) in _REJECTED_PAIRS:
-            with pytest.raises(AKConfigError) as exc:
-                _ExecutionConfig(**data)
-            assert "execution.mode" in str(exc.value)
-            assert "execution.message_type" in str(exc.value)
-        else:
-            _ExecutionConfig(**data)
+    def test_every_name_is_accepted(self, mode):
+        assert _ExecutionConfig(mode=mode).mode.value == mode
 
     @pytest.mark.parametrize(
-        "mode, expected",
+        "mode, is_websocket, is_delta, is_sse",
         [
-            (None, ReplyMessageType.COMPLETE),
-            ("rest_sync", ReplyMessageType.COMPLETE),
-            ("rest_async", ReplyMessageType.COMPLETE),
-            ("async", ReplyMessageType.COMPLETE),
-            ("realtime", ReplyMessageType.DELTA),
+            (None, False, False, False),
+            ("rest", False, False, False),
+            ("rest_streaming", False, True, True),
+            ("rest_polling", False, False, False),
+            ("websocket", True, False, False),
+            ("websocket_streaming", True, True, False),
+            # Realtime streams, but has its own runner and delivery, so it is not a streaming mode.
+            ("realtime", False, False, False),
         ],
     )
-    def test_resolved_message_type_default(self, mode, expected):
+    def test_predicates(self, mode, is_websocket, is_delta, is_sse):
         config = _ExecutionConfig(mode=mode)
-        assert config.message_type is None
-        assert config.resolved_message_type == expected
-
-    @pytest.mark.parametrize(
-        "mode, message_type, is_websocket, is_delta, is_sse",
-        [
-            (None, None, False, False, False),
-            (None, "delta", False, True, True),
-            ("rest_sync", "complete", False, False, False),
-            ("rest_sync", "delta", False, True, True),
-            ("rest_async", "complete", False, False, False),
-            ("async", "complete", True, False, False),
-            ("async", "delta", True, True, False),
-            ("realtime", None, False, False, False),
-            ("realtime", "delta", False, False, False),
-        ],
-    )
-    def test_predicates(self, mode, message_type, is_websocket, is_delta, is_sse):
-        config = _ExecutionConfig(mode=mode, message_type=message_type)
         assert config.is_websocket is is_websocket
         assert config.is_delta is is_delta
         assert config.is_sse is is_sse
 
-    def test_rejected_pair_from_yaml_raises_ak_config_error(self, tmp_path, monkeypatch):
-        cfg_path = tmp_path / "config.yaml"
-        cfg_path.write_text("execution:\n  mode: rest_async\n  message_type: delta\n")
-        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", str(cfg_path))
-        with pytest.raises(AKConfigError):
-            AKConfig.get()
-
-    def test_env_vars_load_async_delta(self, monkeypatch):
+    def test_env_vars_load_websocket_streaming(self, monkeypatch):
         monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
-        monkeypatch.setenv("AK_EXECUTION__MODE", "async")
-        monkeypatch.setenv("AK_EXECUTION__MESSAGE_TYPE", "delta")
+        monkeypatch.setenv("AK_EXECUTION__MODE", "websocket_streaming")
         execution = AKConfig.get().execution
-        assert execution.mode == ExecutionMode.ASYNC
-        assert execution.message_type == ReplyMessageType.DELTA
+        assert execution.mode == ExecutionMode.WEBSOCKET_STREAMING
         assert execution.is_websocket and execution.is_delta
 
-    @staticmethod
-    def _assert_stream_migration(exc_info):
-        assert exc_info.type is AKConfigError
-        message = str(exc_info.value)
-        assert message == _ExecutionConfig.STREAM_MIGRATION_MESSAGE
-        assert "execution.mode: rest_sync and execution.message_type: delta" in message
-        assert "execution.mode: async and execution.message_type: delta" in message
-
-    def test_stream_mode_from_yaml_raises_migration_error(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("removed", sorted(_ExecutionConfig.REMOVED_MODES))
+    def test_every_removed_mode_from_yaml_names_its_replacement(self, removed, tmp_path, monkeypatch):
         cfg_path = tmp_path / "config.yaml"
-        cfg_path.write_text("execution:\n  mode: stream\n")
+        cfg_path.write_text(f"execution:\n  mode: {removed}\n")
         monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", str(cfg_path))
-        with pytest.raises(AKConfigError) as exc:
-            AKConfig.get()
-        self._assert_stream_migration(exc)
 
-    def test_stream_mode_from_env_raises_migration_error(self, monkeypatch):
-        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
-        monkeypatch.setenv("AK_EXECUTION__MODE", "stream")
         with pytest.raises(AKConfigError) as exc:
             AKConfig.get()
-        self._assert_stream_migration(exc)
+
+        assert removed in str(exc.value)
+        assert _ExecutionConfig.REMOVED_MODES[removed] in str(exc.value)
+
+    @pytest.mark.parametrize("removed", sorted(_ExecutionConfig.REMOVED_MODES))
+    def test_every_removed_mode_from_env_names_its_replacement(self, removed, monkeypatch):
+        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
+        monkeypatch.setenv("AK_EXECUTION__MODE", removed)
+
+        with pytest.raises(AKConfigError) as exc:
+            AKConfig.get()
+
+        assert removed in str(exc.value)
+        assert _ExecutionConfig.REMOVED_MODES[removed] in str(exc.value)
+
+    @pytest.mark.parametrize("removed, replacement", [("rest_sync", "rest_streaming"), ("async", "websocket_streaming")])
+    def test_an_ambiguous_old_name_offers_both_replacements(self, removed, replacement):
+        """`rest_sync` and `async` each meant two things; naming one would silently drop streaming."""
+        with pytest.raises(AKConfigError) as exc:
+            _ExecutionConfig(mode=removed)
+
+        assert replacement in str(exc.value)
+
+    def test_message_type_from_yaml_is_refused(self, tmp_path, monkeypatch):
+        cfg_path = tmp_path / "config.yaml"
+        cfg_path.write_text("execution:\n  mode: rest\n  message_type: delta\n")
+        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", str(cfg_path))
+
+        with pytest.raises(AKConfigError) as exc:
+            AKConfig.get()
+
+        assert str(exc.value) == _ExecutionConfig.MESSAGE_TYPE_REMOVED_MESSAGE
+
+    def test_message_type_from_the_environment_is_refused(self, monkeypatch):
+        """The load-bearing case: the model declares no such field, so only a `before` validator
+        sees the key at all. Without this check a stale AK_EXECUTION__MESSAGE_TYPE would be
+        dropped in silence and the deployment would quietly change behaviour."""
+        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
+        monkeypatch.setenv("AK_EXECUTION__MODE", "rest")
+        monkeypatch.setenv("AK_EXECUTION__MESSAGE_TYPE", "delta")
+
+        with pytest.raises(AKConfigError) as exc:
+            AKConfig.get()
+
+        assert str(exc.value) == _ExecutionConfig.MESSAGE_TYPE_REMOVED_MESSAGE
+
+    def test_an_explicitly_null_message_type_is_still_refused(self):
+        """The key's presence is what is refused: `message_type:` left empty is still a stale setting."""
+        with pytest.raises(AKConfigError):
+            _ExecutionConfig(mode="rest", message_type=None)
+
+    def test_message_type_is_reported_before_a_removed_mode(self):
+        """A config carrying both is told about the setting that no longer exists: that message
+        is the one explaining the new naming."""
+        with pytest.raises(AKConfigError) as exc:
+            _ExecutionConfig(mode="rest_sync", message_type="delta")
+
+        assert str(exc.value) == _ExecutionConfig.MESSAGE_TYPE_REMOVED_MESSAGE
+
+    def test_a_typo_is_left_to_pydantic_and_lists_every_valid_name(self):
+        """Not a removed name, so no migration message: the enum error already names the six."""
+        with pytest.raises(ValidationError) as exc:
+            _ExecutionConfig(mode="rest_syncc")
+
+        assert all(name in str(exc.value) for name in _MODES)
 
     def test_uppercase_stream_fails_as_unknown_mode(self):
         with pytest.raises(ValidationError):
             _ExecutionConfig(mode="STREAM")
 
-    def test_execution_mode_has_no_stream_member(self):
-        assert "stream" not in {m.value for m in ExecutionMode}
+    def test_execution_mode_has_no_removed_member(self):
+        assert {m.value for m in ExecutionMode}.isdisjoint(_ExecutionConfig.REMOVED_MODES)
 
 
 class TestIdentityConfig:

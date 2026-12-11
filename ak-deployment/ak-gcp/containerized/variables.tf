@@ -296,23 +296,12 @@ variable "queue_mode" {
 
 variable "execution_mode" {
   type        = string
-  description = "Invocation mode in queue mode (AK_EXECUTION__MODE): rest_sync (wait for the reply) or rest_async (submit, then poll GET on the chat endpoint)"
-  default     = "rest_sync"
+  description = "Invocation mode in queue mode (AK_EXECUTION__MODE): rest (wait for one reply), rest_streaming (SSE) or rest_polling (submit, then poll GET on the chat endpoint)"
+  default     = "rest"
 
   validation {
-    condition     = contains(["rest_sync", "rest_async"], var.execution_mode)
-    error_message = "execution_mode must be rest_sync or rest_async: async (WebSocket) and realtime replies are pushed to one instance, and Cloud Run instances are not individually addressable."
-  }
-}
-
-variable "message_type" {
-  type        = string
-  description = "Reply delivery in queue mode (AK_EXECUTION__MESSAGE_TYPE): complete, or delta for SSE under rest_sync. null leaves the app's own setting"
-  default     = null
-
-  validation {
-    condition     = var.message_type == null ? true : contains(["complete", "delta"], var.message_type)
-    error_message = "message_type must be complete or delta."
+    condition     = contains(["rest", "rest_streaming", "rest_polling"], var.execution_mode)
+    error_message = "execution_mode must be rest, rest_streaming or rest_polling: websocket and realtime replies are pushed to one instance, and Cloud Run instances are not individually addressable. rest_sync -> rest or rest_streaming; rest_async -> rest_polling; async -> websocket or websocket_streaming; stream was removed."
   }
 }
 

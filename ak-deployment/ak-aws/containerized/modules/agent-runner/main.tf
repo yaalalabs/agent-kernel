@@ -34,14 +34,11 @@ locals {
     var.ssm_enabled ? {
       AK_SECRET__PREFIX = var.prefix
     } : {},
-    # WebSocket mode (async) pushes replies over the connection. Realtime: the runner
-    # dispatches to the realtime runner, which forwards audio to the model sockets.
-    contains(["async", "realtime"], var.execution_mode) ? {
+    # The mode is injected in every mode (#1045): it selects the runner (streaming, realtime
+    # or whole-reply) and the delivery, so a REST mode must reach the runner too.
+    {
       AK_EXECUTION__MODE = var.execution_mode
-    } : {},
-    var.message_type != null ? {
-      AK_EXECUTION__MESSAGE_TYPE = var.message_type
-    } : {}
+    },
   )
 }
 

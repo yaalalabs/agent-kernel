@@ -20,10 +20,10 @@ def _traces(caplog, logger: str) -> list[tuple[TraceStage, str]]:
     return [(record.args[0], record.args[1]) for record in caplog.records if record.levelno == TRACE and record.name == logger]
 
 
-async def _enqueue_ws_chat(monkeypatch, caplog, message_type: str | None) -> dict:
+async def _enqueue_ws_chat(monkeypatch, caplog, mode: ExecutionMode) -> dict:
     config = SimpleNamespace(
         websocket_api=SimpleNamespace(endpoint_url=ENDPOINT_URL, connection_table=SimpleNamespace(table_name="t", ttl=3600)),
-        execution=_ExecutionConfig(mode=ExecutionMode.ASYNC, message_type=message_type),
+        execution=_ExecutionConfig(mode=mode),
         identity=None,
         registry=None,
     )
@@ -49,10 +49,10 @@ async def _enqueue_ws_chat(monkeypatch, caplog, message_type: str | None) -> dic
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("message_type", [None, "delta"])
-async def test_ws_enqueue(caplog, monkeypatch, message_type):
+@pytest.mark.parametrize("mode", [ExecutionMode.WEBSOCKET, ExecutionMode.WEBSOCKET_STREAMING])
+async def test_ws_enqueue(caplog, monkeypatch, mode):
     with caplog.at_level(TRACE, logger="ak"):
-        seen = await _enqueue_ws_chat(monkeypatch, caplog, message_type=message_type)
+        seen = await _enqueue_ws_chat(monkeypatch, caplog, mode)
 
     assert _traces(caplog, "ak.ecs.ws_handler") == [(TraceStage.REQUEST_HANDLER_START, "req-1"), (TraceStage.INPUT_ENQUEUED, "req-1")]
     # Each stage is traced before the work it names starts.

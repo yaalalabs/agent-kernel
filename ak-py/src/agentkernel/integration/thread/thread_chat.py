@@ -44,7 +44,7 @@ class AgentThreadRequestHandler(AgentRESTRequestHandler):
 
     Endpoints:
     - GET /api/v1/agents: List available agents
-    - POST /api/v1/chat: Run an agent with thread recording (SSE when execution.message_type is delta)
+    - POST /api/v1/chat: Run an agent with thread recording (SSE in rest_streaming mode)
     - POST /api/v1/chat-multipart: Same as /api/v1/chat with multipart file/image uploads
     - GET /api/v1/threads: List threads (see ThreadRESTRequestHandler)
     - GET /api/v1/threads/{session_id}: Get a thread with message history

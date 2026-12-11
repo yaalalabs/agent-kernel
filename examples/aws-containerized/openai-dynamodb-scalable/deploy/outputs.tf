@@ -1,5 +1,5 @@
 output "agent_invoke_url" {
-  description = "POST to this URL to chat with the agent (REST Sync queue mode)"
+  description = "POST to this URL to chat with the agent (rest queue mode)"
   value       = module.containerized_agents.agent_invoke_url
 }
 

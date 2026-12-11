@@ -172,8 +172,8 @@ shows an Auth0 block. No code changes: the handshake is the framework's.
 
 ## Execution mode
 
-`config.yaml` sets `execution.mode: async`, meaning the full agent reply is sent as one
-`CHAT_RESPONSE` message. Adding `execution.message_type: delta` delivers the reply token-by-token as a
+`config.yaml` sets `execution.mode: websocket`, meaning the full agent reply is sent as one
+`CHAT_RESPONSE` message. Switching to `websocket_streaming` delivers the reply token-by-token as a
 sequence of `STREAM_CHUNK` messages, terminated by a chunk with `"done": true` — see
 [`openai-stream`](../openai-stream) for the direct-mode streaming counterpart of this example, or
 [`openai-stream-queue-mode`](../openai-stream-queue-mode) if you need the Agent Runner to scale

@@ -22,9 +22,9 @@ def _reset_state():
     ThreadRunner.shutdown_event.clear()
 
 
-def _cfg(mode=None, message_type=None):
+def _cfg(mode=None):
     class _Cfg:
-        execution = _ExecutionConfig(mode=mode, message_type=message_type)
+        execution = _ExecutionConfig(mode=mode)
 
     return _Cfg
 
@@ -263,18 +263,18 @@ class TestStreamAgentRunner:
         assert "status_code" not in first.attributes
 
     def test_user_id_required_on_broker_transport(self, monkeypatch):
-        """async + delta chunks over a broker are WebSocket-delivered, so the WS-entered marker
+        """websocket_streaming chunks over a broker are WebSocket-delivered, so the WS-entered marker
         (the authenticated USER_ID attribute) must be present."""
-        monkeypatch.setattr("agentkernel.core.config.AKConfig.get", classmethod(lambda cls: _cfg("async", "delta")))
+        monkeypatch.setattr("agentkernel.core.config.AKConfig.get", classmethod(lambda cls: _cfg("websocket_streaming")))
         monkeypatch.setattr(QueueTransportFactory, "resolve_type", staticmethod(lambda: "kafka"))
         runner = StreamAgentRunner(transport=InMemoryTransport(), chat_service=MagicMock())
         with pytest.raises(ValueError, match="user_id"):
             runner.process(_input_msg(attributes={"request_id": "r1"}))
 
-    def test_rest_sync_delta_needs_no_user_id_on_broker_transport(self, monkeypatch):
-        """rest_sync + delta chunks go to the response store for SSE: a REST-entered message
+    def test_rest_streaming_needs_no_user_id_on_broker_transport(self, monkeypatch):
+        """rest_streaming chunks go to the response store for SSE: a REST-entered message
         carries no USER_ID and is valid."""
-        monkeypatch.setattr("agentkernel.core.config.AKConfig.get", classmethod(lambda cls: _cfg("rest_sync", "delta")))
+        monkeypatch.setattr("agentkernel.core.config.AKConfig.get", classmethod(lambda cls: _cfg("rest_streaming")))
         monkeypatch.setattr(QueueTransportFactory, "resolve_type", staticmethod(lambda: "kafka"))
         chat_service = MagicMock()
         chat_service.process_stream_chat_sync.return_value = iter([json.dumps({"delta": "hi"})])

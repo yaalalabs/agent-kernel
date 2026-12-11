@@ -1263,10 +1263,10 @@ listings, at the cost of deciding tool by tool.
 
 | Surface | Credential | Without a credential | Refused credential |
 | --- | --- | --- | --- |
-| REST chat (`/api/v1/chat`, `/api/v1/chat-multipart`; SSE with `execution.message_type: delta`) | `Authorization: Bearer` | Runs anonymous | `401` |
+| REST chat (`/api/v1/chat`, `/api/v1/chat-multipart`; SSE under `rest_streaming`) | `Authorization: Bearer` | Runs anonymous | `401` |
 | Conversation threads (`/api/v1/threads`, the thread chat routes) | `Authorization: Bearer` | `401 Authentication required`: a thread belongs to its principal and listing is scoped to the caller | `401` |
 | Scheduled tasks (`/api/v1/schedules`, a `schedule` block on a chat request) | `Authorization: Bearer` | `401` on the management routes; a chat request with a `schedule` block is `403` (scheduling requires an authenticated principal) | `401` |
-| WebSocket gateway (`/ws`: the Kubernetes gateway tier, single-process async mode) | `?token=<credential>` on the handshake | The socket is accepted, then closed with code `1008` and the reason `Authentication token is required` | Closed with `1008` and `Authentication failed` |
+| WebSocket gateway (`/ws`: the Kubernetes gateway tier, a single-process websocket mode) | `?token=<credential>` on the handshake | The socket is accepted, then closed with code `1008` and the reason `Authentication token is required` | Closed with `1008` and `Authentication failed` |
 | AWS ECS WebSocket and the Lambda `$connect` | `?token=<credential>` on the handshake | The handshake is refused: `401 Authentication token is required` | `401 Authentication failed` |
 | AG-UI | `Authorization: Bearer` | `401`: AG-UI runs an agent on a caller's behalf | `401` |
 | MCP | `Authorization: Bearer`, enforced by FastMCP | `401` once an `identity` block exists; open and anonymous without one. With an OpenID-family provider the `401` points at the RFC 9728 resource metadata for `mcp.url` ([MCP guide](../api/mcp-server.md)) | `401` |

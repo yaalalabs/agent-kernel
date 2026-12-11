@@ -117,7 +117,7 @@ deleted).
   `WebhookRESTRequestHandler`, because a platform token such as Teams' arrives in `Authorization`
   and the adapter's `verify` is the delivery's check; `PipelineWebSocketHandler`, whose handshake
   authenticates its own `?token=`; and `PushEndpointHandler`, which checks the shared push token, so
-  single-process async mode co-hosts `/ws` and `/internal/push` without the HTTP dependency). It
+  a single-process websocket mode co-hosts `/ws` and `/internal/push` without the HTTP dependency). It
   takes Starlette's `HTTPConnection`, so it serves WebSocket routes on a guarded router too: it sets
   `connection.state.principal` and a request-scoped contextvar read back by `current()` (the A2A
   executor's fallback), and answers an `AuthenticationError` with the public detail only, logging

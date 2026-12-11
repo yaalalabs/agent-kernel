@@ -25,13 +25,13 @@
       ]
     },
     {
-      "id": "deploy-aws-serverless-rest-async",
-      "name": "Deploy to AWS Lambda rest_async scalable mode",
-      "input": "Deploy to AWS Lambda in rest_async scalable mode with queue processing",
+      "id": "deploy-aws-serverless-rest-polling",
+      "name": "Deploy to AWS Lambda rest_polling scalable mode",
+      "input": "Deploy to AWS Lambda in rest_polling scalable mode with queue processing",
       "expected_outputs": [
         "yaalalabs/ak-serverless/aws",
         "queue_mode = true",
-        "execution_mode = \"rest_async\"",
+        "execution_mode = \"rest_polling\"",
         "request_handler",
         "agent_runner",
         "response_handler",
@@ -39,13 +39,13 @@
       ]
     },
     {
-      "id": "deploy-aws-serverless-rest-sync-scalable",
-      "name": "Deploy to AWS Lambda rest_sync scalable queue mode",
-      "input": "Deploy to AWS Lambda in rest_sync scalable mode",
+      "id": "deploy-aws-serverless-rest-scalable",
+      "name": "Deploy to AWS Lambda rest scalable queue mode",
+      "input": "Deploy to AWS Lambda in rest scalable mode",
       "expected_outputs": [
         "yaalalabs/ak-serverless/aws",
         "queue_mode = true",
-        "execution_mode = \"rest_sync\"",
+        "execution_mode = \"rest\"",
         "request_handler",
         "agent_runner",
         "response_handler",
@@ -53,11 +53,11 @@
       ]
     },
     {
-      "id": "deploy-aws-serverless-websocket-async",
-      "name": "Deploy to AWS Lambda async websocket mode",
-      "input": "Deploy to AWS Lambda async websocket mode",
+      "id": "deploy-aws-serverless-websocket",
+      "name": "Deploy to AWS Lambda websocket mode",
+      "input": "Deploy to AWS Lambda websocket mode",
       "expected_outputs": [
-        "execution_mode = \"async\"",
+        "execution_mode = \"websocket\"",
         "ws_connection_handler",
         "ws_routes",
         "queue_mode = true",
@@ -66,11 +66,10 @@
     },
     {
       "id": "deploy-aws-serverless-websocket-stream",
-      "name": "Deploy to AWS Lambda websocket mode with delta messages",
+      "name": "Deploy to AWS Lambda websocket_streaming mode",
       "input": "Deploy to AWS Lambda with WebSocket token streaming",
       "expected_outputs": [
-        "execution_mode = \"async\"",
-        "message_type",
+        "execution_mode = \"websocket_streaming\"",
         "ws_connection_handler",
         "ws_routes",
         "queue_mode = true",
@@ -80,7 +79,8 @@
       "must_not_contain": [
         "create_redis_response_store = true",
         "create_dynamodb_response_store = true",
-        "execution_mode = \"stream\""
+        "execution_mode = \"stream\"",
+        "message_type"
       ]
     },
     {
@@ -177,7 +177,7 @@
       "expected_outputs": [
         "yaalalabs/ak-containerized/aws",
         "from agentkernel.aws import AWSWebsocketAPI",
-        "execution_mode = \"async\"",
+        "execution_mode = \"websocket\"",
         "ws_chat_route",
         "ws_routes",
         "AWSWebsocketAPI.register",
@@ -211,7 +211,7 @@
     {
       "id": "deploy-authorization-every-process",
       "name": "Deploy an authorization policy to every process of a queued Lambda deployment",
-      "input": "Deploy my agents to AWS Lambda in rest_async queue mode, and only the ops group may use the deploy agent",
+      "input": "Deploy my agents to AWS Lambda in rest_polling queue mode, and only the ops group may use the deploy agent",
       "expected_outputs": [
         "yaalalabs/ak-serverless/aws",
         "queue_mode = true",
@@ -228,7 +228,7 @@
     {
       "id": "deploy-authorization-policy-engine",
       "name": "Deploy a Casbin policy to every process of a queued Lambda deployment",
-      "input": "Deploy my agents to AWS Lambda in rest_async queue mode. Who may use which agent is decided by our Casbin policy file",
+      "input": "Deploy my agents to AWS Lambda in rest_polling queue mode. Who may use which agent is decided by our Casbin policy file",
       "expected_outputs": [
         "yaalalabs/ak-serverless/aws",
         "queue_mode = true",

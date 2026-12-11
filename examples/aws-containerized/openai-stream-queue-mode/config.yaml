@@ -8,8 +8,7 @@ session:
     table_name: "ak-oai-ws-q-dev-stream-session_store"
 
 execution:
-  mode: async
-  message_type: delta
+  mode: websocket_streaming
   queues:
     # The transport every component of this deployment runs on. Mandatory: the queue URLs
     # below are injected per component, so only this declaration tells each process which

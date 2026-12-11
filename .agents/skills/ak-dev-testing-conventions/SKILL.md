@@ -199,7 +199,7 @@ but a `Mock()` config answers it with another `Mock` and the factory fails on it
 
 Never hand-build the `execution` block (`SimpleNamespace`, a plain class, or a `Mock`'s auto
 attributes) when the code under test reads it: call sites read the `_ExecutionConfig` properties
-(`is_websocket`, `is_delta`, `is_sse`, `resolved_message_type`), which a plain stub lacks
+(`is_websocket`, `is_delta`, `is_sse`), which a plain stub lacks
 (`AttributeError`) and a `Mock` answers truthily (every test silently takes the SSE path). Build a
 real `_ExecutionConfig` and set the nested blocks the test needs on it:
 
@@ -208,8 +208,7 @@ from agentkernel.core.config import _ExecutionConfig, _QueuesConfig, _ResponseSt
 
 config = Mock()
 config.execution = _ExecutionConfig(
-    mode=ExecutionMode.ASYNC,
-    message_type="delta",
+    mode=ExecutionMode.WEBSOCKET_STREAMING,
     queues=_QueuesConfig(type="sqs"),
     response_store=_ResponseStoreConfig(type="dynamodb"),
 )

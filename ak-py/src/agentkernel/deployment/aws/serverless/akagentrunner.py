@@ -31,7 +31,7 @@ class _ServerlessCredentials:
 
 class ServerlessAgentRunner(LambdaSQSConsumer):
     """
-    handle() dispatches to ServerlessStreamAgentRunner when execution.message_type is delta.
+    handle() dispatches to ServerlessStreamAgentRunner when execution.mode streams.
     """
 
     _log = logging.getLogger("ak.aws.agentrunner")
@@ -45,7 +45,7 @@ class ServerlessAgentRunner(LambdaSQSConsumer):
 
     @classmethod
     def handle(cls, event: dict, context) -> dict:
-        """Dispatch to ServerlessStreamAgentRunner when execution.message_type is delta."""
+        """Dispatch to ServerlessStreamAgentRunner when execution.mode streams."""
         if AKConfig.get().execution.is_delta:
             return ServerlessStreamAgentRunner.handle(event, context)
         return super().handle(event, context)
@@ -235,7 +235,7 @@ class ServerlessAgentRunner(LambdaSQSConsumer):
 
 class ServerlessStreamAgentRunner(LambdaSQSConsumer):
     """
-    Lambda SQS consumer that processes chat requests for async + delta (message_type delta).
+    Lambda SQS consumer that processes chat requests for websocket_streaming.
 
     Each streaming chunk from the agent is sent as a separate message to the output SQS queue.
     The ResponseHandler then broadcasts each chunk via WebSocket to the connected client.
@@ -300,7 +300,7 @@ class ServerlessStreamAgentRunner(LambdaSQSConsumer):
         if not request_id:
             raise ValueError("request_id is required")
         if not endpoint_url:
-            raise ValueError("endpoint_url is required for async + delta")
+            raise ValueError("endpoint_url is required for websocket_streaming")
 
         record_attributes = {
             "message_group_id": attributes["MessageGroupId"],
@@ -356,7 +356,7 @@ class ServerlessStreamAgentRunner(LambdaSQSConsumer):
     @classmethod
     def process_message(cls, record: dict) -> None:
         """
-        Process a single SQS record for async + delta: invoke the chat service and send
+        Process a single SQS record for websocket_streaming: invoke the chat service and send
         each yielded chunk as a separate message to the output queue.
 
         :param record: SQS record (``dict``) containing the chat request payload

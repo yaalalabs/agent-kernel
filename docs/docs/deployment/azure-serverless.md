@@ -7,7 +7,7 @@ sidebar_position: 5
 Deploy agents to Azure Functions for auto-scaling, serverless execution.
 
 :::note Supported execution modes
-Azure Functions supports **synchronous REST** execution (`AzureFunctions.handler` processes one request per invocation and returns a single JSON response). Queue-based execution modes (`rest_sync`/`rest_async`), WebSocket delivery, and token streaming are currently AWS-only; see the [Deployment Overview](./overview#execution-modes) for the full protocol matrix. If you need SSE streaming on Azure, use [Azure Container Apps](./azure-containerized), which runs the built-in REST server.
+Azure Functions supports **synchronous REST** execution (`AzureFunctions.handler` processes one request per invocation and returns a single JSON response). Queue-based execution modes (`rest`/`rest_polling`), WebSocket delivery, and token streaming are currently AWS-only; see the [Deployment Overview](./overview#execution-modes) for the full protocol matrix. If you need SSE streaming on Azure, use [Azure Container Apps](./azure-containerized), which runs the built-in REST server.
 :::
 
 ## Architecture

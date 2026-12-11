@@ -78,9 +78,15 @@ jobs:
           done
           echo "--- websocket mode"
           out=$(helm template smoke "$CHART_DIR" -f "$CHART_DIR/values-baremetal.yaml" \
-            --set execution.mode=async --set execution.messageType=delta --set wsGateway.enabled=true \
+            --set execution.mode=websocket_streaming --set wsGateway.enabled=true \
             --set wsGateway.auth.token=render --set keda.enabled=true)
-          grep -q 'AK_EXECUTION__MESSAGE_TYPE: "delta"' <<<"$out"
+          grep -q 'AK_EXECUTION__MODE: "websocket_streaming"' <<<"$out"
+          echo "--- removed execution settings are refused (#1045)"
+          for bad in "execution.mode=async" "execution.mode=rest_sync" "execution.messageType=delta"; do
+            if helm template smoke "$CHART_DIR" --set "$bad" >/dev/null 2>&1; then
+              echo "$bad should have failed the render"; exit 1
+            fi
+          done
           echo "--- kafka mode"
           helm template smoke "$CHART_DIR" \
             --set transport.type=kafka --set kafka.enabled=true --set nats.enabled=false \
@@ -117,7 +123,7 @@ jobs:
           grep -q 'mountPath: /var/run/secrets/agentkernel/slack-credentials' <<<"$io"
           echo "--- secretStore: websocket tier never mounts"
           ws=$(helm template smoke "$CHART_DIR" -f "$CHART_DIR/values-baremetal.yaml" "${STORE[@]}" \
-            --set execution.mode=async --set wsGateway.enabled=true --set wsGateway.auth.token=render \
+            --set execution.mode=websocket --set wsGateway.enabled=true --set wsGateway.auth.token=render \
             --show-only templates/deployment-ws-gateway.yaml)
           if grep -q '/var/run/secrets/agentkernel' <<<"$ws"; then echo "ws-gateway must not mount"; exit 1; fi
           echo "--- secretStore: expected failures"

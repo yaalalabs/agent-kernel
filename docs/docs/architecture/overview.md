@@ -266,7 +266,7 @@ sequenceDiagram
 
 - Each `StreamChunk` carries `delta`, `event`, `done`, `error`, and `session_id` fields. `delta` is populated only when `event` is a `TextDelta`; every other event type (message/step boundaries, tool calls, reasoning) is carried in `event` alone.
 - Post-hooks see **every** event via `on_stream_event()` — tool arguments and results included — and can rewrite one in place, return `None` to drop it, or return a list to emit several in its place. Raising `StreamHalt` ends the run.
-- Delivery depends on the mode: `rest_sync` serves chunks as **Server-Sent Events** (`text/event-stream`) on the REST API; `async` pushes each chunk as a separate `STREAM_CHUNK` WebSocket message on AWS serverless and AWS ECS containerized (optionally through SQS queues).
+- Delivery depends on the mode: `rest_streaming` serves chunks as **Server-Sent Events** (`text/event-stream`) on the REST API; the websocket modes push each chunk as a separate `STREAM_CHUNK` WebSocket message on AWS serverless and AWS ECS containerized (optionally through SQS queues).
 - All built-in framework adapters stream natively as OAK `StreamEvent`s; see [Framework Runners](../core-concepts/runner#framework-runners) for the per-adapter mapping.
 
 See [Execution Flow](./execution-flow) for the full request lifecycle including the queue-based and WebSocket paths.
@@ -325,7 +325,7 @@ graph LR
     OQ --> RSH[Response Handler]
     RSH --> RS[(Response Store<br/>in-memory / Redis / Valkey / DynamoDB)]
     RSH -. WebSocket push .-> CL
-    RS -. rest_sync wait / rest_async poll .-> RH
+    RS -. rest wait / rest_polling poll .-> RH
 
     style RH fill:#FF5E32,stroke:#fff,stroke-width:2px,color:#02284F
     style AR fill:#FF5E32,stroke:#fff,stroke-width:2px,color:#02284F
@@ -374,9 +374,9 @@ constructed with explicit handlers (the thread handler, messaging integrations, 
 and the `AgentService` client (the CLI) keep their direct execution paths. A2A and MCP always run
 through the pipeline: with A2A or agent-exposing MCP enabled, an entry point that starts no agent
 runner refuses to start. The client
-receives the reply either by **polling** the response store (`rest_sync` waits server-side,
-`rest_async` polls with a `request_id`), by **SSE** (`rest_sync` with `message_type: delta` on the REST
-surface), or by **WebSocket push** (`async`, with `message_type` `complete` or `delta`, on AWS today).
+receives the reply either by **polling** the response store (`rest` waits server-side,
+`rest_polling` polls with a `request_id`), by **SSE** (`rest_streaming` on the REST
+surface), or by **WebSocket push** (`websocket` or `websocket_streaming`, on AWS today).
 
 This decouples request ingestion from agent execution so each scales, fails, and recovers on its
 own terms.

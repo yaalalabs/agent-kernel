@@ -48,7 +48,7 @@ sequenceDiagram
   validates the bearer token: `static` for demos, `oidc` for Auth0, Keycloak, Okta and any other OIDC
   issuer, `cognito`, `entra`, `firebase`, or your own `IdentityProvider`. See
   [Identity and Access](./identity-and-access.md).
-- **Streaming included**: with `execution.message_type: delta`, the user message is recorded before the stream
+- **Streaming included**: with a streaming `execution.mode`, the user message is recorded before the stream
   starts and the assistant message is assembled from the streamed deltas on completion.
 
 :::caution Platform scope
