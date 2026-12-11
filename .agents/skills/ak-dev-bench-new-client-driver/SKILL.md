@@ -28,8 +28,9 @@ A new mode × message type is:
    (see `ak-dev-bench-new-host`, Step 2).
 
 Names: `mode` and `message_type` are lowercase with **no `-`** (they are parts of the `-`-split deployment id and of
-the deployment folder name). `mode` is AK's execution mode (`async`, `sync`, ...); `message_type` is the reply shape
-(`complete`, `delta`, ...).
+the deployment folder name). `mode` and `message_type` are the harness's own labels for the transport and the reply shape (`async` + `complete`,
+...); they are not AK config keys. AK has one `execution.mode` name per reply mode (`websocket`, `websocket_streaming`,
+`rest_polling`, ... since #1045) and no `execution.message_type`, so the deployment folder maps its labels onto one of those names.
 
 ## Step 0: Research the mode (before any code)
 
