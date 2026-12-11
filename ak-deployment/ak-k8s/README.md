@@ -91,10 +91,11 @@ shared image whose per-Deployment `command` selects the entry file.
 | agent-runner | `python app_agent_runner.py` | registers your agent modules, then `AgentRunner.run()` |
 | ws-gateway | `python app_ws_gateway.py` | `WebSocketGateway.run()`; authenticates each handshake's `?token=` through the `identity` block in `config.yaml` and refuses to start without one |
 
-Your `config.yaml` (baked into the image) declares what runs: `execution.mode`, agents,
-logging. The chart injects where it runs as environment variables, which override the
+Your `config.yaml` (baked into the image) declares what runs: agents, logging. The chart
+injects where it runs, and the execution mode, as environment variables, which override the
 corresponding `config.yaml` fields (the same app/infra split the ECS Terraform deployment
-uses):
+uses). Set `execution.mode` in your values to the mode your app expects: it is always
+injected, defaults to `rest`, and wins over `execution.mode` in `config.yaml`:
 
 | Variable | Source |
 |---|---|

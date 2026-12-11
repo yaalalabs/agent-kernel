@@ -1111,12 +1111,16 @@ The two pairs that no transport could deliver — `rest_async` + `delta` and `re
 so move them together. A `main.tf` using a new name against an older published module version is
 rejected at `terraform plan`.
 
-**On AWS ECS, set `execution_mode` in your tfvars.** The ECS modules now inject
-`AK_EXECUTION__MODE` in every mode, where they previously injected it only for the WebSocket and
-realtime ones, so the Terraform value wins over `config.yaml` as it already did on Lambda, Cloud
-Run and the Helm chart. Its default is `rest`: a deployment that set `execution.mode:
-rest_streaming` in `config.yaml` and left `execution_mode` out of its tfvars would otherwise stop
-streaming on upgrade.
+**Set the mode in your deployment too, not only in `config.yaml`.** The AWS ECS and Lambda
+modules, the Cloud Run modules in queue mode and the Helm chart all inject `AK_EXECUTION__MODE`,
+which wins over `config.yaml`, and its default is `rest`. Set `execution_mode` in your tfvars, or
+`execution.mode` in your Helm values, to the same name as `config.yaml`. Streaming used to be
+settable in `config.yaml` alone, through `message_type: delta`, because these deployments injected
+a message type only when you set one. Now streaming is part of the mode name, so a deployment that
+leaves its mode at the default stops streaming on upgrade, with no error: `rest_streaming` turns
+into JSON replies and `websocket_streaming` into whole WebSocket messages. The ECS modules
+previously injected the mode only for the WebSocket and realtime modes; they now inject it in every
+mode.
 
 **Notes**:
 - Queues and response_store are required for the REST modes
