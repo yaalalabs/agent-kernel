@@ -36,9 +36,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  PROJECT_OWNER: yaalalabs
+  PROJECT_OWNER: ${{ github.repository_owner }}
   PROJECT_NUMBER: "3"
-  PROJECT_REPOSITORY: yaalalabs/agent-kernel
+  PROJECT_REPOSITORY: ${{ github.repository }}
   ITERATION_FIELD: Iteration
   STATUS_FIELD: Status
   DONE_STATUS: Done
@@ -66,7 +66,7 @@ jobs:
         with:
           app-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
-          owner: yaalalabs
+          owner: ${{ github.repository_owner }}
           repositories: |
             agent-kernel
 

@@ -1,12 +1,10 @@
 ---
 name: ak-dev-new-queue-transport
 description: >
-  Step-by-step guide for adding a new queue transport to Open Agent Kernel's execution pipeline.
-  Use this skill when you need to integrate a new message broker (beyond in_memory, SQS,
-  Kafka, NATS JetStream, Google Cloud Pub/Sub, and Azure Service Bus) behind the QueueTransport/TransportConsumer interface. Covers the
-  queue-semantics contract every transport must reproduce, factory registration, configuration
-  and extras, the QueueTransportContract test suite (fake and live-broker runs), the
-  transport example, and Helm chart wiring.
+  Step-by-step guide for adding a new queue transport to Open Agent Kernel's execution pipeline. Use
+  this skill when you need to integrate a new message broker (beyond in_memory, SQS, Kafka, NATS
+  JetStream, Google Cloud Pub/Sub, and Azure Service Bus) behind the
+  QueueTransport/TransportConsumer interface.
 license: Apache-2.0
 metadata:
   author: yaalalabs
@@ -33,7 +31,7 @@ increasing order of complexity:
 - `transport/servicebus.py`: native sessions as the per-group lock; the consumer holds session
   receivers, renews their locks while a turn runs, and reuses a settled session for the next message
 
-Read `.agents/skills/ak-dev-architecture` (the pipeline section) first if you have not.
+Read `.agents/skills/ak-dev-architecture/references/pipeline.md` first if you have not.
 
 ## The Semantics Contract
 
@@ -178,11 +176,11 @@ containerized e2e tests.
   the queue mode guide, logo or `react-icons/si` glyph), and the transport in the Scale stage's
   transports point in `index.tsx` (`STAGES`). Logo sourcing and the build check are in
   `ak-dev-sync-docs-from-branch`, *Docs-Site Landing and Features Pages*.
-- Skills: the pipeline section of `.agents/skills/ak-dev-architecture/SKILL.md`, and the
+- Skills: `.agents/skills/ak-dev-architecture/references/pipeline.md`, and the
   user-facing queue/deploy content in `ak-py/src/agentkernel/skills/` where transports are
   enumerated.
-- Changelog: a `changelog.d/<issue>.added.md` fragment (`+<short-slug>.added.md` when the PR has
-  no issue) naming the new transport and linking the queue mode guide, written for users with
+- Changelog: a `changelog.d/<issue>.added.md` fragment naming the new transport and linking the queue mode
+  guide, written for users with
   `ak-dev-sync-changelog-from-branch`.
 
 ## Definition of Done
