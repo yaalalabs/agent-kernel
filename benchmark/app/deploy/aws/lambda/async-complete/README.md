@@ -48,6 +48,9 @@ runs `deploy.sh`; `ak-bench finish` (or a failed deploy) runs `destroy.sh`. The 
   `--build-ak-local` from a wheel `deploy.sh` builds fresh from the `ak-py/` working tree (checked against
   `ak-py/src/agentkernel`; see the [contract](../../../README.md#rules)), as Lambda Python 3.12 x86_64 wheels. Only the agent runner gets `agent.py` / `mock_agent.py` and
   the `openai` extra; only the request handler gets the `api` extra (FastAPI). `deploy.sh` prints each package's size.
+  - `--build-ak-local` fails at config load for now: the module (0.10.2) sets `execution_mode = "async"` and
+    `message_type`, which ak-py no longer accepts since #1045. It works again once `main.tf` moves to the module
+    release that takes `execution_mode = "websocket"`.
   - Agent runner: an **image** (`package_type = "Image"`). `deploy.sh` leaves the folder `dist_agent_runner` with
     the [Dockerfile](Dockerfile) (base `public.ecr.aws/lambda/python:3.12`, `CMD agent_runner.handler`); the module
     builds it for `linux/amd64` and pushes it to an ECR repository `<id>-runner`, which `terraform destroy` deletes
