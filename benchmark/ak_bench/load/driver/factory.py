@@ -6,13 +6,12 @@ from ak_bench.load.driver.ws_complete import WebSocketCompleteDriver
 
 
 class DriverFactory:
-    """Built-in client drivers by (mode, message type)."""
+    """Built-in client drivers by Agent Kernel execution mode (`execution.mode`)."""
 
-    BUILTINS: ClassVar[tuple[tuple[str, str], ...]] = (("async", "complete"),)
+    BUILTINS: ClassVar[tuple[str, ...]] = ("websocket",)
 
     @staticmethod
-    def driver_class(mode: str, message_type: str) -> type[ClientDriver]:
-        if (mode, message_type) == ("async", "complete"):
+    def driver_class(mode: str) -> type[ClientDriver]:
+        if mode == "websocket":
             return WebSocketCompleteDriver
-        builtins = ", ".join(f"{m} + {t}" for m, t in DriverFactory.BUILTINS)
-        raise BenchConfigError(f"no client driver for {mode} + {message_type}; built-ins: {builtins}")
+        raise BenchConfigError(f"no client driver for mode {mode}; built-ins: {', '.join(DriverFactory.BUILTINS)}")

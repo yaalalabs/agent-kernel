@@ -1,7 +1,6 @@
 # Every ak-bench.yaml key with its default. "# no default" marks a made-up value for a required key.
 hosts: [ecs, lambda]             # default: all registered hosts
-modes: [async]                   # default: all with a client driver (async)
-message_types: [complete]        # default: all with a client driver (complete)
+modes: [websocket]               # default: all with a client driver (websocket)
 test_types: [steady, burst]      # default: both
 load_steps: [1, 10, 100, 1000]   # saved by deploy (state.json)
 

@@ -1,10 +1,10 @@
 ---
 name: ak-dev-bench-new-client-driver
 description: >
-  Step-by-step guide for adding a new execution mode or message type to the ak-bench benchmark harness
+  Step-by-step guide for adding a new Agent Kernel execution mode to the ak-bench benchmark harness
   (benchmark/ak_bench/load/driver/): a new ClientDriver that talks to the deployed AK app over another transport
-  or reply shape, e.g. WebSocket streaming (delta chunks), REST async, SSE. Use this skill when ak-bench must
-  benchmark a mode × message type other than async + complete. Covers the ClientDriver contract (connect, send,
+  or reply shape, e.g. websocket_streaming (chunks over WebSocket), rest_polling, rest_streaming (SSE). Use this
+  skill when ak-bench must benchmark an execution.mode other than websocket. Covers the ClientDriver contract (connect, send,
   close, response events), reply matching, trace_stages and the per-request durations, DriverFactory registration,
   the deployment folders per host, and tests against a local mock server.
 license: Apache-2.0
@@ -13,23 +13,25 @@ metadata:
   category: developer
 ---
 
-# Adding a New Client Driver (Execution Mode × Message Type)
+# Adding a New Client Driver (Execution Mode)
 
 The load generator is shared by every mode. A driver is the only mode-specific piece: it connects one client to the
 deployed app, sends requests, and reports replies as `ResponseEvent`s. Read `ak-dev-bench-architecture` first if you
-haven't. The reference implementation is `load/driver/ws_complete.py` (`async` + `complete`), tested in
+haven't. The reference implementation is `load/driver/ws_complete.py` (`websocket`), tested in
 `tests/load/test_ws_complete_driver.py` against `tests/mocks/ws_server.py`.
 
-A new mode × message type is:
+A new mode is:
 
-1. one driver class in `load/driver/<transport>_<message-type>.py` (e.g. `ws_delta.py`, `rest_async.py`);
-2. one branch and one `BUILTINS` tuple in `DriverFactory`;
-3. a deployment folder `app/deploy/<platform>/<host>/<mode>-<message-type>/` for every host that should run it
+1. one driver class in `load/driver/`, a file named after the mode (e.g. `ws_streaming.py` for
+   `websocket_streaming`, `rest_polling.py`);
+2. one branch and one `BUILTINS` entry in `DriverFactory`;
+3. a deployment folder `app/deploy/<platform>/<host>/<mode>/` for every host that should run it
    (see `ak-dev-bench-new-host`, Step 2).
 
-Names: `mode` and `message_type` are lowercase with **no `-`** (they are parts of the `-`-split deployment id and of
-the deployment folder name). `mode` is AK's execution mode (`async`, `sync`, ...); `message_type` is the reply shape
-(`complete`, `delta`, ...).
+Names: `mode` is an Agent Kernel `execution.mode` name (`rest`, `rest_streaming`, `rest_polling`, `websocket`,
+`websocket_streaming`, `realtime`; `ExecutionMode` in `ak-py/src/agentkernel/core/model.py`). It is part of the
+`-`-split deployment id and the deployment folder name; AK's names use `_` and never `-`, so the split stays
+unambiguous. `BenchConfig` and the CLI refuse any other name.
 
 ## Step 0: Research the mode (before any code)
 
@@ -82,8 +84,8 @@ from ak_bench.load.driver.base import ClientDriver
 from ak_bench.load.records import ResponseEvent
 
 
-class WebSocketDeltaDriver(ClientDriver):
-    """AK's WebSocket chat frames with streamed delta replies (async mode, delta message type)."""
+class WebSocketStreamingDriver(ClientDriver):
+    """AK's WebSocket chat frames with streamed chunk replies (websocket_streaming mode)."""
 
     # Request-path stages this mode logs, in request order; drives the per-request durations
     trace_stages: ClassVar[tuple[TraceStage, ...]] = (...)
@@ -130,7 +132,7 @@ complete]`, so a stage the mode never logs must not be in the chain (it would le
   `RESPONSE_FOUND`) and add or remove stages: e.g. a streaming mode adds `AGENT_FIRST_CHUNK`.
 - `per_request.py` currently leaves `RESPONSE_POLL_START` and `RESPONSE_FOUND` out of the CSV columns, and
   `KeyedCsv` silently drops keys that aren't columns. Putting them in `trace_stages` today loses their timestamps and
-  durations without an error. A mode that polls for its response (REST async with a status poll) needs a
+  durations without an error. A mode that polls for its response (`rest_polling`) needs a
   `per_request.py` and #786 design change first.
 - A stage AK doesn't log yet is an AK change (`TraceStage` in `ak-py/src/agentkernel/core/logger.py` plus the trace
   point), designed and reviewed separately, not part of the driver.
@@ -138,37 +140,32 @@ complete]`, so a stage the mode never logs must not be in the chain (it would le
 ## Step 3: Register it in `DriverFactory` (`load/driver/factory.py`)
 
 ```python
-BUILTINS: ClassVar[tuple[tuple[str, str], ...]] = (("async", "complete"), ("async", "delta"))
+BUILTINS: ClassVar[tuple[str, ...]] = ("websocket", "websocket_streaming")
 
 @staticmethod
-def driver_class(mode: str, message_type: str) -> type[ClientDriver]:
-    if (mode, message_type) == ("async", "complete"):
+def driver_class(mode: str) -> type[ClientDriver]:
+    if mode == "websocket":
         return WebSocketCompleteDriver
-    if (mode, message_type) == ("async", "delta"):
-        return WebSocketDeltaDriver
+    if mode == "websocket_streaming":
+        return WebSocketStreamingDriver
     ...
 ```
 
-- `BUILTINS` is also where `ak-bench run` takes its default `modes` / `message_types`, so a new tuple means `run`
+- `BUILTINS` is also where `ak-bench run` takes its default `modes`, so a new entry means `run`
   with no flags tries it on every host. Add the deployment folders (Step 4) in the same change, or `run` is refused at
   its pre-check ("deployment folder incomplete").
-- **The defaults are a cross product.** `run` takes the distinct modes and the distinct message types from
-  `BUILTINS` and runs every mode × message type. Adding `("sync", "delta")` next to `("async", "complete")` makes
-  it try `async + delta` and `sync + complete` too, which have no driver, so `run` with no flags is refused before
-  any deploy. Either keep `BUILTINS` a full cross product, or change `Run.execute` to take the pairs from
-  `BUILTINS` (a harness change, with its test).
 - Built-ins only: no dotted-path or plugin loading.
 
 ## Step 4: Deployment folders
 
-For each host that should run the mode, add `app/deploy/<platform>/<host>/<mode>-<message-type>/` following
+For each host that should run the mode, add `app/deploy/<platform>/<host>/<mode>/` following
 `ak-dev-bench-new-host` Step 2 and `benchmark/app/deploy/README.md`. Mode-specific app config (streaming on, the
 REST route, the API front door) lives in the folder, not in `app/config.yaml`. `deployment.json`'s `endpoint` must
 be what this driver connects to.
 
 ## Step 5: Tests (local only, `127.0.0.1`)
 
-Put tests in `benchmark/tests/load/test_<transport>_<message_type>_driver.py`.
+Put tests in `benchmark/tests/load/test_<driver file>_driver.py` (e.g. `test_ws_streaming_driver.py`).
 
 - A local mock of the app's endpoint in `tests/mocks/` that behaves like AK for this mode: accepts only tokens signed
   with the test secret (`TokenSigner`), replies after a delay with the real frame shapes, and can drop, fail, error,
@@ -187,14 +184,14 @@ Put tests in `benchmark/tests/load/test_<transport>_<message_type>_driver.py`.
 
 - #786 `design.md` "Client drivers": the mode is now built-in, its trace-stage chain, and any timing caveat (e.g.
   what "first chunk" means for it).
-- `benchmark/README.md` and `ak-bench.example.yaml`: the new `modes` / `message_types` values.
+- `benchmark/README.md` and `ak-bench.example.yaml`: the new `modes` value.
 
 ## Checklist
 
-- [ ] Driver in `load/driver/<transport>_<message-type>.py`; names have no `-`
+- [ ] Driver in `load/driver/`, file named after the mode; the mode is an AK `execution.mode` name
 - [ ] `send()` never waits; every request ends in `complete` or `error` events; ack / unknown frames ignored
 - [ ] Reply matching by request id, else prompt text; per-driver in-flight set; asyncio only
 - [ ] `trace_stages` lists only stages this mode logs, in order; no poll stages without the CSV change
-- [ ] `DriverFactory` branch + `BUILTINS` tuple; deployment folders for every host that runs it
+- [ ] `DriverFactory` branch + `BUILTINS` entry; deployment folders for every host that runs it
 - [ ] Mock endpoint + driver tests + generator test; registry test updated; all green
 - [ ] #786 design, README and example config updated

@@ -1,7 +1,7 @@
 # Deployment folders
 
-One folder per host × mode × message type, at `<platform>/<host>/<mode>-<message-type>/` (for example
-`aws/lambda/async-complete/`), where `<platform>` is the host's `platform` in its `HostRegistry` entry.
+One folder per host × mode, at `<platform>/<host>/<mode>/` (for example
+`aws/lambda/websocket/`), where `<platform>` is the host's `platform` in its `HostRegistry` entry.
 `ak-bench deploy` picks the folder and runs its scripts; the harness does not check what a script does inside.
 There are none yet: they come with the host issues. The layout, with `aws/lambda/` as an example host:
 
@@ -10,13 +10,13 @@ deploy/
 ├── aws/
 │   ├── modules/                 # Terraform modules shared by every AWS host (when one exists)
 │   └── lambda/
-│       └── async-complete/      # a deployment folder
+│       └── websocket/           # a deployment folder
 ├── gcp/
 └── azure/
 ```
 
 Files a host's folders share go in that host's folder (`aws/lambda/`); files every host on a platform shares go in
-`<platform>/modules/`. Only the `<mode>-<message-type>/` folders are deployment folders.
+`<platform>/modules/`. Only the `<mode>/` folders are deployment folders.
 
 ## Files
 
@@ -37,7 +37,7 @@ Both scripts get the same variables, on top of the caller's environment:
 
 | Variable | Value |
 |---|---|
-| `AK_BENCH_DEPLOYMENT_ID` | `<run-id>-<host>-<mode>-<message-type>`; name every cloud resource and the Terraform state after it, so two deployments never collide |
+| `AK_BENCH_DEPLOYMENT_ID` | `<run-id>-<host>-<mode>`; name every cloud resource and the Terraform state after it, so two deployments never collide |
 | `AK_BENCH_AUTH_SECRET` | The token signing secret for this deployment. Empty for a `destroy.sh` run after a finished teardown |
 | `AK_BENCH_HOST_SETTINGS` | JSON of the keys of `host_settings.<host>` in `ak-bench.yaml` other than `max_cooldown_s`, `{}` when absent. Every other `AK_BENCH_*` variable of the caller's shell is dropped before the script runs |
 | `AK_BENCH_OUTPUT` | The deployment's results directory; `deploy.sh` writes `deployment.json` here |

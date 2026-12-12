@@ -344,8 +344,8 @@ def test_step_metadata_after_step_wait_is_0_without_after_step_fetchers(tmp_path
 
 def test_step_folder_padding(tmp_path):
     layout = ResultsLayout(tmp_path, "run")
-    assert layout.step_dir("aws", "h", "async", "complete", "steady", 1, [1, 10, 100, 1000]).name == "step-0001"
-    assert layout.step_dir("aws", "h", "async", "complete", "steady", 7, [1, 7]).name == "step-7"
+    assert layout.step_dir("aws", "h", "websocket", "steady", 1, [1, 10, 100, 1000]).name == "step-0001"
+    assert layout.step_dir("aws", "h", "websocket", "steady", 7, [1, 7]).name == "step-7"
 
 
 def test_per_window_load_part_starts_at_the_first_send():

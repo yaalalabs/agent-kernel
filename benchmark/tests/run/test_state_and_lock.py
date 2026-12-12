@@ -17,7 +17,7 @@ from ak_bench.run.state import DeploymentLock, DeploymentState
 
 DEPLOY_ROOT = Path(__file__).parent.parent / "mocks" / "deploy"
 RUN_ID = "20261124T100000Z"
-DEPLOYMENT_ID = f"{RUN_ID}-mock-async-complete"
+DEPLOYMENT_ID = f"{RUN_ID}-mock-websocket"
 
 
 @pytest.fixture
@@ -28,8 +28,8 @@ def layout(tmp_path) -> ResultsLayout:
 @pytest.fixture
 def state(layout, monkeypatch) -> DeploymentState:
     monkeypatch.setitem(HostRegistry._BUILTINS, "mock", mock_host())
-    path = layout.deployment_dir("mock", "mock", "async", "complete") / "state.json"
-    data = {"run_id": RUN_ID, "deployment_id": DEPLOYMENT_ID, "host": "mock", "platform": "mock", "mode": "async", "message_type": "complete"}
+    path = layout.deployment_dir("mock", "mock", "websocket") / "state.json"
+    data = {"run_id": RUN_ID, "deployment_id": DEPLOYMENT_ID, "host": "mock", "platform": "mock", "mode": "websocket"}
     return DeploymentState.create(path, data | {"auth_secret": "ab" * 32, "load_steps": [1, 10], "lock": None})
 
 
@@ -63,11 +63,11 @@ def set_lock(state: DeploymentState, pid: int, host: str) -> dict:
 
 
 def test_layout_paths_and_step_padding(layout):
-    deployment_dir = layout.deployment_dir("aws", "ecs", "async", "complete")
+    deployment_dir = layout.deployment_dir("aws", "ecs", "websocket")
     assert layout.run_log() == layout.root / RUN_ID / "run.log"
-    assert deployment_dir == layout.root / RUN_ID / "aws" / "ecs" / "async" / "complete"
-    assert layout.step_dir("aws", "ecs", "async", "complete", "steady", 1, [1, 10, 100, 1000]) == deployment_dir / "steady" / "step-0001"
-    assert layout.step_dir("aws", "ecs", "async", "complete", "burst", 10, [1, 10]).name == "step-10"
+    assert deployment_dir == layout.root / RUN_ID / "aws" / "ecs" / "websocket"
+    assert layout.step_dir("aws", "ecs", "websocket", "steady", 1, [1, 10, 100, 1000]) == deployment_dir / "steady" / "step-0001"
+    assert layout.step_dir("aws", "ecs", "websocket", "burst", 10, [1, 10]).name == "step-10"
     assert not layout.root.exists()  # paths only, nothing created
 
 
@@ -75,18 +75,18 @@ def test_layout_paths_and_step_padding(layout):
 
 
 def test_check_names_missing_folder_and_script(tmp_path):
-    with pytest.raises(BenchConfigError, match="nope/async-complete"):
-        DeploymentFolder(tmp_path, "mock", "nope", "async", "complete").check()
-    (tmp_path / "mock" / "half" / "async-complete").mkdir(parents=True)
-    (tmp_path / "mock" / "half" / "async-complete" / "deploy.sh").touch()
+    with pytest.raises(BenchConfigError, match="nope/websocket"):
+        DeploymentFolder(tmp_path, "mock", "nope", "websocket").check()
+    (tmp_path / "mock" / "half" / "websocket").mkdir(parents=True)
+    (tmp_path / "mock" / "half" / "websocket" / "deploy.sh").touch()
     with pytest.raises(BenchConfigError, match="destroy.sh"):
-        DeploymentFolder(tmp_path, "mock", "half", "async", "complete").check()
+        DeploymentFolder(tmp_path, "mock", "half", "websocket").check()
 
 
 def test_deploy_and_destroy_through_scripts(tmp_path, monkeypatch):
     monkeypatch.setenv("MOCK_WS_URL", "ws://127.0.0.1:9999")
     monkeypatch.setenv("AK_BENCH_MOCK_AGENT_MIN_DELAY_S", "7")  # stale shell variable: must not reach the script
-    folder = DeploymentFolder(DEPLOY_ROOT, "mock", "mock", "async", "complete")
+    folder = DeploymentFolder(DEPLOY_ROOT, "mock", "mock", "websocket")
     folder.check()
 
     deployment = folder.deploy(env_for(tmp_path / "out"))
@@ -106,14 +106,14 @@ def test_deploy_and_destroy_through_scripts(tmp_path, monkeypatch):
 
 
 def test_mock_delays_passed_only_for_mock_agent(tmp_path):
-    DeploymentFolder(DEPLOY_ROOT, "mock", "mock", "async", "complete").deploy(env_for(tmp_path, (0.5, 2.0)))
+    DeploymentFolder(DEPLOY_ROOT, "mock", "mock", "websocket").deploy(env_for(tmp_path, (0.5, 2.0)))
     env = read_env(tmp_path / "deploy-env.txt")
     assert env["AK_BENCH_MOCK_AGENT_MIN_DELAY_S"] == "0.5"
     assert env["AK_BENCH_MOCK_AGENT_MAX_DELAY_S"] == "2.0"
 
 
 def test_failing_scripts_raise_script_failed(tmp_path, monkeypatch):
-    folder = DeploymentFolder(DEPLOY_ROOT, "mock", "mock", "async", "complete")
+    folder = DeploymentFolder(DEPLOY_ROOT, "mock", "mock", "websocket")
     monkeypatch.setenv("MOCK_DEPLOY_EXIT", "3")
     with pytest.raises(ScriptFailed, match=r"deploy.sh .* failed \(exit 3\)"):
         folder.deploy(env_for(tmp_path))
@@ -123,18 +123,18 @@ def test_failing_scripts_raise_script_failed(tmp_path, monkeypatch):
 
 
 def test_deploy_without_deployment_json_fails_even_with_a_leftover_one(tmp_path):
-    folder_path = tmp_path / "mock" / "bare" / "async-complete"
+    folder_path = tmp_path / "mock" / "bare" / "websocket"
     folder_path.mkdir(parents=True)
     (folder_path / "deploy.sh").write_text("exit 0\n")
     (tmp_path / "out").mkdir()
     (tmp_path / "out" / "deployment.json").write_text('{"endpoint": "stale"}')
     with pytest.raises(ScriptFailed, match="no readable .*deployment.json"):
-        DeploymentFolder(tmp_path, "mock", "bare", "async", "complete").deploy(env_for(tmp_path / "out"))
+        DeploymentFolder(tmp_path, "mock", "bare", "websocket").deploy(env_for(tmp_path / "out"))
 
 
 def test_relative_output_dir_is_resolved_before_the_script_runs(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    deployment = DeploymentFolder(DEPLOY_ROOT, "mock", "mock", "async", "complete").deploy(env_for(Path("results") / "out"))
+    deployment = DeploymentFolder(DEPLOY_ROOT, "mock", "mock", "websocket").deploy(env_for(Path("results") / "out"))
     assert deployment.endpoint
     assert read_env(tmp_path / "results" / "out" / "deploy-env.txt")["AK_BENCH_OUTPUT"] == str(tmp_path / "results" / "out")
 
@@ -153,7 +153,7 @@ def test_state_file_is_private_and_create_refuses_existing(state):
 
 
 def test_state_round_trips_deployment_and_run_info(state, tmp_path):
-    deployment = DeploymentFolder(DEPLOY_ROOT, "mock", "mock", "async", "complete").deploy(env_for(tmp_path))
+    deployment = DeploymentFolder(DEPLOY_ROOT, "mock", "mock", "websocket").deploy(env_for(tmp_path))
     with state.update() as data:
         data["deployment"] = deployment.to_json()
     assert state.deployment() == deployment
@@ -171,9 +171,11 @@ def test_update_writes_nothing_when_body_raises(state):
 def test_locate_finds_state_from_deployment_id(state, layout):
     assert DeploymentState.locate(layout.root, DEPLOYMENT_ID).path == state.path
     with pytest.raises(BenchConfigError, match="not found"):
-        DeploymentState.locate(layout.root, "20991231T000000Z-mock-async-complete")
-    with pytest.raises(BenchConfigError, match="<run-id>-<host>-<mode>-<message-type>"):
+        DeploymentState.locate(layout.root, "20991231T000000Z-mock-websocket")
+    with pytest.raises(BenchConfigError, match="<run-id>-<host>-<mode>"):
         DeploymentState.locate(layout.root, "bad-id")
+    with pytest.raises(BenchConfigError, match="<run-id>-<host>-<mode>"):
+        DeploymentState.locate(layout.root, f"{DEPLOYMENT_ID}-complete")
 
 
 # Deployment lock

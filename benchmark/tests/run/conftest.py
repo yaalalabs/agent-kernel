@@ -15,7 +15,7 @@ from ak_bench.results.common.layout import ResultsLayout
 DEPLOY_ROOT = Path(__file__).parent.parent / "mocks" / "deploy"
 SECRET = "ab" * 32
 RUN_ID = "20261124T100000Z"
-DEPLOYMENT_ID = f"{RUN_ID}-mock-async-complete"
+DEPLOYMENT_ID = f"{RUN_ID}-mock-websocket"
 
 
 @dataclass
@@ -30,10 +30,10 @@ class Bench:
         return command(self.config, self.results, deploy_root)
 
     def deployment_dirs(self) -> list[Path]:
-        return sorted(p.parent for p in self.results.glob("*/mock/mock/async/complete/state.json"))
+        return sorted(p.parent for p in self.results.glob("*/mock/mock/websocket/state.json"))
 
     def deployment_dir(self, run_id: str = RUN_ID) -> Path:
-        return ResultsLayout(self.results, run_id).deployment_dir("mock", "mock", "async", "complete")
+        return ResultsLayout(self.results, run_id).deployment_dir("mock", "mock", "websocket")
 
     def state(self, run_id: str = RUN_ID) -> dict:
         return json.loads((self.deployment_dir(run_id) / "state.json").read_text())

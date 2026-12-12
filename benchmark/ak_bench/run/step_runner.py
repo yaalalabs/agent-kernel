@@ -49,9 +49,7 @@ class StepRunner:
     async def run(self, run: RunInfo, deployment: Deployment, secret: str, test_type: str, step: int, step_dir: Path) -> StepRecord:
         cfg, fetchers = self.config.step_run, self.host.fetchers
         step_dir.mkdir(parents=True, exist_ok=True)
-        gen = LoadGenerator(
-            DriverFactory.driver_class(run.mode, run.message_type), deployment.endpoint, TokenSigner(secret), step, cfg.client_timeout_s, self.run_log
-        )
+        gen = LoadGenerator(DriverFactory.driver_class(run.mode), deployment.endpoint, TokenSigner(secret), step, cfg.client_timeout_s, self.run_log)
         stop, trackers = asyncio.Event(), {}
         try:
             await gen.connect()
