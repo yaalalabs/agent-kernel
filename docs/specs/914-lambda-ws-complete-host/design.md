@@ -296,17 +296,26 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - **`LambdaInvocationsScalingInfoFetcher`** (`scaling/lambda_invocations.py`, bound 2026-12-09):
   - `name = "aws.lambda_invocations"`, `count_types = {"running"}`, `period_s = None`, `holds_value = True` (each
     sample is true until the next one, so the graph draws steps);
-  - per tier, one Logs Insights query of `deployment.logs[tier]`: `fields @timestamp, @message | filter @message like
-    "START RequestId: " or @message like "END RequestId: "`, from `start − timeout_s` to `min(end + timeout_s, now)`
+  - per tier, one Logs Insights query of `deployment.logs[tier]`: `fields @timestamp, @message, @logStream | filter
+    @message like "START RequestId: " or @message like "END RequestId: " or @message like "REPORT RequestId: " or
+    @message like "INIT_REPORT"`, from `start − timeout_s` to `min(end + timeout_s, now)`
     (the tier's `settings.tiers.<tier>.timeout_s`): no invocation runs longer, so every line of an invocation in the
     step finds its pair;
   - each `@message` matched with `^(START|END) RequestId: (\S+)` (others skipped), paired by request id into (start,
     end) spans (a repeated line keeps the earliest START and the latest END);
+  - INIT counted (2026-12-12, problem 6 of `Scratches/30.Benchmark-Lambda-WS-Complete`): rows sorted by time; a
+    `REPORT RequestId: <id>` line gives the request's busy time, `Duration` + `Init Duration` (cold start) + the
+    `Init Duration` of every `INIT_REPORT` line (init timeout, no request id) read before it on the same `@logStream`
+    and not yet taken; an `INIT_REPORT` with `Phase: invoke` is skipped (that re-run is inside `Duration`). A span with
+    END and REPORT opens at the earlier of `END − busy` and its START (warm: its START; a repeated START keeps the
+    earliest), in `_taken_at`; without REPORT it opens at START; a REPORT with neither START nor END read is dropped;
   - the spans go to the shared `OpenSpans.counts` (`fetchers/common/open_spans.py`): one `running` sample per change
     at its exact time, plus one at the step start and one at its end; a START with no END stays open to the end;
   - a line still without its pair is a lost line, returned in `ScalingInfo.errors` and logged by `FetcherInvoker` as
     one `ERROR` per request id (`<tier>: invocation <id> has a START line at <ts> but no END line`, or an END line but
-    no START line). Not an error: an END before the step (its START was before the read), a START at or after the step
+    no START line; else `... has an END line at <ts> but no REPORT line, counted from its START line` for a span in
+    the step; and `<tier>: log stream <s> has an INIT_REPORT line at <ts> but no REPORT line after it` for one before
+    the step end whose REPORT was due by the read end). Not an error: an END before the step (its START was before the read), a START at or after the step
     end (the next step's), a START whose END may still come (`START + timeout_s` after `now`). Still counted as above.
 - **Run-log on failure, never a fallback value:** every fetcher lets SDK errors raise; `FetcherInvoker` logs them and
   the columns stay empty (`benchmark/ak_bench/run/fetcher_invoker.py:19-35`).
@@ -464,7 +473,8 @@ Lambda work and progress logging only. Each is described in the #912 spec and th
     out, short read moved back, empty lookback → zeros, nothing old enough → no samples;
   - `aws.lambda_log_streams`: the same missing-period cases with `log_delay_s`;
   - `aws.lambda_invocations`: query and read-back start per tier timeout, START / END paired by id, a START before
-    the step counts from its start, non-matching rows skipped, no tiers → no call; `OpenSpans` on its own (overlaps,
+    the step counts from its start, a cold start from `END − Duration − Init Duration`, an init timeout from its
+    `INIT_REPORT` on the same log stream (`Phase: invoke` skipped), missing REPORT / unclaimed INIT_REPORT errors, non-matching rows skipped, no tiers → no call; `OpenSpans` on its own (overlaps,
     open before start, never closed, outside the window, close and open in the same millisecond);
   - `aws.lambda_report_memory`: `mem_mb` / `mem_pct` maths, bin-end `ts`, worker = log stream;
   - `aws.lambda_insights`: per-stream and `per_log_stream=false` grouping, events without `function_name`, no

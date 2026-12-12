@@ -113,7 +113,7 @@ uv run ak-bench post-run --deployment $DEP                                  # ab
 ```
 
 **When the cloud data is read:** a step reads only the SQS queue depth. The trace lines, the worker count (from
-the functions' `START` / `END` lines, `aws.lambda_invocations`) and Lambda Insights memory of every step are read by `after-all-steps`, each over its own step's time
+the functions' `START` / `END` / `REPORT` lines, cold-start INIT included, `aws.lambda_invocations`) and Lambda Insights memory of every step are read by `after-all-steps`, each over its own step's time
 range, after one wait: `step_run.after_all_steps_wait_s` (300 s for Lambda) since the last step ended, so CloudWatch
 has published the last minutes. Until then a step's trace, worker count and memory columns are empty, and `plot`
 warns about it. `after-all-steps` can be run again (after `step --replace`, or a failed fetcher): it re-reads every

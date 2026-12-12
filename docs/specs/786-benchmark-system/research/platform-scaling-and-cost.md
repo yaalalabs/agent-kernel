@@ -303,7 +303,7 @@ Fetchers per host (✓ = available now, later = when the platform is added):
 |------|---------|-------------------|-------|------------|
 | ECS ✓ | `aws.ecs_api`: `DescribeServices` (`desiredCount`, `runningCount`) + `DescribeTasks` (task `createdAt` / `pullStartedAt` / `startedAt` / `stoppedAt`) | `during_step`, `cooldown_checks` | desired, running, spans | poll interval; spans exact |
 | ECS ✓ | `aws.ecs_scaling_activities`: Application Auto Scaling `DescribeScalingActivities` (`StartTime`, "Setting desired count to N") | `after_step` | desired | exact |
-| Lambda ✓ | `aws.lambda_invocations`: invocations between their `START` and `END` log lines, per function (decided 2026-12-09) | `after_all_steps` (per step) | running | exact (one sample per change, ms) |
+| Lambda ✓ | `aws.lambda_invocations`: invocations from their cold-start INIT (or `START`) to their `END` log line, per function (decided 2026-12-09, INIT added 2026-12-12) | `after_all_steps` (per step) | running | exact (one sample per change, ms) |
 | Lambda (written, not bound to the host since 2026-12-09) | `aws.cloudwatch_metric.ConcurrentExecutions`: CloudWatch `AWS/Lambda` metric per function (`FunctionName` dimension), `Maximum` statistic | none (added by hand if needed) | running | 1 min |
 | Lambda (written, not bound to the host) | `aws.lambda_log_streams`: number of execution environments (log streams) with a `REPORT` line in each period | none (added by hand if needed) | running | `period_s` (default 1 min) |
 | Azure Container Apps (later) | `azure.aca_replicas_api`: List Replicas (`createdTime`, `runningState`) | – | running, spans | poll interval |
@@ -323,8 +323,9 @@ Fetchers per host (✓ = available now, later = when the platform is added):
     invocation that times out or crashes still writes END. Plain text is the default Lambda log format, and our
     functions don't change it. The lines are matched by their text, not by `@type` (AWS lists `@type` as a discovered
     field but doesn't say it takes the values START and END).
-  - One Logs Insights query per function: `fields @timestamp, @message | filter @message like "START RequestId: " or
-    @message like "END RequestId: "`, from `step start − timeout_s` to `step end + timeout_s` (the tier's timeout,
+  - One Logs Insights query per function: `fields @timestamp, @message, @logStream | filter @message like "START
+    RequestId: " or @message like "END RequestId: " or @message like "REPORT RequestId: " or @message like
+    "INIT_REPORT"`, from `step start − timeout_s` to `step end + timeout_s` (the tier's timeout,
     capped at the time of the read), so every line of an invocation in the step finds its pair. The lines are paired by request id into (start, end) spans, and the busy workers at each moment
     are the spans open then: one `running` sample per change, at its own millisecond, plus one at the step start and
     one at its end. A START with no END (logs lost) stays open to the step end.
@@ -332,13 +333,22 @@ Fetchers per host (✓ = available now, later = when the platform is added):
     <ts> but no END line", or an END line but no START line), so it can be looked up in CloudWatch. Not an error: an
     END before the step (its START was before the read), a START at or after the step end (the next step's), and a
     START whose END may still come (less than `timeout_s` before the time of the read).
-  - START is written after INIT, so a cold start's init time isn't counted as busy (START → END is "busy running a
-    request").
+  - **INIT is counted** (decided 2026-12-12, as `ConcurrentExecutions` does: a worker is taken by its request from
+    the moment its INIT begins). START is written after INIT, so each span opens at `END − Duration − Init Duration`
+    from the request's `REPORT` line (warm: no `Init Duration`, so `END − Duration` is its START), minus the
+    `Init Duration` of any `INIT_REPORT` line (an init that timed out, no request id) before it on the same log stream
+    (one stream is one worker; its next request waited for that init), or at its START if that is earlier (a request
+    id whose START is repeated keeps the earliest, as before). An `INIT_REPORT` with `Phase: invoke` is an
+    init re-run inside the request, already in its `Duration`. A span with no `REPORT` line opens at its START, and the
+    run log gets an `ERROR` ("has an END line at <ts> but no REPORT line"); an `INIT_REPORT` with no later `REPORT` on
+    its stream gets one too. Without INIT the cold-start peak was 605 against `ConcurrentExecutions`' 956 (run
+    `20261210T151802Z`, steady 500). Provisioned concurrency / SnapStart (init ahead of time, not for a request) are
+    not used; a host adding them must not count those inits.
   - The span count is shared maths with no SDK (`fetchers/common/`): most other platforms give a start and end per
     request, or a start and a duration (Cloud Run request logs, Azure Functions Application Insights `requests`,
     Container Apps `ContainerAppHTTPLogs`, ALB access logs), so their fetchers only pair their own rows. Kubernetes
     gives nothing per request itself; AK's TRACE lines cover it.
-  - Cost: two lines per invocation, read through the same Logs Insights helper as the trace lines (a big step splits
+  - Cost: three lines per invocation (`START`, `END`, `REPORT`), read through the same Logs Insights helper as the trace lines (a big step splits
     into many queries).
 - `aws.cloudwatch_metric.ConcurrentExecutions` (bound until 2026-12-09):
   - `ConcurrentExecutions` is "the number of active concurrent invocations at a given point in time". Lambda emits it
@@ -600,7 +610,7 @@ The billed cost is AWS Cost Explorer `GetCostAndUsage` filtered by the run tag, 
 - Which one fetcher to keep for ECS: `aws.ecs_api` alone, or with `aws.ecs_scaling_activities`.
 - ~~Whether Lambda stays on `ConcurrentExecutions` or switches to `aws.lambda_log_streams`~~: decided 2026-12-09,
   `aws.lambda_invocations` is bound (see [Lambda: `ConcurrentExecutions` bound, log streams written but not bound](#lambda-concurrentexecutions-bound-log-streams-written-but-not-bound)). Checked on the first runs: the per-minute maximum of its count
-  against `ConcurrentExecutions` (Maximum) for the same minute (a big gap means lost lines or that INIT matters), and
+  against `ConcurrentExecutions` (Maximum) for the same minute (a big gap means lost lines; INIT is counted since 2026-12-12), and
   that `@timestamp` of the START / END lines has milliseconds.
 - Whether the 1-min default wait before the after-cool-down fetch (the `after_step` list) is enough for each
   log backend (log ingestion delay differs per backend). Checked on the first runs.

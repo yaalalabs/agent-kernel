@@ -304,7 +304,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   |---|---|---|
   | `aws.ecs_api` (`DescribeServices`) | desired, running | `ecs`: `during_step`, `cooldown_checks` |
   | `aws.ecs_scaling_activities` | desired (exact decision times) | `ecs`: `after_step` |
-  | `aws.lambda_invocations` (invocations between their `START` and `END` log lines, one sample per change) | running | `lambda`: `after_all_steps` (per step, decided 2026-12-09) |
+  | `aws.lambda_invocations` (invocations from their cold-start INIT, or `START`, to their `END` log line, one sample per change) | running | `lambda`: `after_all_steps` (per step, decided 2026-12-09) |
   | `aws.cloudwatch_metric.ConcurrentExecutions` (`Maximum`, 60 s) | running | written, not bound since 2026-12-09 (one value per minute) |
   | `aws.lambda_log_streams` (environments with a `REPORT` line per period, counts only) | running | written, not bound; added to a list by hand if needed |
 
@@ -316,7 +316,15 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   `deployment.json`) on both sides of the step, so every line of an invocation in the step finds its pair. A line still
   without its pair is a lost line: the run log gets one `ERROR` per request id ("has a START line at <ts> but no END
   line", or the other way round), and the invocation is still counted (a START with no END stays open to the step
-  end, an END with no START counts from the step start). INIT (cold start) time before START isn't counted. The
+  end, an END with no START counts from the step start). **INIT is counted** (decided 2026-12-12, as
+  `ConcurrentExecutions` does): each span opens at `END − Duration − Init Duration` of the request's `REPORT` line, minus
+  the `Init Duration` of any `INIT_REPORT` line (an init that timed out, no request id; `Phase: invoke` ones are inside
+  `Duration`) before it on the same log stream (one stream is one worker), or at its START if earlier (a repeated
+  START keeps the earliest). Warm, that is its START. No `REPORT`: from
+  START, with an `ERROR` ("has an END line at <ts> but no REPORT line"); an `INIT_REPORT` with no later `REPORT` on its
+  stream: an `ERROR` too. Without INIT, the cold-start peak was 605 against `ConcurrentExecutions`' 956 (run
+  `20261210T151802Z`). Provisioned concurrency / SnapStart inits (not for a request) must not be counted if a host adds
+  them. The
   span count is shared maths (`fetchers/common/open_spans.py`, no SDK): any platform whose request logs give a start
   and end, or a start and a duration (Cloud Run, Azure Functions, Container Apps, ALB access logs), uses it too.
 

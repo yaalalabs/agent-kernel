@@ -33,7 +33,7 @@ def stub(monkeypatch):
 
 
 def expect(stub, group, start, end, messages):
-    """One query of `group` over [start, end), answering (seconds from T0, @message) rows."""
+    """One query of `group` over [start, end), answering (seconds from T0, @message[, @logStream]) rows."""
     lo, hi = int(start.timestamp() * 1000), int(end.timestamp() * 1000)
     stub.add_response(
         "start_query",
@@ -48,13 +48,24 @@ def expect(stub, group, start, end, messages):
         },
     )
     results = [
-        [{"field": "@timestamp", "value": at(s).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]}, {"field": "@message", "value": m}] for s, m in messages
+        [
+            {"field": "@timestamp", "value": at(s).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]},
+            {"field": "@message", "value": m},
+            {"field": "@logStream", "value": stream[0] if stream else "w1"},
+        ]
+        for s, m, *stream in messages
     ]
     stub.add_response(
         "get_query_results",
         {"status": "Complete", "results": results, "statistics": {"recordsMatched": float(len(results))}},
         {"queryId": group, "maxItems": LogsInsights.ROW_LIMIT},
     )
+
+
+def report(request_id: str, duration_ms: float, init_ms: float | None = None) -> str:
+    """A REPORT line as Lambda writes it, with `Init Duration` on a cold start."""
+    line = f"REPORT RequestId: {request_id}\tDuration: {duration_ms:.2f} ms\tBilled Duration: {round(duration_ms) + 1} ms\tMemory Size: 1024 MB\tMax Memory Used: 210 MB"
+    return line + (f"\tInit Duration: {init_ms:.2f} ms" if init_ms is not None else "")
 
 
 def test_start_and_end_lines_paired_by_id_read_back_by_each_tier_timeout_repeats_widen(stub, run_info):
@@ -69,11 +80,14 @@ def test_start_and_end_lines_paired_by_id_read_back_by_each_tier_timeout_repeats
             (1.5, "START RequestId: b Version: $LATEST"),
             (1.75, "START RequestId: b Version: $LATEST"),  # repeated: the earliest START is kept
             (2.25, "END RequestId: a"),
+            (2.25, report("a", 7250)),  # warm: END - Duration is its START
             (3, "app log: START RequestId: x"),  # not a Lambda line
             (3.5, "END RequestId: b"),  # repeated: the latest END is kept
             (4, "END RequestId: b"),
+            (4, report("b", 2250)),  # the run of the repeated START: the earlier START is kept
             (6, "START RequestId: c Version: $LATEST"),  # END after the step: open to the step end, no error
             (12, "END RequestId: c"),
+            (12, report("c", 6000)),
             (12, "START RequestId: next Version: $LATEST"),  # the next step's: left out, no error
         ],
     )
@@ -101,7 +115,10 @@ def test_a_line_without_its_pair_is_an_error_unless_its_pair_may_still_come(stub
         at(-30),
         at(20),
         [
+            (-12, "START RequestId: before Version: $LATEST"),
+            (-11, "END RequestId: before"),  # no REPORT, but before the step: no error
             (-10, "START RequestId: lost-end Version: $LATEST"),  # its END was due by 20 s
+            (8, "INIT_REPORT Init Duration: 10000.00 ms\tPhase: init\tStatus: timeout", "w9"),  # its REPORT may still come
             (3, "END RequestId: lost-start"),  # its START was due after -30 s
             (8, "START RequestId: running Version: $LATEST"),  # its END may still come (due by 38 s)
         ],
@@ -114,6 +131,50 @@ def test_a_line_without_its_pair_is_an_error_unless_its_pair_may_still_come(stub
     ]
     # still counted: lost-end from the step start to its end, lost-start from the step start to its END
     assert [(s.ts, s.value) for s in info.samples if s.tier == "request_handler"] == [(T0, 2), (at(3), 1), (at(8), 2), (at(10), 2)]
+
+
+def test_a_cold_start_counts_from_its_init_the_init_timeout_from_its_init_report_on_the_same_log_stream(stub, run_info):
+    expect(
+        stub,
+        "/aws/lambda/b-req",
+        at(-30),
+        at(60),
+        [
+            (-20, report("edge", 5), "w6"),  # its START and END outside the read: nothing to move
+            (1, "START RequestId: warm Version: $LATEST", "w1"),
+            (4, "END RequestId: warm", "w1"),
+            (4, report("warm", 3000), "w1"),  # no Init Duration: from END - 3 s, its START
+            (2, "INIT_REPORT Init Duration: 10000.00 ms\tPhase: init\tStatus: timeout", "w3"),
+            (5, "START RequestId: lost-report Version: $LATEST", "w4"),
+            (8, "END RequestId: lost-report", "w4"),  # no REPORT: from its START, an error
+            (10, "START RequestId: cold Version: $LATEST", "w2"),
+            (12.01, "START RequestId: timed-out Version: $LATEST", "w3"),
+            (14, "INIT_REPORT Init Duration: 2000.00 ms\tPhase: invoke\tStatus: error\tError Type: Runtime.Unknown", "w3"),  # inside its Duration
+            (14.3, "END RequestId: cold", "w2"),
+            (14.3, report("cold", 4300, 8500), "w2"),  # from END - 4.3 s - 8.5 s
+            (20, "INIT_REPORT Init Duration: 10000.00 ms\tPhase: init\tStatus: timeout", "w5"),  # no REPORT after it: an error
+            (24, "END RequestId: timed-out", "w3"),
+            (24, report("timed-out", 12000), "w3"),  # from END - 12 s - the 10 s INIT_REPORT of its log stream
+        ],
+    )
+    expect(stub, "/aws/lambda/b-runner", at(-300), at(330), [])
+    info = LambdaInvocationsScalingInfoFetcher(FakeClients(stub.client)).fetch(run_info, DEPLOYMENT, T0, at(30))
+    assert [(s.ts, s.value) for s in info.samples if s.tier == "request_handler"] == [
+        (T0, 0),
+        (at(1), 1),
+        (at(1.5), 2),  # cold
+        (at(2), 3),  # timed-out
+        (at(4), 2),
+        (at(5), 3),
+        (at(8), 2),
+        (at(14.3), 1),
+        (at(24), 0),
+        (at(30), 0),
+    ]
+    assert info.errors == [
+        "request_handler: invocation lost-report has an END line at 2026-12-09T10:00:08.000Z but no REPORT line, counted from its START line",
+        "request_handler: log stream w5 has an INIT_REPORT line at 2026-12-09T10:00:20.000Z but no REPORT line after it",
+    ]
 
 
 def test_no_tiers_make_no_call_and_need_no_region(run_info):
