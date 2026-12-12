@@ -16,5 +16,5 @@ if [ -n "${AK_BENCH_MOCK_AGENT_MAX_DELAY_S:-}" ]; then
 fi
 
 tf_init() {
-	terraform init -input=false -backend-config="key=benchmarks/lambda-async-complete/$AK_BENCH_DEPLOYMENT_ID/terraform.tfstate"
+	terraform init -input=false -backend-config="key=benchmarks/lambda-websocket/$AK_BENCH_DEPLOYMENT_ID/terraform.tfstate"
 }

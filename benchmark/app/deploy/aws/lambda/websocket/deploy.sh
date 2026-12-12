@@ -38,10 +38,10 @@ create_deployment_package() {
 			exit 1
 		}
 	fi
-	cp identity.py config.yaml "deploy/aws/lambda/async-complete/$entrypoint.py" "$dist/" # config.yaml names identity.py
+	cp identity.py config.yaml "deploy/aws/lambda/websocket/$entrypoint.py" "$dist/" # config.yaml names identity.py
 	if [ "$entrypoint" = agent_runner ]; then cp agent.py mock_agent.py "$dist/"; fi
 	if [ "${2:-}" = image ]; then
-		cp deploy/aws/lambda/async-complete/Dockerfile "$dist/"
+		cp deploy/aws/lambda/websocket/Dockerfile "$dist/"
 		mkdir -p "$dist/insights_layer" # the Dockerfile copies it to /opt; left empty when Lambda Insights is off
 		if [ "$LAMBDA_INSIGHTS" = True ]; then unzip -q "$W/insights_layer.zip" -d "$dist/insights_layer"; fi
 		echo "  dist_$entrypoint: $(du -sm "$dist" | cut -f1) MB, before the base image"

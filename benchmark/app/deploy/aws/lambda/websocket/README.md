@@ -1,4 +1,4 @@
-# lambda async-complete
+# lambda websocket
 
 The `lambda` host's deployment folder: deploys [the benchmark app](../../../../) on AWS Lambda + SQS in queue mode, with
 WebSocket (API Gateway) complete delivery, through the repo's own serverless module
@@ -99,11 +99,11 @@ From `benchmark/`, with an `ak-bench.yaml` there (`hosts: [lambda]`; `ecs` isn't
 below assume `load_steps: [1, 10]`. Stage by stage:
 
 ```bash
-uv run ak-bench deploy --host lambda --mode async --message-type complete   # last line printed: the deployment id
+uv run ak-bench deploy --host lambda --mode websocket   # last line printed: the deployment id
 # or, to deploy ak-py's working tree instead of the pinned PyPI release:
-# uv run ak-bench deploy --host lambda --mode async --message-type complete --build-ak-local
-export DEP=<deployment id>                    # <run-id>-lambda-async-complete, e.g. 20261130T101500Z-lambda-async-complete
-cat results/${DEP%%-*}/aws/lambda/async/complete/deployment.json            # ${DEP%%-*} = the run id
+# uv run ak-bench deploy --host lambda --mode websocket --build-ak-local
+export DEP=<deployment id>                    # <run-id>-lambda-websocket, e.g. 20261130T101500Z-lambda-websocket
+cat results/${DEP%%-*}/aws/lambda/websocket/deployment.json            # ${DEP%%-*} = the run id
 
 uv run ak-bench step --deployment $DEP --test-type steady --step 1         # repeat per load step;
 uv run ak-bench step --deployment $DEP --test-type burst  --step 1         # --replace reruns a step
@@ -149,7 +149,7 @@ way.
 ## Working files
 
 Everything per deployment is under `$AK_BENCH_OUTPUT/lambda/`, never in this folder, so two deployments can run at
-once: the `dist_*` packages (the zips and the runner's image folder) and `terraform/` (`TF_DATA_DIR`), all removed by a successful `destroy.sh`. The Terraform state is in S3 at `benchmarks/lambda-async-complete/<id>/terraform.tfstate`; its lock
+once: the `dist_*` packages (the zips and the runner's image folder) and `terraform/` (`TF_DATA_DIR`), all removed by a successful `destroy.sh`. The Terraform state is in S3 at `benchmarks/lambda-websocket/<id>/terraform.tfstate`; its lock
 stops a `destroy.sh` running on top of a `deploy.sh`. Providers come from `TF_PLUGIN_CACHE_DIR`
 (`~/.terraform.d/plugin-cache` by default). Terraform doesn't lock that cache, so start two deployments at once only
 after one `init` has filled it.

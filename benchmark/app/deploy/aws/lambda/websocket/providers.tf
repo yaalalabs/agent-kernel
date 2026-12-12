@@ -14,7 +14,7 @@ terraform {
   }
 
   # Same bucket as the examples (examples/aws-serverless/openai/deploy/backend.tf). The key is per deployment:
-  # terraform init -backend-config="key=benchmarks/lambda-async-complete/<AK_BENCH_DEPLOYMENT_ID>/terraform.tfstate"
+  # terraform init -backend-config="key=benchmarks/lambda-websocket/<AK_BENCH_DEPLOYMENT_ID>/terraform.tfstate"
   backend "s3" {
     bucket       = "agent-kernel-terraform-state-bucket-dev"
     region       = "ap-southeast-2"

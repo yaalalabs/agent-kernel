@@ -12,11 +12,10 @@ class RunInfo:
     """The `run` argument of fetch(): who is running, never results."""
 
     run_id: str
-    deployment_id: str  # "<run-id>-<host>-<mode>-<message-type>", also the cloud tag value
+    deployment_id: str  # "<run-id>-<host>-<mode>", also the cloud tag value
     host: str
     platform: str
     mode: str
-    message_type: str
 
 
 @dataclass

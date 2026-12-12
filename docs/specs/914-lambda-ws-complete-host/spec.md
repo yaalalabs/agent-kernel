@@ -1,7 +1,7 @@
 # #914: AWS Lambda benchmark host (`lambda`, WebSocket complete) — Implementation Spec
 
 How the approved [design.md](design.md) is built: the deployment folder
-`benchmark/app/deploy/aws/lambda/async-complete/`, the shared AWS code under `benchmark/ak_bench/fetchers/aws/`, the
+`benchmark/app/deploy/aws/lambda/websocket/`, the shared AWS code under `benchmark/ak_bench/fetchers/aws/`, the
 `lambda` host bundle in `benchmark/ak_bench/hosts/aws.py` (with the billed cost from Cost Explorer in its
 `after_teardown` list), progress logging, and the harness and ak-py changes the first runs needed (design: "Harness
 and ak-py changes made here"). The other shared harness changes found while building it moved to #912
@@ -60,7 +60,7 @@ benchmark/
 │       └── aws/lambda/
 │           ├── modules/lambda_insights/   # NEW, shared by every Lambda folder
 │           │   └── main.tf                # region -> Lambda Insights layer ARN; output layer_arn
-│           └── async-complete/            # NEW
+│           └── websocket/                 # NEW
 │               ├── README.md
 │               ├── providers.tf  variables.tf  main.tf  outputs.tf  .terraform.lock.hcl
 │               ├── deploy.sh  destroy.sh  Dockerfile    # Dockerfile: the agent runner's image
@@ -85,12 +85,12 @@ Terraform inputs of `deploy.sh` and `destroy.sh` the same, the second holds the 
 deployment folder (decided 2026-12-01). No pre-Terraform check
 script (decided 2026-11-29): a bad input fails in Terraform or AWS, and `destroy.sh` cleans up.
 
-### Deployment folder `benchmark/app/deploy/aws/lambda/async-complete/`
+### Deployment folder `benchmark/app/deploy/aws/lambda/websocket/`
 
 #### Working files
 
 All per-deployment files live under `W = $AK_BENCH_OUTPUT/lambda/` (`AK_BENCH_OUTPUT` is the deployment's results
-directory, `results/<run-id>/aws/lambda/async/complete/`, `benchmark/ak_bench/run/commands.py:115,144`):
+directory, `results/<run-id>/aws/lambda/websocket/`, `benchmark/ak_bench/run/commands.py:115,144`):
 
 | Path | What | Written by | Removed by |
 |---|---|---|---|
@@ -158,7 +158,7 @@ Same shape as the examples' `deploy.sh` (`examples/aws-serverless/openai/deploy/
    - `uv pip install -r "$W/requirements.txt" --target="$W/dist_<entry>" "${LAMBDA_TARGET[@]}"` (with the local
      build also `--find-links ../../ak-py/dist` and a reinstall of `agentkernel`, then a `diff -rq` against
      `ak-py/src/agentkernel` so nothing but the working tree is deployed);
-   - copy `identity.py config.yaml` and `deploy/aws/lambda/async-complete/<entry>.py` into the dist, and
+   - copy `identity.py config.yaml` and `deploy/aws/lambda/websocket/<entry>.py` into the dist, and
      `agent.py mock_agent.py` for `agent_runner` only;
    - `image`: copy the `Dockerfile` in and unzip the layer into `insights_layer/` (left empty when Lambda Insights is
      off); print the folder's size. Else: zip it to `$W/dist_<entry>.zip` and print the zipped and unzipped size.

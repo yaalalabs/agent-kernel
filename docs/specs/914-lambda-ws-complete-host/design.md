@@ -1,6 +1,6 @@
 # #914: AWS Lambda benchmark host (`lambda`, WebSocket complete)
 
-Adds the first real host to `ak-bench`: the deployment folder `benchmark/app/deploy/aws/lambda/async-complete/`, which
+Adds the first real host to `ak-bench`: the deployment folder `benchmark/app/deploy/aws/lambda/websocket/`, which
 deploys the benchmark app on AWS Lambda + SQS in queue mode with WebSocket complete delivery; the shared AWS fetcher
 code (`fetchers/aws/`) that reads queue depth, trace lines, worker counts, memory and the billed cost (Cost Explorer);
 and the `lambda` entry in the host registry. Built on the #912 harness; everything plugs in through the deployment folder script contract, the
@@ -54,8 +54,8 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - **Gap: name lengths.** The module names IAM roles `<prefix>-<function_name>-lambda-role`
   (`modules/ws-connection-handler/main.tf:15`, `modules/response-handler/main.tf:65`, ...). IAM role names are at most
   64 characters ([IAM quotas](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html)). A default
-  deployment id is 38 characters (`20261127T101500Z-lambda-async-complete`, run id format
-  `benchmark/ak_bench/run/commands.py:67`), so with the default `ws-connection-handler` name the role is 73
+  deployment id is 33 characters (`20261127T101500Z-lambda-websocket`, run id format
+  `benchmark/ak_bench/run/commands.py:67`), so with the default `ws-connection-handler` name the role is 68
   characters.
 - The queues are FIFO by default (`variables.tf:486`). The WebSocket path uses the session id as the message group
   (`deployment/aws/serverless/akresponsehandler.py:157`). For a FIFO event source, Lambda's concurrency is capped by
@@ -86,7 +86,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 
 ## Requirements
 
-### Deployment folder `benchmark/app/deploy/aws/lambda/async-complete/`
+### Deployment folder `benchmark/app/deploy/aws/lambda/websocket/`
 
 - Files: Terraform (`main.tf`, `variables.tf`, `outputs.tf`, `providers.tf`), `deploy.sh`, `destroy.sh`, one entry
   file per function, the agent runner's `Dockerfile`, and a `README.md` (prerequisites: Terraform, uv, zip, a Docker
@@ -97,7 +97,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   network IDs (below); exit 0 = done; `deploy.sh` writes `$AK_BENCH_OUTPUT/deployment.json`.
 - **Terraform state in S3**, like the examples (`examples/aws-serverless/openai/deploy/backend.tf`): `backend "s3"`
   with the same bucket, region, `use_lockfile` and `encrypt`; the key is per deployment,
-  `benchmarks/lambda-async-complete/<AK_BENCH_DEPLOYMENT_ID>/terraform.tfstate`, passed with
+  `benchmarks/lambda-websocket/<AK_BENCH_DEPLOYMENT_ID>/terraform.tfstate`, passed with
   `terraform init -backend-config=key=...`. So two deployments never share state, and the state lock stops a
   `destroy.sh` running on top of a `deploy.sh`.
 - **Per-deployment working files, all under `$AK_BENCH_OUTPUT/lambda/`**, never in the folder, so two deployments of
@@ -139,8 +139,8 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   - `execution.queues.type: sqs`;
   - `secret.provider.type: aws_ssm`; `secret.prefix` comes from the module (`ssm_enabled = true`) on three functions,
     and from the folder on the connection handler;
-  - everything else from `app/config.yaml`: `session.type: in_memory`, `logging.ak.level: TRACE`, `async` +
-    `complete`, `identity.provider`.
+  - everything else from `app/config.yaml`: `session.type: in_memory`, `logging.ak.level: TRACE`, `execution.mode:
+    websocket`, `identity.provider`.
 - **Module settings:** `queue_mode = true`, `execution_mode = "async"`, `message_type = "complete"`;
   `create_redis_cluster`, `create_valkey_cluster`, `create_dynamodb_memory_table` = `false`; `enable_api_gateway_logs`
   stays `false`.
@@ -387,7 +387,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - A `CostFetcher` in `benchmark/ak_bench/fetchers/aws/cost/cost_explorer.py`; `name = "aws.cost_explorer"`; takes
   the shared `AwsClients`.
 - **Query:** AWS Cost Explorer `GetCostAndUsage`:
-  - filter: tag `ak-bench-run-id` = the deployment id (`<run-id>-<host>-<mode>-<message-type>`, `run.deployment_id`),
+  - filter: tag `ak-bench-run-id` = the deployment id (`<run-id>-<host>-<mode>`, `run.deployment_id`),
     so only this deployment's charges come back;
   - metric **`UnblendedCost`** (no discounts or credits); **daily** granularity; grouped by service (and by usage
     type, only to drop the Logs Insights charge below);
@@ -463,7 +463,7 @@ Lambda work, progress logging and the changes in "Harness and ak-py changes made
 - `per-time-window.csv`: the window that contains the load start (`t_load_up`) is `load` (decided 2026-12-03), and the
   "which slot is time t in" maths is one class, `TimeGrid(start, size_s)` in `ak_bench/time_grid.py`, which this
   issue's `DelayedPeriods` and `LogsInsights._split_points` use;
-- deployment folders at `<platform>/<host>/<mode>-<message-type>/`;
+- deployment folders at `<platform>/<host>/<mode>/` (`<mode>` an AK `execution.mode` name since #1081);
 - `--build-ak-local` on `deploy` and `run` (`AK_BENCH_BUILD_AK_LOCAL`), with `ak_source` and `git_dirty` in
   `run-metadata.json`; this issue's `deploy.sh` acts on the flag;
 - late cloud data in the fetcher contract: `BaseFetcher.period_s` and `has_data_after()`, used by this issue's
@@ -544,7 +544,7 @@ Found on the first Lambda runs and kept in this issue (PR #1080) rather than mov
     needs to deploy) and the cost allocation tag prerequisite.
   - `benchmark/README.md:58`: the `deploy --host ecs` example → `--host lambda`.
   - `benchmark/app/deploy/README.md:5`: "There are none yet: they come with the host issues" → names
-    `aws/lambda/async-complete/`.
+    `aws/lambda/websocket/`.
   - `benchmark/ak_bench/hosts/registry.py:8` docstring: "ecs / lambda are added by the AWS issues" → "ecs comes with
     #915". The `(none)` branch of the unknown-host error stays (it is generic).
   - `changelog.d/912.added.md`: drop "No built-in host ships yet" (#912 is unreleased, not in `CHANGELOG.md`).
