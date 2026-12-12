@@ -35,7 +35,7 @@ triage_agent = Agent(
 
 OpenAIModule([triage_agent, math_agent, history_agent])
 
-# Dispatches to StreamAgentRunner per config.yaml's execution.mode: async + message_type: delta
+# Dispatches to StreamAgentRunner per config.yaml's execution.mode: websocket_streaming
 handler = AgentRunner.run
 
 if __name__ == "__main__":

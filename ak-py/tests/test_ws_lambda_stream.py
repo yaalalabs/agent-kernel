@@ -44,9 +44,9 @@ def _make_system_routes_handler():
     return handler
 
 
-def _set_execution(handler, mode, message_type=None):
+def _set_execution(handler, mode):
     """Swap in a real execution config (the predicates are properties, so a MagicMock would answer truthy)."""
-    handler._config.execution = _ExecutionConfig(mode=mode, message_type=message_type)
+    handler._config.execution = _ExecutionConfig(mode=mode)
 
 
 def test_message_type_includes_stream_chunk():
@@ -54,22 +54,22 @@ def test_message_type_includes_stream_chunk():
     assert LambdaWSHandler.MessageType.STREAM_CHUNK.value == "STREAM_CHUNK"
 
 
-def test_get_chat_handler_by_mode_returns_stream_direct_for_async_delta_no_queue():
+def test_get_chat_handler_by_mode_returns_stream_direct_for_websocket_streaming_no_queue():
     from agentkernel.core.model import ExecutionMode
 
     handler = _make_system_routes_handler()
-    _set_execution(handler, ExecutionMode.ASYNC, "delta")
+    _set_execution(handler, ExecutionMode.WEBSOCKET_STREAMING)
     handler._config.execution.queues.input.url = None
 
     chat_handler = handler._get_chat_handler_by_mode()
     assert chat_handler == handler._handle_stream_direct
 
 
-def test_get_chat_handler_by_mode_returns_queue_mode_for_async_delta_with_queue():
+def test_get_chat_handler_by_mode_returns_queue_mode_for_websocket_streaming_with_queue():
     from agentkernel.core.model import ExecutionMode
 
     handler = _make_system_routes_handler()
-    _set_execution(handler, ExecutionMode.ASYNC, "delta")
+    _set_execution(handler, ExecutionMode.WEBSOCKET_STREAMING)
     handler._config.execution.queues.input.url = "https://sqs.us-east-1.amazonaws.com/123/input"
 
     chat_handler = handler._get_chat_handler_by_mode()
@@ -80,7 +80,7 @@ def test_get_chat_handler_by_mode_returns_direct_chat_for_async_no_queue():
     from agentkernel.core.model import ExecutionMode
 
     handler = _make_system_routes_handler()
-    _set_execution(handler, ExecutionMode.ASYNC)
+    _set_execution(handler, ExecutionMode.WEBSOCKET)
     handler._config.execution.queues.input.url = None
 
     chat_handler = handler._get_chat_handler_by_mode()
@@ -91,7 +91,7 @@ def test_handle_queue_mode_sends_to_sqs_and_returns_200():
     from agentkernel.core.model import ExecutionMode
 
     handler = _make_system_routes_handler()
-    _set_execution(handler, ExecutionMode.ASYNC, "delta")
+    _set_execution(handler, ExecutionMode.WEBSOCKET_STREAMING)
     handler._config.execution.queues.input.url = "https://sqs.us-east-1.amazonaws.com/123/input"
 
     event = _make_ws_event()
@@ -130,7 +130,7 @@ def test_handle_stream_direct_streams_chunks_and_returns_200():
     from agentkernel.core.model import ExecutionMode
 
     handler = _make_system_routes_handler()
-    _set_execution(handler, ExecutionMode.ASYNC, "delta")
+    _set_execution(handler, ExecutionMode.WEBSOCKET_STREAMING)
 
     event = _make_ws_event()
     handler.get_principal = MagicMock(return_value=USER_1)
@@ -162,7 +162,7 @@ def test_handle_stream_direct_broadcasts_error_chunk_on_failure():
     from agentkernel.core.model import ExecutionMode
 
     handler = _make_system_routes_handler()
-    _set_execution(handler, ExecutionMode.ASYNC, "delta")
+    _set_execution(handler, ExecutionMode.WEBSOCKET_STREAMING)
 
     event = _make_ws_event()
     handler.get_principal = MagicMock(return_value=USER_1)
@@ -192,7 +192,7 @@ def test_handle_stream_direct_broadcasts_error_chunk_with_session_id_on_failure(
     from agentkernel.core.model import ExecutionMode
 
     handler = _make_system_routes_handler()
-    _set_execution(handler, ExecutionMode.ASYNC, "delta")
+    _set_execution(handler, ExecutionMode.WEBSOCKET_STREAMING)
 
     event = _make_ws_event(session_id="session-123")
     handler.get_principal = MagicMock(return_value=USER_1)

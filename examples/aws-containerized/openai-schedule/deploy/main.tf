@@ -41,7 +41,7 @@ module "containerized_agents" {
   # ---- Queue Mode ----
   # Mandatory for scheduling: EventBridge Scheduler delivers each occurrence to the Input Queue.
   queue_mode     = true
-  execution_mode = "rest_sync"
+  execution_mode = "rest"
 
   # ---- Scheduling ----
   # enable_scheduling provisions the EventBridge Scheduler schedule group and the execution role

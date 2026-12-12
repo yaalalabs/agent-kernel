@@ -188,12 +188,12 @@ def _router_with_execution(monkeypatch, input_queue_url, **execution):
 
 
 @pytest.mark.parametrize("input_queue_url", [None, "https://sqs.us-east-1.amazonaws.com/123/input"])
-def test_rest_sync_delta_is_refused_at_router_init(monkeypatch, input_queue_url):
+def test_rest_streaming_is_refused_at_router_init(monkeypatch, input_queue_url):
     """The Lambda REST router does not stream responses, so SSE fails at cold start, direct or queued."""
-    with pytest.raises(AKConfigError, match="rest_sync with message_type delta"):
-        _router_with_execution(monkeypatch, input_queue_url, mode="rest_sync", message_type="delta")
+    with pytest.raises(AKConfigError, match="rest_streaming"):
+        _router_with_execution(monkeypatch, input_queue_url, mode="rest_streaming")
 
 
 @pytest.mark.parametrize("input_queue_url", [None, "https://sqs.us-east-1.amazonaws.com/123/input"])
-def test_rest_sync_complete_builds_the_router(monkeypatch, input_queue_url):
-    _router_with_execution(monkeypatch, input_queue_url, mode="rest_sync", message_type="complete")
+def test_rest_builds_the_router(monkeypatch, input_queue_url):
+    _router_with_execution(monkeypatch, input_queue_url, mode="rest")

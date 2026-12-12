@@ -95,17 +95,13 @@ def dummy_agent():
     Runtime.current().deregister(agent)
 
 
-def _configure(monkeypatch, mode=None, message_type=None):
+def _configure(monkeypatch, mode=None):
     """Real defaults (in_memory transport) with a fast response-wait budget, then threads on."""
     monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
     if mode:
         monkeypatch.setenv("AK_EXECUTION__MODE", mode)
     else:
         monkeypatch.delenv("AK_EXECUTION__MODE", raising=False)
-    if message_type:
-        monkeypatch.setenv("AK_EXECUTION__MESSAGE_TYPE", message_type)
-    else:
-        monkeypatch.delenv("AK_EXECUTION__MESSAGE_TYPE", raising=False)
     monkeypatch.setenv("AK_EXECUTION__RESPONSE_STORE__RETRY_COUNT", "100")
     monkeypatch.setenv("AK_EXECUTION__RESPONSE_STORE__DELAY", "0.05")
     AKConfig._reset()
@@ -170,7 +166,7 @@ def _chat(session_id="s1", prompt="hello", **extra) -> dict:
 
 class TestEdgeRecording:
     def test_user_message_is_recorded_and_the_message_is_marked(self, monkeypatch, dummy_agent):
-        manager = _configure(monkeypatch, mode="rest_async")
+        manager = _configure(monkeypatch, mode="rest_polling")
 
         response = _client().post(CHAT, json=_chat())
 
@@ -184,7 +180,7 @@ class TestEdgeRecording:
         assert manager.get_thread("s1").name == "hello"
 
     def test_the_plain_request_handler_marks_nothing(self, monkeypatch, dummy_agent):
-        _configure(monkeypatch, mode="rest_async")
+        _configure(monkeypatch, mode="rest_polling")
         app = FastAPI()
         app.include_router(RequestHandler().get_router())
 
@@ -196,7 +192,7 @@ class TestEdgeRecording:
         assert ConversationThreadManager.get().get_thread("s1") is None
 
     def test_attachments_are_offloaded_before_the_queue(self, monkeypatch, dummy_agent):
-        _configure(monkeypatch, mode="rest_async")
+        _configure(monkeypatch, mode="rest_polling")
         AKConfig.get().multimodal.enabled = True
         AKConfig.get().multimodal.storage_type = "in_memory"
 
@@ -213,7 +209,7 @@ class TestEdgeRecording:
 
     def test_a_file_a_broker_cannot_carry_leaves_no_thread_behind(self, monkeypatch, dummy_agent):
         """#871: the broker check runs before the recording, so a refused upload opens no thread."""
-        manager = _configure(monkeypatch, mode="rest_async")  # multimodal off
+        manager = _configure(monkeypatch, mode="rest_polling")  # multimodal off
         monkeypatch.setattr(QueueTransportFactory, "resolve_type", staticmethod(lambda: "kafka"))
         handler = ThreadRequestHandler()
         handler._transport = InMemoryTransport()
@@ -229,14 +225,14 @@ class TestEdgeRecording:
 
     def test_construction_fails_without_an_identity_block(self, monkeypatch):
         """Threads are keyed on the caller, so with nobody able to authenticate the handler is a configuration error (#603)."""
-        _configure(monkeypatch, mode="rest_async")
+        _configure(monkeypatch, mode="rest_polling")
         monkeypatch.setattr(IdentityProviderFactory, "get", classmethod(lambda cls: None))
 
         with pytest.raises(AKConfigError, match="requires an identity block"):
             ThreadRequestHandler()
 
     def test_an_anonymous_request_is_rejected_before_any_thread_write(self, monkeypatch, dummy_agent):
-        manager = _configure(monkeypatch, mode="rest_async")
+        manager = _configure(monkeypatch, mode="rest_polling")
 
         response = _client(token=None).post(CHAT, json={"prompt": "hello", "session_id": "s1", "agent": AGENT_NAME})
 
@@ -247,7 +243,7 @@ class TestEdgeRecording:
 
     def test_a_principal_sent_by_the_client_is_rejected_like_an_anonymous_one(self, monkeypatch, dummy_agent):
         """The route overwrites whatever principal the body carries before the recorder reads it (#603)."""
-        manager = _configure(monkeypatch, mode="rest_async")
+        manager = _configure(monkeypatch, mode="rest_polling")
         payload = {"prompt": "hello", "session_id": "s1", "agent": AGENT_NAME, "principal": PRINCIPAL.model_dump(mode="json")}
 
         response = _client(token=None).post(CHAT, json=payload)
@@ -258,7 +254,7 @@ class TestEdgeRecording:
 
     def test_a_request_refused_before_any_write_keeps_no_credential(self, monkeypatch, dummy_agent, credential_manager):
         """Nothing was enqueued, so no runner would release the credential the identity dependency kept (#603)."""
-        _configure(monkeypatch, mode="rest_async")
+        _configure(monkeypatch, mode="rest_polling")
 
         response = _client(credentials=credential_manager).post(CHAT, json=_chat(agent="nobody"))
 
@@ -267,7 +263,7 @@ class TestEdgeRecording:
 
     def test_another_users_thread_is_refused_before_any_write(self, monkeypatch, dummy_agent):
         """A thread is one caller's conversation: a second principal neither appends to it nor enqueues under it (#603)."""
-        manager = _configure(monkeypatch, mode="rest_async")
+        manager = _configure(monkeypatch, mode="rest_polling")
         manager.get_or_create_thread(session_id="s1", user_id="u2", first_prompt="theirs")
         manager.append_message("s1", "user", "theirs")
 
@@ -280,7 +276,7 @@ class TestEdgeRecording:
 
     def test_a_user_id_is_refused_before_any_thread_write(self, monkeypatch, dummy_agent):
         """The runner would refuse it with a stored 400; by then the user message would already be in the thread."""
-        manager = _configure(monkeypatch, mode="rest_async")
+        manager = _configure(monkeypatch, mode="rest_polling")
 
         response = _client().post(CHAT, json={"prompt": "hello", "session_id": "s1", "agent": AGENT_NAME, "user_id": "u-1"})
 
@@ -290,7 +286,7 @@ class TestEdgeRecording:
         assert not InMemoryTransport().create_consumer(QueueName.INPUT).fetch(10, 0.1)
 
     def test_an_unavailable_agent_leaves_no_phantom_thread(self, monkeypatch, dummy_agent):
-        manager = _configure(monkeypatch, mode="rest_async")
+        manager = _configure(monkeypatch, mode="rest_polling")
 
         response = _client().post(CHAT, json=_chat(agent="nope"))
 
@@ -302,7 +298,7 @@ class TestEdgeRecording:
     def test_an_agent_kept_off_rest_leaves_no_phantom_thread(self, monkeypatch, kept_off_rest):
         """The edge knows the request entered by the REST API, so an agent the registry knows on another surface is
         refused here like an unknown one, before the user message is recorded or anything is enqueued (#603)."""
-        manager = _configure(monkeypatch, mode="rest_async")
+        manager = _configure(monkeypatch, mode="rest_polling")
 
         with kept_off_rest:
             response = _client().post(CHAT, json=_chat(agent="internal"))
@@ -316,7 +312,7 @@ class TestEdgeRecording:
         from agentkernel.core.model import AgentDescriptor
         from agentkernel.core.session.in_memory import InMemorySessionStore
 
-        manager = _configure(monkeypatch, mode="rest_async")
+        manager = _configure(monkeypatch, mode="rest_polling")
         registry = descriptor_only_registry(
             [AgentDescriptor(id="internal", name="internal", surfaces=["a2a"]), AgentDescriptor(id="public", name="public")]
         )
@@ -338,7 +334,7 @@ class TestEdgeRecording:
         from agentkernel.core.model import AgentDescriptor
         from agentkernel.core.session.in_memory import InMemorySessionStore
 
-        manager = _configure(monkeypatch, mode="rest_async")
+        manager = _configure(monkeypatch, mode="rest_polling")
         authorization(grants=[{"subjects": ["user:u1"], "agents": ["assistant"], "level": "read"}])
         registry = descriptor_only_registry(
             [AgentDescriptor(id="assistant", name="assistant"), AgentDescriptor(id="status", name="status", visibility="public")]
@@ -365,7 +361,7 @@ class TestEdgeRecording:
         from agentkernel.core.model import AgentDescriptor
         from agentkernel.core.session.in_memory import InMemorySessionStore
 
-        _configure(monkeypatch, mode="rest_async")
+        _configure(monkeypatch, mode="rest_polling")
         reads = []
 
         class _Counting(descriptor_only_registry):
@@ -384,7 +380,7 @@ class TestEdgeRecording:
         from agentkernel.core.model import AgentDescriptor
         from agentkernel.core.session.in_memory import InMemorySessionStore
 
-        manager = _configure(monkeypatch, mode="rest_async")
+        manager = _configure(monkeypatch, mode="rest_polling")
         schedule = ScheduleSpec(at="2999-01-01T00:00:00Z").model_dump(exclude_none=True)
 
         with Runtime(InMemorySessionStore(), registry=descriptor_only_registry([AgentDescriptor(id="assistant", name="assistant")])):
@@ -397,8 +393,8 @@ class TestEdgeRecording:
         assert json.loads(_enqueued().body)["session_id"] == "s2"
 
     def test_async_mode_is_rejected_before_any_thread_write(self, monkeypatch, dummy_agent):
-        """The route cannot answer in ASYNC mode, so it must refuse before opening the thread."""
-        manager = _configure(monkeypatch, mode="async")
+        """The route cannot answer in a websocket mode, so it must refuse before opening the thread."""
+        manager = _configure(monkeypatch, mode="websocket")
 
         response = _client().post(CHAT, json=_chat())
 
@@ -407,9 +403,9 @@ class TestEdgeRecording:
         assert manager.get_thread("s1") is None
         assert not InMemoryTransport().create_consumer(QueueName.INPUT).fetch(10, 0.1)
 
-    def test_async_delta_mode_is_rejected_before_any_thread_write(self, monkeypatch, dummy_agent):
-        """Same for async + delta: its chunks go over WebSocket, so this route has nothing to serve."""
-        manager = _configure(monkeypatch, mode="async", message_type="delta")
+    def test_websocket_streaming_is_rejected_before_any_thread_write(self, monkeypatch, dummy_agent):
+        """Same for websocket_streaming: its chunks go over WebSocket, so this route has nothing to serve."""
+        manager = _configure(monkeypatch, mode="websocket_streaming")
 
         response = _client().post(CHAT, json=_chat())
 
@@ -419,7 +415,7 @@ class TestEdgeRecording:
         assert not InMemoryTransport().create_consumer(QueueName.INPUT).fetch(10, 0.1)
 
     def test_a_deferred_request_records_nothing_and_is_unmarked(self, monkeypatch, dummy_agent):
-        manager = _configure(monkeypatch, mode="rest_async")
+        manager = _configure(monkeypatch, mode="rest_polling")
 
         payload = _chat(schedule=ScheduleSpec(at="2999-01-01T00:00:00Z").model_dump(exclude_none=True))
         _client().post(CHAT, json=payload)
@@ -430,7 +426,7 @@ class TestEdgeRecording:
 
     def test_a_resume_without_a_prompt_reaches_the_queue(self, monkeypatch, dummy_agent):
         """Unmocked through the inherited route: both guards must let a human-in-the-loop decision through."""
-        _configure(monkeypatch, mode="rest_async")
+        _configure(monkeypatch, mode="rest_polling")
         resume = {"decisions": [{"id": "call_1", "status": "approved"}]}
 
         response = _client().post(CHAT, json={"session_id": "s1", "agent": AGENT_NAME, "resume": resume})
@@ -441,7 +437,7 @@ class TestEdgeRecording:
         assert json.loads(message.body)["requests"] == [{"type": "resume", **resume}]
 
     def test_missing_prompt_keeps_the_pipeline_error_shape(self, monkeypatch, dummy_agent):
-        _configure(monkeypatch, mode="rest_async")
+        _configure(monkeypatch, mode="rest_polling")
 
         response = _client().post(CHAT, json={"prompt": "", "session_id": "s1"})
 
@@ -615,7 +611,7 @@ class TestStreamRunnerRecording:
         return StreamAgentRunner(transport=InMemoryTransport(), chat_service=chat_service)
 
     def test_deltas_are_accumulated_into_one_assistant_message(self, monkeypatch):
-        manager = _configure(monkeypatch, mode="rest_sync", message_type="delta")
+        manager = _configure(monkeypatch, mode="rest_streaming")
         _open_thread(manager)
 
         self._stream_runner([{"delta": "he"}, {"delta": "llo"}, {"done": True}]).process(_marked_message())
@@ -625,7 +621,7 @@ class TestStreamRunnerRecording:
         assert [(m.role, m.content) for m in manager.get_messages("s1").messages][-1] == ("assistant", "hello")
 
     def test_a_streamed_pause_is_recorded(self, monkeypatch):
-        manager = _configure(monkeypatch, mode="rest_sync", message_type="delta")
+        manager = _configure(monkeypatch, mode="rest_streaming")
         _open_thread(manager)
         event = {"type": "run_paused", "run_id": "run-1", "agent": AGENT_NAME, "interruptions": [{"id": "i1", "kind": "input_required"}]}
 
@@ -639,7 +635,7 @@ class TestStreamRunnerRecording:
 
     def test_a_stream_that_errors_after_pausing_records_nothing(self, monkeypatch):
         """Same rule on the queue: the pause reported by a run that then failed is not recorded."""
-        manager = _configure(monkeypatch, mode="rest_sync", message_type="delta")
+        manager = _configure(monkeypatch, mode="rest_streaming")
         _open_thread(manager)
         event = {"type": "run_paused", "run_id": "run-1", "agent": AGENT_NAME, "interruptions": [{"id": "i1", "kind": "input_required"}]}
 
@@ -648,7 +644,7 @@ class TestStreamRunnerRecording:
         assert [m.role for m in manager.get_messages("s1").messages] == ["user"]
 
     def test_a_halted_stream_records_nothing(self, monkeypatch):
-        manager = _configure(monkeypatch, mode="rest_sync", message_type="delta")
+        manager = _configure(monkeypatch, mode="rest_streaming")
         _open_thread(manager)
 
         self._stream_runner([{"delta": "he"}, {"error": "boom", "done": True}]).process(_marked_message())
@@ -656,7 +652,7 @@ class TestStreamRunnerRecording:
         assert [m.role for m in manager.get_messages("s1").messages] == ["user"]
 
     def test_an_empty_stream_records_no_blank_message(self, monkeypatch):
-        manager = _configure(monkeypatch, mode="rest_sync", message_type="delta")
+        manager = _configure(monkeypatch, mode="rest_streaming")
         _open_thread(manager)
 
         self._stream_runner([{"done": True}]).process(_marked_message())
@@ -728,7 +724,7 @@ class TestEndToEnd:
             thread.join(timeout=2)
 
     def test_both_sides_of_the_exchange_are_readable_from_the_thread_routes(self, monkeypatch, dummy_agent, workers):
-        _configure(monkeypatch, mode="rest_sync")
+        _configure(monkeypatch, mode="rest")
         client = _client()
 
         response = client.post(CHAT, json=_chat())

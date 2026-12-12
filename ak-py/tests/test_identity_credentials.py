@@ -31,7 +31,7 @@ from boto3.dynamodb.types import Binary
 from agentkernel.core.base import Agent, Runner
 from agentkernel.core.config import _CredentialsConfig, _ExchangerConfig
 from agentkernel.core.event import MessageEnd, MessageStart, TextDelta
-from agentkernel.core.model import AgentIdentitySpec, AgentReplyText, AgentRequestText, Principal
+from agentkernel.core.model import AgentIdentitySpec, AgentReplyText, AgentRequestText, ExecutionMode, Principal
 from agentkernel.core.runtime import Runtime
 from agentkernel.core.session.in_memory import InMemorySessionStore
 from agentkernel.core.tool import ToolContext
@@ -1466,12 +1466,12 @@ class TestADirectRequestAnsweredWithoutARun:
         app.include_router(AgentRESTRequestHandler().get_router(), dependencies=[Depends(_identity)])
         return TestClient(app)
 
-    @pytest.mark.parametrize("message_type", ["complete", "delta"])
+    @pytest.mark.parametrize("mode", [ExecutionMode.REST, ExecutionMode.REST_STREAMING])
     @pytest.mark.parametrize("route", ["/api/v1/chat", "/api/v1/chat-multipart"])
-    def test_a_request_for_an_unknown_agent_releases_its_credential(self, credential_manager, monkeypatch, message_type, route):
+    def test_a_request_for_an_unknown_agent_releases_its_credential(self, credential_manager, monkeypatch, mode, route):
         from agentkernel.core.config import AKConfig, _ExecutionConfig
 
-        monkeypatch.setattr(AKConfig.get(), "execution", _ExecutionConfig(message_type=message_type))
+        monkeypatch.setattr(AKConfig.get(), "execution", _ExecutionConfig(mode=mode))
         kept = asyncio.run(credential_manager.retain(_alice(), "run-token"))
         fields = {"prompt": "hello", "session_id": "s1", "agent": "nobody"}
 

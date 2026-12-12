@@ -29,16 +29,16 @@ This demo deploys the following AWS resources:
 
 This example supports two queue modes configured via `execution_mode` in `deploy/main.tf`:
 
-### REST_SYNC Mode (default)
+### rest Mode (default)
 ```hcl
-execution_mode = "rest_sync"
+execution_mode = "rest"
 ```
 
 Client request blocks until agent completes. Response returned on same HTTP connection.
 
-### REST_ASYNC Mode (optional)
+### rest_polling Mode (optional)
 ```hcl
-execution_mode = "rest_async"
+execution_mode = "rest_polling"
 ```
 
 Client request returns immediately with `request_id`. Client polls separate GET endpoint for result.
@@ -106,7 +106,7 @@ set_default_openai_key(SecretManager.current().get("OPENAI_API_KEY"))
 
 After deployment, you can test the scalable agent:
 
-### REST_SYNC Mode (default):
+### rest Mode (default):
 
 **Submit request (blocks until complete)**:
 ```bash
@@ -127,7 +127,7 @@ Response:
 }
 ```
 
-### REST_ASYNC Mode (optional):
+### rest_polling Mode (optional):
 
 **Step 1 - Submit request (returns immediately)**:
 ```bash
@@ -205,14 +205,14 @@ agent_runner = {
 
 ### Request Flow
 
-**REST_SYNC Mode:**
+**rest Mode:**
 1. Client → API Gateway → ALB → REST Service (Thread 1)
 2. REST Service → Input SQS Queue (enqueue request)
 3. Agent Runner polls Input Queue → Executes agent → Sends to Output Queue
 4. REST Service Thread 2 polls Output Queue → Writes to DynamoDB Response Store
 5. REST Service Thread 1 polls DynamoDB → Returns response to client
 
-**REST_ASYNC Mode:**
+**rest_polling Mode:**
 1. Client → API Gateway → ALB → REST Service (Thread 1)
 2. REST Service → Input SQS Queue → Returns `request_id` immediately
 3. Agent Runner polls Input Queue → Executes agent → Sends to Output Queue
@@ -343,7 +343,7 @@ may be cached in ECR. Run `./clean.sh` and redeploy to rebuild from scratch.
 
 ## Testing
 
-### REST_SYNC Mode (Default)
+### rest Mode (Default)
 
 Request blocks until agent completes:
 
@@ -360,7 +360,7 @@ curl -X POST <agent_invoke_url>/api/v1/chat \
 The request blocks on the same HTTP connection until the Agent Runner
 finishes processing and the response is available in DynamoDB.
 
-### REST_ASYNC Mode
+### rest_polling Mode
 
 **Step 1:** Submit request (returns immediately):
 
@@ -391,4 +391,4 @@ curl -X GET <agent_invoke_url>/api/v1/chat/test-1?request_id=9fce843f-f8bb-4818-
 
 Returns `{"status": "PENDING", ...}` while processing, then the agent response.
 
-**To enable REST_ASYNC mode:** Set `execution_mode = "rest_async"` in `deploy/main.tf` (the module injects `AK_EXECUTION__MODE` automatically).
+**To enable rest_polling mode:** Set `execution_mode = "rest_polling"` in `deploy/main.tf` (the module injects `AK_EXECUTION__MODE` automatically).

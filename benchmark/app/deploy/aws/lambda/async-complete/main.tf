@@ -66,8 +66,7 @@ module "ak" {
   private_subnet_ids           = var.private_subnet_ids
   product_display_name         = "ak-bench ${var.deployment_id}"
   queue_mode                   = true
-  execution_mode               = "async"
-  message_type                 = "complete"
+  execution_mode               = "websocket"
   ssm_enabled                  = true
   create_redis_cluster         = false
   create_valkey_cluster        = false
