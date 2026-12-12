@@ -95,8 +95,8 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   Non-queue execution is out of scope.
 - Delivery: **WebSocket complete** only: `execution.mode: async` with `execution.message_type: complete` (the default
   when unset). AK's config splits invocation `mode` from reply `message_type` since #641; the old `stream` mode is gone.
-  - `rest_sync` is never benchmarked, with either message type (SSE is `rest_sync` + `delta`): its blocking call
-    breaks open load.
+  - `rest_sync` (with either message type; SSE is `rest_sync` + `delta`) is not benchmarked in phase 1: its blocking
+    call breaks open load. It is added in a later phase.
 - Hosts:
 
   | Host | Platform | Deploy source | Transport | Log backend |
@@ -1150,7 +1150,7 @@ flowchart TD
 - **`TraceStage`**, a `str` enum in `core/logger.py`: `REQUEST_HANDLER_START`, `INPUT_ENQUEUED`, `AGENT_RECEIVED`,
   `AGENT_START`, `AGENT_FIRST_CHUNK` (delta only), `AGENT_DONE`, `OUTPUT_ENQUEUED`, `OUTPUT_RECEIVED`,
   `RESPONSE_DELIVERED`; `rest_sync` only: `RESPONSE_POLL_START`, `RESPONSE_FOUND` (traced like the rest, but `rest_sync`
-  isn't benchmarked, so they get no duration column and no point in the stage graphs).
+  isn't benchmarked in phase 1, so they get no duration column and no point in the stage graphs).
 - **One call per trace point:** `log.log(TRACE, "[%s] request_id=%s", stage, request_id)`, with an optional
   quoted `message` before the id (`[%s] message="%s" request_id=%s`). The id can be client-supplied, so it is the
   last field and parses to end of line (PR #1002 review). `%`-style args so nothing is formatted when off.
@@ -1329,7 +1329,7 @@ flowchart TD
 - Preventing or working around bottlenecks outside AK's workers (load generator, API Gateway quotas, ALB).
 - Recording the load generator's own health.
 - Comparing hosts with each other (no cross-host graphs).
-- Non-queue execution; `rest_sync` in any round.
+- Non-queue execution; `rest_sync` in phase 1 (added later).
 - WebSocket delta and `rest_async` drivers in phase 1 (designed for, added later).
 - Recording WebSocket connect times and front-door scaling (later; phase 1 only opens the connections before
   `before`).

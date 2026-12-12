@@ -190,10 +190,11 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   - batch size **10** and batching window **0 s** on both mappings (AK defaults, set explicitly);
   - FIFO stays on (AK default), recorded in `settings`; no DLQ (AK default).
 - **Lambda Insights** (`host_settings.lambda.lambda_insights`, default `true` when the key is absent):
-  - `true`: the layer ARN for the region (x86_64, one pinned extension version) goes into `layers` of all four
-    functions. A Terraform module shared by every Lambda folder (`benchmark/app/deploy/aws/lambda/modules/lambda_insights`,
+  - `true`: the layer ARN for the region (x86_64, one pinned extension version) goes into `layers` of the three zip
+    functions; the runner's image can't take a layer, so `deploy.sh` downloads the same layer by its ARN and the
+    Dockerfile copies it into `/opt` (PR #1080 review, 2026-12-12). A Terraform module shared by every Lambda folder (`benchmark/app/deploy/aws/lambda/modules/lambda_insights`,
     decided 2026-12-01) holds a region → ARN map copied from AWS's table for that version; a region not in the map
-    fails the plan, naming the region and the setting to switch it off.
+    fails `deploy.sh` before Terraform (and the plan), naming the region and the setting to switch it off.
   - `false`: no layer.
   - Other `host_settings.lambda` keys are ignored, not refused (decided 2026-11-29: a typo is the caller's mistake).
   - IAM: none to add (`research/resource-usage.md`, "IAM: nothing to add").
@@ -231,8 +232,8 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 
 ### Shared AWS code (`benchmark/ak_bench/fetchers/aws/`, reused by #915)
 
-- `boto3` added to `benchmark/pyproject.toml` `dependencies` with a bounded range (same lower bound as
-  `agentkernel[aws]`).
+- `boto3` added to `benchmark/pyproject.toml` `dependencies` with a bounded range, `>=1.42.96` (the first
+  whose botocore pages `GetQueryResults`; `agentkernel[aws]`'s `1.41.4` doesn't).
 - **`common/`**, helpers, not contracts:
   - `AwsClients`: thread-safe cache of boto3 clients per (service, region), created on first use under a lock (boto3
     clients are thread-safe, sessions are not). Credentials from the default chain. No client at construction, so

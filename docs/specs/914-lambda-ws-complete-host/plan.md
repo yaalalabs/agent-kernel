@@ -38,7 +38,7 @@ acceptance run, not in CI.
   `common/__init__.py`, `common/session.py`, `common/cloudwatch_logs.py`, `common/cloudwatch_metrics.py`,
   `common/periods.py`; tests `tests/fetchers/aws/common/test_aws_common_{session,logs_insights,metric_data,periods}.py`.
 - **Steps:**
-  1. `boto3>=1.41.4,<2.0.0` in `dependencies`, then `uv lock` (spec: Config changes).
+  1. `boto3>=1.42.96,<2.0.0` in `dependencies`, then `uv lock` (spec: Config changes).
   2. `AwsClients` (spec: `AwsClients`).
   3. `LogsInsights` + `LogsInsightsLimitError`: one run, half-open `@timestamp` filter, every result page read, split by
      `recordsMatched`, split points on `align_s`, recursion, smallest-range error (spec: `LogsInsights`).

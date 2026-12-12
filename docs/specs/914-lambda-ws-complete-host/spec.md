@@ -116,8 +116,9 @@ state key).
 
 - `batch_size × max delay ≥ 60 s`: `mock_max_delay_s` validation, at plan;
 - real agent without `OPENAI_API_KEY`: `openai_api_key` validation, at plan;
-- Lambda Insights on in a region not in the `lambda_insights` module's map: the module's `layer_arn` precondition, at plan, naming
-  the region and `host_settings.lambda.lambda_insights: false`;
+- Lambda Insights on in a region not in the `lambda_insights` module's map: `deploy.sh`, before Terraform (it needs the
+  ARN to put the layer in the runner's image), naming the region and `host_settings.lambda.lambda_insights: false`; the
+  module's `layer_arn` precondition still refuses it at plan;
 - a deployment id too long for the IAM role names (over 45 characters, only with a long `--run-id`): AWS refuses the
   name; `destroy.sh` removes what was created;
 - an unknown `host_settings.lambda` key: ignored (a typo is the caller's mistake).
@@ -746,8 +747,8 @@ HOSTS: dict[str, Host] = {
   unchecked (`run/commands.py:116-117`); the folder now validates it.
 - **`ak-bench.example.yaml`:** the `aws.ecs_api` block (`:25-26`) is removed; `fetchers.sqs` stays (it is a `lambda`
   fetcher name, so `Deploy.check` accepts it, `run/commands.py:102`).
-- **`benchmark/pyproject.toml`:** `"boto3>=1.41.4,<2.0.0"` in `dependencies` (same range as `agentkernel[aws]`,
-  `benchmark/uv.lock` shows `boto3>=1.41.4,<2.0.0` under the `aws` extra); then `uv lock`.
+- **`benchmark/pyproject.toml`:** `"boto3>=1.42.96,<2.0.0"` in `dependencies` (the first boto3 whose botocore
+  takes `maxItems` / `nextToken` on `GetQueryResults`; `agentkernel[aws]`'s `>=1.41.4` doesn't); then `uv lock`.
 
 ### Behavioural changes
 

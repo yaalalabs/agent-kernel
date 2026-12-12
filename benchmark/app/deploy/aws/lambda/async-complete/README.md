@@ -8,8 +8,8 @@ runs `deploy.sh`; `ak-bench finish` (or a failed deploy) runs `destroy.sh`. The 
 
 ## Prerequisites
 
-- Terraform >= 1.11 (S3 native state locking), `uv`, `zip`, `python3`, and a running Docker daemon (Terraform builds
-  the agent runner's image for `linux/amd64`, at deploy and destroy).
+- Terraform >= 1.11 (S3 native state locking), `uv`, `zip`, `unzip`, `curl`, `python3`, the AWS CLI, and a running
+  Docker daemon (Terraform builds the agent runner's image for `linux/amd64`, at deploy and destroy).
 - AWS credentials (default chain) allowed to deploy the module (Lambda, IAM, SQS, API Gateway, DynamoDB, VPC, SSM,
   CloudWatch Logs, ECR) and to read and write the state bucket `agent-kernel-terraform-state-bucket-dev`
   (ap-southeast-2).
@@ -65,9 +65,10 @@ runs `deploy.sh`; `ak-bench finish` (or a failed deploy) runs `destroy.sh`. The 
 - `host_settings.lambda.lambda_insights` (default `true`): Lambda Insights on all four functions. The three zips get
   the layer (x86_64, version 1.0.776.0, ARNs per region in the shared
   [`../modules/lambda_insights`](../modules/lambda_insights/main.tf) module). The runner's image can't take a
-  layer, so its Dockerfile installs the extension from AWS's `lambda-insights-extension.rpm` (the latest version, not
-  pinned: AWS publishes no versioned URL). `false` deploys without it on all four. With it on, a region that has no
-  ARN in the map fails the plan. Other `host_settings.lambda` keys are ignored.
+  layer, so `deploy.sh` downloads the same layer (`aws lambda get-layer-version-by-arn`, which needs
+  `lambda:GetLayerVersion`) and the [Dockerfile](Dockerfile) copies it into `/opt`: all four run the same version.
+  `false` deploys without it on all four. With it on, a region that has no ARN in the map fails `deploy.sh` before
+  Terraform runs. Other `host_settings.lambda` keys are ignored.
 - `batch_size 10 × mock_agent.max_delay` must stay under the 60 s agent runner timeout, so `max_delay` must be under
   6 s; a larger one fails the plan. A real agent has no such bound: ten slow LLM calls in one batch can time the
   runner out (recorded, not prevented).

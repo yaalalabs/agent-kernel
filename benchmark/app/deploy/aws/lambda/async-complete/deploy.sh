@@ -42,7 +42,8 @@ create_deployment_package() {
 	if [ "$entrypoint" = agent_runner ]; then cp agent.py mock_agent.py "$dist/"; fi
 	if [ "${2:-}" = image ]; then
 		cp deploy/aws/lambda/async-complete/Dockerfile "$dist/"
-		if [ "$LAMBDA_INSIGHTS" = True ]; then : >"$dist/.lambda_insights"; fi # the Dockerfile installs the extension
+		mkdir -p "$dist/insights_layer" # the Dockerfile copies it to /opt; left empty when Lambda Insights is off
+		if [ "$LAMBDA_INSIGHTS" = True ]; then unzip -q "$W/insights_layer.zip" -d "$dist/insights_layer"; fi
 		echo "  dist_$entrypoint: $(du -sm "$dist" | cut -f1) MB, before the base image"
 	else
 		(cd "$dist" && zip -rq "$dist.zip" .)
@@ -61,11 +62,20 @@ if [ "$BUILD_AK_LOCAL" = true ]; then # a fresh wheel from the working tree, as 
 	AK_REQUIREMENT="agentkernel==$(basename ../../../../../../ak-py/dist/agentkernel-*.whl | cut -d- -f2)"
 fi
 mkdir -p "$W"
+# Lambda attaches no layers to an image, so the runner's image gets the zips' layer itself: the same pinned version,
+# downloaded from the region's ARN in the shared module
+if [ "$LAMBDA_INSIGHTS" = True ]; then
+	REGION="$(sed -n 's/^region *= *"\(.*\)"/\1/p' terraform.tfvars)"
+	INSIGHTS_ARN="$(grep -o "\"$REGION\" *= *\"[^\"]*\"" ../modules/lambda_insights/main.tf | cut -d'"' -f4 || true)"
+	[ -n "$INSIGHTS_ARN" ] || { echo "region $REGION has no Lambda Insights layer in benchmark/app/deploy/aws/lambda/modules/lambda_insights/main.tf; set host_settings.lambda.lambda_insights: false to deploy without it." >&2; exit 1; }
+	INSIGHTS_URL="$(aws lambda get-layer-version-by-arn --region "$REGION" --arn "$INSIGHTS_ARN" --query Content.Location --output text)"
+	curl -fsS -o "$W/insights_layer.zip" "$INSIGHTS_URL"
+fi
 create_deployment_package request_handler
 create_deployment_package agent_runner image
 create_deployment_package response_handler
 create_deployment_package ws_connection_handler
-rm -f "$W/requirements.txt"
+rm -f "$W/requirements.txt" "$W/insights_layer.zip"
 
 export TF_VAR_auth_secret="$AK_BENCH_AUTH_SECRET"
 export TF_VAR_openai_api_key="${OPENAI_API_KEY:-}" # stored only for the real agent

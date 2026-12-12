@@ -156,7 +156,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "agentkernel", editable = "../ak-py" },
-    { name = "boto3", specifier = ">=1.41.4,<2.0.0" },
+    { name = "boto3", specifier = ">=1.42.96,<2.0.0" },
     { name = "matplotlib", specifier = ">=3.9,<4.0" },
     { name = "numpy", specifier = ">=2.0,<3.0" },
     { name = "pydantic", specifier = ">=2.11.7,<3.0.0" },
