@@ -71,6 +71,19 @@ def test_layout_paths_and_step_padding(layout):
     assert not layout.root.exists()  # paths only, nothing created
 
 
+def test_deployment_dirs_lists_only_folders_with_state(layout):
+    assert layout.deployment_dirs() == []
+    found = [layout.deployment_dir("aws", "ecs", "websocket"), layout.deployment_dir("aws", "lambda", "websocket")]
+    for d in found:
+        d.mkdir(parents=True)
+        (d / "state.json").write_text("{}")
+    layout.deployment_dir("aws", "ecs", "rest").mkdir(parents=True)  # no state.json
+    too_deep = layout.deployment_dir("aws", "ecs", "websocket") / "steady"
+    too_deep.mkdir()
+    (too_deep / "state.json").write_text("{}")  # one level below a deployment folder: not a deployment
+    assert layout.deployment_dirs() == sorted(found)
+
+
 # Deployment folder
 
 

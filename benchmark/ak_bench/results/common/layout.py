@@ -18,6 +18,12 @@ class ResultsLayout:
         """Holds state.json, run-metadata.json and the cost CSVs."""
         return self.run_dir() / platform / host / mode
 
+    def deployment_dirs(self) -> list[Path]:
+        """Every deployment folder of the run that holds a state.json. The glob is built from deployment_dir, so a change
+        to the folder levels changes both."""
+        pattern = self.deployment_dir("*", "*", "*").relative_to(self.run_dir()) / "state.json"
+        return sorted(p.parent for p in self.run_dir().glob(str(pattern)))
+
     def test_type_dir(self, platform: str, host: str, mode: str, test_type: str) -> Path:
         """Holds the test type's step folders."""
         return self.deployment_dir(platform, host, mode) / test_type

@@ -3,10 +3,8 @@ name: ak-dev-bench-new-client-driver
 description: >
   Step-by-step guide for adding a new Agent Kernel execution mode to the ak-bench benchmark harness
   (benchmark/ak_bench/load/driver/): a new ClientDriver that talks to the deployed AK app over another transport
-  or reply shape, e.g. websocket_streaming (chunks over WebSocket), rest_polling, rest_streaming (SSE). Use this
-  skill when ak-bench must benchmark an execution.mode other than websocket. Covers the ClientDriver contract (connect, send,
-  close, response events), reply matching, trace_stages and the per-request durations, DriverFactory registration,
-  the deployment folders per host, and tests against a local mock server.
+  or reply shape. Use this skill when ak-bench must benchmark an execution.mode other than websocket, e.g.
+  websocket_streaming, rest_polling or rest_streaming.
 license: Apache-2.0
 metadata:
   author: yaalalabs
@@ -22,8 +20,8 @@ haven't. The reference implementation is `load/driver/ws_complete.py` (`websocke
 
 A new mode is:
 
-1. one driver class in `load/driver/`, a file named after the mode (e.g. `ws_streaming.py` for
-   `websocket_streaming`, `rest_polling.py`);
+1. one driver class in `load/driver/`, in a file named for its transport and reply shape, as `ws_complete.py` is for
+   `websocket` (e.g. `ws_streaming.py` for `websocket_streaming`, `rest_polling.py`);
 2. one branch and one `BUILTINS` entry in `DriverFactory`;
 3. a deployment folder `app/deploy/<platform>/<host>/<mode>/` for every host that should run it
    (see `ak-dev-bench-new-host`, Step 2).
@@ -188,7 +186,7 @@ Put tests in `benchmark/tests/load/test_<driver file>_driver.py` (e.g. `test_ws_
 
 ## Checklist
 
-- [ ] Driver in `load/driver/`, file named after the mode; the mode is an AK `execution.mode` name
+- [ ] Driver in `load/driver/`, file named for its transport and reply shape; the mode is an AK `execution.mode` name
 - [ ] `send()` never waits; every request ends in `complete` or `error` events; ack / unknown frames ignored
 - [ ] Reply matching by request id, else prompt text; per-driver in-flight set; asyncio only
 - [ ] `trace_stages` lists only stages this mode logs, in order; no poll stages without the CSV change

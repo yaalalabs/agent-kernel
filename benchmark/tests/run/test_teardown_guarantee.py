@@ -22,10 +22,6 @@ def destroy_runs(deployment_dir) -> int:
     return len(path.read_text().splitlines()) if path.exists() else 0
 
 
-def run_log_of(deployment_dir) -> str:
-    return (deployment_dir.parents[2] / "run.log").read_text()
-
-
 def failing(error: BaseException):
     def execute(self, *args):
         raise error
@@ -43,7 +39,7 @@ def test_a_failed_run_leaves_the_deployment_up_and_names_the_finish_command(benc
     assert isinstance(e.value.__cause__, RuntimeError)
     (out,) = bench.deployment_dirs()
     assert destroy_runs(out) == 0 and json.loads((out / "state.json").read_text())["teardown_at"] is None
-    assert "ERROR run run stopped" in run_log_of(out)
+    assert "ERROR run run stopped" in bench.run_log_of(out)
 
 
 def test_deploy_failure_runs_destroy(bench, monkeypatch):
@@ -112,12 +108,12 @@ async def interrupted_step(*args):
     raise KeyboardInterrupt
 
 
-def assert_left_deployed(out) -> None:
+def assert_left_deployed(bench, out) -> None:
     """Ctrl-C tore nothing down: no destroy.sh, lock released, teardown_at unset, and the run log says what to do."""
     state = json.loads((out / "state.json").read_text())
     deployment_id = state["deployment_id"]
     assert destroy_runs(out) == 0 and state["lock"] is None and state["teardown_at"] is None
-    warnings = [line for line in run_log_of(out).splitlines() if " WARNING " in line and "interrupted" in line]
+    warnings = [line for line in bench.run_log_of(out).splitlines() if " WARNING " in line and "interrupted" in line]
     assert len(warnings) == 1
     assert deployment_id in warnings[0] and f"ak-bench finish --deployment {deployment_id}" in warnings[0]
 
@@ -125,7 +121,7 @@ def assert_left_deployed(out) -> None:
 def test_interrupt_during_deploy_tears_nothing_down(cli, bench, monkeypatch):
     monkeypatch.setattr(DeploymentFolder, "deploy", interrupted)
     assert BenchCli().run([*cli, "deploy", "--host", "mock", "--mode", "websocket", "--run-id", RUN_ID]) == 130
-    assert_left_deployed(bench.deployment_dir())
+    assert_left_deployed(bench, bench.deployment_dir())
     state = bench.state()
     assert state["deployment"] is None and state["auth_secret"] and state["deployment_id"] == DEPLOYMENT_ID
 
@@ -134,7 +130,7 @@ def test_interrupt_during_step_tears_nothing_down(cli, bench, monkeypatch):
     bench(Deploy).execute("mock", "websocket", RUN_ID)
     monkeypatch.setattr(StepRunner, "run", interrupted_step)  # the real Step command, interrupted inside its step
     assert BenchCli().run([*cli, "step", "--deployment", DEPLOYMENT_ID, "--test-type", "steady", "--step", str(bench.config.load_steps[0])]) == 130
-    assert_left_deployed(bench.deployment_dir())
+    assert_left_deployed(bench, bench.deployment_dir())
 
 
 def test_interrupt_during_the_after_all_steps_wait_tears_nothing_down(cli, bench, monkeypatch):
@@ -144,7 +140,7 @@ def test_interrupt_during_the_after_all_steps_wait_tears_nothing_down(cli, bench
     with pytest.raises(KeyboardInterrupt):
         bench(Run).execute(None, None, None)
     (out,) = bench.deployment_dirs()
-    assert_left_deployed(out)
+    assert_left_deployed(bench, out)
 
 
 def test_cli_after_all_steps(cli, bench, monkeypatch):
@@ -159,7 +155,7 @@ def test_interrupt_during_run_stops_without_finish(cli, bench, monkeypatch):
     monkeypatch.setattr(Finish, "execute", lambda *args: pytest.fail("finish must not run on Ctrl-C"))
     assert BenchCli().run([*cli, "run"]) == 130
     (out,) = bench.deployment_dirs()
-    assert_left_deployed(out)
+    assert_left_deployed(bench, out)
 
 
 def test_finish_tears_down_a_deployment_whose_deploy_was_interrupted(bench, monkeypatch):

@@ -449,7 +449,7 @@ def test_run_waits_before_after_all_steps_only_when_the_host_has_its_fetchers(be
     bench.config.step_run.after_all_steps_wait_s = 5
     bench(Run).execute(None, None, None)
     assert bool(sleeps) == slept and all(0 < s < 5 for s in sleeps)  # no step ran: counted from the deploy start, so less than 5
-    assert ("(after_all_steps_wait_s 5 s since the last step ended)" in bench.run_log(bench.deployment_dirs()[0].parents[2].name)) == slept
+    assert ("(after_all_steps_wait_s 5 s since the last step ended)" in bench.run_log_of(bench.deployment_dirs()[0])) == slept
 
 
 @pytest.mark.parametrize("ended_s_ago, slept", [(2, [3.0]), (10, [])])

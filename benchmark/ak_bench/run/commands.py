@@ -42,10 +42,10 @@ class Command:
         """One deployment, or every deployment of a run."""
         if deployment_id:
             return [DeploymentState.locate(self.results_root, deployment_id)]
-        run_dir = ResultsLayout(self.results_root, run_id).run_dir()
-        states = [DeploymentState(p) for p in sorted(run_dir.glob("*/*/*/state.json"))]
+        layout = ResultsLayout(self.results_root, run_id)
+        states = [DeploymentState(d / "state.json") for d in layout.deployment_dirs()]
         if not states:
-            raise BenchConfigError(f"no deployments under {run_dir}")
+            raise BenchConfigError(f"no deployments under {layout.run_dir()}")
         return states
 
     @staticmethod
