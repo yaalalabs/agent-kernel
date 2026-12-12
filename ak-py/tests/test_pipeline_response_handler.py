@@ -161,6 +161,9 @@ class TestWebSocketDeltaDelivery:
         _use_mode(monkeypatch, ExecutionMode.WEBSOCKET_STREAMING)
         handler, _, ws = _ws_handler()
         attributes = {"request_id": "r1", "user_id": "u1"}
+        sent_at = []  # the trace stages already written when each chunk is sent
+        send = ws.broadcast
+        ws.broadcast = lambda **kwargs: sent_at.append([r.args[0] for r in caplog.records if r.levelno == TRACE]) or send(**kwargs)
         with caplog.at_level(TRACE, logger="ak"):
             handler.process(_output_msg({"delta": "x", "done": False, "session_id": "s1"}, attributes=attributes))
             handler.process(_output_msg({"done": True, "session_id": "s1"}, attributes=attributes))
@@ -170,6 +173,7 @@ class TestWebSocketDeltaDelivery:
             (TraceStage.OUTPUT_RECEIVED, "r1"),
             (TraceStage.RESPONSE_DELIVERED, "r1"),
         ]
+        assert sent_at[-1] == [TraceStage.OUTPUT_RECEIVED]  # RESPONSE_DELIVERED is written after the WebSocket send
 
     def test_a_chunk_without_user_id_raises_for_retry_instead_of_reaching_the_store(self, monkeypatch):
         _use_mode(monkeypatch, ExecutionMode.WEBSOCKET_STREAMING)

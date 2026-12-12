@@ -3,11 +3,13 @@
 How the approved [design.md](design.md) is built: the deployment folder
 `benchmark/app/deploy/aws/lambda/async-complete/`, the shared AWS code under `benchmark/ak_bench/fetchers/aws/`, the
 `lambda` host bundle in `benchmark/ak_bench/hosts/aws.py` (with the billed cost from Cost Explorer in its
-`after_teardown` list), and progress logging. The shared harness changes found while building it moved to #912
+`after_teardown` list), progress logging, and the harness and ak-py changes the first runs needed (design: "Harness
+and ak-py changes made here"). The other shared harness changes found while building it moved to #912
 (design: "Harness changes moved to #912"). The design is the requirements source; this document says how each requirement is met. Everything plugs in
 through the existing seams: the deployment folder script contract (`benchmark/app/deploy/README.md`), the five
 `BaseFetcher` families (`benchmark/ak_bench/fetchers/core/`) and `HostRegistry`
-(`benchmark/ak_bench/hosts/registry.py:10`). No `ak-py/` or `ak-deployment/` file changes.
+(`benchmark/ak_bench/hosts/registry.py:10`). No `ak-deployment/` file changes; in `ak-py/` only the
+`RESPONSE_DELIVERED` trace moves after the WebSocket send (and its tests).
 
 Dev skills this follows: `ak-dev-bench-new-host`, `ak-dev-bench-new-fetcher`, `ak-dev-bench-architecture`.
 File layout follows `Scratches/25.Benchmarking-Design/implementation/code-layout.md` ("aws/").
@@ -29,7 +31,10 @@ benchmark/
 │   │   ├── aws.py                         # NEW: HOSTS = {"lambda": ...}
 │   │   └── registry.py                    # _BUILTINS = {**aws.HOSTS}
 │   ├── load/generator.py                  # summary() / sent_count() for the progress lines
+│   ├── load/schedule.py                   # steady: a gap before the first send too; plans(clients)
+│   ├── results/graphs/step_graphs.py      # TIER_ORDER; holds_value series drawn as steps
 │   └── fetchers/
+│       ├── core/base.py, core/scaling.py  # BaseFetcher.errors() / holds_value, ScalingInfo.errors
 │       ├── common/open_spans.py           # OpenSpans: a count of open (start, end) spans, any platform (2026-12-09)
 │       └── aws/                           # NEW (each folder has an empty __init__.py)
 │       ├── common/
@@ -58,7 +63,7 @@ benchmark/
 │           └── async-complete/            # NEW
 │               ├── README.md
 │               ├── providers.tf  variables.tf  main.tf  outputs.tf  .terraform.lock.hcl
-│               ├── deploy.sh  destroy.sh
+│               ├── deploy.sh  destroy.sh  Dockerfile    # Dockerfile: the agent runner's image
 │               ├── terraform_env.sh           # TF_VAR_* from the AK_BENCH_* inputs, sourced by both scripts
 │               └── request_handler.py  agent_runner.py  response_handler.py  ws_connection_handler.py
 └── tests/
@@ -69,6 +74,10 @@ benchmark/
     ├── run/                               # progress lines (test_step_runner, test_step_end_check, test_commands)
     ├── test_config.py                     # one console handler however often the CLI runs
     └── test_registries.py                 # lambda is now a built-in
+ak-py/
+├── src/agentkernel/pipeline/response_handler.py                   # RESPONSE_DELIVERED after the WebSocket send
+├── src/agentkernel/deployment/aws/serverless/akresponsehandler.py # the same on Lambda
+└── tests/test_serverless_trace_stages.py, tests/test_pipeline_response_handler.py  # the order against the send
 ```
 
 `terraform_env.sh` and `../modules/lambda_insights/main.tf` are the files the design's file list doesn't name: the first keeps the
@@ -85,7 +94,7 @@ directory, `results/<run-id>/aws/lambda/async/complete/`, `benchmark/ak_bench/ru
 
 | Path | What | Written by | Removed by |
 |---|---|---|---|
-| `W/dist_<entry>/`, `W/dist_<entry>.zip` | one package per function (`request_handler`, `agent_runner`, `response_handler`, `ws_connection_handler`) | `deploy.sh` | `destroy.sh` on success |
+| `W/dist_<entry>/`, `W/dist_<entry>.zip` | one package per function: the folder `dist_agent_runner/` (built into the image), `dist_<entry>.zip` for `request_handler`, `response_handler`, `ws_connection_handler` | `deploy.sh` | `destroy.sh` on success |
 | `W/terraform/` | `TF_DATA_DIR` (backend config, modules) | `terraform init` | `destroy.sh` on success |
 
 - `TF_PLUGIN_CACHE_DIR` defaults to `$HOME/.terraform.d/plugin-cache` when the caller hasn't set it; both scripts
@@ -103,7 +112,7 @@ Sourced by both scripts. The harness passes `destroy.sh` the same `AK_BENCH_*` v
 | Terraform variable | From |
 |---|---|
 | `deployment_id` | `TF_VAR_deployment_id` = `AK_BENCH_DEPLOYMENT_ID` |
-| `dist_dir` | `TF_VAR_dist_dir` = `$W` (each function's `package_path` is `<dist_dir>/dist_<entry>.zip`) |
+| `dist_dir` | `TF_VAR_dist_dir` = `$W` (`package_path` is `<dist_dir>/dist_<entry>.zip`, or the folder `<dist_dir>/dist_agent_runner` for the image) |
 | `host_settings` (string) | `TF_VAR_host_settings` = `AK_BENCH_HOST_SETTINGS` (JSON; Terraform reads `lambda_insights`, default `true`) |
 | `mock_min_delay_s` / `mock_max_delay_s` (strings, default `null`) | `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` / `MAX_DELAY_S`, exported only when set |
 | `region` | the folder's committed `terraform.tfvars` (`us-east-2`), loaded by Terraform on deploy and destroy alike |
@@ -137,21 +146,32 @@ Same shape as the examples' `deploy.sh` (`examples/aws-serverless/openai/deploy/
 1. `source ./terraform_env.sh`; `LAMBDA_TARGET=(--python-platform x86_64-manylinux_2_34 --python-version 3.12)`, so
    uv picks wheels for the Lambda runtime, not the machine running the script (no `--only-binary`, like the
    serverless examples, decided 2026-11-29).
-2. `create_deployment_package <entry>` for `request_handler`, `agent_runner`, `response_handler`,
+2. With Lambda Insights on: the layer ARN for the region from `../modules/lambda_insights/main.tf` (none → exit
+   naming the region and the setting), `aws lambda get-layer-version-by-arn` for its download URL, and the layer zip
+   to `$W/insights_layer.zip`: the image gets the same pinned version the zips get as a layer.
+3. `create_deployment_package <entry> [image]` for `request_handler`, `agent_runner` (`image`), `response_handler`,
    `ws_connection_handler`; each, from `benchmark/app/` (`pushd ../../../..`):
    - `rm -rf` and `mkdir -p "$W/dist_<entry>"`;
-   - `uv export --no-hashes --no-dev --no-editable > "$W/requirements.txt"` (the app's dependencies as they are, like
-     the examples' export; `--no-editable` writes the app's local `ak-py` as `../../ak-py` instead of `-e ../../ak-py`,
-     so it is copied into the zip, not linked to the source);
-   - `uv pip install -r "$W/requirements.txt" "../../ak-py[aws]" --target="$W/dist_<entry>" "${LAMBDA_TARGET[@]}"`:
-     agentkernel built (not editable) from the branch's `ak-py`, everything else as Lambda wheels;
-   - copy `agent.py mock_agent.py identity.py config.yaml` and `deploy/aws/lambda/async-complete/<entry>.py` into the dist,
-     zip it to `$W/dist_<entry>.zip`, print the zipped and unzipped size (first-run check "Zip size"; record only).
-   Then `rm -f "$W/requirements.txt"`.
-3. `export TF_VAR_auth_secret="$AK_BENCH_AUTH_SECRET" TF_VAR_openai_api_key="${OPENAI_API_KEY:-}"` (stored only
+   - `uv export --extra <entry> --no-hashes --no-dev --no-emit-package agentkernel > "$W/requirements.txt"`, plus
+     the `agentkernel==<version>` line: the app's pin, or with `AK_BENCH_BUILD_AK_LOCAL=true` the version of the
+     wheel just built from `ak-py/` (`uv build`);
+   - `uv pip install -r "$W/requirements.txt" --target="$W/dist_<entry>" "${LAMBDA_TARGET[@]}"` (with the local
+     build also `--find-links ../../ak-py/dist` and a reinstall of `agentkernel`, then a `diff -rq` against
+     `ak-py/src/agentkernel` so nothing but the working tree is deployed);
+   - copy `identity.py config.yaml` and `deploy/aws/lambda/async-complete/<entry>.py` into the dist, and
+     `agent.py mock_agent.py` for `agent_runner` only;
+   - `image`: copy the `Dockerfile` in and unzip the layer into `insights_layer/` (left empty when Lambda Insights is
+     off); print the folder's size. Else: zip it to `$W/dist_<entry>.zip` and print the zipped and unzipped size.
+   Then `rm -f "$W/requirements.txt" "$W/insights_layer.zip"`.
+4. `export TF_VAR_auth_secret="$AK_BENCH_AUTH_SECRET" TF_VAR_openai_api_key="${OPENAI_API_KEY:-}"` (stored only
    for the real agent).
-4. `tf_init`; `terraform apply -input=false -auto-approve`.
-5. `terraform output -json deployment > "$AK_BENCH_OUTPUT/deployment.json"`.
+5. `tf_init`; `terraform apply -input=false -auto-approve` (the module builds the runner's image for `linux/amd64`
+   and pushes it to the deployment's ECR repository).
+6. `terraform output -json deployment > "$AK_BENCH_OUTPUT/deployment.json"`.
+
+The `Dockerfile` (two stages, `public.ecr.aws/lambda/python:3.12`): the first moves `insights_layer/` out of the
+package, the second copies it to `/opt` (where a layer would land) and the package to `${LAMBDA_TASK_ROOT}`;
+`CMD ["agent_runner.handler"]`.
 
 The secrets are only ever in `TF_VAR_*` of the Terraform process, never in a file the folder writes.
 
@@ -164,8 +184,8 @@ The secrets are only ever in `TF_VAR_*` of the Terraform process, never in a fil
 3. `TF_VAR_auth_secret="${AK_BENCH_AUTH_SECRET:-destroy-placeholder}"` (empty after a finished teardown,
    `run/commands.py:75`); `TF_VAR_openai_api_key="${OPENAI_API_KEY:-destroy-placeholder}"` (only read with
    the real agent). Destroy never writes either value anywhere.
-4. Each missing `W/dist_<entry>.zip` → an empty placeholder (the module hashes the file at plan
-   time; destroy needs it to exist only).
+4. Each missing `W/dist_<entry>.zip` → an empty placeholder, and `W/dist_agent_runner/` is created (the module
+   hashes the package at plan time; destroy needs it to exist only).
 5. `tf_init` (same key), then `terraform destroy -input=false -auto-approve`. An empty state (deploy stopped before apply) is a no-op.
 6. On success: `rm -rf "$W"/dist_* "$W/terraform"`.
 
@@ -196,8 +216,14 @@ provider "aws" {
   default_tags { tags = { "ak-bench-run-id" = var.deployment_id } }
 }
 
-provider "docker" {                 # required by the module for image packaging; unused with LocalZip
-  disable_docker_daemon_check = true  # an empty block pings a Docker daemon at plan time
+data "aws_ecr_authorization_token" "token" {}
+
+provider "docker" {                 # builds the agent runner's image and pushes it to ECR, like e2e/app/deploy/providers.tf
+  registry_auth {
+    address  = format("%v.dkr.ecr.%v.amazonaws.com", data.aws_caller_identity.current.account_id, var.region)
+    username = data.aws_ecr_authorization_token.token.user_name
+    password = data.aws_ecr_authorization_token.token.password
+  }
 }
 ```
 
@@ -213,12 +239,13 @@ data "aws_caller_identity" "current" {}
 
 locals {
   # Every value set explicitly, so a change of AK's defaults doesn't change the benchmark (design: Functions).
+  # image = true: package_type "Image", package_path the folder dist_<entry>, no layers (the image has the layer in /opt)
   tiers = {
-    request_handler  = { name = "req",    timeout = 45, memory = 128 }
-    runner           = { name = "runner", timeout = 60, memory = 512 }
-    response_handler = { name = "resp",   timeout = 45, memory = 256 }
+    request_handler  = { name = "req",    entry = "request_handler",  timeout = 45, memory = 128, image = false }
+    runner           = { name = "runner", entry = "agent_runner",     timeout = 60, memory = 512, image = true }
+    response_handler = { name = "resp",   entry = "response_handler", timeout = 45, memory = 256, image = false }
   }
-  wsconn        = { name = "wsconn", timeout = 30, memory = 256 }
+  wsconn        = { name = "wsconn", entry = "ws_connection_handler", timeout = 30, memory = 256 }
   batch_size    = 10
   visibility    = { input = 360, output = 300 }
   retention_s   = 300
@@ -252,7 +279,8 @@ module "ak" {
 
   request_handler  = { function_name = "req",    handler_path = "request_handler.handler",  timeout = 45, memory_size = 128,
                        package_path = "${var.dist_dir}/dist_request_handler.zip", package_type = "LocalZip", layers = local.layers, environment_variables = local.env }
-  agent_runner     = { function_name = "runner", handler_path = "agent_runner.handler",     timeout = 60, memory_size = 512, ... }
+  agent_runner     = { function_name = "runner", handler_path = "agent_runner.handler",     timeout = 60, memory_size = 512,
+                       package_path = "${var.dist_dir}/dist_agent_runner", package_type = "Image", layers = [], ... }
   response_handler = { function_name = "resp",   handler_path = "response_handler.handler", timeout = 45, memory_size = 256, ... }
   ws_connection_handler = { function_name = "wsconn", handler_path = "ws_connection_handler.handler", timeout = 30, memory_size = 256,
                             package_path = "${var.dist_dir}/dist_ws_connection_handler.zip", layers = local.layers,
@@ -358,14 +386,15 @@ output "deployment" {
 
 #### Entry files
 
-Four files, each two statements; `import agent` first so the agent is registered before AK's entry point loads:
+Four files, each importing its handler from `agentkernel.aws`. Only `agent_runner.py` does `import agent` first, so
+the agent is registered before AK's entry point loads; the other three never run the agent:
 
 ```python
-# request_handler.py
+# agent_runner.py
 import agent  # noqa: F401  registers the benchmark agent (mock or real) before AK's handler runs
-from agentkernel.aws import Lambda
+from agentkernel.aws import ServerlessAgentRunner
 
-handler = Lambda.handler
+handler = ServerlessAgentRunner.handle
 ```
 
 | File | Handler |
@@ -379,7 +408,8 @@ All four are exported by `agentkernel.aws` (as in `examples/aws-serverless/webso
 
 #### Folder `README.md`
 
-Prerequisites: Terraform ≥ 1.11, `uv`, `zip`; AWS credentials with rights to deploy the module and to read/write the
+Prerequisites: Terraform ≥ 1.11, `uv`, `zip`, `unzip`, `curl`, `python3`, the AWS CLI, a running Docker daemon (the
+runner's image, at deploy and destroy); AWS credentials with rights to deploy the module and to read/write the
 state bucket `agent-kernel-terraform-state-bucket-dev` (ap-southeast-2); the region in `terraform.tfvars`;
 `OPENAI_API_KEY` in the shell for a real-agent run. What the folder sets (the AK env vars, function sizes, queue
 settings), the `host_settings.lambda.lambda_insights` key, the `batch_size × max delay` rule, how to run a benchmark
@@ -395,7 +425,7 @@ Billed cost (added with `aws.cost_explorer`):
   every step's cloud data → `plot` → `finish`, `destroy.sh` only → `post-run`); the `post-run` line is
   `# about a day after finish: billed cost (cost.<fetcher>.csv + its graph only)`; a sentence says it can be run again (a later
   run picks up late charges), that the cost covers the whole deployment, never one step, and that post-run draws only
-  the cost-by-service graph. A paragraph says when the cloud data is read (only SQS during a step; the other four fetchers per step in
+  the cost-by-service graph. A paragraph says when the cloud data is read (only SQS during a step; the other three fetchers per step in
   `after-all-steps`, after `after_all_steps_wait_s`), that `plot` warns until then, and that `after-all-steps` must run
   before `finish`, since `terraform destroy` deletes the functions' log groups. The `run` paragraph says it waits
   `after_all_steps_wait_s` once after the last step and that a
@@ -608,7 +638,8 @@ row asserts the empty-deployment case. A failed read raises (no fallback value).
 
 Shared shape, in the base class `MemoryBinsResourceFetcher` (`resources/memory_bins.py`): `metrics = frozenset({("mem_mb", "max"), ("mem_mb", "avg"), ("mem_pct", "max"), ("mem_pct", "avg")})`;
 constructor `clients, bin_s: int = 60, **kwargs` (`bin_s` whole minutes from 60 to 3600, else `ValueError`, as for
-`aws.lambda_log_streams`); queries reduce per log stream × `bin(<bin_s / 60>m) as period` and pass `align_s=bin_s`; each row
+`aws.lambda_log_streams`); queries reduce per log stream × bin as `period` (`aws.lambda_report_memory`:
+`bin(<bin_s / 60>m)` with `align_s=bin_s`; `aws.lambda_insights`: see below); each row
 gives four `ResourceSample`s with `ts = bin start + bin_s`. `bin` values come back as `"YYYY-MM-DD HH:MM:SS.mmm"` UTC
 and are parsed with `LogsInsights.parse_time`.
 No CPU metrics are declared, so the Lambda CPU columns stay empty.
@@ -627,14 +658,23 @@ filter @type = "REPORT"
 `worker` = `@logStream`.
 
 **`LambdaInsightsResourceFetcher`** (`aws.lambda_insights`): constructor adds `per_log_stream: bool = True`. One query
-on `/aws/lambda-insights` for all tiers:
+on `/aws/lambda-insights` for all tiers, picked and binned by the invocation start `_aws.Timestamp` (ms), not
+`@timestamp`: the extension writes an invocation's event when its environment is next invoked or shut down (minutes
+later), so `@timestamp` is the write time:
 
 ```
-filter function_name in ["<fn1>", "<fn2>", "<fn3>"]
+filter `_aws.Timestamp` >= <start ms> and `_aws.Timestamp` < <end ms>
+| filter function_name in ["<fn1>", "<fn2>", "<fn3>"]
+| fields floor(`_aws.Timestamp` / <bin_s × 1000>) * <bin_s × 1000> as period
 | stats max(used_memory_max) as used_max, avg(used_memory_max) as used_avg,
         max(memory_utilization) as pct_max, avg(memory_utilization) as pct_avg
-  by function_name, @logStream, bin(<bin_s / 60>m) as period         -- "@logStream, " left out when per_log_stream is false
+  by function_name, @logStream, period         -- "@logStream, " left out when per_log_stream is false
 ```
+
+- `LogsInsights.query` over `@timestamp` from `start` to `max(end, now)`, so the events written after the step are in
+  the range; no `align_s`. `period` is epoch ms.
+- shortcut (commented in the code): a range split at the row limit cuts by `@timestamp`, so one bin could come back as
+  two partial rows; only at 10,000 (stream, bin) rows per fetch, to change if a run gets near that.
 
 - Function names from `deployment.resources[tier]["function"]`; `function_name` → tier through the same map; a row for
   an unknown function is skipped.
@@ -727,14 +767,18 @@ HOSTS: dict[str, Host] = {
   - `run/commands.py`: `INFO` lines around `deploy.sh` / `destroy.sh`, the step, the CSVs, the graphs, `finish`,
     `post-run` (its fetcher names) and `run`'s deployments and steps; a step that raises is logged as `ERROR`, then
     re-raised. #912's `after-all-steps` logs its own fetcher count, plus one line per step it reads
-    (`step steady/1: 4 fetchers`); the after-step wait line is logged only when that stage runs (not on Lambda).
+    (`step steady/1: 3 fetchers`); the after-step wait line is logged only when that stage runs (not on Lambda).
   - `run/step_runner.py`: a line per stage; during the load, the time elapsed and requests sent every
     `PROGRESS_INTERVAL_S = 10`; each cool-down poll with `LoadGenerator.summary()` and `StepEndCheck.status`.
   - `run/step_end_check.py`: `status`, what the last poll saw per check; `run/state.py`: lock taken / released;
     `run/fetcher_invoker.py`: each stored fetcher read with its time.
   - `load/generator.py`: `summary()` (sent, ok / error / timeout, awaiting a reply) and `sent_count()`.
-- **Unchanged:** the rest of `run/`, `results/`, `fetchers/core/`, `load/`, `ak-py/`, `ak-deployment/`. The other
-  harness changes are #912's (design: "Harness changes moved to #912").
+- **Also changed here** (design: "Harness and ak-py changes made here"): `load/schedule.py` (steady schedule),
+  `fetchers/core/base.py` and `core/scaling.py` (`errors()`, `holds_value`), `fetchers/common/open_spans.py`,
+  `results/graphs/step_graphs.py` (tier order, steps for `holds_value`), and in `ak-py` the `RESPONSE_DELIVERED` trace
+  after the WebSocket send.
+- **Unchanged:** the rest of `run/`, `results/`, `fetchers/core/`, `load/`, `ak-py/`, and all of `ak-deployment/`.
+  The other harness changes are #912's (design: "Harness changes moved to #912").
 
 ### Config changes
 
@@ -763,8 +807,9 @@ HOSTS: dict[str, Host] = {
 4. **Every command prints its progress lines to the console** (stderr), the same lines as in `run.log` (intentional:
    without a handler only warnings reached the console, so the `INFO` lines were invisible). Nothing else in the run changes.
 
-**Non-changes:** the `deployment.json` / `state.json` / CSV layouts; the script contract; `BaseFetcher` and family
-signatures; `app/` code and `config.yaml`; every `ak-py` and `ak-deployment` file.
+**Non-changes:** the `deployment.json` / `state.json` / CSV layouts; the script contract; the existing `BaseFetcher`
+and family signatures (`errors()` and `holds_value` are added with defaults); `app/` code and `config.yaml`; every
+`ak-deployment` file and every `ak-py` file but the two response handlers.
 
 ## Error handling
 
@@ -772,7 +817,7 @@ signatures; `app/` code and `config.yaml`; every `ak-py` and `ak-deployment` fil
 |---|---|
 | Delay rule broken, `OPENAI_API_KEY` missing for a real-agent run, region not in the layer map with Insights on | `terraform apply` fails at plan with the validation / precondition message, nothing created; `destroy.sh` destroys an empty state |
 | Deployment id too long for the IAM role names | AWS refuses the name during apply; `destroy.sh` removes what was created |
-| Packaging fails (no wheel for the platform, `uv` missing) | `deploy.sh` exits non-zero; `destroy.sh` makes the placeholder zip and destroys an empty state |
+| Packaging fails (no wheel for the platform, `uv` missing, no Docker daemon) | `deploy.sh` exits non-zero (no daemon: at `terraform apply`); `destroy.sh` makes the placeholder packages and destroys what the state holds |
 | `terraform apply` fails part-way | `destroy.sh` destroys what the state holds |
 | Ctrl-C during deploy | harness runs nothing; `finish` later runs `destroy.sh` with the same inputs from `state.json` |
 | `destroy.sh` fails | harness logs "resources may be left running" (`run/commands.py:86`) |
@@ -838,8 +883,9 @@ Changed tests:
     the design names only `:13` and `:19`).
 
 Not tested in CI: `deploy.sh` / `destroy.sh` / Terraform (cloud). The by-hand acceptance run in the design covers
-them, plus the first-run checks (zip size with the layer, the Logs Insights split and `@timestamp` filter, teardown
+them, plus the first-run checks (package sizes, the Logs Insights split and `@timestamp` filter, teardown
 completeness, the 128 MB request handler, R1-R4). Checked by hand before the first run (2026-11-29): `terraform validate`;
 an offline `terraform test` plan with mocked providers (mock and real agent, the `openai_api_key` validation);
 `deploy.sh` / `destroy.sh` against a stub `terraform` (full deploy with no region in the shell, destroy of a deploy that stopped before packaging); the four entry
-files imported from the built package; the docker provider without a daemon.
+files imported from the built package; the docker provider without a daemon (before the runner became an image,
+2026-11-30).

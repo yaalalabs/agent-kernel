@@ -92,6 +92,23 @@ def test_complete_rest(caplog):
     assert _traces(caplog, "ak.aws.responsehandler") == [(TraceStage.OUTPUT_RECEIVED, "req-1"), (TraceStage.RESPONSE_DELIVERED, "req-1")]
 
 
+def test_complete_websocket_delivered_after_send(caplog):
+    """async + complete: the Response Handler traces RESPONSE_DELIVERED only after the WebSocket send."""
+    sent_at = []
+    with (
+        caplog.at_level(TRACE, logger="ak"),
+        patch(f"{RESPONSE_MODULE}.AKConfig.get", return_value=_response_handler_config(ExecutionMode.WEBSOCKET)),
+        patch.object(ResponseHandler, "_get_base_ws_handler", return_value=MagicMock()) as base_ws,
+    ):
+        base_ws.return_value.broadcast.side_effect = lambda **kwargs: sent_at.append(
+            [stage for stage, _ in _traces(caplog, "ak.aws.responsehandler")]
+        )
+        ResponseHandler.process_message(_output_record({"result": "ok", "session_id": "s1"}))
+
+    assert _traces(caplog, "ak.aws.responsehandler") == [(TraceStage.OUTPUT_RECEIVED, "req-1"), (TraceStage.RESPONSE_DELIVERED, "req-1")]
+    assert sent_at == [[TraceStage.OUTPUT_RECEIVED]]  # RESPONSE_DELIVERED is written after the WebSocket send
+
+
 def test_delta_websocket(caplog):
     with (
         patch(f"{WS_MODULE}.AKConfig") as ws_config_cls,

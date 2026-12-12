@@ -6,7 +6,8 @@ code (`fetchers/aws/`) that reads queue depth, trace lines, worker counts, memor
 and the `lambda` entry in the host registry. Built on the #912 harness; everything plugs in through the deployment folder script contract, the
 `BaseFetcher` families and `HostRegistry`. The shared harness changes found while building it, the `"route": "chat"`
 frame among them (without it API Gateway never routes a frame to the chat handler, see Motivation), moved to #912;
-the only harness change left here is progress logging (see "Harness changes moved to #912").
+the harness changes left here are progress logging and the ones the first runs needed, plus one ak-py trace fix (see
+"Harness changes moved to #912" and "Harness and ak-py changes made here").
 
 The system design is `docs/specs/786-benchmark-system/design.md` (PR #893): sections "Hosts", "Deployment folders",
 "Scaling", "Resource usage", "Cost", "Throughput and latency" and "Check on the first runs". This document cites them instead
@@ -36,10 +37,9 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   WebSocket handler (ECS / Kubernetes) treats a missing `route` and `route == chat_route` the same way
   (`pipeline/ws/handler.py:241-242`), so adding `"route": "chat"` works on every host. The module sets
   `AK_WEBSOCKET_API__CHAT_ROUTE` from `ws_chat_route`, default `chat` (`state.tf:547,637`, `variables.tf:242`).
-- **Blocker: every function imports the agent.** Each entry file does `import agent` (`benchmark/app/README.md:15-17`).
-  Without both delay variables, `agent.py` builds the real OpenAI agent and resolves `OPENAI_API_KEY`
-  (`benchmark/app/agent.py:10-19`), which raises when it isn't stored (`secret/manager.py:74-75`). With the delays
-  only on the agent runner (as the issue says), the other three functions would fail at import in a mock run.
+- **Only the agent runner imports the agent.** `agent_runner.py` does `import agent`; the other three entry files
+  import only `agentkernel.aws`. Without both delay variables, `agent.py` builds the real OpenAI agent and resolves
+  `OPENAI_API_KEY` (`benchmark/app/agent.py:10-19`), which raises when it isn't stored (`secret/manager.py:74-75`).
 - **The WebSocket URL output has no stage.** `websocket_api_endpoint_url` is the API's `api_endpoint`
   (`modules/websocket-api-gateway/outputs.tf:3-5`); the stage name is a separate output (`outputs.tf`
   `websocket_api_stage_name`).
@@ -78,8 +78,9 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - **Billed cost has a home but no AWS fetcher.** The `CostFetcher` family and its `store()` writing `cost.<fetcher>.csv` exist
   (`benchmark/ak_bench/fetchers/core/cost.py:24-32`); `post-run` runs the host's `after_teardown` list for (deploy
   start, teardown) and draws only those fetchers' graphs (`FetcherGraphs`, `run/commands.py:325-330`); `finish`
-  prints whether post-run is needed (`:307`); the cost graph draws `cost.<fetcher>.csv` (`results/graphs/cost_graph.py:10-18`). The `lambda` host's
-  `after_teardown` is empty (`hosts/aws.py:28`, "Cost Explorer comes with #916"), so a Lambda run has no billed cost.
+  prints whether post-run is needed (`:307`); the cost graph draws `cost.<fetcher>.csv` (`results/graphs/cost_graph.py:10-18`). Before this issue
+  the `lambda` host had no `after_teardown` fetcher, so a Lambda run had no billed cost; this issue binds
+  `aws.cost_explorer` there (`hosts/aws.py`, see "Billed cost").
 - The example config sets `fetchers.aws.ecs_api` (`benchmark/ak-bench.example.yaml:25`), and `deploy` refuses a
   `fetchers.<name>` key that the deployed host doesn't have, so the example can't deploy `lambda` until `ecs` exists.
 
@@ -88,7 +89,8 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 ### Deployment folder `benchmark/app/deploy/aws/lambda/async-complete/`
 
 - Files: Terraform (`main.tf`, `variables.tf`, `outputs.tf`, `providers.tf`), `deploy.sh`, `destroy.sh`, one entry
-  file per function, and a `README.md` (prerequisites: Terraform, uv, zip, AWS credentials).
+  file per function, the agent runner's `Dockerfile`, and a `README.md` (prerequisites: Terraform, uv, zip, a Docker
+  daemon, AWS credentials).
 - Uses the published registry module, `yaalalabs/ak-serverless/aws` at its latest version (`0.10.2`), like the
   examples (decided 2026-11-29).
 - **Script contract** (`app/deploy/README.md`): inputs only from `AK_BENCH_*` and the caller's AWS environment, plus the optional
@@ -101,13 +103,12 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - **Per-deployment working files, all under `$AK_BENCH_OUTPUT/lambda/`**, never in the folder, so two deployments of
   the folder can run at once:
   - `TF_DATA_DIR`;
-  - the build directory and the zip;
+  - the build directory, the zips and the runner's image folder;
   - Providers come from a shared `TF_PLUGIN_CACHE_DIR` (`~/.terraform.d/plugin-cache` unless the caller set one), so
     each deployment doesn't download the AWS provider into its results folder again.
-- **Providers:** `aws` (region, `default_tags`) and a `docker` provider with `disable_docker_daemon_check = true`,
-  which the module requires but uses only for image packaging. Without the flag the provider pings a Docker daemon at
-  plan time even when no docker resource is created (checked 2026-11-29 with provider 3.6.2), so nothing here needs a
-  daemon.
+- **Providers:** `aws` (region, `default_tags`) and a `docker` provider with ECR `registry_auth` (like
+  `e2e/app/deploy/providers.tf`), which the module uses to build the agent runner's image and push it to the
+  deployment's ECR repository. Deploy and destroy need a running Docker daemon (decided 2026-11-30, see Packaging).
 - **Names:** Terraform `prefix` = `AK_BENCH_DEPLOYMENT_ID`. Short function names (`req`, `runner`, `resp`, `wsconn`)
   keep every role name ≤ 64 characters for the default id (38 + 1 + 6 + 12 = 57).
   - No id check of its own (decided 2026-11-29): an id over 45 characters (only with a long `--run-id`) makes AWS
@@ -117,19 +118,23 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   variables.
 - **Tag:** provider `default_tags { ak-bench-run-id = AK_BENCH_DEPLOYMENT_ID }`, so every resource Terraform creates
   carries it (#786 Cost).
-- **Packaging (zip):** one zip per function, `dist_<entry file>.zip`, built the way the examples build their `dist_*`
-  packages (decided 2026-11-29). The four hold the same dependencies (every function imports `agent`) and differ in
-  their entry file. Zips, not images (the `openai` example), because the Lambda Insights layer only applies to zips.
-  - Dependencies of `benchmark/app/` plus `agentkernel[aws]`, with `agentkernel` built from the repo's `ak-py/` (not
-    editable), installed for the Lambda runtime (Python 3.12, x86_64 manylinux wheels).
-  - The app's dependencies as they are: the benchmark doesn't trim them (decided 2026-11-29). With
-    `agentkernel[api,openai]` (the `openai` extra pulls `openai-guardrails` and spaCy) each zip is 116 MB zipped /
-    366 MB unzipped (local build, 2026-11-29), over Lambda's 50 MB direct upload and hard 250 MB unzipped limit, so
-    the Lambda deploy fails until the app's or AK's dependencies get smaller.
-  - The app files (`agent.py`, `mock_agent.py`, `identity.py`, `config.yaml`) and the folder's entry files:
-    `request_handler.py` (`Lambda.handler`), `agent_runner.py` (`ServerlessAgentRunner.handle`), `response_handler.py`
-    (`ResponseHandler.handle`), `ws_connection_handler.py` (`WebsocketConnectionHandler.handler`), each `import agent`
-    first.
+- **Packaging (decided 2026-11-30):** one package per function, built the way the examples build their `dist_*`
+  packages. The agent runner is a container image (`package_type = "Image"`): `dist_agent_runner/` plus the folder's
+  `Dockerfile`, which the module builds for `linux/amd64` and pushes to the deployment's ECR repository. The request
+  handler, response handler and connection handler are zips (`LocalZip`), `dist_<entry file>.zip`, with the Lambda
+  Insights layer.
+  - Each function installs its own extra of `benchmark/app/pyproject.toml` (`request_handler` = `agentkernel[aws,api]`,
+    `agent_runner` = `agentkernel[aws,openai]`, the other two `agentkernel[aws]`), with `agentkernel` the app's pinned
+    release or, with `AK_BENCH_BUILD_AK_LOCAL=true`, a wheel built from the repo's `ak-py/`, installed for the Lambda
+    runtime (Python 3.12, x86_64 manylinux wheels).
+  - Why an image for the runner: with one dependency set for every function (`agentkernel[api,openai]`; the `openai`
+    extra pulls `openai-guardrails` and spaCy) each zip was 116 MB zipped / 366 MB unzipped (local build, 2026-11-29),
+    over Lambda's 250 MB unzipped limit. Only the runner needs `openai`, and an image allows 10 GB; the other zips are
+    about 25 MB zipped / 50–55 MB unzipped.
+  - Files: `identity.py`, `config.yaml` and the function's entry file in every package; `agent.py` and
+    `mock_agent.py` in the runner's only. Entry files: `request_handler.py` (`Lambda.handler`), `agent_runner.py`
+    (`ServerlessAgentRunner.handle`, `import agent` first), `response_handler.py` (`ResponseHandler.handle`),
+    `ws_connection_handler.py` (`WebsocketConnectionHandler.handler`).
 - **AK configuration set by the folder** (as `AK_*` environment variables on every function; none is a secret):
   - `execution.queues.type: sqs`;
   - `secret.provider.type: aws_ssm`; `secret.prefix` comes from the module (`ssm_enabled = true`) on three functions,
@@ -162,9 +167,9 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   - With the real agent the `batch_size × max agent delay` check can't apply (no fixed maximum): ten LLM calls of
     more than 6 s in one batch time out the agent runner. Recorded, not prevented.
 - **Mock agent:** when both `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` / `MAX_DELAY_S` are set, both go unchanged into the
-  `environment_variables` of **all four functions**, since each imports `agent` and picks mock or real from them (only
-  the agent runner sleeps). When not, none is set and the app runs its real agent everywhere. Deviation from the
-  issue ("on the agent runner"); #786 Mock agent updated 2026-11-27.
+  `environment_variables` of **all four functions** (one shared environment map); only the agent runner imports
+  `agent` and reads them, the other three get them unused. When not, none is set and the runner runs the real
+  agent. Deviation from the issue ("on the agent runner") in where they are set only, not in what reads them.
 - **Functions:**
 
   | Tier | Function | Timeout | Memory |
@@ -291,8 +296,8 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
     code starts with **120 s** and R2 replaces it. `log_delay_s` of `aws.lambda_log_streams`: the same.
   - Side effect to know: a read only returns minutes older than `metric_delay_s`, so if `after_all_steps_wait_s`
     (counted from the last step's end) is shorter, the last minute or so of the last step's cool-down is never stored
-    and its worker-count graph ends early. Lambda runs set `after_all_steps_wait_s` to 300 s (testing checklist; the default and the example config are 900 s).
-    Earlier steps are read long after they ended, so every minute of them is known.
+    and its worker-count graph ends early. Earlier steps are read long after they ended, so every minute of them is
+    known. Not bound on the `lambda` host, so it doesn't set the Lambda wait (see After-all-steps).
   - Written, not bound (2026-12-09): `aws.lambda_invocations` replaced it on the Lambda host.
 - **`LambdaInvocationsScalingInfoFetcher`** (`scaling/lambda_invocations.py`, bound 2026-12-09):
   - `name = "aws.lambda_invocations"`, `count_types = {"running"}`, `period_s = None`, `holds_value = True` (each
@@ -345,12 +350,20 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   - `mem_mb` = value ÷ 10⁶ (Logs Insights stores `128 MB` as `128000000`), `mem_pct` = `@maxMemoryUsed ÷ @memorySize × 100`, each as `max` and `avg`;
     `worker` = log stream.
 - **`LambdaInsightsResourceFetcher`** (`aws.lambda_insights`, `resources/lambda_insights.py`):
-  - one query on `/aws/lambda-insights` (AWS's fixed log group) for all tiers: `filter function_name in [<functions>]
-    | stats max(used_memory_max), avg(used_memory_max), max(memory_utilization), avg(memory_utilization) by
-    function_name, @logStream, bin(<bin_s>)`; `function_name` → tier through `deployment.resources`;
+  - one query on `/aws/lambda-insights` (AWS's fixed log group) for all tiers, picked and binned by the invocation
+    start `_aws.Timestamp`, not `@timestamp`: the extension writes an invocation's event when its environment is next
+    invoked or shut down (minutes later), so `@timestamp` is the write time. `filter _aws.Timestamp >= <start ms> and
+    _aws.Timestamp < <end ms> | filter function_name in [<functions>] | fields floor(_aws.Timestamp / <bin ms>) ×
+    <bin ms> as period | stats max(used_memory_max), avg(used_memory_max), max(memory_utilization),
+    avg(memory_utilization) by function_name, @logStream, period`; `function_name` → tier through
+    `deployment.resources`;
+  - the `@timestamp` range it reads runs from the step start up to the time of the read (not the step end), so the
+    late events of the step are in it; no `align_s` on the split;
+  - shortcut (commented in the code): a range split at the row limit cuts by `@timestamp`, so one bin could come back
+    as two partial rows; only at 10,000 (stream, bin) rows per fetch;
   - `used_memory_max` → `mem_mb`, `memory_utilization` → `mem_pct` (as given);
   - `per_log_stream` constructor parameter (default `true`): `true` → `worker` = log stream; `false` → grouped by
-    `function_name` only, `worker = None`. Set in the host after R4; the fetcher doesn't guess;
+    `function_name` only, `worker = None`. Set in the host after R4 (answered 2026-12-12: `true`, one stream per environment); the fetcher doesn't guess;
   - events without `function_name` don't match the filter, so the fetcher returns no samples (empty columns) instead
     of failing; the same when the layer is off (`lambda_insights: false`);
   - `/aws/lambda-insights` not existing yet (layer off in an account that never used Lambda Insights) is read as no
@@ -429,8 +442,9 @@ later. On this host (fetchers moved to `after_all_steps` 2026-12-06, so a run wa
 
 - **Steps:** `sqs` during the step and in the cool-down check only. `after_step` is empty, so a step has no
   after-step wait: the next step starts right after the cool-down.
-- **After-all-steps:** waits what is left of `after_all_steps_wait_s` (300 s for Lambda: covers `metric_delay_s`,
-  Lambda Insights and the Logs Insights lag of the `REPORT` and trace lines) since the last step ended, then reads the
+- **After-all-steps:** waits what is left of `after_all_steps_wait_s` (default 900 s; Lambda runs use at least 300 s,
+  set by the Logs Insights ingestion lag of the trace, `REPORT` and Lambda Insights lines the three fetchers read; no
+  CloudWatch metric fetcher is bound) since the last step ended, then reads the
   trace, `aws.lambda_invocations` and `aws.lambda_insights` once per step, over that step's
   `[started, ended]`, into its step folder; the next `plot` builds the step CSVs from them.
 - **Finish:** `destroy.sh` only; prints `post-run needed: aws.cost_explorer`. `terraform destroy` deletes the
@@ -442,7 +456,7 @@ later. On this host (fetchers moved to `after_all_steps` 2026-12-06, so a run wa
 ### Harness changes moved to #912 (decided 2026-12-05)
 
 Shared harness changes made while building this host were moved to #912, the harness issue, so this issue's diff is
-Lambda work and progress logging only. Each is described in the #912 spec and the #786 design:
+Lambda work, progress logging and the changes in "Harness and ak-py changes made here". Each moved one is described in the #912 spec and the #786 design:
 
 - the WebSocket complete driver sends `"route": "chat"` (AK's default chat route, which every deployment folder keeps:
   `ws_chat_route` unset), and the mock WebSocket server answers a frame without it as API Gateway's `$default` does;
@@ -463,7 +477,28 @@ Lambda work and progress logging only. Each is described in the #912 spec and th
 - graph fixes: a line style per fetcher, y-axes from 0, queue panels in the burst timeline, the stage-breakdown average
   and the in-flight caption.
 
-### Progress logging (the one harness change left here)
+### Harness and ak-py changes made here
+
+Found on the first Lambda runs and kept in this issue (PR #1080) rather than moved to #912:
+
+- **Steady load schedule** (`load/schedule.py`): each client waits a random gap before its first send too, so the
+  clients don't all send at 0 (a burst at the start of a steady step); `load_time_s` counts from the first send of
+  any client (`t_load_up`). `offsets(client)` became `plans(clients)`.
+- **`BaseFetcher.errors(result)`**: problems a fetcher found in the source data (e.g. a `START` line without its
+  `END`), logged by `FetcherInvoker` as errors, never stored; `ScalingInfo.errors` carries them for scaling fetchers.
+  `fetch_and_store()` returns the result.
+- **`BaseFetcher.holds_value`** (default `false`): each point reading is true until the next one, so the graphs draw
+  it as steps (`steps-post`), no dots. `aws.lambda_invocations` sets it.
+- **`OpenSpans`** (`fetchers/common/open_spans.py`): how many spans are open at each moment, one `(ts, count)` per
+  change; `aws.lambda_invocations` counts its invocations with it.
+- **Graph tier order** (`results/graphs/step_graphs.py`, `TIER_ORDER`): tier panels top to bottom in the request's
+  path (`request_handler`, `runner`, `response_handler`), any other tier after them.
+- **ak-py: `RESPONSE_DELIVERED` after the WebSocket send** (`pipeline/response_handler.py`,
+  `deployment/aws/serverless/akresponsehandler.py`): traced after `broadcast()`, so AK's send time isn't counted as
+  the trip to the client. Tests check the order against the send for Lambda complete and delta and for the pipeline
+  handler. Deviation from the issue, which lists AK trace points (#911) as out of scope.
+
+### Progress logging
 
 - Every command writes its progress to the run log and prints the same lines to the console (#786 "Progress
   logging"): deploy / destroy scripts, each step's stages, the request counts every 10 s during the load, each
@@ -536,7 +571,7 @@ Lambda work and progress logging only. Each is described in the #912 spec and th
   `per_log_stream`, `metric_delay_s`'s starting default and the after-step wait line), and R1-R4 answered after the
   first run.
 - `Scratches/25.Benchmarking-Design/testing-checklist.md` (done 2026-11-27, wait moved 2026-12-06): Lambda runs set
-  `step_run.after_all_steps_wait_s ≥ metric_delay_s`, 300 s (see `CloudWatchMetricScalingInfoFetcher`).
+  `step_run.after_all_steps_wait_s` to at least 300 s, for the Logs Insights ingestion lag (see After-all-steps).
 - The folder's `README.md` prerequisites also list access to the state bucket, `OPENAI_API_KEY` in the shell for
   a real-agent run, and for the billed cost: `ak-bench-run-id` activated as a cost allocation tag and
   `ce:GetCostAndUsage` for the caller. Its "Running a benchmark" section lists the by-hand commands in stage order
@@ -558,9 +593,10 @@ Lambda work and progress logging only. Each is described in the #912 spec and th
 ## Non-goals
 
 - ECS, its fetchers and its billed cost (#915). Custom / estimated cost (done by hand).
-- WebSocket delta, `rest_async`; container-image packaging.
-- Any change to the harness (`run/`, `load/`, `results/`, `fetchers/core/`) other than progress logging (the other
-  harness changes are in #912), or to `ak-deployment/` (the connection handler's SSM grant is added by the folder, not the module).
+- WebSocket delta, `rest_async`; image packaging for the request handler, response handler and connection handler.
+- Any change to the harness (`run/`, `load/`, `results/`, `fetchers/core/`) other than progress logging and the
+  changes in "Harness and ak-py changes made here" (the other harness changes are in #912), or to `ak-deployment/`
+  (the connection handler's SSM grant is added by the folder, not the module).
 - Removing the shared `/aws/lambda-insights` log group.
 - Working around the API Gateway connect quota (500 new connections/s per account and region, burst not adjustable,
   [quotas](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-execution-service-websocket-limits-table.html))
@@ -577,14 +613,15 @@ until R2; FIFO queues; the OpenAI key through Terraform; Terraform state in S3; 
 
 ## Check on the first runs (added by this issue)
 
-- Zip size: under Lambda's direct-upload (50 MB) and unzipped (250 MB, layers included) limits with the real agent's
-  dependencies plus the Lambda Insights layer. Measured on a local build 2026-11-29: 116 MB zipped / 366 MB
-  unzipped, over both (see Packaging); the deploy fails until the dependencies get smaller.
+- ~~Zip size: under Lambda's direct-upload (50 MB) and unzipped (250 MB, layers included) limits with the real
+  agent's dependencies plus the Lambda Insights layer.~~ Answered 2026-11-29: 116 MB zipped / 366 MB unzipped with
+  one dependency set, over both; since 2026-11-30 the runner is an image (10 GB limit) and the other zips are about
+  25 MB zipped / 50–55 MB unzipped (see Packaging). `deploy.sh` prints each package's size.
 - Logs Insights split: how many queries a steady 1000 step's trace read needs, and how long it takes; the
   `toMillis(@timestamp)` millisecond filter works as written.
 - Teardown: nothing tagged with the deployment id is left.
 - ~~The empty `docker` provider needs no Docker daemon.~~ Answered 2026-11-29: an empty one pings the daemon at plan
-  time; `disable_docker_daemon_check = true` removes the need (see Providers).
+  time. Moot since 2026-11-30: the runner's image needs the daemon (see Providers).
 - 128 MB request handler (AK default): cold-start time and memory use with the app's imports (shows in
   `request_handler` memory and the `sent → REQUEST_HANDLER_START` duration).
 - REPORT memory unit: `@memorySize` reads `<memory> × 10⁶` (e.g. `128000000` for 128 MB), so `mem_mb` = ÷ 10⁶ matches the

@@ -179,14 +179,14 @@ acceptance run, not in CI.
 - **Goal:** the design's Acceptance list holds and the first-run checks are answered.
 - **Steps:**
   1. Mock-agent run with `step_run.after_all_steps_wait_s` 300: `ak-bench run --host lambda --steps <small N>`, then a
-     1000 step; check every Lambda column (queue depth both queues, trace stages, `ConcurrentExecutions` per tier,
-     memory from both fetchers; CPU empty) and the cool-down check order in the run log.
+     1000 step; check every Lambda column (queue depth both queues, trace stages, `aws.lambda_invocations` per tier,
+     memory from Lambda Insights only; CPU empty) and the cool-down check order in the run log.
   2. Tag on every resource; auth secret only in SSM; tokens accepted at `$connect`.
   3. A run with `host_settings.lambda.lambda_insights: false` (no layer, `aws.lambda_insights` empty).
-  4. The run log shows deploy → steps (no after-step wait) → after-all-steps (one wait, "step steady/1: 4 fetchers"
+  4. The run log shows deploy → steps (no after-step wait) → after-all-steps (one wait, "step steady/1: 3 fetchers"
      per step) → plot → finish, and `finish` runs
      only `destroy.sh`. After `finish`: nothing tagged with the deployment id is left (only `/aws/lambda-insights`).
-  5. Record the first-run checks (design: "Check on the first runs"): zip size with the layer (printed by `deploy.sh`), Logs Insights split
+  5. Record the first-run checks (design: "Check on the first runs"): package sizes (printed by `deploy.sh`), Logs Insights split
      count and time for the 1000 step, the `toMillis(@timestamp)` filter and `bin()` alignment,
      128 MB request handler, the REPORT `@memorySize` unit (÷ 10⁶), R1-R4. From R2, replace the 120 s constructor defaults of `metric_delay_s` and `log_delay_s`;
      from R4, set `per_log_stream` in `hosts/aws.py`. Update the matching tests and re-run iteration 8's verify.
@@ -247,7 +247,8 @@ Everything in design.md "Docs, skills, changelog and config". Every #914 change 
 
 - **Goal:** a Lambda run waits once (`after_all_steps_wait_s`), not 300 s after every step (#912's per-step
   `after_all_steps`, merged 2026-12-06).
-- **Files:** `ak_bench/hosts/aws.py` (`after_step=[]`, the four fetchers in `after_all_steps`, same order);
+- **Files:** `ak_bench/hosts/aws.py` (`after_step=[]`, the per-step fetchers in `after_all_steps`, same order; three since 2026-12-09: trace,
+  `aws.lambda_invocations`, Lambda Insights);
   `ak_bench/run/commands.py` (one line per step in after-all-steps); `ak-bench.example.yaml`
   (`after_all_steps_wait_s` note: 300 s for Lambda); `tests/hosts/test_aws_hosts.py`;
   `tests/fetchers/aws/scaling/test_aws_scaling_cloudwatch_metric.py` (an old step read late has every minute);

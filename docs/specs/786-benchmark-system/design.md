@@ -343,8 +343,9 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   its way). A lookback with no datapoints at all (an idle tier)
   gives 0 for every minute older than `metric_delay_s`; the fetcher returns no value (poll not met) only when the read
   fails (API error, missing permission) or no minute is old enough yet. A CloudWatch delivery gap can't be told
-  apart from an idle minute, so it's read as 0 too: accepted (decided 2026-11-05, PR #893 review); the `lambda` host reads
-  it only in `after_all_steps` (per step, at the end of the run, decided 2026-12-06), not to end the cool-down (decided 2026-12-02). Only this AWS fetcher has the parameter; it isn't in `ak-bench.yaml`.
+  apart from an idle minute, so it's read as 0 too: accepted (decided 2026-11-05, PR #893 review). The `lambda` host
+  read it only in `after_all_steps` (per step, at the end of the run, decided 2026-12-06), never to end the cool-down
+  (decided 2026-12-02); since 2026-12-09 it is written but not bound (see the table above). Only this AWS fetcher has the parameter; it isn't in `ak-bench.yaml`.
   - The read also stops at `now − metric_delay_s`, so with `after_all_steps_wait_s` (counted from the last step's end)
     shorter than `metric_delay_s` the last minute or so of the last step's cool-down is never stored; earlier steps
     are read long after they ended, so all their minutes are known. Lambda runs set the wait `≥ metric_delay_s`
@@ -1377,7 +1378,9 @@ Answered by looking at real data, not by a decision. Each has a fallback already
   CloudWatch: no (2026-12-01 run, 60 s lost two trace lines that were ingested 2 min before the query); Lambda runs
   use 300 s.
 - **R4.** Lambda Insights: whether its events carry `function_name`, and whether its log stream is one per execution
-  environment (fallback: per-tier values).
+  environment (fallback: per-tier values). Answered 2026-12-12 (run `20261212T074712Z`): both yes, every row maps to
+  its tier through `function_name` and the log stream is one per execution environment (`<function>/<id>`), so
+  `per_log_stream` stays `true`.
 - **R5.** ECS: Container Insights `Type = "Task"` events exist for Fargate tasks (only non-AWS examples so far).
 - **R6.** ECS: whether target tracking on a custom metric still uses the 3 / 15 one-minute datapoint rule after AWS's
   June 2026 faster-scaling change (check the CloudWatch alarms the policy creates).
