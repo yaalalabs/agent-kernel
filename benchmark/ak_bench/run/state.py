@@ -25,13 +25,13 @@ class DeploymentState:
 
     @classmethod
     def locate(cls, results_root: Path, deployment_id: str) -> "DeploymentState":
-        """Run ids, host, mode and message type contain no '-', so the id splits into exactly four parts."""
+        """Run ids, host and mode contain no '-', so the id splits into exactly three parts."""
         parts = deployment_id.split("-")
-        if len(parts) != 4:
-            raise BenchConfigError(f"deployment id '{deployment_id}' is not <run-id>-<host>-<mode>-<message-type>")
-        run_id, host, mode, message_type = parts
+        if len(parts) != 3:
+            raise BenchConfigError(f"deployment id '{deployment_id}' is not <run-id>-<host>-<mode>")
+        run_id, host, mode = parts
         platform = HostRegistry.get(host).platform
-        path = ResultsLayout(results_root, run_id).deployment_dir(platform, host, mode, message_type) / "state.json"
+        path = ResultsLayout(results_root, run_id).deployment_dir(platform, host, mode) / "state.json"
         if not path.exists():
             raise BenchConfigError(f"no deployment '{deployment_id}': {path} not found")
         return cls(path)
@@ -77,7 +77,7 @@ class DeploymentState:
 
     def run_info(self) -> RunInfo:
         data = self.read()
-        return RunInfo(data["run_id"], data["deployment_id"], data["host"], data["platform"], data["mode"], data["message_type"])
+        return RunInfo(data["run_id"], data["deployment_id"], data["host"], data["platform"], data["mode"])
 
 
 class DeploymentLock:

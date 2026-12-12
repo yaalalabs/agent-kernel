@@ -23,7 +23,7 @@ A host is three things:
 
 1. the fetchers it needs (existing ones, or new ones via `ak-dev-bench-new-fetcher`);
 2. its bundle in `benchmark/ak_bench/hosts/<platform>.py`, registered in `HostRegistry`;
-3. one deployment folder per mode × message type in `benchmark/app/deploy/<platform>/<host>/<mode>-<message-type>/`.
+3. one deployment folder per mode in `benchmark/app/deploy/<platform>/<host>/<mode>/`.
 
 ## Step 0: Research the platform (before any code)
 
@@ -111,7 +111,7 @@ class HostRegistry:
 
 Rules:
 
-- **Host name:** lowercase, `[a-z0-9_]`, **no `-`**. The deployment id `<run-id>-<host>-<mode>-<message-type>` is
+- **Host name:** lowercase, `[a-z0-9_]`, **no `-`**. The deployment id `<run-id>-<host>-<mode>` is
   split on `-` (`DeploymentState.locate`), and the name is also the deployment folder prefix, the
   `host_settings.<host>` key and a results path segment.
 - **`platform`** is the cloud the host runs on (`aws`, `gcp`, `azure`, ...). It is only a results-path segment
@@ -140,9 +140,9 @@ Rules:
   fetcher of the same family is refused (one fetcher per family). `FetcherSchedule.validate()` refuses a fetcher in two storing lists before anything is deployed.
 - A fetcher that's written but not yet trusted can stay out of every list; leave a one-line comment in the bundle.
 
-## Step 2: The deployment folder (`app/deploy/<platform>/<host>/<mode>-<message-type>/`)
+## Step 2: The deployment folder (`app/deploy/<platform>/<host>/<mode>/`)
 
-One folder per host × mode × message type, e.g. `aws/ecs/async-complete/` (`<platform>` is the `Host`'s `platform`). Files
+One folder per host × mode, e.g. `aws/ecs/websocket/` (`<platform>` is the `Host`'s `platform`). Files
 shared by a host's folders go in `<platform>/<host>/`, files shared by every
 host on a platform in `<platform>/modules/`. Without the folder, `deploy` is refused before
 anything runs. The full contract is `benchmark/app/deploy/README.md`; follow it exactly.
@@ -213,8 +213,8 @@ and in `benchmark/ak-bench.example.yaml`. No harness change is needed.
 - Fetchers: their own cloud-free tests (fetcher skill).
 - The deployment folder is not run in CI (no cloud). Test it by hand: copy `ak-bench.example.yaml` to
   `ak-bench.yaml` (`step_run.throughput_latency_window_s` and `fetchers.default.poll_interval_s` are required; keep only
-  `fetchers.<name>` keys this host has, see below), then `uv run ak-bench deploy --host <h> --mode async
-  --message-type complete`, one `step`, `after-all-steps`, `plot`, `finish`; then check that nothing tagged with the deployment id
+  `fetchers.<name>` keys this host has, see below), then `uv run ak-bench deploy --host <h> --mode websocket`,
+  one `step`, `after-all-steps`, `plot`, `finish`; then check that nothing tagged with the deployment id
   is left in the account.
 - `(cd benchmark && uv run pytest -q)` and `make lint-benchmark-check` must pass.
 
@@ -234,7 +234,7 @@ and in `benchmark/ak-bench.example.yaml`. No harness change is needed.
 - [ ] No fetcher in two storing lists; no two fetchers writing one CSV; at most one fetcher per family
 - [ ] Bundle in `hosts/<platform>.py`, name has no `-`, merged into `HostRegistry._BUILTINS`; import is offline
 - [ ] `cooldown_checks` has the queue depth fetcher and a `"running"` scaling fetcher
-- [ ] Deployment folder per mode × message type: `deploy.sh` writes all five `deployment.json` keys; `destroy.sh`
+- [ ] Deployment folder per mode: `deploy.sh` writes all five `deployment.json` keys; `destroy.sh`
       handles partial deploys; resources and Terraform state named / tagged by `AK_BENCH_DEPLOYMENT_ID`; auth secret
       only in the secret store
 - [ ] Tests updated and green; one by-hand run deployed, measured and torn down cleanly

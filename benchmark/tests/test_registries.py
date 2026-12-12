@@ -38,9 +38,9 @@ def test_get_does_not_validate(monkeypatch):
 
 
 def test_driver_factory_returns_ws_complete_driver():
-    assert DriverFactory.driver_class("async", "complete") is WebSocketCompleteDriver
+    assert DriverFactory.driver_class("websocket") is WebSocketCompleteDriver
 
 
 def test_unknown_driver_lists_builtins():
-    with pytest.raises(BenchConfigError, match=r"no client driver for sync \+ streaming; built-ins: async \+ complete"):
-        DriverFactory.driver_class("sync", "streaming")
+    with pytest.raises(BenchConfigError, match=r"no client driver for mode rest; built-ins: websocket"):
+        DriverFactory.driver_class("rest")

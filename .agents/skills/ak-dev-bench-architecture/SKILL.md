@@ -33,8 +33,8 @@ Design sources (read the section you touch before changing it):
 | You want to add | Skill | What changes |
 |---|---|---|
 | A new way to read scaling, CPU / memory, queue depth, trace lines or cost from a platform | `ak-dev-bench-new-fetcher` | One file under `fetchers/<platform>/<family>/`, plus a line in a host |
-| A new place AK runs (EKS, Cloud Run, Azure Container Apps, ...) | `ak-dev-bench-new-host` | Entries in `hosts/<platform>.py`, one deployment folder per mode × message type |
-| A new execution mode or message type (WebSocket streaming, REST async, ...) | `ak-dev-bench-new-client-driver` | One driver file in `load/driver/`, a factory branch, a deployment folder per host |
+| A new place AK runs (EKS, Cloud Run, Azure Container Apps, ...) | `ak-dev-bench-new-host` | Entries in `hosts/<platform>.py`, one deployment folder per mode |
+| A new Agent Kernel execution mode (`websocket_streaming`, `rest`, `rest_polling`, ...) | `ak-dev-bench-new-client-driver` | One driver file in `load/driver/`, a factory branch, a deployment folder per host |
 | Any other feature: a new kind of data, CSV column, graph, config key, command, step-flow change, app change | `ak-dev-bench-change-harness` | Shared code in `fetchers/core/`, `results/`, `run/`, `load/`, `config.py`, `cli.py` or `app/` |
 
 Most new hosts need new fetchers first, and every new host or driver needs deployment folders; the host skill covers
@@ -93,7 +93,7 @@ it must be correct and must not break what exists. Every `ak-dev-bench-*` skill 
 and analysis read the files by name:
 
 - Don't rename or remove a CSV file, a CSV column, a `state.json` / `deployment.json` / metadata key, a fetcher
-  name (it keys CSV columns and `fetchers.<name>`), a host name, a mode or message type, or a CLI flag. Add new ones
+  name (it keys CSV columns and `fetchers.<name>`), a host name, a mode, or a CLI flag. Add new ones
   next to them.
 - Read new `state.json` keys with `.get()` and a default, so a deployment created before the change still works
   with `step`, `after-all-steps`, `plot`, `finish` and `post-run`.
@@ -102,9 +102,9 @@ and analysis read the files by name:
 ## Run flow
 
 ```
-deploy   -> FetcherSchedule.validate checks the host's fetcher lists (also before each step; never on teardown), DriverFactory checks mode x message type,
+deploy   -> FetcherSchedule.validate checks the host's fetcher lists (also before each step; never on teardown), DriverFactory checks the mode,
             fetchers.<name> keys are checked, the deployment folder must exist  (all before any script runs)
-         -> app/deploy/<platform>/<host>/<mode>-<message-type>/deploy.sh writes deployment.json -> Deployment, saved in state.json
+         -> app/deploy/<platform>/<host>/<mode>/deploy.sh writes deployment.json -> Deployment, saved in state.json
 step     -> StepRunner: every client's ClientDriver connects -> before window (during_step fetchers start polling)
             -> cooldown_checks read their starting values -> LoadGenerator sends load through the drivers
             -> cool-down: every request settled, then each cooldown_checks fetcher settled for its settle_window_s
@@ -120,7 +120,7 @@ finish   -> destroy.sh only, prints whether post-run is needed
 post-run -> after_teardown fetchers (on AWS: billed cost, ~1 day later) -> only those fetchers' graphs
 ```
 
-Each command holds the deployment's lock in `state.json`; `run` chains them per host × mode × message type.
+Each command holds the deployment's lock in `state.json`; `run` chains them per host × mode.
 Every source writes only its own raw file (the client `client-requests.csv`, each fetcher its family's file) and only
 `plot` joins them, so it doesn't matter when a fetcher's data arrives. `plot` lays out the windows from the step's own
 `step-metadata.json` (times, `throughput_latency_window_s`, poll intervals), never from the current `ak-bench.yaml`.
@@ -142,12 +142,12 @@ ak_bench/
     registry.py             HostRegistry: built-in name -> Host
     <platform>.py           the host bundles of one platform (aws.py, later gcp.py, ...)
   load/                     talks only to the deployed app: LoadGenerator, schedules, token signing
-    driver/                 ClientDriver (base.py), DriverFactory (factory.py), one file per mode x message type
+    driver/                 ClientDriver (base.py), DriverFactory (factory.py), one file per mode
   run/                      commands, state.json + lock, deployment-folder scripts, StepRunner, StepEndCheck; no SDK
   results/                  reads stored files, writes CSVs / graphs / metadata; no SDK
   time_grid.py              TimeGrid: the one "which slot is time t in" maths, used by results/
 app/                        the benchmarked AK app (mock agent, token identity), its own uv project
-  deploy/<platform>/<host>/<mode>-<message-type>/   deploy.sh, destroy.sh, Terraform, entry files
+  deploy/<platform>/<host>/<mode>/                  deploy.sh, destroy.sh, Terraform, entry files
 tests/                      mirrors ak_bench/, plus mocks/ (mock fetchers, mock host, MockWsServer, mock deploy folder)
 ```
 

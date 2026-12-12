@@ -42,10 +42,10 @@ class Command:
         """One deployment, or every deployment of a run."""
         if deployment_id:
             return [DeploymentState.locate(self.results_root, deployment_id)]
-        run_dir = ResultsLayout(self.results_root, run_id).run_dir()
-        states = [DeploymentState(p) for p in sorted(run_dir.glob("*/*/*/*/state.json"))]
+        layout = ResultsLayout(self.results_root, run_id)
+        states = [DeploymentState(d / "state.json") for d in layout.deployment_dirs()]
         if not states:
-            raise BenchConfigError(f"no deployments under {run_dir}")
+            raise BenchConfigError(f"no deployments under {layout.run_dir()}")
         return states
 
     @staticmethod
@@ -63,7 +63,7 @@ class Command:
 
     @classmethod
     def _new_run_id(cls) -> str:
-        """No '-' in it, so a deployment id splits into run id, host, mode and message type (DeploymentState.locate)."""
+        """No '-' in it, so a deployment id splits into run id, host and mode (DeploymentState.locate)."""
         return cls._now().strftime("%Y%m%dT%H%M%SZ")
 
     @staticmethod
@@ -85,7 +85,7 @@ class Command:
             state.path.parent,
             data.get("build_ak_local", False),
         )
-        folder = DeploymentFolder(self.deploy_root, data["platform"], data["host"], data["mode"], data["message_type"])
+        folder = DeploymentFolder(self.deploy_root, data["platform"], data["host"], data["mode"])
         try:
             folder.destroy(env)
         except ScriptFailed as e:
@@ -99,29 +99,29 @@ class Command:
 class Deploy(Command):
     RUN_ID = re.compile(r"[A-Za-z0-9_]+")
 
-    def check(self, host: str, mode: str, message_type: str) -> tuple[Host, tuple[float, float] | None, DeploymentFolder]:
+    def check(self, host: str, mode: str) -> tuple[Host, tuple[float, float] | None, DeploymentFolder]:
         """Checks 1-4, before any script runs (`run` calls this for every combination first)."""
         host_obj = HostRegistry.get(host)
         host_obj.fetchers.validate(host)
-        DriverFactory.driver_class(mode, message_type)
+        DriverFactory.driver_class(mode)
         # Every host's names, so one ak-bench.yaml can hold the keys of all hosts
         self.config.fetchers.check_names({f.name for name in HostRegistry.names() for f in HostRegistry.get(name).fetchers.all()})
         delays = self.config.mock_agent.delays() if self.config.mock_agent else None
-        folder = DeploymentFolder(self.deploy_root, host_obj.platform, host, mode, message_type)
+        folder = DeploymentFolder(self.deploy_root, host_obj.platform, host, mode)
         folder.check()
         return host_obj, delays, folder
 
-    def execute(self, host: str, mode: str, message_type: str, run_id: str | None, build_ak_local: bool = False) -> str:
-        host_obj, delays, folder = self.check(host, mode, message_type)
+    def execute(self, host: str, mode: str, run_id: str | None, build_ak_local: bool = False) -> str:
+        host_obj, delays, folder = self.check(host, mode)
         if run_id is not None and not self.RUN_ID.fullmatch(run_id):
             raise BenchConfigError(f"--run-id '{run_id}' must match ^[A-Za-z0-9_]+$")
         run_id = run_id or self._new_run_id()
-        deployment_id = f"{run_id}-{host}-{mode}-{message_type}"
-        deployment_dir = ResultsLayout(self.results_root, run_id).deployment_dir(host_obj.platform, host, mode, message_type)
+        deployment_id = f"{run_id}-{host}-{mode}"
+        deployment_dir = ResultsLayout(self.results_root, run_id).deployment_dir(host_obj.platform, host, mode)
         settings = self.config.host_settings.get(host)
         host_settings = dict(settings.model_extra or {}) if settings else {}  # max_cooldown_s is the harness's, not deploy.sh's
         started = self._now()
-        state = DeploymentState.create(  # refuses a host x mode x message type already deployed in this run
+        state = DeploymentState.create(  # refuses a host x mode already deployed in this run
             deployment_dir / "state.json",
             {
                 "run_id": run_id,
@@ -129,7 +129,6 @@ class Deploy(Command):
                 "host": host,
                 "platform": host_obj.platform,
                 "mode": mode,
-                "message_type": message_type,
                 "deployment": None,
                 "auth_secret": secrets.token_hex(32),
                 "load_steps": self.config.load_steps,
@@ -197,7 +196,7 @@ class Step(Command):
         run, deployment, host = state.run_info(), self._deployment(data), HostRegistry.get(data["host"])
         host.fetchers.validate(data["host"])
         layout = ResultsLayout(self.results_root, run.run_id)
-        step_dir = layout.step_dir(run.platform, run.host, run.mode, run.message_type, test_type, step, data["load_steps"])
+        step_dir = layout.step_dir(run.platform, run.host, run.mode, test_type, step, data["load_steps"])
         if step_dir.exists():
             if not replace:
                 raise StepRefused(f"{step_dir} already exists; use --replace to run the step again")
@@ -253,7 +252,7 @@ class AfterAllSteps(Command):
         layout = ResultsLayout(self.results_root, run.run_id)
         for key, times in data["steps"].items() if per_step else ():
             test_type, step = key.split("/")
-            step_dir = layout.step_dir(run.platform, run.host, run.mode, run.message_type, test_type, int(step), data["load_steps"])
+            step_dir = layout.step_dir(run.platform, run.host, run.mode, test_type, int(step), data["load_steps"])
             if not (step_dir / ClientRequests.FILE).exists():
                 run_log.info(f"skipped step {key}: the step stopped before writing its files")
                 continue
@@ -287,7 +286,7 @@ class Plot(Command):
         run_log = self._run_log(data["run_id"], "plot")
         host, deployment, deployment_dir = HostRegistry.get(data["host"]), self._deployment(data), state.path.parent
         self._warn_not_read(state, host, run_log, "their cloud columns are empty until `after-all-steps`, then `plot`")
-        per_request = PerRequestWriter(DriverFactory.driver_class(data["mode"], data["message_type"]))
+        per_request = PerRequestWriter(DriverFactory.driver_class(data["mode"]))
         for test_type in TestType:
             for step_dir in sorted((deployment_dir / test_type).glob("step-*")):
                 if (step_dir / ClientRequests.FILE).exists() and (step_dir / "step-metadata.json").exists():
@@ -358,18 +357,15 @@ class Run(Command):
         self.plot = Plot(config, results_root, deploy_root)
         self.finish = Finish(config, results_root, deploy_root)
 
-    def execute(
-        self, hosts: list[str] | None, modes: list[str] | None, message_types: list[str] | None, steps: list[int] | None, build_ak_local: bool = False
-    ) -> None:
+    def execute(self, hosts: list[str] | None, modes: list[str] | None, steps: list[int] | None, build_ak_local: bool = False) -> None:
         hosts = hosts or self.config.hosts or HostRegistry.names()
-        modes = modes or self.config.modes or list(dict.fromkeys(m for m, _ in DriverFactory.BUILTINS))
-        message_types = message_types or self.config.message_types or list(dict.fromkeys(t for _, t in DriverFactory.BUILTINS))
+        modes = modes or self.config.modes or list(DriverFactory.BUILTINS)
         bad = [s for s in steps or [] if s not in self.config.load_steps]
         if bad:
             raise BenchConfigError(f"--steps {', '.join(map(str, bad))} not in load_steps {self.config.load_steps}")
-        combinations = list(dict.fromkeys((h, m, t) for h in hosts for m in modes for t in message_types))
+        combinations = list(dict.fromkeys((h, m) for h in hosts for m in modes))
         if not combinations:
-            raise BenchConfigError(f"nothing to run: hosts {hosts}, modes {modes}, message types {message_types}")
+            raise BenchConfigError(f"nothing to run: hosts {hosts}, modes {modes}")
         for combination in combinations:  # a bad combination is refused before the first deploy
             self.deploy.check(*combination)
 

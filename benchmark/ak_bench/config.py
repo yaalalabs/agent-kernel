@@ -5,6 +5,7 @@ from threading import RLock
 from typing import ClassVar, Optional
 
 import yaml
+from agentkernel.core.model import ExecutionMode
 from pydantic import BaseModel, ConfigDict, Field, RootModel, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict, YamlConfigSettingsSource
 
@@ -115,6 +116,7 @@ class BenchConfig(BaseSettings):
 
     yaml_file_env_var: ClassVar[str] = "AK_BENCH_CONFIG_PATH_OVERRIDE"
     yaml_file_default: ClassVar[str] = "ak-bench.yaml"
+    EXECUTION_MODES: ClassVar[tuple[str, ...]] = tuple(m.value for m in ExecutionMode)
 
     _instance: ClassVar[Optional["BenchConfig"]] = None
     _instance_lock: ClassVar[RLock] = RLock()
@@ -125,7 +127,6 @@ class BenchConfig(BaseSettings):
 
     hosts: list[str] | None = None
     modes: list[str] | None = None
-    message_types: list[str] | None = None
     test_types: list[TestType] = Field(default_factory=lambda: list(TestType))
     load_steps: list[int] = Field(default=[1, 10, 100, 1000], min_length=1)
     step_run: StepRunConfig
@@ -149,6 +150,14 @@ class BenchConfig(BaseSettings):
     ) -> tuple[PydanticBaseSettingsSource, ...]:
         # Environment variables override the file, as in AKConfig.
         return init_settings, env_settings, YamlConfigSettingsSource(settings_cls, yaml_file=cls._path())
+
+    @field_validator("modes")
+    @classmethod
+    def _check_modes(cls, value: list[str] | None) -> list[str] | None:
+        unknown = [m for m in value or [] if m not in cls.EXECUTION_MODES]
+        if unknown:
+            raise ValueError(f"unknown mode {', '.join(unknown)}; Agent Kernel execution modes: {', '.join(cls.EXECUTION_MODES)}")
+        return value
 
     @field_validator("load_steps")
     @classmethod

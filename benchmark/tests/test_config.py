@@ -38,7 +38,7 @@ def test_defaults_equal_786_example(tmp_path):
     config = load(write(tmp_path, REQUIRED))
     example = yaml.safe_load(EXAMPLE.read_text())
 
-    assert config.hosts is None and config.modes is None and config.message_types is None and config.mock_agent is None
+    assert config.hosts is None and config.modes is None and config.mock_agent is None
     assert config.test_types == example["test_types"]
     assert config.load_steps == example["load_steps"]
     assert config.step_run.model_dump() == example["step_run"]
@@ -92,6 +92,21 @@ def test_unknown_key_is_named(tmp_path):
 def test_invalid_values_refused(tmp_path, extra):
     with pytest.raises(BenchConfigError):
         load(write(tmp_path, {**REQUIRED, **extra}))
+
+
+def test_modes_must_be_agent_kernel_execution_modes(tmp_path):
+    assert load(write(tmp_path, {**REQUIRED, "modes": ["websocket", "rest"]})).modes == ["websocket", "rest"]
+    with pytest.raises(BenchConfigError, match="unknown mode stream; Agent Kernel execution modes: rest, .*websocket"):
+        load(write(tmp_path, {**REQUIRED, "modes": ["websocket", "stream"]}))
+
+
+def test_cli_refuses_an_unknown_mode(tmp_path, capsys):
+    from ak_bench.cli import BenchCli
+
+    for args in (["deploy", "--host", "h", "--mode", "websockt"], ["run", "--mode", "websockt"]):
+        with pytest.raises(SystemExit):
+            BenchCli().run(["--config", str(write(tmp_path, REQUIRED)), *args])
+        assert "invalid choice: 'websockt'" in capsys.readouterr().err
 
 
 def test_missing_and_invalid_files(tmp_path):
@@ -228,7 +243,7 @@ def test_cli_build_ak_local_flag_reaches_deploy_and_run(tmp_path, monkeypatch):
     monkeypatch.setattr("ak_bench.cli.Deploy.execute", lambda self, *args: seen.append(("deploy", args[-1])))
     monkeypatch.setattr("ak_bench.cli.Run.execute", lambda self, *args: seen.append(("run", args[-1])))
     cli, path = BenchCli(), str(write(tmp_path, REQUIRED))
-    cli.run(["--config", path, "deploy", "--host", "h", "--mode", "m", "--message-type", "t", "--build-ak-local"])
-    cli.run(["--config", path, "deploy", "--host", "h", "--mode", "m", "--message-type", "t"])
+    cli.run(["--config", path, "deploy", "--host", "h", "--mode", "websocket", "--build-ak-local"])
+    cli.run(["--config", path, "deploy", "--host", "h", "--mode", "websocket"])
     cli.run(["--config", path, "run", "--build-ak-local"])
     assert seen == [("deploy", True), ("deploy", False), ("run", True)]

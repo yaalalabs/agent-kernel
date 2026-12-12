@@ -35,10 +35,10 @@ class ScriptEnv:
 
 
 class DeploymentFolder:
-    """<root>/<platform>/<host>/<mode>-<message-type>/ with its deploy.sh and destroy.sh."""
+    """<root>/<platform>/<host>/<mode>/ with its deploy.sh and destroy.sh."""
 
-    def __init__(self, root: Path, platform: str, host: str, mode: str, message_type: str):
-        self.path = Path(root) / platform / host / f"{mode}-{message_type}"
+    def __init__(self, root: Path, platform: str, host: str, mode: str):
+        self.path = Path(root) / platform / host / mode
 
     def check(self) -> None:
         for path in (self.path, self.path / "deploy.sh", self.path / "destroy.sh"):

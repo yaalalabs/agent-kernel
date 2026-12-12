@@ -16,7 +16,7 @@ _logger = logging.getLogger("ak_bench")
 
 
 class WebSocketCompleteDriver(ClientDriver):
-    """AK's WebSocket chat frames, one complete reply per request (async mode, complete message type)."""
+    """AK's WebSocket chat frames, one complete reply per request (websocket mode)."""
 
     trace_stages = tuple(s for s in TraceStage if s not in (TraceStage.AGENT_FIRST_CHUNK, TraceStage.RESPONSE_POLL_START, TraceStage.RESPONSE_FOUND))
     # AK accepts the socket, then closes it on a refused token; a close within this time counts as a refused connect.
