@@ -344,6 +344,34 @@ Fetchers per host (✓ = available now, later = when the platform is added):
     its stream gets one too. Without INIT the cold-start peak was 605 against `ConcurrentExecutions`' 956 (run
     `20261210T151802Z`, steady 500). Provisioned concurrency / SnapStart (init ahead of time, not for a request) are
     not used; a host adding them must not count those inits.
+  - **What the number means** (checked 2026-12-12 on run `20261212T074712Z`):
+    - It is how many workers are busy at the same moment. Busy means in INIT or running a request.
+    - A worker that is up but waiting for a request is not counted. AWS's `ConcurrentExecutions` doesn't count it
+      either.
+    - It is not the number of workers created. That is one `INIT_START` line per worker:
+      `filter @message like /^INIT_START/ | stats count_distinct(@logStream)`.
+    - How AWS counts: `ConcurrentExecutions` records one value each time an invocation starts (its `SampleCount`
+      equals `Invocations` in every minute): the requests in flight at that moment, each counted from when it reached
+      Lambda. The published value is the maximum of the minute.
+    - Against AWS, per minute: the same when warm (35 vs 35, 499 vs 499); about 1% lower in a cold-start minute (934
+      vs 942 request handler, 155 vs 156 runner, steady 500).
+  - **Limitation: the count is approximate during cold starts.**
+    - On a cold start, AWS counts the request from when it reaches Lambda. Our span opens when INIT starts. In
+      between, AWS sets up the new worker (about 190 ms typical, up to about 650 ms on that run), and AWS already
+      counts the request. We miss that time.
+    - Why we can't get it: Lambda doesn't log when a request reaches it. The first line a new worker writes is
+      `INIT_START`, and `Init Duration` covers only INIT itself, so no log line holds the arrival time.
+    - Checked on that run: counting each request handler request from its client send time + 100 ms (the normal
+      network and API Gateway time of a warm request) gives a peak of 942 and an average of 113.4, against AWS's 942
+      and 113.6. Our count gives 934 and 112.8.
+    - Two smaller causes: a worker that ran INIT but never got a request (only an `INIT_START` line, no request id) is
+      not counted (4 in the response handler at 08:22:00.55 take it from 26 to 30 of AWS's 32), and AWS holds each
+      invocation about 5 ms longer than our span (fits AWS's per-minute averages in every tier).
+    - To get the exact count: enable X-Ray active tracing on the functions, with a sampling rule that traces 100% of
+      requests (the default traces only 1 per second plus 5%), and read the `AWS::Lambda` segment of each trace, which
+      starts when the Lambda service receives the invoke. A new fetcher would build the spans from it. Not done: X-Ray
+      costs per trace, and it is not yet checked that this segment starts before `INIT_START` on a cold start (one test
+      run).
   - The span count is shared maths with no SDK (`fetchers/common/`): most other platforms give a start and end per
     request, or a start and a duration (Cloud Run request logs, Azure Functions Application Insights `requests`,
     Container Apps `ContainerAppHTTPLogs`, ALB access logs), so their fetchers only pair their own rows. Kubernetes
@@ -609,9 +637,9 @@ The billed cost is AWS Cost Explorer `GetCostAndUsage` filtered by the run tag, 
   "Automatic Scaling Instance Count" and `InstanceCount`). Check with `az monitor metrics list-definitions`.
 - Which one fetcher to keep for ECS: `aws.ecs_api` alone, or with `aws.ecs_scaling_activities`.
 - ~~Whether Lambda stays on `ConcurrentExecutions` or switches to `aws.lambda_log_streams`~~: decided 2026-12-09,
-  `aws.lambda_invocations` is bound (see [Lambda: `ConcurrentExecutions` bound, log streams written but not bound](#lambda-concurrentexecutions-bound-log-streams-written-but-not-bound)). Checked on the first runs: the per-minute maximum of its count
-  against `ConcurrentExecutions` (Maximum) for the same minute (a big gap means lost lines; INIT is counted since 2026-12-12), and
-  that `@timestamp` of the START / END lines has milliseconds.
+  `aws.lambda_invocations` is bound (see [Lambda: `ConcurrentExecutions` bound, log streams written but not bound](#lambda-concurrentexecutions-bound-log-streams-written-but-not-bound)). Checked on run `20261212T074712Z` (2026-12-12): the per-minute maximum of its count
+  against `ConcurrentExecutions` (Maximum) is equal when warm and ~1% lower in the cold-start minute (see "What the
+  count means" above), no lost lines, and `@timestamp` of the START / END lines has milliseconds.
 - Whether the 1-min default wait before the after-cool-down fetch (the `after_step` list) is enough for each
   log backend (log ingestion delay differs per backend). Checked on the first runs.
 

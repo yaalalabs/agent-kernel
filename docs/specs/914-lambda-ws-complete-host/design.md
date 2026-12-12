@@ -311,6 +311,13 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
     earliest), in `_taken_at`; without REPORT it opens at START; a REPORT with neither START nor END read is dropped;
   - the spans go to the shared `OpenSpans.counts` (`fetchers/common/open_spans.py`): one `running` sample per change
     at its exact time, plus one at the step start and one at its end; a START with no END stays open to the end;
+  - what the number means: how many workers are busy (INIT or a request) at the same moment, as
+    `ConcurrentExecutions` counts; a worker waiting for a request is not counted. Limitation: approximate during cold
+    starts. AWS counts a cold-start request from when it reaches Lambda, our span from when INIT starts; the worker
+    setup in between is missed, because Lambda doesn't log when a request reaches it (a new worker's first line is
+    `INIT_START`). On run `20261212T074712Z`: the same as AWS when warm, about 1% lower in the cold-start minute (934 vs
+    942). Exact count: X-Ray active tracing with a 100% sampling rule and a fetcher reading the `AWS::Lambda` segment;
+    not done (see `research/platform-scaling-and-cost.md` in #786);
   - a line still without its pair is a lost line, returned in `ScalingInfo.errors` and logged by `FetcherInvoker` as
     one `ERROR` per request id (`<tier>: invocation <id> has a START line at <ts> but no END line`, or an END line but
     no START line; else `... has an END line at <ts> but no REPORT line, counted from its START line` for a span in

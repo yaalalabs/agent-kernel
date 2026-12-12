@@ -324,7 +324,15 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   START, with an `ERROR` ("has an END line at <ts> but no REPORT line"); an `INIT_REPORT` with no later `REPORT` on its
   stream: an `ERROR` too. Without INIT, the cold-start peak was 605 against `ConcurrentExecutions`' 956 (run
   `20261210T151802Z`). Provisioned concurrency / SnapStart inits (not for a request) must not be counted if a host adds
-  them. The
+  them. **What the number means:** how many workers are busy (in INIT or running a request) at the same moment, the same
+  thing `ConcurrentExecutions` counts. A worker that is up but waiting for a request is not counted. Workers created is
+  a different number: one `INIT_START` line per worker. **Limitation: approximate during cold starts.** AWS counts a
+  cold-start request from when it reaches Lambda; our span opens when INIT starts, so the worker setup in between
+  (about 190 ms, up to about 650 ms) is missed. Lambda doesn't log when a request reaches it (a new worker's first line
+  is `INIT_START`), so the logs can't give that time. On run `20261212T074712Z`: the same as AWS when warm, about 1%
+  lower in the cold-start minute (934 vs 942). The exact count needs X-Ray active tracing with a 100% sampling rule
+  (the `AWS::Lambda` segment starts when Lambda receives the invoke) and a fetcher reading it; not done (cost, and
+  unchecked that the segment starts before `INIT_START`). See `research/platform-scaling-and-cost.md`. The
   span count is shared maths (`fetchers/common/open_spans.py`, no SDK): any platform whose request logs give a start
   and end, or a start and a duration (Cloud Run, Azure Functions, Container Apps, ALB access logs), uses it too.
 
