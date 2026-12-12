@@ -46,7 +46,7 @@ class BenchCli:
     def _execute(args: argparse.Namespace, ctx: tuple) -> None:
         match args.command:
             case "deploy":
-                Deploy(*ctx).execute(args.host, args.mode, args.message_type, args.run_id, args.build_ak_local)
+                Deploy(*ctx).execute(args.host, args.mode, args.run_id, args.build_ak_local)
             case "step" if args.force_unlock:
                 Step(*ctx).force_unlock(args.deployment, args.yes)
             case "step":
@@ -60,7 +60,7 @@ class BenchCli:
             case "post-run":
                 PostRun(*ctx).execute(args.deployment, args.run_id)
             case "run":
-                Run(*ctx).execute(args.host, args.mode, args.message_type, args.steps, args.build_ak_local)
+                Run(*ctx).execute(args.host, args.mode, args.steps, args.build_ak_local)
 
     def _check_step_args(self, args: argparse.Namespace) -> None:
         if args.force_unlock:
@@ -79,10 +79,9 @@ class BenchCli:
         parser.add_argument("--deploy-root", type=Path, default=DEFAULT_DEPLOY_ROOT, help="folder holding the deployment folders")
         sub = parser.add_subparsers(dest="command", required=True)
 
-        deploy = sub.add_parser("deploy", help="deploy one host x mode x message type")
+        deploy = sub.add_parser("deploy", help="deploy one host x mode")
         deploy.add_argument("--host", required=True)
-        deploy.add_argument("--mode", required=True)
-        deploy.add_argument("--message-type", required=True)
+        deploy.add_argument("--mode", required=True, choices=BenchConfig.EXECUTION_MODES, help="an Agent Kernel execution.mode")
         deploy.add_argument("--run-id", help="put the deployment in this existing run (default: a new run id)")
         deploy.add_argument("--build-ak-local", action="store_true", help=BUILD_AK_LOCAL_HELP)
 
@@ -115,8 +114,9 @@ class BenchCli:
             "run", help="deploy, every step, after-all-steps, plot and finish for each selection; a failure leaves the deployment up"
         )
         run.add_argument("--host", action="append", help="repeatable; default: config hosts, else all")
-        run.add_argument("--mode", action="append", help="repeatable; default: config modes, else all")
-        run.add_argument("--message-type", action="append", help="repeatable; default: config message_types, else all")
+        run.add_argument(
+            "--mode", action="append", choices=BenchConfig.EXECUTION_MODES, help="repeatable; default: config modes, else all with a client driver"
+        )
         run.add_argument("--steps", type=int, action="append", help="repeatable; a subset of the config load_steps")
         run.add_argument("--build-ak-local", action="store_true", help=BUILD_AK_LOCAL_HELP)
         return parser

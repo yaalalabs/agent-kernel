@@ -26,17 +26,17 @@ plot, tear down), or all at once with `run`.
 The stages of a benchmark run, and the command that runs each (`run` chains 0–5):
 
 ```text
-━━ ak-bench run [--host …] [--mode …] [--message-type …] [--steps …] ━━  covers 0 → 5, for each host × mode × message type
-                                                                          (6 is never part of run)
+━━ ak-bench run [--host …] [--mode …] [--steps …] ━━  covers 0 → 5, for each host × mode
+                                                       (6 is never part of run)
 
 0. Pre-checks
    ▶ run: all combinations, before the first deploy
    ▶ deploy: its own combination only, at its start
-   └─ every combination checked: host's fetcher lists valid, driver exists for mode × message type,
+   └─ every combination checked: host's fetcher lists valid, driver exists for the mode,
       fetcher names in ak-bench.yaml known, deployment folder present → a bad one stops the run before anything is deployed
 
 1. Deploy
-   ▶ ak-bench deploy --host H --mode M --message-type T [--run-id R] [--build-ak-local]   → prints the deployment id
+   ▶ ak-bench deploy --host H --mode M [--run-id R] [--build-ak-local]   → prints the deployment id
    ├─ 1.1 create state.json (run_id, deployment_id, auth secret, load_steps, host_settings, deploy_started)
    ├─ 1.2 record git state
    ├─ 1.3 deploy.sh  → endpoint saved, deploy_finished
@@ -106,14 +106,14 @@ By hand, the order is: deploy → step (once per load step × test type) → aft
 
 | Command | What it does |
 |---|---|
-| `deploy --host <h> --mode <m> --message-type <t> [--run-id <id>] [--build-ak-local]` | Deploys one host × mode × message type by running its deployment folder's `deploy.sh`. Writes `run-metadata.json` and `state.json`, and prints the **deployment id** `<run-id>-<host>-<mode>-<message-type>`. Starts a new run id unless `--run-id` is given; refuses a host × mode × message type that already has a deployment in that run. If `deploy.sh` fails, runs `destroy.sh` and exits with an error. agentkernel is the PyPI release pinned in `app/pyproject.toml`; `--build-ak-local` builds it from the `ak-py` working tree instead (a fresh `ak-py/dist` wheel). `run-metadata.json` records which (`ak_source`) and whether the git tree had uncommitted changes (`git_dirty`). |
+| `deploy --host <h> --mode <m> [--run-id <id>] [--build-ak-local]` | Deploys one host × mode by running its deployment folder's `deploy.sh`. Writes `run-metadata.json` and `state.json`, and prints the **deployment id** `<run-id>-<host>-<mode>`. `--mode` is an Agent Kernel `execution.mode` name (`websocket`); a name Agent Kernel doesn't have is refused. Starts a new run id unless `--run-id` is given; refuses a host × mode that already has a deployment in that run. If `deploy.sh` fails, runs `destroy.sh` and exits with an error. agentkernel is the PyPI release pinned in `app/pyproject.toml`; `--build-ak-local` builds it from the `ak-py` working tree instead (a fresh `ak-py/dist` wheel). `run-metadata.json` records which (`ak_source`) and whether the git tree had uncommitted changes (`git_dirty`). |
 | `step --deployment <id> --test-type steady\|burst --step <N> [--replace]` | Runs one step: before window → load → cool-down → wait and fetch. `--step` must be one of the load steps saved at deploy. Writes `step-<N>/`: the fetchers' raw files, `client-requests.csv` (what the client saw of each request) and `step-metadata.json`; `plot` builds the step CSVs from them. Refuses an existing step folder unless `--replace` is given. |
 | `step --deployment <id> --force-unlock [--yes]` | Clears a deployment lock held from **another machine** and runs no step. Use it only once the command on that machine is known to be dead. Prints who held the lock and since when, and asks for confirmation (`--yes` skips the prompt). |
 | `after-all-steps --deployment <id>` | Waits what is left of `step_run.after_all_steps_wait_s` since the last step ended, then runs the host's after-all-steps fetchers: a per-step fetcher over each step's own time range into that step's folder (so the next `plot` fills its cloud columns), a whole-run fetcher (cost) once over the time from the deploy until now. Records `after_all_steps_at` in `state.json`. A deployment already torn down is refused. Safe to run again (after `step --replace`, for example): it re-reads every step and replaces what it stored. |
 | `plot --deployment <id>` or `--run-id <id>` | For each step run so far, builds `per-request.csv` and `per-time-window.csv` from the files in its folder (using the settings in its `step-metadata.json`, not the current `ak-bench.yaml`), then draws its graphs. Run it any time, as often as you like: each run rebuilds the CSVs with whatever data is in by then. A step whose CSVs fail to build is logged and the others go on. Warns, naming them, about steps `after-all-steps` hasn't read yet (their cloud columns are empty) when the host has per-step after-all-steps fetchers. |
 | `finish --deployment <id>` | Warns about steps `after-all-steps` hasn't read yet (teardown can delete what it reads, e.g. log groups), then tears down (`destroy.sh`), records the teardown time and says whether `post-run` is needed. If `destroy.sh` fails, exits with an error: resources may be left running, and `finish` can be run again. A deployment already torn down is refused. |
 | `post-run --deployment <id>` or `--run-id <id>` | Runs the after-teardown fetchers (on AWS: the billed cost, about a day after teardown) and draws only those fetchers' graphs (cost → cost-by-service). Safe to run again. |
-| `run [--host <h>]... [--mode <m>]... [--message-type <t>]... [--steps <N>]... [--build-ak-local]` | For each selected host × mode × message type: `deploy` → every step (steady N, then burst N, then the next N) → `after-all-steps` (with its wait) → `plot` → `finish`. Each flag can be repeated; leaving one out means the config's list, else all built-ins. Every `--steps` value must be in `load_steps`. `--build-ak-local` is passed to every `deploy`. If a step, `after-all-steps` or `plot` fails, the run stops and leaves the deployment up; the error prints the `ak-bench finish --deployment <id>` command to delete it. Ctrl-C stops the run at once without `finish` (see below). |
+| `run [--host <h>]... [--mode <m>]... [--steps <N>]... [--build-ak-local]` | For each selected host × mode: `deploy` → every step (steady N, then burst N, then the next N) → `after-all-steps` (with its wait) → `plot` → `finish`. Each flag can be repeated; leaving one out means the config's list, else all built-ins. Every `--steps` value must be in `load_steps`. `--build-ak-local` is passed to every `deploy`. If a step, `after-all-steps` or `plot` fails, the run stops and leaves the deployment up; the error prints the `ak-bench finish --deployment <id>` command to delete it. Ctrl-C stops the run at once without `finish` (see below). |
 
 Global options (before the command):
 
@@ -121,7 +121,7 @@ Global options (before the command):
 |---|---|---|
 | `--config` | `$AK_BENCH_CONFIG_PATH_OVERRIDE`, else `./ak-bench.yaml` | Benchmark config file |
 | `--results-dir` | `benchmark/results/` | Where results go: `results/<run-id>/...`, plus `run.log` per run. Ignored by git; `state.json` holds the auth secret until `finish` |
-| `--deploy-root` | `benchmark/app/deploy/` | Folder holding the deployment folders (`<platform>/<host>/<mode>-<message-type>/`) |
+| `--deploy-root` | `benchmark/app/deploy/` | Folder holding the deployment folders (`<platform>/<host>/<mode>/`) |
 
 One command at a time per deployment: `deploy`, `step`, `after-all-steps`, `plot`, `finish` and `post-run` each
 hold the deployment's lock in `state.json` while they work, and another command on the same deployment is refused
@@ -139,7 +139,7 @@ may still be running (and billing); `ak-bench finish --deployment <id>` tears th
 Example, one deployment by hand:
 
 ```bash
-uv run ak-bench deploy --host ecs --mode async --message-type complete
+uv run ak-bench deploy --host ecs --mode websocket
 uv run ak-bench step --deployment <id> --test-type steady --step 1
 uv run ak-bench step --deployment <id> --test-type burst --step 1
 uv run ak-bench after-all-steps --deployment <id>
@@ -156,7 +156,7 @@ key. Any key can also be set by an `AK_BENCH_`-prefixed environment variable, ne
 
 | Key | Default | Meaning |
 |---|---|---|
-| `hosts`, `modes`, `message_types` | all built-ins | What `run` selects when the CLI doesn't narrow it |
+| `hosts`, `modes` | all built-ins | What `run` selects when the CLI doesn't narrow it |
 | `test_types` | `[steady, burst]` | Test types `run` runs per step |
 | `load_steps` | `[1, 10, 100, 1000]` | Client counts; saved by `deploy`, so changing them needs a new deploy |
 | `step_run.before_window_s` | `60` | Recording time before load starts |
@@ -206,8 +206,7 @@ with the map in [ak-dev-bench-architecture](../.agents/skills/ak-dev-bench-archi
   memory, queue depth, trace lines or cost from a platform.
 - [ak-dev-bench-new-host](../.agents/skills/ak-dev-bench-new-host/SKILL.md): a new host bundle and its deployment
   folders.
-- [ak-dev-bench-new-client-driver](../.agents/skills/ak-dev-bench-new-client-driver/SKILL.md): a new execution mode
-  or message type.
+- [ak-dev-bench-new-client-driver](../.agents/skills/ak-dev-bench-new-client-driver/SKILL.md): a new execution mode.
 - [ak-dev-bench-change-harness](../.agents/skills/ak-dev-bench-change-harness/SKILL.md): any other feature in the
   shared code (a new kind of data, CSV column, graph, config key, command, app change).
 

@@ -13,17 +13,13 @@ from ak_bench.run.deployment_folder import DeploymentFolder
 from ak_bench.run.step_runner import StepRunner
 
 RUN_ID = "20261124T100000Z"
-DEPLOYMENT_ID = f"{RUN_ID}-mock-async-complete"
+DEPLOYMENT_ID = f"{RUN_ID}-mock-websocket"
 SECRET = "ab" * 32
 
 
 def destroy_runs(deployment_dir) -> int:
     path = deployment_dir / "destroy-ran.txt"
     return len(path.read_text().splitlines()) if path.exists() else 0
-
-
-def run_log_of(deployment_dir) -> str:
-    return (deployment_dir.parents[3] / "run.log").read_text()
 
 
 def failing(error: BaseException):
@@ -39,17 +35,17 @@ def test_a_failed_run_leaves_the_deployment_up_and_names_the_finish_command(benc
     monkeypatch.setattr(command, "execute", failing(RuntimeError(f"{command.__name__} broke")))
     monkeypatch.setattr(Finish, "execute", lambda *args: pytest.fail("finish must not run after an error"))
     with pytest.raises(RunStopped, match=rf"{command.__name__} broke; .* is still deployed: `ak-bench finish --deployment .*`") as e:
-        bench(Run).execute(None, None, None, None)
+        bench(Run).execute(None, None, None)
     assert isinstance(e.value.__cause__, RuntimeError)
     (out,) = bench.deployment_dirs()
     assert destroy_runs(out) == 0 and json.loads((out / "state.json").read_text())["teardown_at"] is None
-    assert "ERROR run run stopped" in run_log_of(out)
+    assert "ERROR run run stopped" in bench.run_log_of(out)
 
 
 def test_deploy_failure_runs_destroy(bench, monkeypatch):
     monkeypatch.setenv("MOCK_DEPLOY_EXIT", "3")
     with pytest.raises(ScriptFailed, match=r"deploy.sh .* \(exit 3\)"):
-        bench(Deploy).execute("mock", "async", "complete", RUN_ID)
+        bench(Deploy).execute("mock", "websocket", RUN_ID)
     out = bench.deployment_dir()
     assert destroy_runs(out) == 1
     assert "ERROR deploy" in bench.run_log()
@@ -57,7 +53,7 @@ def test_deploy_failure_runs_destroy(bench, monkeypatch):
 
 
 def test_destroy_failure_is_logged_and_finish_can_run_again(bench, monkeypatch):
-    bench(Deploy).execute("mock", "async", "complete", RUN_ID)
+    bench(Deploy).execute("mock", "websocket", RUN_ID)
     monkeypatch.setenv("MOCK_DESTROY_EXIT", "4")
     with pytest.raises(ScriptFailed, match=r"\(exit 4\)"):
         bench(Finish).execute(DEPLOYMENT_ID)
@@ -71,7 +67,7 @@ def test_destroy_failure_is_logged_and_finish_can_run_again(bench, monkeypatch):
 
 
 def test_finish_on_a_torn_down_deployment_is_refused(bench):
-    bench(Deploy).execute("mock", "async", "complete", RUN_ID)
+    bench(Deploy).execute("mock", "websocket", RUN_ID)
     bench(Finish).execute(DEPLOYMENT_ID)
     teardown_at = bench.state()["teardown_at"]
     with pytest.raises(StepRefused, match=f"{DEPLOYMENT_ID} was torn down at"):
@@ -80,7 +76,7 @@ def test_finish_on_a_torn_down_deployment_is_refused(bench):
 
 
 def test_finish_tears_down_after_the_host_fetchers_became_invalid(bench):
-    bench(Deploy).execute("mock", "async", "complete", RUN_ID)
+    bench(Deploy).execute("mock", "websocket", RUN_ID)
     bench.host.fetchers.cooldown_checks.append(MockResourceFetcher("no-is-settled"))
     with pytest.raises(HostRefused):
         bench(Step).execute(DEPLOYMENT_ID, "burst", 1, False)
@@ -100,7 +96,7 @@ def cli(bench, tmp_path):
 
 def test_cli_exit_code_on_failed_deploy(cli, bench, monkeypatch):
     monkeypatch.setenv("MOCK_DEPLOY_EXIT", "3")
-    assert BenchCli().run([*cli, "deploy", "--host", "mock", "--mode", "async", "--message-type", "complete", "--run-id", RUN_ID]) == 1
+    assert BenchCli().run([*cli, "deploy", "--host", "mock", "--mode", "websocket", "--run-id", RUN_ID]) == 1
     assert destroy_runs(bench.deployment_dir()) == 1
 
 
@@ -112,29 +108,29 @@ async def interrupted_step(*args):
     raise KeyboardInterrupt
 
 
-def assert_left_deployed(out) -> None:
+def assert_left_deployed(bench, out) -> None:
     """Ctrl-C tore nothing down: no destroy.sh, lock released, teardown_at unset, and the run log says what to do."""
     state = json.loads((out / "state.json").read_text())
     deployment_id = state["deployment_id"]
     assert destroy_runs(out) == 0 and state["lock"] is None and state["teardown_at"] is None
-    warnings = [line for line in run_log_of(out).splitlines() if " WARNING " in line and "interrupted" in line]
+    warnings = [line for line in bench.run_log_of(out).splitlines() if " WARNING " in line and "interrupted" in line]
     assert len(warnings) == 1
     assert deployment_id in warnings[0] and f"ak-bench finish --deployment {deployment_id}" in warnings[0]
 
 
 def test_interrupt_during_deploy_tears_nothing_down(cli, bench, monkeypatch):
     monkeypatch.setattr(DeploymentFolder, "deploy", interrupted)
-    assert BenchCli().run([*cli, "deploy", "--host", "mock", "--mode", "async", "--message-type", "complete", "--run-id", RUN_ID]) == 130
-    assert_left_deployed(bench.deployment_dir())
+    assert BenchCli().run([*cli, "deploy", "--host", "mock", "--mode", "websocket", "--run-id", RUN_ID]) == 130
+    assert_left_deployed(bench, bench.deployment_dir())
     state = bench.state()
     assert state["deployment"] is None and state["auth_secret"] and state["deployment_id"] == DEPLOYMENT_ID
 
 
 def test_interrupt_during_step_tears_nothing_down(cli, bench, monkeypatch):
-    bench(Deploy).execute("mock", "async", "complete", RUN_ID)
+    bench(Deploy).execute("mock", "websocket", RUN_ID)
     monkeypatch.setattr(StepRunner, "run", interrupted_step)  # the real Step command, interrupted inside its step
     assert BenchCli().run([*cli, "step", "--deployment", DEPLOYMENT_ID, "--test-type", "steady", "--step", str(bench.config.load_steps[0])]) == 130
-    assert_left_deployed(bench.deployment_dir())
+    assert_left_deployed(bench, bench.deployment_dir())
 
 
 def test_interrupt_during_the_after_all_steps_wait_tears_nothing_down(cli, bench, monkeypatch):
@@ -142,13 +138,13 @@ def test_interrupt_during_the_after_all_steps_wait_tears_nothing_down(cli, bench
     monkeypatch.setattr("ak_bench.run.commands.time.sleep", interrupted)
     bench.config.step_run.after_all_steps_wait_s = 5
     with pytest.raises(KeyboardInterrupt):
-        bench(Run).execute(None, None, None, None)
+        bench(Run).execute(None, None, None)
     (out,) = bench.deployment_dirs()
-    assert_left_deployed(out)
+    assert_left_deployed(bench, out)
 
 
 def test_cli_after_all_steps(cli, bench, monkeypatch):
-    bench(Deploy).execute("mock", "async", "complete", RUN_ID)
+    bench(Deploy).execute("mock", "websocket", RUN_ID)
     assert BenchCli().run([*cli, "after-all-steps", "--deployment", DEPLOYMENT_ID]) == 0
     bench(Finish).execute(DEPLOYMENT_ID)
     assert BenchCli().run([*cli, "after-all-steps", "--deployment", DEPLOYMENT_ID]) == 1  # refused after teardown
@@ -159,14 +155,14 @@ def test_interrupt_during_run_stops_without_finish(cli, bench, monkeypatch):
     monkeypatch.setattr(Finish, "execute", lambda *args: pytest.fail("finish must not run on Ctrl-C"))
     assert BenchCli().run([*cli, "run"]) == 130
     (out,) = bench.deployment_dirs()
-    assert_left_deployed(out)
+    assert_left_deployed(bench, out)
 
 
 def test_finish_tears_down_a_deployment_whose_deploy_was_interrupted(bench, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(DeploymentFolder, "deploy", interrupted)
         with pytest.raises(KeyboardInterrupt):
-            bench(Deploy).execute("mock", "async", "complete", RUN_ID)
+            bench(Deploy).execute("mock", "websocket", RUN_ID)
     bench(Finish).execute(DEPLOYMENT_ID)
     out = bench.deployment_dir()
     assert destroy_runs(out) == 1 and bench.state()["teardown_at"] and "auth_secret" not in bench.state()

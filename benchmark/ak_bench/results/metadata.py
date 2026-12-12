@@ -49,7 +49,6 @@ class RunMetadataWriter:
             "host": run.host,
             "platform": run.platform,
             "mode": run.mode,
-            "message_type": run.message_type,
             "ak_version": version("agentkernel") if build_ak_local else self.pinned_ak_version(),
             **git,
             "ak_source": "local" if build_ak_local else "pypi",

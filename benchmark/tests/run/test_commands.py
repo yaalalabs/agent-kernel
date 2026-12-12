@@ -25,7 +25,7 @@ from ak_bench.run.commands import AfterAllSteps, Command, Deploy, Finish, Plot, 
 from ak_bench.run.state import DeploymentState
 
 RUN_ID = "20261124T100000Z"
-DEPLOYMENT_ID = f"{RUN_ID}-mock-async-complete"
+DEPLOYMENT_ID = f"{RUN_ID}-mock-websocket"
 SECRET = "ab" * 32
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 STEP_FILES = ["client-requests.csv", "step-metadata.json"]  # written by `step`
@@ -39,7 +39,7 @@ def env_of(deployment_dir) -> dict[str, str]:
 
 
 def deploy(bench) -> str:
-    return bench(Deploy).execute("mock", "async", "complete", RUN_ID)
+    return bench(Deploy).execute("mock", "websocket", RUN_ID)
 
 
 @pytest.mark.asyncio
@@ -96,7 +96,7 @@ def test_mock_delays_and_host_settings_go_to_the_scripts(bench):
 
 def test_build_ak_local_goes_to_the_scripts_and_metadata(bench, monkeypatch):
     monkeypatch.setattr(Step, "execute", lambda *args: None)
-    bench(Run).execute(None, None, None, None, build_ak_local=True)
+    bench(Run).execute(None, None, None, build_ak_local=True)
     (out,) = bench.deployment_dirs()
     assert env_of(out)["AK_BENCH_BUILD_AK_LOCAL"] == "true"
     assert json.loads((out / "state.json").read_text())["build_ak_local"] is True
@@ -266,12 +266,12 @@ def test_run_with_nothing_selected_is_refused(bench, monkeypatch):
     monkeypatch.setattr(bench.config, "hosts", None)
     monkeypatch.setattr("ak_bench.hosts.registry.HostRegistry._BUILTINS", {})
     with pytest.raises(BenchConfigError, match="nothing to run"):
-        bench(Run).execute(None, None, None, None)
+        bench(Run).execute(None, None, None)
 
 
 def test_run_refuses_unknown_steps_before_any_deploy(bench):
     with pytest.raises(BenchConfigError, match=r"--steps 7 not in load_steps \[1, 2\]"):
-        bench(Run).execute(None, None, None, [7])
+        bench(Run).execute(None, None, [7])
     assert not bench.results.exists()
 
 
@@ -280,11 +280,11 @@ def test_unknown_fetcher_name_and_missing_folder_refused_before_any_script(bench
     with pytest.raises(BenchConfigError, match="fetchers.aws-ecs"):
         deploy(bench)
     with pytest.raises(BenchConfigError, match="fetchers.aws-ecs"):
-        bench(Run).execute(None, None, None, None)
+        bench(Run).execute(None, None, None)
 
     bench.config.fetchers = FetchersConfig.model_validate({"default": {"poll_interval_s": 1}})
-    with pytest.raises(BenchConfigError, match="mock/mock/async-complete"):
-        bench(Deploy, deploy_root=tmp_path / "empty").execute("mock", "async", "complete", None)
+    with pytest.raises(BenchConfigError, match="mock/mock/websocket"):
+        bench(Deploy, deploy_root=tmp_path / "empty").execute("mock", "websocket", None)
     assert not bench.results.exists()
 
 
@@ -300,7 +300,7 @@ def test_same_combination_twice_in_a_run_is_refused(bench):
     with pytest.raises(BenchConfigError, match="already exists"):
         deploy(bench)
     with pytest.raises(BenchConfigError, match="must match"):
-        bench(Deploy).execute("mock", "async", "complete", "2026-11-24")
+        bench(Deploy).execute("mock", "websocket", "2026-11-24")
 
 
 def test_run_order_and_teardown(bench, monkeypatch):
@@ -309,7 +309,7 @@ def test_run_order_and_teardown(bench, monkeypatch):
     for command in (AfterAllSteps, Plot, Finish):
         original = command.execute
         monkeypatch.setattr(command, "execute", lambda self, *args, c=command, f=original: (calls.append(c.__name__), f(self, *args))[1])
-    bench(Run).execute(None, None, None, None)
+    bench(Run).execute(None, None, None)
     assert calls == [("steady", 1), ("burst", 1), ("steady", 2), ("burst", 2), "AfterAllSteps", "Plot", "Finish"]
     (out,) = bench.deployment_dirs()
     assert json.loads((out / "state.json").read_text())["teardown_at"]
@@ -447,9 +447,9 @@ def test_run_waits_before_after_all_steps_only_when_the_host_has_its_fetchers(be
     if not after_all_steps:
         bench.host.fetchers.after_all_steps.clear()
     bench.config.step_run.after_all_steps_wait_s = 5
-    bench(Run).execute(None, None, None, None)
+    bench(Run).execute(None, None, None)
     assert bool(sleeps) == slept and all(0 < s < 5 for s in sleeps)  # no step ran: counted from the deploy start, so less than 5
-    assert ("(after_all_steps_wait_s 5 s since the last step ended)" in bench.run_log(bench.deployment_dirs()[0].parents[3].name)) == slept
+    assert ("(after_all_steps_wait_s 5 s since the last step ended)" in bench.run_log_of(bench.deployment_dirs()[0])) == slept
 
 
 @pytest.mark.parametrize("ended_s_ago, slept", [(2, [3.0]), (10, [])])
@@ -468,7 +468,7 @@ def test_after_all_steps_by_hand_waits_what_is_left_since_the_last_step_ended(be
 
 def test_repeated_run_flags_deploy_once(bench, monkeypatch):
     monkeypatch.setattr(Step, "execute", lambda *args: None)
-    bench(Run).execute(["mock", "mock"], None, None, None)
+    bench(Run).execute(["mock", "mock"], None, None)
     assert len(bench.deployment_dirs()) == 1
 
 
@@ -491,5 +491,5 @@ def test_run_steps_subset(bench, monkeypatch):
     calls = []
     monkeypatch.setattr(Step, "execute", lambda self, deployment_id, test_type, n, replace: calls.append((test_type, n)))
     bench.config.test_types = ["burst"]
-    bench(Run).execute(["mock"], ["async"], ["complete"], [2])
+    bench(Run).execute(["mock"], ["websocket"], [2])
     assert calls == [("burst", 2)]
