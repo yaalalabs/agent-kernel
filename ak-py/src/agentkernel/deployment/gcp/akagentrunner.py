@@ -45,7 +45,7 @@ class CloudRunAgentRunner:
     def run(cls) -> None:
         """Serve push deliveries on ``api.host``:``api.port`` until the process is stopped.
 
-        :raises AKConfigError: If the transport is not ``pubsub``, for ``async`` or ``realtime``
+        :raises AKConfigError: If the transport is not ``pubsub``, for the websocket modes or ``realtime``
             mode, or for ``in_memory`` sessions, before anything starts.
         """
         import uvicorn

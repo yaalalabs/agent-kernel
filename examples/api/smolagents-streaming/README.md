@@ -1,7 +1,7 @@
 # Agent Kernel streaming smolagents Agents over SSE
 
 This package contains a demo of Agent Kernel streaming a smolagents agent's response as it is
-produced. With `execution.mode: rest_sync` and `execution.message_type: delta` in `config.yaml`,
+produced. With `execution.mode: rest_streaming` in `config.yaml`,
 `POST /api/v1/chat` returns a Server-Sent Events (SSE) stream instead of a single JSON body — each
 frame carries one typed **stream event** as the model produces it, driven by
 `SmolagentsRunner.stream()` (smolagents' `run(..., stream=True)` under the hood).
@@ -48,5 +48,5 @@ final `done` frame.
 smolagents returns its final answer through its built-in `final_answer` tool, so the stream also
 carries that tool's `tool_call_start`, `tool_call_args`, `tool_call_end` and `tool_call_result`
 events. A tool added with `SmolagentsToolBuilder` streams the same four events. Structured output
-remains a non-streaming feature — use the default `execution.message_type: complete` when you need
-an `AgentReplyAny`.
+remains a non-streaming feature — use a whole-reply mode such as `execution.mode: rest`
+when you need an `AgentReplyAny`.

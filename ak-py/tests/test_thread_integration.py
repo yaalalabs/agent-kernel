@@ -10,7 +10,16 @@ from pydantic import ValidationError
 
 from agentkernel.core.base import Agent, Runner
 from agentkernel.core.config import AKConfig, _ThreadStoreConfig
-from agentkernel.core.model import AgentReplyAny, AgentReplyText, AgentRequestText, BaseRunRequest, Principal, ScheduleSpec, StreamChunk
+from agentkernel.core.model import (
+    AgentReplyAny,
+    AgentReplyText,
+    AgentRequestText,
+    BaseRunRequest,
+    ExecutionMode,
+    Principal,
+    ScheduleSpec,
+    StreamChunk,
+)
 from agentkernel.core.runtime import Runtime
 from agentkernel.core.util.factory import AKConfigError
 from agentkernel.identity import AuthenticationError, IdentityProvider, IdentityProviderFactory, RequestAuthenticator
@@ -461,7 +470,7 @@ class TestEndToEnd:
         from agentkernel.core.config import _ExecutionConfig
         from agentkernel.core.model import ExecutionMode
 
-        monkeypatch.setattr(AKConfig.get(), "execution", _ExecutionConfig(mode=ExecutionMode.REST_SYNC, message_type="delta"))
+        monkeypatch.setattr(AKConfig.get(), "execution", _ExecutionConfig(mode=ExecutionMode.REST_STREAMING))
         client = _client(AgentThreadRequestHandler())
         fields = {"prompt": "hello", "session_id": "s-ghost", "agent": "ghost"}
 
@@ -474,12 +483,12 @@ class TestEndToEnd:
         assert resp.json()["detail"] == "Agent 'ghost' not found"
         assert client.get("/api/v1/threads/s-ghost", headers=AUTH).status_code == 404
 
-    @pytest.mark.parametrize("message_type", ["complete", "delta"])
-    def test_an_unknown_agent_keeps_no_credential(self, thread_enabled, monkeypatch, credential_manager, message_type):
+    @pytest.mark.parametrize("mode", [ExecutionMode.REST, ExecutionMode.REST_STREAMING])
+    def test_an_unknown_agent_keeps_no_credential(self, thread_enabled, monkeypatch, credential_manager, mode):
         """The agent never ran, so nothing but the route would release what the identity dependency kept (#603)."""
         from agentkernel.core.config import _ExecutionConfig
 
-        monkeypatch.setattr(AKConfig.get(), "execution", _ExecutionConfig(message_type=message_type))
+        monkeypatch.setattr(AKConfig.get(), "execution", _ExecutionConfig(mode=mode))
         client = _client(AgentThreadRequestHandler(), credentials=credential_manager)
 
         resp = client.post("/api/v1/chat", json={"prompt": "hello", "session_id": "s-ghost", "agent": "ghost"}, headers=AUTH)
@@ -503,7 +512,7 @@ class TestEndToEnd:
         from agentkernel.core.config import _ExecutionConfig
         from agentkernel.core.model import ExecutionMode
 
-        monkeypatch.setattr(AKConfig.get(), "execution", _ExecutionConfig(mode=ExecutionMode.REST_SYNC, message_type="delta"))
+        monkeypatch.setattr(AKConfig.get(), "execution", _ExecutionConfig(mode=ExecutionMode.REST_STREAMING))
         fields = {"prompt": "hello", "session_id": "s-off", "agent": "internal"}
 
         with kept_off_rest:
@@ -568,7 +577,7 @@ class TestEndToEnd:
         from agentkernel.core.config import _ExecutionConfig
         from agentkernel.core.model import ExecutionMode
 
-        monkeypatch.setattr(AKConfig.get(), "execution", _ExecutionConfig(mode=ExecutionMode.REST_SYNC, message_type="delta"))
+        monkeypatch.setattr(AKConfig.get(), "execution", _ExecutionConfig(mode=ExecutionMode.REST_STREAMING))
         authorization(grants=[{"subjects": ["user:alice"], "agents": ["assistant"], "level": "read"}])
 
         with self._gated_runtime(surface_agent):

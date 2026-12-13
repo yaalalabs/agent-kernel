@@ -32,7 +32,7 @@ def _restore_signals_and_shutdown_state():
     AKConfig._reset()
 
 
-def _cfg(mode=None, response_store_type=None, push_auth_token=None, message_type=None, a2a=False, mcp=False, expose_agents=False, identity=None):
+def _cfg(mode=None, response_store_type=None, push_auth_token=None, a2a=False, mcp=False, expose_agents=False, identity=None):
     class _WebSocketAPI:
         pass
 
@@ -42,7 +42,6 @@ def _cfg(mode=None, response_store_type=None, push_auth_token=None, message_type
         websocket_api = _WebSocketAPI
         execution = _ExecutionConfig(
             mode=mode,
-            message_type=message_type,
             response_store=_ResponseStoreConfig(type=response_store_type) if response_store_type is not None else None,
         )
 
@@ -82,58 +81,56 @@ def _store(chunk_capable: bool) -> MagicMock:
 class TestTopologyValidation:
     def test_async_on_in_memory_without_an_identity_block_rejected(self):
         with pytest.raises(AKConfigError, match="identity block"):
-            IOHandler._validate_topology("in_memory", _cfg(ExecutionMode.ASYNC))
+            IOHandler._validate_topology("in_memory", _cfg(ExecutionMode.WEBSOCKET))
 
-    def test_async_delta_on_in_memory_without_an_identity_block_rejected(self):
+    def test_websocket_mode_on_in_memory_without_an_identity_block_rejected(self):
         with pytest.raises(AKConfigError, match="identity block"):
-            IOHandler._validate_topology("in_memory", _cfg(ExecutionMode.ASYNC, message_type="delta"))
+            IOHandler._validate_topology("in_memory", _cfg(ExecutionMode.WEBSOCKET_STREAMING))
 
     def test_async_on_in_memory_with_an_identity_block_passes(self):
-        IOHandler._validate_topology("in_memory", _cfg(ExecutionMode.ASYNC, identity=True))
+        IOHandler._validate_topology("in_memory", _cfg(ExecutionMode.WEBSOCKET, identity=True))
 
     def test_websocket_modes_over_broker_need_no_identity_block_here(self):
         # Broker topologies authenticate at the standalone gateway, not in this process.
-        IOHandler._validate_topology("kafka", _cfg(ExecutionMode.ASYNC, response_store_type="redis", push_auth_token="s3cret"))
-        IOHandler._validate_topology("nats", _cfg(ExecutionMode.ASYNC, response_store_type="redis", push_auth_token="s3cret", message_type="delta"))
+        IOHandler._validate_topology("kafka", _cfg(ExecutionMode.WEBSOCKET, response_store_type="redis", push_auth_token="s3cret"))
+        IOHandler._validate_topology("nats", _cfg(ExecutionMode.WEBSOCKET_STREAMING, response_store_type="redis", push_auth_token="s3cret"))
 
     def test_websocket_modes_over_broker_without_push_token_rejected(self):
         with pytest.raises(AKConfigError, match="push_auth_token"):
-            IOHandler._validate_topology("kafka", _cfg(ExecutionMode.ASYNC, response_store_type="redis"))
+            IOHandler._validate_topology("kafka", _cfg(ExecutionMode.WEBSOCKET, response_store_type="redis"))
 
     def test_broker_without_shared_response_store_rejected(self):
         with pytest.raises(AKConfigError, match="shared response store"):
-            IOHandler._validate_topology("sqs", _cfg(ExecutionMode.REST_SYNC))
+            IOHandler._validate_topology("sqs", _cfg(ExecutionMode.REST))
 
     def test_broker_default_mode_without_shared_response_store_rejected(self):
-        # An unset mode runs as REST_SYNC through the pipeline, so it needs the shared store too.
+        # An unset mode runs as rest through the pipeline, so it needs the shared store too.
         with pytest.raises(AKConfigError, match="shared response store"):
             IOHandler._validate_topology("sqs", _cfg())
 
     def test_broker_with_shared_response_store_passes(self):
-        IOHandler._validate_topology("sqs", _cfg(ExecutionMode.REST_SYNC, response_store_type="redis"))
+        IOHandler._validate_topology("sqs", _cfg(ExecutionMode.REST, response_store_type="redis"))
 
     def test_websocket_modes_over_broker_need_no_response_store(self):
         # WebSocket modes push replies to the gateway pods; the response store is never touched.
-        IOHandler._validate_topology("kafka", _cfg(ExecutionMode.ASYNC, push_auth_token="s3cret"))
-        IOHandler._validate_topology(
-            "nats", _cfg(ExecutionMode.ASYNC, response_store_type="in_memory", push_auth_token="s3cret", message_type="delta")
-        )
+        IOHandler._validate_topology("kafka", _cfg(ExecutionMode.WEBSOCKET, push_auth_token="s3cret"))
+        IOHandler._validate_topology("nats", _cfg(ExecutionMode.WEBSOCKET_STREAMING, response_store_type="in_memory", push_auth_token="s3cret"))
 
     def test_in_memory_topology_passes(self):
-        IOHandler._validate_topology("in_memory", _cfg(ExecutionMode.REST_SYNC, message_type="delta"))
+        IOHandler._validate_topology("in_memory", _cfg(ExecutionMode.REST_STREAMING))
 
     def test_sse_over_broker_with_a_store_that_cannot_stream_chunks_rejected(self, monkeypatch):
         monkeypatch.setattr("agentkernel.pipeline.io_handler.ResponseStoreFactory.create", lambda: _store(chunk_capable=False))
-        with pytest.raises(AKConfigError, match="rest_sync with message_type delta"):
-            IOHandler._validate_topology("nats", _cfg(ExecutionMode.REST_SYNC, response_store_type="redis", message_type="delta"))
+        with pytest.raises(AKConfigError, match="rest_streaming"):
+            IOHandler._validate_topology("nats", _cfg(ExecutionMode.REST_STREAMING, response_store_type="redis"))
 
     def test_sse_over_broker_with_a_chunk_streaming_store_passes(self, monkeypatch):
         monkeypatch.setattr("agentkernel.pipeline.io_handler.ResponseStoreFactory.create", lambda: _store(chunk_capable=True))
-        IOHandler._validate_topology("nats", _cfg(ExecutionMode.REST_SYNC, response_store_type="redis", message_type="delta"))
+        IOHandler._validate_topology("nats", _cfg(ExecutionMode.REST_STREAMING, response_store_type="redis"))
 
     def test_sse_over_broker_with_an_in_memory_store_keeps_the_shared_store_error(self):
         with pytest.raises(AKConfigError, match="shared response store"):
-            IOHandler._validate_topology("nats", _cfg(ExecutionMode.REST_SYNC, response_store_type="in_memory", message_type="delta"))
+            IOHandler._validate_topology("nats", _cfg(ExecutionMode.REST_STREAMING, response_store_type="in_memory"))
 
 
 class TestProtocolResponseStore:
@@ -142,45 +139,41 @@ class TestProtocolResponseStore:
 
     # The push token satisfies the WebSocket modes' own check, so only the store check can fire.
     MODES = [
-        pytest.param(ExecutionMode.REST_SYNC, None, id="rest_sync"),
-        pytest.param(ExecutionMode.ASYNC, None, id="async"),
-        pytest.param(ExecutionMode.ASYNC, "delta", id="async-delta"),
-        pytest.param(ExecutionMode.REALTIME, None, id="realtime"),
+        pytest.param(ExecutionMode.REST, id="rest"),
+        pytest.param(ExecutionMode.WEBSOCKET, id="websocket"),
+        pytest.param(ExecutionMode.WEBSOCKET_STREAMING, id="websocket_streaming"),
+        pytest.param(ExecutionMode.REALTIME, id="realtime"),
     ]
     NON_REST_MODES = MODES[1:]
 
-    @pytest.mark.parametrize("mode, message_type", MODES)
+    @pytest.mark.parametrize("mode", MODES)
     @pytest.mark.parametrize("store", [None, "in_memory"])
-    def test_a2a_on_a_broker_without_a_shared_store_is_refused_in_every_mode(self, mode, message_type, store):
+    def test_a2a_on_a_broker_without_a_shared_store_is_refused_in_every_mode(self, mode, store):
         with pytest.raises(AKConfigError, match="shared response store"):
-            IOHandler._validate_topology(
-                "kafka", _cfg(mode, response_store_type=store, push_auth_token="s3cret", message_type=message_type, a2a=True)
-            )
+            IOHandler._validate_topology("kafka", _cfg(mode, response_store_type=store, push_auth_token="s3cret", a2a=True))
 
-    @pytest.mark.parametrize("mode, message_type", NON_REST_MODES)
-    def test_the_message_names_the_surfaces(self, mode, message_type):
+    @pytest.mark.parametrize("mode", NON_REST_MODES)
+    def test_the_message_names_the_surfaces(self, mode):
         with pytest.raises(AKConfigError, match="A2A and MCP over a broker transport"):
-            IOHandler._validate_topology(
-                "nats", _cfg(mode, push_auth_token="s3cret", message_type=message_type, a2a=True, mcp=True, expose_agents=True)
-            )
+            IOHandler._validate_topology("nats", _cfg(mode, push_auth_token="s3cret", a2a=True, mcp=True, expose_agents=True))
 
-    @pytest.mark.parametrize("mode, message_type", MODES)
-    def test_a_shared_store_passes_in_every_mode(self, mode, message_type):
-        IOHandler._validate_topology("sqs", _cfg(mode, response_store_type="redis", push_auth_token="s3cret", message_type=message_type, a2a=True))
+    @pytest.mark.parametrize("mode", MODES)
+    def test_a_shared_store_passes_in_every_mode(self, mode):
+        IOHandler._validate_topology("sqs", _cfg(mode, response_store_type="redis", push_auth_token="s3cret", a2a=True))
 
     @pytest.mark.parametrize("store", ["redis", "valkey", "dynamodb", "byo_pkg.MyStore"])
     def test_any_non_in_memory_store_counts_as_shared(self, store):
-        IOHandler._validate_topology("sqs", _cfg(ExecutionMode.ASYNC, response_store_type=store, push_auth_token="s3cret", a2a=True))
+        IOHandler._validate_topology("sqs", _cfg(ExecutionMode.WEBSOCKET, response_store_type=store, push_auth_token="s3cret", a2a=True))
 
     def test_the_in_memory_transport_needs_no_shared_store(self):
-        IOHandler._validate_topology("in_memory", _cfg(ExecutionMode.REST_SYNC, message_type="delta", a2a=True, mcp=True, expose_agents=True))
+        IOHandler._validate_topology("in_memory", _cfg(ExecutionMode.REST_STREAMING, a2a=True, mcp=True, expose_agents=True))
 
     def test_mcp_without_agent_tools_needs_no_shared_store(self):
-        IOHandler._validate_topology("kafka", _cfg(ExecutionMode.ASYNC, push_auth_token="s3cret", mcp=True))
+        IOHandler._validate_topology("kafka", _cfg(ExecutionMode.WEBSOCKET, push_auth_token="s3cret", mcp=True))
 
     def test_agent_mcp_alone_is_enough_to_need_one(self):
         with pytest.raises(AKConfigError, match="MCP over a broker transport"):
-            IOHandler._validate_topology("kafka", _cfg(ExecutionMode.ASYNC, push_auth_token="s3cret", mcp=True, expose_agents=True))
+            IOHandler._validate_topology("kafka", _cfg(ExecutionMode.WEBSOCKET, push_auth_token="s3cret", mcp=True, expose_agents=True))
 
 
 class TestNoAgentsWarning:
@@ -458,18 +451,16 @@ class TestRealtimeWebSocket:
         assert not [h for h in captured["handlers"] if isinstance(h, (PipelineWebSocketHandler, PushEndpointHandler))]
 
 
-class TestMessageTypeTopology:
-    """Runner selection and WebSocket co-hosting under the mode / message_type pair (#641)."""
+class TestModeTopology:
+    """Runner selection and WebSocket co-hosting per execution mode (#641, renamed #1045)."""
 
     @staticmethod
-    def _run(monkeypatch, mode, message_type=None, identity=False):
+    def _run(monkeypatch, mode, identity=False):
         captured = {}
         monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
         if identity:
             _identity_config_file(monkeypatch)
         monkeypatch.setenv("AK_EXECUTION__MODE", mode)
-        if message_type:
-            monkeypatch.setenv("AK_EXECUTION__MESSAGE_TYPE", message_type)
         AKConfig._reset()
         runners = {name: MagicMock(name=name) for name in ("AgentRunner", "StreamAgentRunner", "RealtimeAgentRunner")}
         for name, runner in runners.items():
@@ -487,33 +478,33 @@ class TestMessageTypeTopology:
         selected = [name for name, runner in runners.items() if runner.called]
         return captured["handlers"], selected
 
-    def test_rest_sync_delta_streams_without_co_hosting_the_websocket(self, monkeypatch):
+    def test_rest_streaming_streams_without_co_hosting_the_websocket(self, monkeypatch):
         from agentkernel.pipeline.ws.endpoint import PushEndpointHandler
         from agentkernel.pipeline.ws.handler import PipelineWebSocketHandler
 
-        handlers, selected = self._run(monkeypatch, "rest_sync", "delta")
+        handlers, selected = self._run(monkeypatch, "rest_streaming")
 
         assert selected == ["StreamAgentRunner"]
         assert not [h for h in handlers if isinstance(h, (PipelineWebSocketHandler, PushEndpointHandler))]
 
-    def test_async_delta_selects_the_stream_runner(self, monkeypatch):
-        _, selected = self._run(monkeypatch, "async", "delta", identity=True)
+    def test_websocket_streaming_selects_the_stream_runner(self, monkeypatch):
+        _, selected = self._run(monkeypatch, "websocket_streaming", identity=True)
         assert selected == ["StreamAgentRunner"]
 
-    def test_async_complete_selects_the_plain_runner_and_co_hosts_the_websocket(self, monkeypatch):
+    def test_websocket_selects_the_plain_runner_and_co_hosts_the_websocket(self, monkeypatch):
         from agentkernel.pipeline.ws.endpoint import PushEndpointHandler
         from agentkernel.pipeline.ws.handler import PipelineWebSocketHandler
 
-        handlers, selected = self._run(monkeypatch, "async", identity=True)
+        handlers, selected = self._run(monkeypatch, "websocket", identity=True)
         assert selected == ["AgentRunner"]
         assert [type(h) for h in handlers if isinstance(h, (PipelineWebSocketHandler, PushEndpointHandler))] == [
             PipelineWebSocketHandler,
             PushEndpointHandler,
         ]
 
-    def test_async_without_an_identity_block_is_refused(self, monkeypatch):
+    def test_websocket_without_an_identity_block_is_refused(self, monkeypatch):
         with pytest.raises(AKConfigError, match="identity block"):
-            self._run(monkeypatch, "async")
+            self._run(monkeypatch, "websocket")
 
     def test_realtime_selects_the_realtime_runner_not_the_stream_runner(self, monkeypatch):
         _, selected = self._run(monkeypatch, "realtime")
@@ -540,10 +531,10 @@ class TestExternalWebSocketHandler:
 
     @staticmethod
     def _capture_tasks(monkeypatch):
-        """Async mode on SQS with neither pod-push prerequisite: no push token, no shared connection store."""
+        """A websocket mode on SQS with neither pod-push prerequisite: no push token, no shared connection store."""
         captured = {}
         monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
-        monkeypatch.setenv("AK_EXECUTION__MODE", "async")
+        monkeypatch.setenv("AK_EXECUTION__MODE", "websocket")
         monkeypatch.setenv("AK_EXECUTION__QUEUES__TYPE", "sqs")
         monkeypatch.setenv("AK_EXECUTION__QUEUES__INPUT__URL", "https://sqs.local/input")
         monkeypatch.setenv("AK_EXECUTION__QUEUES__OUTPUT__URL", "https://sqs.local/output")
@@ -573,7 +564,7 @@ class TestExternalWebSocketHandler:
             IOHandler.run()
 
     def test_topology_check_skips_the_push_token_only_when_told(self):
-        config = _cfg(mode=ExecutionMode.ASYNC)
+        config = _cfg(mode=ExecutionMode.WEBSOCKET)
         IOHandler._validate_topology("sqs", config, pod_push=False)
         with pytest.raises(AKConfigError, match="push_auth_token"):
             IOHandler._validate_topology("sqs", config)

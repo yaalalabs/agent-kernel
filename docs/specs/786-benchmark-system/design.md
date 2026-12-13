@@ -3,9 +3,9 @@
 A benchmark runner that deploys Agent Kernel in queue mode on each host, drives it with many concurrent clients under
 open load, and records **throughput, latency (with per-stage traces), scaling, worker CPU / memory and cost** to CSVs
 and graphs. Phase 1 only records and reports; phase 2 adds SLA thresholds and an after-run pass/fail check. The runner
-is pluggable in two directions: one **client driver** per execution mode and message type, and per platform a **host**
+is pluggable in two directions: one **client driver** per execution mode, and per platform a **host**
 composed from small reusable implementations (fetchers placed in lists that say where in the run each one runs),
-deployed by a deployment folder (Terraform + `deploy.sh` / `destroy.sh`) per host × mode × message type. The only
+deployed by a deployment folder (Terraform + `deploy.sh` / `destroy.sh`) per host × mode. The only
 change to AK itself is a `TRACE` log level with per-stage trace points on the request path.
 
 ## Terminology
@@ -89,16 +89,16 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
 
 - Queue execution pipeline only (`Request Handler → Input Queue → Agent Runner → Output Queue → Response Handler`).
   Non-queue execution is out of scope.
-- Delivery: **WebSocket complete** only: `execution.mode: async` with `execution.message_type: complete` (the default
-  when unset). AK's config splits invocation `mode` from reply `message_type` since #641; the old `stream` mode is gone.
-  - `rest_sync` is never benchmarked, with either message type (SSE is `rest_sync` + `delta`): its blocking call
-    breaks open load.
+- Delivery: **`execution.mode: websocket`** only (one WebSocket message per reply). Since #1045 one `execution.mode`
+  name carries both the transport and the reply shape, and `execution.message_type` is gone; the harness labels a
+  deployment by that one name (#1081, 2026-12-12; it was `async` + `complete` before).
+  - `rest` and `rest_streaming` (SSE) are never benchmarked: their blocking call breaks open load.
 - Hosts:
 
   | Host | Platform | Deploy source | Transport | Log backend |
   |---|---|---|---|---|
-  | `ecs` | `aws` | deployment folder `aws/ecs/async-complete/` (Terraform `ak-aws/containerized`) | SQS | CloudWatch Logs |
-  | `lambda` | `aws` | deployment folder `aws/lambda/async-complete/` (Terraform `ak-aws/serverless`) | SQS | CloudWatch Logs |
+  | `ecs` | `aws` | deployment folder `aws/ecs/websocket/` (Terraform `ak-aws/containerized`) | SQS | CloudWatch Logs |
+  | `lambda` | `aws` | deployment folder `aws/lambda/websocket/` (Terraform `ak-aws/serverless`) | SQS | CloudWatch Logs |
 
 - Kubernetes, GCP, Azure and NATS are out of scope, but the interfaces must allow them.
 - Build order: AWS with WebSocket complete comes first.
@@ -212,7 +212,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   4. **Outside the steps:** the `after_all_steps` list after the last step, by the `after-all-steps` command, before
      `plot` (empty on both AWS hosts): each per-step fetcher once per step over that step's own time range, each
      whole-run fetcher once; the `after_teardown` list by the optional `post-run` command (AWS: billed cost, ~1 day after).
-- **Run timeline (one host × mode × message type):**
+- **Run timeline (one host × mode):**
 
   ```text
   |= 1 deploy =|======== 2 step, step, ... ========⏸|= 3 after-all-steps =|= 4 plot =|= 5 finish =|┄ ~1 day ┄|= 6 post-run =|
@@ -220,7 +220,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
 
   Each part is its own command (see [Selecting what to run](#selecting-what-to-run-cli)); `ak-bench run` chains 1–5 (⏸ is its wait).
   1. **`deploy`** (minutes): deploy with every resource tagged
-     `ak-bench-run-id=<run-id>-<host>-<mode>-<message-type>`, record the run metadata, print the deployment id.
+     `ak-bench-run-id=<run-id>-<host>-<mode>`, record the run metadata, print the deployment id.
   2. **`step`, once per step run:** one test type at one step number. `run` uses the default order: step numbers
      1 → 10 → 100 → 1000; for each, a steady step run, then a burst step run. Every step run is the four-part step
      above, with its own live tracking and its own after-step fetch (when the host has `after_step` fetchers), and writes its own raw files (the client's
@@ -233,7 +233,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
      time rebuilds the CSVs with whatever data is in by then).
   5. **`finish`:** tear the deployment down; it reads no data and draws no graphs.
   6. **`post-run`** (optional, only for a host with an `after_teardown` list), once the data is ready: AWS runs Cost
-     Explorer for each host × mode × message type's tag value (~1 day after teardown); writes its `cost.<fetcher>.csv` and draws
+     Explorer for each host × mode's tag value (~1 day after teardown); writes its `cost.<fetcher>.csv` and draws
      only the billed cost graph.
 
 ### Throughput and latency
@@ -248,8 +248,8 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
     `BaseFetcher[TraceInfo]` and sits in the host's `after_step` list (logs have history; see [Hosts](#hosts)).
   - Per request, one duration per request-path `TraceStage` value (previous stage → this stage), plus `CLIENT_RECEIVED`
     (`RESPONSE_DELIVERED` → client received). Empty when either point is missing. `AGENT_DONE` follows
-    `AGENT_FIRST_CHUNK` in delta and `AGENT_START` in complete (`AGENT_FIRST_CHUNK` is delta only), so a stage that
-    doesn't run in a message type is simply empty (PR #893 review).
+    `AGENT_FIRST_CHUNK` in a streaming mode and `AGENT_START` in a whole-reply mode (`AGENT_FIRST_CHUNK` is streaming
+    only), so a stage that doesn't run in a mode is simply empty (PR #893 review).
   - **Not traced: work before the handler.** The first stage, `REQUEST_HANDLER_START`, is written when AK's handler
     starts. Authentication (the identity dependency, an API Gateway authorizer) and request parsing run before it, so
     their time is in the client's `sent → REQUEST_HANDLER_START` duration, not in any AK stage (PR #1002 review).
@@ -378,19 +378,19 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   - Cost Explorer still has the charges of resources that were torn down, with the tags they had while running (the
     tag is recorded with the usage), so reading after teardown works; confirmed on the first run (R7).
 - **AWS: `CostExplorerCostFetcher`, one number per run:**
-  - **billed:** AWS Cost Explorer `GetCostAndUsage` filtered by the run tag (one value per host × mode × message type,
+  - **billed:** AWS Cost Explorer `GetCostAndUsage` filtered by the run tag (one value per host × mode,
     built from `deployment`), grouped by service. Whole run only.
     - Metric: **`UnblendedCost`**, the usage at the rate AWS charged, **without discounts and credits** (those are
       separate line items; `NetUnblendedCost` is the after-discount view, not used). Recorded with the billed cost.
     - The tag is set **at deploy time**: the deployment folder's Terraform puts
-      `ak-bench-run-id=<run-id>-<host>-<mode>-<message-type>` on every resource it creates (Terraform `default_tags`). The value is unique per host × mode × message type (decided
-      2026-11-04, PR #893 review; message type added 2026-11-05), so each host × mode × message type's `cost.<fetcher>.csv` holds
+      `ak-bench-run-id=<run-id>-<host>-<mode>` on every resource it creates (Terraform `default_tags`). The value is unique per host × mode (decided
+      2026-11-04, PR #893 review; message type added 2026-11-05, folded into the one mode name by #1081), so each host × mode's `cost.<fetcher>.csv` holds
       only its own deployment's bill. A new run gets new values.
     - **All the steps together, never per step:** one deployment, tagged once, serves every step of both test types,
       so the bill can't tell the steps apart. It's read once, after all the steps have run.
     - Cost Explorer records every charge with the tags of the resource it came from, and the query returns **only
-      charges from resources carrying this host × mode × message type's tag value**. Nothing from other hosts, modes,
-      message types, runs or other workloads on the account is included.
+      charges from resources carrying this host × mode's tag value**. Nothing from other hosts, modes,
+      runs or other workloads on the account is included.
     - Daily granularity is enough: the run's billed cost is the sum of the daily rows for that tag value over the
       run's days (two days if it crosses midnight). Hourly granularity is not used.
     - Account prerequisite: `ak-bench-run-id` is activated once as a cost allocation tag (management account);
@@ -431,8 +431,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
 
 ```yaml
   hosts: [ecs, lambda]             # default: all registered hosts
-  modes: [async]                   # default: all with a client driver (phase 1: async)
-  message_types: [complete]        # default: all with a client driver (phase 1: complete)
+  modes: [websocket]               # default: all with a client driver (phase 1: websocket)
   test_types: [steady, burst]      # default: both
   load_steps: [1, 10, 100, 1000]   # saved by deploy (state.json)
 
@@ -472,7 +471,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   - Loaded with pydantic-settings' own YAML source, not AK's internal config loader (decided 2026-11-24, #912).
   - The other fetcher settings (`settle_window_s`, `metric_delay_s`, `period_s`) stay in the host code: they follow how
     that host's source behaves. See [Mock agent](#mock-agent) for the `mock_agent` rules.
-  - `hosts`, `modes`, `message_types`, `test_types` and `load_steps` are also CLI arguments; see L3.
+  - `hosts`, `modes`, `test_types` and `load_steps` are also CLI arguments; see L3.
 - The host registry and the driver factory have built-in short names only, no dotted-path bring-your-own: only the AK
   team runs the benchmark, so a new host or driver is a new built-in (decided 2026-11-23, #912). An unknown name →
   error naming the built-ins.
@@ -482,7 +481,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
 
 ```mermaid
 graph LR
-    CLI["CLI"] --> ORCH["Run orchestrator<br/>(per host × mode × message type)"]
+    CLI["CLI"] --> ORCH["Run orchestrator<br/>(per host × mode)"]
     ORCH --> HOST["Host bundle<br/>(host registry)"]
     ORCH --> DEP["Deployment folder<br/>(deploy.sh / destroy.sh)"]
     HOST --> IF["Fetchers (one base class, BaseFetcher)<br/>scaling, resource usage, trace,<br/>queue depth, cost"]
@@ -505,14 +504,14 @@ graph LR
 
   | Command | What it does |
   |---|---|
-  | `deploy --host <h> --mode <m> --message-type <t> [--run-id <id>] [--build-ak-local]` | Deploys one host × mode × message type (runs its deployment folder's `deploy.sh`), tags every resource, writes `run-metadata.json` and the deployment's `state.json` (the saved `Deployment`, the load steps from `ak-bench.yaml`, step windows, teardown time). Prints the **deployment id**: the tag value `<run-id>-<host>-<mode>-<message-type>`. Starts a new run id unless `--run-id` is given (to put several deployments in one run folder); refuses a host × mode × message type that already has a deployment in that run, since the tag value and folder would clash. `--build-ak-local` deploys agentkernel built from the ak-py working tree instead of PyPI (see [Deployment folders](#deployment-folders)). |
+  | `deploy --host <h> --mode <m> [--run-id <id>] [--build-ak-local]` | Deploys one host × mode (runs its deployment folder's `deploy.sh`), tags every resource, writes `run-metadata.json` and the deployment's `state.json` (the saved `Deployment`, the load steps from `ak-bench.yaml`, step windows, teardown time). Prints the **deployment id**: the tag value `<run-id>-<host>-<mode>`. Starts a new run id unless `--run-id` is given (to put several deployments in one run folder); refuses a host × mode that already has a deployment in that run, since the tag value and folder would clash. `--build-ak-local` deploys agentkernel built from the ak-py working tree instead of PyPI (see [Deployment folders](#deployment-folders)). |
   | `step --deployment <id> --test-type steady\|burst --step <N> [--replace]` | Runs **one** step run (the four parts of the [step timeline](#step-timeline)) with the host's `during_step`, `cooldown_checks` and `after_step` lists. `--step` is one number, not a list, and must be one of the load steps in the deployment's `state.json`. Writes `step-<N>/`: the raw files, `client-requests.csv` and `step-metadata.json` (the step CSVs are built by `plot`). |
   | `step --deployment <id> --force-unlock [--yes]` | Clears a deployment lock held from another machine and runs no step (see the lock rules below). `--yes` skips the confirmation. |
   | `plot --deployment <id>` or `--run-id <id>` | For each step run so far, builds `per-request.csv` and `per-time-window.csv` from the files in its folder, then draws its graphs into the same `graphs/` folders. Any time, as often as needed: each time rebuilds the CSVs with whatever data is in by then. Logs a `WARNING` naming the steps whose per-step after-all-steps data isn't read yet (only with per-step `after_all_steps` fetchers). |
   | `after-all-steps --deployment <id>` | Waits what's left of `after_all_steps_wait_s` since the last step ended (skipped with an empty `after_all_steps` list), then runs each per-step `after_all_steps` fetcher over every step's own (start, end) into its step folder (a step folder without `client-requests.csv` is skipped with a run-log line), then each whole-run fetcher once over (deploy start, now) into the deployment folder, and records `after_all_steps_at` in `state.json`. Refuses a deployment already torn down. Can be run again: it reads every range again and replaces what it stored. |
   | `finish --deployment <id>` | Logs the same `WARNING` as `plot` (teardown can delete what `after-all-steps` reads), then tears down (`destroy.sh`), records the teardown time; refuses a deployment already torn down. Says whether `post-run` is needed (an `after_teardown` list that isn't empty). |
   | `post-run --deployment <id>` or `--run-id <id>` (optional) | Runs the `after_teardown` list (AWS: the billed cost); fills its CSVs, draws only those fetchers' graphs (cost → the cost-by-service graph). The person decides when to run it (AWS: about a day after teardown, once Cost Explorer has the bill). Can be run again. |
-  | `run [--host] [--mode] [--message-type] [--steps] [--build-ak-local]` | For each selected host × mode × message type: `deploy` (with `--build-ak-local` passed on) → `step` for every configured step in the default order → `after-all-steps` (with its wait) → `plot` → `finish`. A failed step, `after-all-steps` or `plot` stops it and leaves the deployment up; the error prints the `finish` command. |
+  | `run [--host] [--mode] [--steps] [--build-ak-local]` | For each selected host × mode: `deploy` (with `--build-ak-local` passed on) → `step` for every configured step in the default order → `after-all-steps` (with its wait) → `plot` → `finish`. A failed step, `after-all-steps` or `plot` stops it and leaves the deployment up; the error prints the `finish` command. |
 
 - Every command also takes the global options `--config <file>` (default: `$AK_BENCH_CONFIG_PATH_OVERRIDE`, else
   `./ak-bench.yaml`), `--results-dir <dir>` (default: `benchmark/results/`, git-ignored) and `--deploy-root <dir>` (the folder holding the
@@ -532,12 +531,11 @@ graph LR
     `finish` for no deployment. Ctrl-C during `deploy.sh` still leaves the deployment in `state.json` (id, auth secret,
     deploy inputs), so a later `finish` runs `destroy.sh` for it.
 
-- `run`'s `--host <name>`, `--mode <name>` and `--message-type <name>` are each repeatable (default: the `hosts`,
-  `modes` and `message_types` lists in `ak-bench.yaml`, else all). Covers all × all, one host, one mode on one host,
-  one mode on all hosts, one message type of a mode. `--steps` picks a subset of the load steps in `ak-bench.yaml`;
+- `run`'s `--host <name>` and `--mode <name>` are each repeatable (default: the `hosts` and `modes` lists in
+  `ak-bench.yaml`, else all). Covers all × all, one host, one mode on one host, one mode on all hosts. `--steps` picks a subset of the load steps in `ak-bench.yaml`;
   every value is checked before anything is deployed and a value not in that list is refused (PR #893 review). Test types from config (default both).
-- `--mode` and `--message-type` take AK's config values (e.g. `--mode async --message-type complete`), the same names
-  used in the results folders. `--test-type` takes `steady` or `burst`.
+- `--mode` takes an AK `execution.mode` name (e.g. `--mode websocket`), the same name used in the results folders;
+  any other name is refused before anything is deployed (#1081). `--test-type` takes `steady` or `burst`.
 - **One command at a time per deployment** (decided 2026-11-25, #912): `deploy`, `step`, `after-all-steps`, `plot`,
   `finish` and `post-run` each hold a lock in `state.json` while they work, and another command on the same deployment is refused
   until it ends. So two loads never mix, `finish` can't tear down under a running step, and a step can't start on a
@@ -566,7 +564,7 @@ graph LR
 
 ### Run flow
 
-- For each selected host × mode × message type: **`deploy` (+ run metadata) → `step` per step run → wait →
+- For each selected host × mode: **`deploy` (+ run metadata) → `step` per step run → wait →
   `after-all-steps` → `plot` → `finish` (tear down)**; later, the optional `post-run` runs the `after_teardown` list. `plot`
   builds each step's CSVs from its folder, so there's no separate "write run-level CSVs" stage (the summary CSV, when
   it's added, is one: see [Later](#later-summary-csv-and-graphs-comparing-the-steps)).
@@ -574,22 +572,22 @@ graph LR
     cool-down, then the data with history after the cool-down and the configured wait (see
     [Step timeline](#step-timeline)).
   - Every resource the deployment folder creates carries the tag
-    `ak-bench-run-id=<run-id>-<host>-<mode>-<message-type>` (one value per host × mode × message type).
+    `ak-bench-run-id=<run-id>-<host>-<mode>` (one value per host × mode).
 
 **Stages, and the command that runs each** (`run` chains 0–5; every stage is also its own command):
 
 ```text
-━━ ak-bench run [--host …] [--mode …] [--message-type …] [--steps …] ━━  covers 0 → 5, for each host × mode × message type
-                                                                          (6 is never part of run)
+━━ ak-bench run [--host …] [--mode …] [--steps …] ━━  covers 0 → 5, for each host × mode
+                                                       (6 is never part of run)
 
 0. Pre-checks
    ▶ run: all combinations, before the first deploy
    ▶ deploy: its own combination only, at its start
-   └─ every combination checked: host's fetcher lists valid, driver exists for mode × message type,
+   └─ every combination checked: host's fetcher lists valid, driver exists for the mode,
       fetcher names in ak-bench.yaml known, deployment folder present → a bad one stops the run before anything is deployed
 
 1. Deploy
-   ▶ ak-bench deploy --host H --mode M --message-type T [--run-id R] [--build-ak-local]   → prints the deployment id
+   ▶ ak-bench deploy --host H --mode M [--run-id R] [--build-ak-local]   → prints the deployment id
    ├─ 1.1 create state.json (run_id, deployment_id, auth secret, load_steps, host_settings, deploy_started)
    ├─ 1.2 record git state
    ├─ 1.3 deploy.sh  → endpoint saved, deploy_finished
@@ -657,13 +655,13 @@ By hand, the order is: deploy → step (once per load step × test type) → aft
 → (a day later) post-run.
 ```
 
-**The whole flow** (one host × mode × message type):
+**The whole flow** (one host × mode):
 
 ```mermaid
 flowchart TD
-    subgraph RUN["ak-bench run: stages 0 → 5, for each host × mode × message type"]
-        PRE["<b>0 · Pre-checks</b> (run: every combination, before the first deploy; deploy: its own)<br/>fetcher lists, driver for mode × message type, fetcher names, deployment folder"]
-        DEP["<b>1 · Deploy</b> · ak-bench deploy (once per host × mode × message type)<br/>state.json, deploy.sh → the Deployment: endpoint, resources, queues, logs<br/>+ record run metadata"]
+    subgraph RUN["ak-bench run: stages 0 → 5, for each host × mode"]
+        PRE["<b>0 · Pre-checks</b> (run: every combination, before the first deploy; deploy: its own)<br/>fetcher lists, driver for the mode, fetcher names, deployment folder"]
+        DEP["<b>1 · Deploy</b> · ak-bench deploy (once per host × mode)<br/>state.json, deploy.sh → the Deployment: endpoint, resources, queues, logs<br/>+ record run metadata"]
 
         subgraph STEP["2 · One step · ak-bench step: one test type (steady or burst) at one step number N"]
             CON["<b>2.1 · Connect</b><br/>open the N client connections"]
@@ -708,7 +706,7 @@ flowchart TD
 - **Cost:** on AWS the billed cost covers all the steps together and is read about a day later (`post-run`).
 
 - **Run metadata** (`run-metadata.json`), recorded by `deploy`. Recorded only, never compared:
-  - run: run id, start time, host, platform, execution mode and message type, region, AK version and git commit;
+  - run: run id, start time, host, platform, execution mode, region, AK version and git commit;
     the AK version is the one deployed (the app's pinned release, or ak-py's version with `--build-ak-local`);
     `ak_source` (`local` with `--build-ak-local`, else `pypi`); `git_dirty` (the working tree had uncommitted or
     untracked changes when the deploy started, so the code may differ from the commit; `null` when git can't tell);
@@ -762,9 +760,9 @@ flowchart TD
   `$request.body.route`, and a frame without it goes to `$default`, which doesn't enqueue it. The shared WebSocket
   handler reads a missing route and `chat` the same way, so one frame works on every host (decided 2026-11-27, #914).
 - Driver factory: built-in short names only, WebSocket complete in phase 1. No bring-your-own: only the AK team runs
-  the benchmark, so a new driver is a new built-in (decided 2026-11-23, #912). The mode and the message type are
-  config values (`async` + `complete` in phase 1).
-- Later drivers (WebSocket delta with time to first chunk, `rest_async`) are new classes plus a factory branch, with
+  the benchmark, so a new driver is a new built-in (decided 2026-11-23, #912). The mode is an AK
+  `execution.mode` name (`websocket` in phase 1).
+- Later drivers (`websocket_streaming` with time to first chunk, `rest_polling`) are new classes plus a factory branch, with
   no harness change.
 
 ### Test types and load steps
@@ -900,14 +898,14 @@ flowchart TD
     `settle_window_s` (used in `cooldown_checks`; default 0);
   - `fetch(run, deployment, start, end) -> T`: abstract, the only method a platform subclass writes. `run` and
     `deployment` are parameters, not instance variables: the fetchers are created in the host registry before anything
-    is deployed, one bundle serves a separate deployment per execution mode and message type, and the later
+    is deployed, one bundle serves a separate deployment per execution mode, and the later
     commands (`step`, `after-all-steps`, `post-run`) deploy nothing. So a fetcher stays stateless and works for any deployment;
   - a value the source gives per period (CloudWatch metrics, Logs Insights `bin()` rows) gets `ts` = the **end** of
     that period, set in `fetch()` (CloudWatch's 10:01 datapoint is stored as 10:02:00: it's the maximum over that
     minute, known only once the minute is over). Window fill (and the later derived times) then use `ts` as stored
     (decided 2026-11-05, PR #893 review);
   - `store(result: T, results)`: abstract, written once in each family base for its type; `results` is the step's
-    folder in the step lists and for a per-step fetcher in `after_all_steps`, the host × mode × message type folder
+    folder in the step lists and for a per-step fetcher in `after_all_steps`, the host × mode folder
     for a whole-run fetcher in `after_all_steps` and in `after_teardown`;
   - `is_settled(now: T, start: T) -> bool`: written once in the family bases that can answer it (`ScalingInfoFetcher`,
     `QueueDepthFetcher`); the others don't have it, so they can't be in `cooldown_checks`;
@@ -954,13 +952,13 @@ flowchart TD
 ### Deployment folders
 
 - **No deployer class** (decided 2026-11-23, #912; replaces the `Deployer` ABC and `TerraformDeployer`): each host ×
-  mode × message type has a deployment folder, `benchmark/app/deploy/<platform>/<host>/<mode>-<message-type>/`
-  (e.g. `aws/lambda/async-complete/`; decided 2026-12-01), with its Terraform files, `deploy.sh` and `destroy.sh`.
+  mode has a deployment folder, `benchmark/app/deploy/<platform>/<host>/<mode>/`
+  (e.g. `aws/lambda/websocket/`; decided 2026-12-01, one mode name since #1081), with its Terraform files, `deploy.sh` and `destroy.sh`.
   - `deploy` runs the folder's `deploy.sh`; `finish` runs its `destroy.sh`. A missing folder or script is refused
     before anything runs, naming the path.
 - Script contract, the same for every folder:
   - inputs as environment variables of the script process: `AK_BENCH_DEPLOYMENT_ID` (the tag value
-    `<run-id>-<host>-<mode>-<message-type>`), `AK_BENCH_AUTH_SECRET`, `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` /
+    `<run-id>-<host>-<mode>`), `AK_BENCH_AUTH_SECRET`, `AK_BENCH_MOCK_AGENT_MIN_DELAY_S` /
     `AK_BENCH_MOCK_AGENT_MAX_DELAY_S` (mock agent only), `AK_BENCH_HOST_SETTINGS` (JSON of `host_settings.<host>`'s extra keys, without `max_cooldown_s`),
     `AK_BENCH_OUTPUT` (where `deploy.sh` writes its result), `AK_BENCH_BUILD_AK_LOCAL` (`true` / `false`, see below);
   - `deploy.sh` writes `deployment.json`: `endpoint` (URL only), `resources`, `queues`, `logs`, `settings` (the host
@@ -1036,8 +1034,8 @@ flowchart TD
   - Departure noted: Python's logging HOWTO advises against custom levels in libraries; taken on purpose so the normal
     level hierarchy works.
 - **`TraceStage`**, a `str` enum in `core/logger.py`: `REQUEST_HANDLER_START`, `INPUT_ENQUEUED`, `AGENT_RECEIVED`,
-  `AGENT_START`, `AGENT_FIRST_CHUNK` (delta only), `AGENT_DONE`, `OUTPUT_ENQUEUED`, `OUTPUT_RECEIVED`,
-  `RESPONSE_DELIVERED`; `rest_sync` only: `RESPONSE_POLL_START`, `RESPONSE_FOUND` (traced like the rest, but `rest_sync`
+  `AGENT_START`, `AGENT_FIRST_CHUNK` (streaming modes only), `AGENT_DONE`, `OUTPUT_ENQUEUED`, `OUTPUT_RECEIVED`,
+  `RESPONSE_DELIVERED`; `rest` only: `RESPONSE_POLL_START`, `RESPONSE_FOUND` (traced like the rest, but `rest`
   isn't benchmarked, so they get no duration column and no point in the stage graphs).
 - **One call per trace point:** `log.log(TRACE, "[%s] request_id=%s", stage, request_id)`, with an optional
   quoted `message` before the id (`[%s] message="%s" request_id=%s`). The id can be client-supplied, so it is the
@@ -1084,15 +1082,15 @@ flowchart TD
 
 ### Results
 
-- Folder layout `results/<run-id>/<platform>/<host>/<mode>/<message type>/<test type>/step-<N>/`.
-  - `<mode>` is the execution-mode config value (e.g. `async`), `<message type>` the message-type config value
-    (e.g. `complete`). WebSocket complete and delta share `async`, so they need their own level.
+- Folder layout `results/<run-id>/<platform>/<host>/<mode>/<test type>/step-<N>/`.
+  - `<mode>` is the AK `execution.mode` name (e.g. `websocket`). Each reply shape has its own mode name
+    (`websocket` and `websocket_streaming`), so one level is enough (#1081; it was `<mode>/<message type>/`).
   - `step-<N>` zero-padded to the digits of the largest of the deployment's load steps (stored in `state.json` at
     `deploy`), so a step's folder name stays the same for the whole deployment even if `ak-bench.yaml` changes (a
     single `step` command doesn't know which steps will follow; PR #893 review).
   - Only what ran gets a folder.
 - Per run: `run.log` (incl. the missing-responses warnings); every command appends to it.
-- Per host × mode × message type: `run-metadata.json`, `state.json` (the deployment and what has run on it, read by
+- Per host × mode: `run-metadata.json`, `state.json` (the deployment and what has run on it, read by
   the separate commands), `cost.<fetcher>.csv` (AWS: whole-run billed cost by service, written by
   `post-run`). A host whose cost fetcher is in `after_step` writes a `cost.<fetcher>.csv` per step instead.
 - Per test type: its step folders (no `summary.csv` or `graphs/` yet: see
@@ -1109,7 +1107,7 @@ flowchart TD
     file keeps milliseconds), so `plot` puts each request in the same time window as the step's own clock would.
   - `per-request.csv` (built by `plot`): request id, session id, user id, scheduled send, sent, first chunk, complete, latency, status,
     raw stage timestamps, and one `<STAGE>_s` duration column per request-path `TraceStage` value (not the
-    `rest_sync`-only ones) plus `CLIENT_RECEIVED_s`.
+    `rest`-only ones) plus `CLIENT_RECEIVED_s`.
   - `per-time-window.csv` (built by `plot`): one row per window start and one per reading time, keyed by `ts`
     (milliseconds): `ts`, `window_start` (window rows only), step part, Tx, Rx, errors, timeouts, latency percentiles
     (window rows only), each queue's depth, worker counts per tier × count type × fetcher (e.g.
@@ -1186,7 +1184,7 @@ flowchart TD
   row count used), min / avg / max of per-window Tx / Rx, error and timeout counts, time to answer all N (burst),
   `cooldown_max_reached`, the derived scaling numbers (see [Scaling](#scaling)) and CPU / memory per tier per fetcher
   (fetcher named) over the step's raw samples. Derived scaling times use the raw sample times, not the windows.
-- Graphs comparing the steps of one host × mode × message type × test type (`<test type>/graphs/`):
+- Graphs comparing the steps of one host × mode × test type (`<test type>/graphs/`):
   1. `01-latency-per-step.png`: end-to-end latency percentiles per step, timeouts counted under each step.
   2. `02-stage-times-per-step.png`: the per-step stage-times graph for every step, one panel per step, same y scale.
   3. `03-resource-usage-per-step.png`: CPU % and memory percentiles per step, one row of panels per tier
@@ -1207,8 +1205,8 @@ flowchart TD
 - Preventing or working around bottlenecks outside AK's workers (load generator, API Gateway quotas, ALB).
 - Recording the load generator's own health.
 - Comparing hosts with each other (no cross-host graphs).
-- Non-queue execution; `rest_sync` in any round.
-- WebSocket delta and `rest_async` drivers in phase 1 (designed for, added later).
+- Non-queue execution; `rest` or `rest_streaming` in any round.
+- `websocket_streaming` and `rest_polling` drivers in phase 1 (designed for, added later).
 - Recording WebSocket connect times and front-door scaling (later; phase 1 only opens the connections before
   `before`).
 - Repeated runs with spread across runs (later).
@@ -1236,8 +1234,8 @@ Parked on purpose; decided when that part is built.
   first chunk (`AGENT_FIRST_CHUNK`) and the stream end (`AGENT_DONE`); the Response Handler writes `OUTPUT_RECEIVED`
   and `RESPONSE_DELIVERED` for the last chunk only (`done: true`), so a request has one line per stage. Per-chunk
   timing comes from the client.
-- **L3.** Config vs CLI: `hosts`, `modes`, `message_types`, `test_types` and `load_steps` are in `ak-bench.yaml` and
-  also come in through the commands (`--host`, `--mode`, `--message-type`, `--test-type`, `--steps` / `--step`). The
+- **L3.** Config vs CLI: `hosts`, `modes`, `test_types` and `load_steps` are in `ak-bench.yaml` and
+  also come in through the commands (`--host`, `--mode`, `--test-type`, `--steps` / `--step`). The
   design keeps them in the config; during implementation, if one of them can be dropped from the config or from the
   commands, decide then and do it (2026-11-06).
 

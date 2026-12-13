@@ -40,9 +40,9 @@ User Input
             → session_store.store(session)           # persist state
             → yield StreamChunk(done=True)
             → clear volatile cache                   # cleanup
-    → REST: SSE (`text/event-stream`) when execution.mode=rest_sync + execution.message_type=delta (`is_sse`)
-    → AWS Lambda serverless (async + delta; the REST router refuses rest_sync + delta at init): each StreamChunk sent as a separate SQS/WebSocket `STREAM_CHUNK` message
-    → AWS ECS containerized (async + delta): queue mode: `StreamAgentRunner` fans out one SQS output message per
+    → REST: SSE (`text/event-stream`) when execution.mode=rest_streaming (`is_sse`)
+    → AWS Lambda serverless (websocket_streaming; the REST router refuses rest_streaming at init): each StreamChunk sent as a separate SQS/WebSocket `STREAM_CHUNK` message
+    → AWS ECS containerized (websocket_streaming): queue mode: `StreamAgentRunner` fans out one SQS output message per
       chunk, `ResponseHandler` broadcasts each as `STREAM_CHUNK`; direct mode: `ECSWebSocketRequestHandler`
       broadcasts chunks inline via `ChatService.process_stream_chat_async`
 ```

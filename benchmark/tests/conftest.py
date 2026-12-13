@@ -27,7 +27,7 @@ def fast_config() -> BenchConfig:
 
 @pytest.fixture
 def run_info() -> RunInfo:
-    return RunInfo("20261124T100000Z", "20261124T100000Z-mock-async-complete", "mock", "mock", "async", "complete")
+    return RunInfo("20261124T100000Z", "20261124T100000Z-mock-websocket", "mock", "mock", "websocket")
 
 
 @pytest.fixture

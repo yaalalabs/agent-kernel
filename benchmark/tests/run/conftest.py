@@ -15,7 +15,7 @@ from ak_bench.results.common.layout import ResultsLayout
 DEPLOY_ROOT = Path(__file__).parent.parent / "mocks" / "deploy"
 SECRET = "ab" * 32
 RUN_ID = "20261124T100000Z"
-DEPLOYMENT_ID = f"{RUN_ID}-mock-async-complete"
+DEPLOYMENT_ID = f"{RUN_ID}-mock-websocket"
 
 
 @dataclass
@@ -30,16 +30,21 @@ class Bench:
         return command(self.config, self.results, deploy_root)
 
     def deployment_dirs(self) -> list[Path]:
-        return sorted(p.parent for p in self.results.glob("*/mock/mock/async/complete/state.json"))
+        """Every deployment folder of every run under the results root."""
+        return [d for run in sorted(self.results.glob("*")) if run.is_dir() for d in ResultsLayout(self.results, run.name).deployment_dirs()]
 
     def deployment_dir(self, run_id: str = RUN_ID) -> Path:
-        return ResultsLayout(self.results, run_id).deployment_dir("mock", "mock", "async", "complete")
+        return ResultsLayout(self.results, run_id).deployment_dir("mock", "mock", "websocket")
 
     def state(self, run_id: str = RUN_ID) -> dict:
         return json.loads((self.deployment_dir(run_id) / "state.json").read_text())
 
     def run_log(self, run_id: str = RUN_ID) -> str:
         return ResultsLayout(self.results, run_id).run_log().read_text()
+
+    def run_log_of(self, deployment_dir: Path) -> str:
+        """The run log of the run that holds deployment_dir, found by the run id in its state.json."""
+        return self.run_log(json.loads((deployment_dir / "state.json").read_text())["run_id"])
 
 
 @pytest.fixture

@@ -8,8 +8,7 @@ logging:
     level: TRACE
 
 execution:
-  mode: async
-  message_type: complete
+  mode: websocket
 
 identity:
   provider:
