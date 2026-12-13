@@ -41,7 +41,7 @@ resources are #914's and #915's.
 
 ### Billed cost: `CostExplorerCostFetcher` (`aws.cost_explorer`, `cost/cost_explorer.py`)
 
-#786 "Cost" is the source; this pins down the Lambda host's part. No harness change: `post-run`, `cost.<fetcher>.csv`, the
+#786 "Cost" is the source; this pins down the `lambda` and `ecs` hosts' part. No harness change: `post-run`, `cost.<fetcher>.csv`, the
 `CostFetcher` contract and the cost graph exist (see Motivation).
 
 - A `CostFetcher` in `benchmark/ak_bench/fetchers/aws/cost/cost_explorer.py`; `name = "aws.cost_explorer"`; takes
@@ -74,7 +74,7 @@ resources are #914's and #915's.
   - the harness caller needs `ce:GetCostAndUsage`.
 - **Cost notes:** Cost Explorer bills $0.01 per API request (each page is a request); a post-run reads one or two
   pages per deployment. The `/aws/lambda-insights` log group is shared and untagged, so its ingestion isn't in
-  `cost.<fetcher>.csv` (see "Left after teardown"; checked under R7).
+  `cost.<fetcher>.csv` (#914 design, "Left after teardown"; checked under R7).
 
 ### Module change (`ak-deployment/ak-aws/containerized/`)
 

@@ -57,23 +57,19 @@ Billed cost (added with `aws.cost_explorer`):
 - Prerequisites: `ak-bench-run-id` activated once as a cost allocation tag in the billing / management account
   (Billing console → Cost allocation tags; without it Cost Explorer's tag filter returns nothing, and costs show only
   from activation on); `ce:GetCostAndUsage` for the harness caller.
-- "Running a benchmark": the by-hand commands in #912's stage order (`step`s → `after-all-steps`, which reads
-  every step's cloud data → `plot` → `finish`, `destroy.sh` only → `post-run`); the `post-run` line is
+- "Running a benchmark": the commands end with `post-run`, after `finish`; the `post-run` line is
   `# about a day after finish: billed cost (cost.<fetcher>.csv + its graph only)`; a sentence says it can be run again (a later
   run picks up late charges), that the cost covers the whole deployment, never one step, and that post-run draws only
-  the cost-by-service graph. A paragraph says when the cloud data is read (only SQS during a step; the other three fetchers per step in
-  `after-all-steps`, after `after_all_steps_wait_s`), that `plot` warns until then, and that `after-all-steps` must run
-  before `finish`, since `terraform destroy` deletes the functions' log groups. The `run` paragraph says it waits
-  `after_all_steps_wait_s` once after the last step and that a
-  failed step, after-all-steps or plot leaves the deployment up and prints the `finish` command.
+  the cost-by-service graph. The `run` paragraph says `post-run` stays a separate command.
 - No `cost.<fetcher>.csv` after `post-run`: check the tag activation, wait for Cost Explorer (up to a day or more), and run
   `post-run` again.
-- "Left after teardown": the `/aws/lambda-insights` log group's charges aren't in `cost.<fetcher>.csv` (untagged, shared).
+- "Left after teardown" (Lambda only): the `/aws/lambda-insights` log group's charges aren't in `cost.<fetcher>.csv` (untagged, shared).
 
-`benchmark/README.md` (with the caller IAM list the design adds there): `ce:GetCostAndUsage` and the cost allocation
+`benchmark/README.md` (next to the caller IAM list from #914 / #915): `ce:GetCostAndUsage` and the cost allocation
 tag prerequisite.
 
-The ECS folder's README gets the same paragraph.
+The ECS folder's README gets the same, without the Lambda Insights log group line; its "What it deploys" says the
+run tag is copied onto each task by the module's `propagate_tags`.
 
 ### `CostExplorerCostFetcher` (`cost/cost_explorer.py`, `name = "aws.cost_explorer"`)
 
