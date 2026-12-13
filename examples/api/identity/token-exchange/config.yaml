@@ -1,0 +1,31 @@
+# Who may call: anyone holding an access token the Keycloak realm `ak` issued for this API.
+identity:
+  provider:
+    type: oidc
+    issuer: http://localhost:8180/realms/ak   # exactly as the token's `iss` claim reads
+    audience: ak-api                          # the token's `aud` must include it
+  # What the agent's tools may do with the caller's token: never see it, and ask for a token of another
+  # audience instead. The token a request came with is kept, encrypted, in Redis for the run, and deleted
+  # when the run ends.
+  credentials:
+    encryption_key: AK_CREDENTIAL_KEY         # names the secret holding the key (a base64url-encoded 32-byte key), never the key
+    store:
+      type: redis
+      redis:
+        url: redis://localhost:6379           # each credential is kept under ak:cred:, with its own expiry
+    exchangers:
+      # token_for("orders-api") in a tool: Keycloak exchanges the caller's token for one whose audience is the
+      # orders API (OAuth 2.0 Token Exchange, RFC 8693), issued to the client the run's agent declares below.
+      - audience: orders-api
+        type: rfc8693
+        rfc8693:
+          token_endpoint: http://localhost:8180/realms/ak/protocol/openid-connect/token
+
+# The client the `orders` agent exchanges as: Keycloak sees which agent acts for the user. The secret is named,
+# and read from the environment (or the configured secret provider) at each exchange.
+registry:
+  agents:
+    orders:
+      identity:
+        client_id: ak-agent
+        client_secret_key: AK_AGENT_SECRET

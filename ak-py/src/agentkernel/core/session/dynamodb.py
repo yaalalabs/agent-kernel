@@ -57,7 +57,7 @@ class DynamoDBSessionStore(SessionStore):
         if not keys:
             if strict:
                 raise KeyError(f"Session {session_id} not found")
-            self._log.warning("Session %s not found, creating new session", session_id)
+            self._log.debug("Session %s not found, creating new session", session_id)
             return self.new(session_id)
 
         # Rebuilt in one step: `from_stored` takes the keys `set` refuses, and reads the entries as a whole.

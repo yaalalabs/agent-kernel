@@ -76,10 +76,32 @@ async def an_unlabelled_turn(client):
     pytest.fail(f"every greeting in {GREETINGS} came back as a surface — check the prose rule in app.py's CATALOG")
 
 
+FORM_REQUESTS = (
+    "I need to file an expense",
+    "I want to submit an expense claim",
+    "Give me the form to file an expense claim",
+)
+
+
+async def a_ui_turn(client):
+    """Send expense-filing requests until one comes back as a surface, and return its (session_id, body).
+
+    The mirror of an_unlabelled_turn: the prompt in app.py asks for a form here but cannot force one,
+    and a request sometimes comes back as prose. Selecting the turn keeps the assertions below about the
+    labelled path, not about the model's choice.
+    """
+    for request in FORM_REQUESTS:
+        session_id = str(uuid.uuid4())
+        body = await client.send(request, session_id=session_id)
+        if "media_type" in body:
+            return session_id, body
+    pytest.fail(f"every request in {FORM_REQUESTS} came back as prose — check the form rule in app.py's CATALOG")
+
+
 @pytest.mark.asyncio
 async def test_a_ui_turn_arrives_as_an_object(http_client):
     """`result` is the A2UI document itself — no second json.loads, and the label says what it is."""
-    body = await http_client.send("I need to file an expense")
+    _, body = await a_ui_turn(http_client)
 
     assert body["media_type"] == "application/a2ui+json"
     assert isinstance(body["result"], dict)
@@ -104,8 +126,7 @@ async def test_a_ui_turn_replays_from_thread_history(http_client):
     the label beside it — so the frontend replays history through the renderer it already has
     instead of parsing a string back into a document.
     """
-    session_id = str(uuid.uuid4())
-    live = await http_client.send("I need to file an expense", session_id=session_id)
+    session_id, live = await a_ui_turn(http_client)
     assert live["media_type"] == "application/a2ui+json"
 
     messages = (await http_client.thread(session_id))["messages"]

@@ -311,6 +311,38 @@ python scripts/update_chart_versions.py --version 0.9.1 --directories examples
 - Rewrites only the version token after `oci://ghcr.io/yaalalabs/charts/agent-kernel --version` (and inside `CHART_VERSION="..."` in deploy scripts that reference the chart), leaving prose, shell continuations, and comment markers as they are
 - Leaves references already at the target version, and installs from a local chart path, untouched
 
+## redirect_site.py
+
+Builds the static site that keeps `kernel.yaala.ai` links working after the site moves to `openagentkernel.ai`
+(#1031). The input is a Docusaurus build of the docs site; the output is published by hand from its own repository
+with GitHub Pages. It is run once, in the cutover preparation, not by a workflow.
+
+**Usage:**
+```bash
+# The build: the github-pages artifact of a deploy-docs.yml run (it expires after one day)
+gh run download <run id> -n github-pages -D /tmp/pages
+mkdir /tmp/pages/build && tar -xf /tmp/pages/artifact.tar -C /tmp/pages/build
+
+# Write the redirect site into an empty directory, or a clone of the redirect repository (only .git may be in it)
+python scripts/redirect_site.py --build /tmp/pages/build --out <dir>
+```
+
+**Options:**
+- `--build`: The Docusaurus build (required; it must have an `index.html`)
+- `--out`: The output directory (required; empty apart from `.git`, and neither inside the build nor containing it)
+- `--new-origin`: Where visitors are sent (default: `https://openagentkernel.ai`)
+- `--old-host`: The host the site is served at, written to `CNAME` and `robots.txt` (default: `kernel.yaala.ai`)
+
+**What it does:**
+- Turns every page into a stub that sends the visitor to the same path, query and fragment on the new origin (a script, then a canonical link and a meta refresh for clients without script)
+- Makes `404.html` send any other path to the same path on the new origin
+- Copies images, `sitemap.xml` and the feed styles unchanged, so hotlinked images keep loading, and leaves out `assets/js`, `assets/css` and the search indexes
+- Adds one entry at the top of `blog/rss.xml` and `blog/atom.xml` that announces the move and links the new feed
+- Replaces `llms.txt` and `llms-full.txt` with a notice giving their new URLs, and writes `CNAME`, `.nojekyll` and `robots.txt`
+- Prints the counts of stub pages, copied files, rewritten files and files left out
+
+Tests: `cd scripts && python test_redirect_site.py`.
+
 ## Provisioning
 
 The `provision.sh` script is used to give you an idea of what should be the done before deploying the project to a cloud provider. It will check for the necessary tools and permissions, and will also check for the existence of the required resources.

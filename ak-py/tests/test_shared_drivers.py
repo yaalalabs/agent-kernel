@@ -121,7 +121,11 @@ class TestDynamoDecimalCodec:
 
         converted = DynamoDecimalCodec.to_dynamo({"price": 2.5, "nested": {"xs": [1.5, 2]}, "name": "x"})
 
-        assert converted == {"price": decimal.Decimal("2.5"), "nested": {"xs": [decimal.Decimal("1.5"), 2]}, "name": "x"}
+        assert converted == {
+            "price": decimal.Decimal("2.5"),
+            "nested": {"xs": [decimal.Decimal("1.5"), 2]},
+            "name": "x",
+        }
 
     def test_decimal_uses_the_printed_form_not_the_binary_expansion(self):
         from agentkernel.core.util.driver.dynamodb import DynamoDecimalCodec
@@ -429,6 +433,46 @@ class TestRedisCommandSurface:
         driver._client.blpop.return_value = None
         driver.blpop("k", timeout=0)
         assert driver._client.blpop.call_args.kwargs["timeout"] > 0
+
+    def test_blpop_spends_a_long_timeout_in_short_slices(self, monkeypatch):
+        """One long block outlives the client's socket read deadline (#1016)."""
+        import agentkernel.core.util.driver.redis_like as mod
+
+        now = [0.0]
+        monkeypatch.setattr(mod.time, "monotonic", lambda: now[0])
+        driver = _driver()
+        waits = []
+
+        def blpop(keys, timeout):
+            waits.append(timeout)
+            now[0] += timeout
+            return None
+
+        driver._client.blpop.side_effect = blpop
+        assert driver.blpop("k", timeout=2.5) is None
+        assert waits == [1.0, 1.0, 0.5]
+
+    def test_blpop_counts_time_spent_inside_each_command(self, monkeypatch):
+        """Command overhead is charged to the budget, so the wait cannot overrun it."""
+        import agentkernel.core.util.driver.redis_like as mod
+
+        now = [0.0]
+        monkeypatch.setattr(mod.time, "monotonic", lambda: now[0])
+        driver = _driver()
+
+        def slow_blpop(keys, timeout):
+            now[0] += 1.5
+            return None
+
+        driver._client.blpop.side_effect = slow_blpop
+        assert driver.blpop("k", timeout=2.5) is None
+        assert driver._client.blpop.call_count == 2
+
+    def test_blpop_returns_as_soon_as_a_slice_yields_a_value(self):
+        driver = _driver()
+        driver._client.blpop.side_effect = [None, (b"k", b"a1")]
+        assert driver.blpop("k", timeout=60) == "a1"
+        assert driver._client.blpop.call_count == 2
 
 
 class TestDynamoDBDriver:

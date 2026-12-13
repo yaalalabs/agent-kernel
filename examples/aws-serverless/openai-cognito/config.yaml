@@ -1,0 +1,29 @@
+logging:
+  ak:
+    level: DEBUG
+session:
+  type: redis
+  redis:
+    prefix: "ak:openai-cognito:example:"
+    url: "redis://ak-openai-serverless-dev-examples-redis.rhjs7r.0001.use2.cache.amazonaws.com:6379"
+
+secret:
+  provider:
+    type: aws_ssm
+  # prefix is injected by Terraform as AK_SECRET__PREFIX
+
+# Who may call: anyone signed in to the Cognito user pool deploy/main.tf creates, with an access token
+# issued for its app client. The authorizer Lambda validates each token: its signature against the
+# pool's public keys, its issuer, expiry, `token_use` and `client_id`. The groups a user is in arrive
+# from `cognito:groups` as the principal's groups.
+#
+# Nothing here names the pool. Terraform passes its coordinates to every Lambda as environment
+# variables, which fill in this block when the configuration loads:
+#   AK_IDENTITY__PROVIDER__COGNITO__REGION        the pool's region
+#   AK_IDENTITY__PROVIDER__COGNITO__USER_POOL_ID  the pool's id
+#   AK_IDENTITY__PROVIDER__AUDIENCE               the app client id
+identity:
+  provider:
+    type: cognito
+    cognito:
+      token_use: access   # the default; `id` accepts id tokens instead

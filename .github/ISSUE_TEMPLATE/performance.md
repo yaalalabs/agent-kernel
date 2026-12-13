@@ -6,29 +6,47 @@ labels: performance
 assignees: amithad
 ---
 
-## Performance Issue
-Describe the performance issue you're experiencing.
+## Summary
+<!-- What and why, three sentences at most. -->
 
-## Current Metrics
+## Problem
+
+### Current metrics
 - Response Time:
 - Memory Usage:
 - CPU Usage:
 - Other relevant metrics:
 
-## Expected Performance
-What performance level do you expect?
+### Expected performance
 
-## Reproduction Steps
-How can this performance issue be reproduced?
+### Reproduction steps
 
-## Environment
+### Environment
 - Open Agent Kernel Version:
 - Python Version:
 - Hardware specifications:
 - Dataset size (if applicable):
 
-## Profiling Data
-If available, attach profiling data or benchmarks.
+### Profiling data
 
-## Suggested Optimization
-Do you have any suggestions for optimization?
+## Requirements
+<!-- What must be true for the user or caller. One testable point each. -->
+- **R1:**
+
+## Design and technical requirements
+<!-- Constraints on the solution: areas touched, config, compatibility, performance, security, a known design direction. Include a suggested optimization if you have one. -->
+Spec set: required | not required (reason)
+Review stops: none | each step
+- **T1:**
+
+## Definition of done
+<!-- Each item is checkable by a command, a test or an observable result. Every requirement has at least one. -->
+- [ ] **D1:**
+- [ ] **Standard items:** tests; `make lint-check-all`; docs; dev skills; bundled skills; changelog; example; migration note
+
+## Out of scope
+
+## Open questions
+
+## References
+<!-- Related issues. The spec folder and pull requests are added as they appear. -->

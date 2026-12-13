@@ -1,12 +1,10 @@
 ---
 name: ak-dev-new-secret-provider
 description: >
-  Step-by-step guide for adding a new built-in secret provider to Open Agent Kernel's secret-resolution
-  capability (beyond env, aws_ssm and kubernetes). Use this skill when you need a new managed secret store
-  (e.g. AWS Secrets Manager, Azure Key Vault, GCP Secret Manager, HashiCorp Vault) addressable by a
-  short `secret.provider.type` name. Covers the SecretProvider contract, addressing, factory
-  registration, configuration, optional dependencies, the SecretProviderContract test suite,
-  deployment IAM wiring, and docs.
+  Step-by-step guide for adding a new built-in secret provider to Open Agent Kernel's
+  secret-resolution capability (beyond env, aws_ssm and kubernetes). Use this skill when you need a
+  new managed secret store (e.g. AWS Secrets Manager, Azure Key Vault, GCP Secret Manager, HashiCorp
+  Vault) addressable by a short `secret.provider.type` name.
 license: Apache-2.0
 metadata:
   author: yaalalabs
@@ -19,7 +17,7 @@ This guide walks through adding a built-in provider to the secret-resolution cap
 (`ak-py/src/agentkernel/secret/`). Use `AWSSMSecretProvider`
 (`ak-py/src/agentkernel/secret/providers/aws_ssm.py`) as the reference implementation, since it is
 the only built-in that talks to a remote store. The `ak-dev-architecture` skill's *Secret
-Resolution* section covers the manager, cache and resolution order this guide builds on.
+Resolution* file (`references/secrets.md`) covers the manager, cache and resolution order this guide builds on.
 
 ## Existing Providers
 
@@ -172,7 +170,7 @@ real value into state.
 
 - `docs/docs/advanced/secrets.md`: a `### <name>` subsection under *Providers* (addressing, IAM,
   extra, failure behavior) and the new value in the `secret.provider.type` row.
-- `ak-dev-architecture/SKILL.md`, *Secret Resolution*: add the provider to the **Providers** bullet
+- `ak-dev-architecture/references/secrets.md` (*Secret Resolution*): add the provider to the **Providers** bullet
   and the factory mapping.
 - `ak-py/README.md`: the extra, if new.
 - The bundled `ak-cloud-deploy` skill (`ak-py/src/agentkernel/skills/ak-cloud-deploy/SKILL.md`), if
@@ -199,4 +197,4 @@ real value into state.
 - [ ] Docs: `docs/docs/advanced/secrets.md`, architecture skill, `ak-py/README.md`
 - [ ] Landing page inventories: an integration item with role `Secrets` under a name no other item uses (`HomeSections/integrations.data.tsx`), the Secret resolution capability's summary (`docs/src/pages/features.tsx`)
 - [ ] `cd ak-py && uv run pytest tests/test_secret_*.py` and `make lint-check-all` clean
-- [ ] Changelog fragment `changelog.d/<issue>.added.md` (`+<short-slug>.added.md` when the PR has no issue; `.breaking.md` only when existing code, config or deployments stop working), written for users with `ak-dev-sync-changelog-from-branch`
+- [ ] Changelog fragment `changelog.d/<issue>.added.md` (`.breaking.md` only when existing code, config or deployments stop working), written for users with `ak-dev-sync-changelog-from-branch`

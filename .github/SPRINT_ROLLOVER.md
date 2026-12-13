@@ -6,10 +6,10 @@ does for the [Open Agent Kernel project board](https://github.com/orgs/yaalalabs
 
 1. creates the new iteration on the board's **Iteration** field, or uses it if an iteration with that
    name already exists;
-2. moves every `yaalalabs/agent-kernel` issue and draft item in the previous iteration that is not
+2. moves every issue of this repository and every draft item in the previous iteration that is not
    `Done` or `Canceled` into the new iteration. Only the Iteration field changes; Status and everything
    else stay as they are;
-3. closes every open `yaalalabs/agent-kernel` issue on the board whose Status is `Done` (reason
+3. closes every open issue of this repository on the board whose Status is `Done` (reason
    *completed*) or `Canceled` (reason *not planned*);
 4. puts back any Status that the board's "Item closed" automation changed when step 3 closed the issue
    (see [Status restore after closing](#status-restore-after-closing)).
@@ -83,7 +83,7 @@ The workflow job runs these steps on `ubuntu-latest`:
 2. **Set up Python 3.12.**
 3. **Run the unit tests** (`.github/scripts/tests/test_start_new_iteration.py`). If any test fails,
    the job stops here and the board is never touched.
-4. **Mint a GitHub App token** from the org's `agent-kernel-ci` App, scoped to `yaalalabs/agent-kernel`
+4. **Mint a GitHub App token** from the organization's CI App (`APP_ID`, `APP_PRIVATE_KEY`), scoped to this repository
    (see [Prerequisite](#prerequisite-github-app-permissions)).
 5. **Run [`scripts/start_new_iteration.py`](scripts/start_new_iteration.py)** with the inputs passed as
    environment variables and turned into CLI arguments.
@@ -132,7 +132,7 @@ The first write error that survives the retries stops the remaining writes (see
 
 ## Which items it touches
 
-Only issues in `yaalalabs/agent-kernel` and draft items. Pull requests, issues from other repos, and
+Only issues in this repository (`PROJECT_REPOSITORY`) and draft items. Pull requests, issues from other repos, and
 hidden ("redacted") items the token cannot read are ignored by every step: not moved, not closed, not
 listed. An org project can hold items from any repo in the org; linking a repo to the board only sets
 a default. Archived items are never returned by the API, so no step sees them.
@@ -227,7 +227,7 @@ move to `Done`.
 5. If a Status changed (e.g. `Canceled` → `Done`), it sets it back to the noted Status. An issue whose
    Status did not change (every `Done` one) is left alone.
 
-Every Status set back is listed in the job summary (e.g. `yaalalabs/agent-kernel#658: Done → Canceled`).
+Every Status set back is listed in the job summary (e.g. `<owner>/agent-kernel#658: Done → Canceled`).
 
 **It runs even when closing fails part-way.** If closing an issue fails, the remaining issues are not
 closed, but the restore still runs for the issues already closed, and then the run fails. The issue
@@ -339,7 +339,7 @@ Two runs never interleave: the workflow uses `concurrency: start-new-iteration` 
 **Not done by this workflow:**
 
 - moving items left in iterations older than the previous one (they are not moved or reported);
-- pull requests, and issues outside `yaalalabs/agent-kernel`;
+- pull requests, and issues outside this repository;
 - pulling backlog (no-iteration) items into the sprint;
 - shortening or editing existing iterations;
 - closing issues in real time when their Status changes (that would need a webhook-driven App or a
@@ -393,9 +393,9 @@ at start that the fields and status options exist.
 
 | Variable | Value | Meaning |
 | --- | --- | --- |
-| `PROJECT_OWNER` | `yaalalabs` | Org that owns the board |
+| `PROJECT_OWNER` | `${{ github.repository_owner }}` | Org that owns the board |
 | `PROJECT_NUMBER` | `3` | Project number |
-| `PROJECT_REPOSITORY` | `yaalalabs/agent-kernel` | The only repo whose issues are in scope |
+| `PROJECT_REPOSITORY` | `${{ github.repository }}` | The only repo whose issues are in scope |
 | `ITERATION_FIELD` | `Iteration` | Iteration field name |
 | `STATUS_FIELD` | `Status` | Single-select Status field name |
 | `DONE_STATUS` | `Done` | Status meaning finished (closed as *completed*) |
@@ -411,7 +411,7 @@ API calls use a token minted from the org's `agent-kernel-ci` GitHub App (`secre
 
 - Organization → **Projects: Read and write** (create iterations, move items, restore Statuses);
 - Repository → **Issues: Read and write** (close issues);
-- to be installed on `yaalalabs/agent-kernel`.
+- to be installed on this repository.
 
 As of 2026-10-04 the App had only `contents: write`, `metadata: read`, `pull_requests: write` and
 `workflows: write`. An org owner adds the two permissions in the App settings, then accepts them on the

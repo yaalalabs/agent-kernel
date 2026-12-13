@@ -873,26 +873,17 @@ Configure queue-backed and serverless execution behavior.
 
 - **Execution Mode**
   - **Field**: `execution.mode`
-  - **Options**: `rest_sync`, `rest_async`, `async`, `realtime`
-  - **Default**: `None` (runs as `rest_sync`)
-  - **Description**: How a request is invoked: `rest_sync` (REST, wait for the reply), `rest_async`
-    (REST, submit then poll), `async` (WebSocket only), `realtime` (persistent realtime sockets, e.g.
+  - **Options**: `rest`, `rest_streaming`, `rest_polling`, `websocket`, `websocket_streaming`, `realtime`
+  - **Default**: `None` (runs as `rest`)
+  - **Description**: How a request is invoked and how its reply is delivered: `rest` (REST, one JSON
+    reply), `rest_streaming` (REST, SSE chunks), `rest_polling` (REST, submit then poll), `websocket` (one
+    WebSocket message per reply), `websocket_streaming` (one WebSocket message per chunk), `realtime` (persistent realtime sockets, e.g.
     the LiveKit voice gateway). `stream` was removed and fails at config load with `AKConfigError`:
-    set `mode: rest_sync` with `message_type: delta` for SSE over REST, or `mode: async` with
-    `message_type: delta` for chunks over WebSocket
+    set `mode: rest_streaming` for SSE over REST, or `mode: websocket_streaming` for
+    chunks over WebSocket. AWS Lambda refuses `rest_streaming` (at `terraform plan` and at REST router
+    init): use `websocket_streaming` there. On ECS queue mode, `rest_streaming` needs a Redis or
+    Valkey response store
   - **Environment Variable**: `AK_EXECUTION__MODE`
-
-- **Message Type**
-  - **Field**: `execution.message_type`
-  - **Options**: `complete`, `delta`
-  - **Default**: `None` (resolves to `delta` for `realtime`, `complete` otherwise)
-  - **Description**: How much of the reply each delivered message carries. `complete` sends the whole
-    reply in one message (JSON under `rest_sync`, one `CHAT_RESPONSE` under `async`); `delta` sends one
-    message per chunk (SSE under `rest_sync`, one `STREAM_CHUNK` per chunk ending with `done: true`
-    under `async`). `rest_async` + `delta` and `realtime` + `complete` fail at config load. AWS
-    Lambda (REST router init) and ECS queue mode (`terraform plan`) refuse `rest_sync` + `delta`;
-    use `async` + `delta` there
-  - **Environment Variable**: `AK_EXECUTION__MESSAGE_TYPE`
 
 - **Queues**
   - **Field**: `execution.queues`
@@ -1309,8 +1300,8 @@ on the queue pipeline rather than inside the SSE request; same routes and events
 start unless the configured stores can serve a run from the runner process.
 `AGUIRequestHandler` refuses to construct without an `identity` block and answers an anonymous request
 with a 401, since AG-UI runs agents on a caller's behalf and has no anonymous mode. Only agents whose runner declares
-`supports_streaming = True` are reachable (currently OpenAI Agents SDK, LangGraph, Google ADK, Pydantic AI
-and Microsoft Agent Framework — not CrewAI or Smolagents). See `examples/api/agui`.
+`supports_streaming = True` are reachable (currently every built-in adapter: OpenAI Agents SDK, LangGraph, Google ADK,
+Pydantic AI, Microsoft Agent Framework, Claude Agent SDK, CrewAI and Smolagents). See `examples/api/agui`.
 
 - **Agents reachable**: every streaming-capable agent, unless its descriptor's `surfaces` leaves `agui` out (see
   [Agent Registry Configuration](#agent-registry-configuration)). The `agui.agents` list and `AK_AGUI__AGENTS`
@@ -1352,7 +1343,7 @@ Labels a JSON reply as [A2UI](https://a2ui.org/) so a client receives the docume
 its format named, instead of a JSON string it has to parse a second time. OAK supplies the
 media type and nothing else — the component catalog belongs in your agent's instructions, because it
 has to match the components your frontend implements. The block does not reach a streamed run
-(`execution.message_type: delta`) or an agent configured with a framework `output_type`; both are told to
+(a streaming `execution.mode`) or an agent configured with a framework `output_type`; both are told to
 write their own post-hook. See `examples/api/a2ui-openai`.
 
 - **Enabled**
@@ -1575,7 +1566,7 @@ Configure input and output guardrails to validate agent requests and responses f
   - **Model**
     - **Field**: `guardrail.input.model`
     - **Default**: `gpt-6-luna`
-    - **Description**: LLM model to use for guardrail validation (OpenAI only)
+    - **Description**: Not used by the built-in OpenAI guardrail, whose checks take their models from the config_path file; left for custom guardrails
     - **Environment Variable**: `AK_GUARDRAIL__INPUT__MODEL`
 
   - **ID**
@@ -1613,7 +1604,7 @@ Configure input and output guardrails to validate agent requests and responses f
   - **Model**
     - **Field**: `guardrail.output.model`
     - **Default**: `gpt-6-luna`
-    - **Description**: LLM model to use for guardrail validation (OpenAI only)
+    - **Description**: Not used by the built-in OpenAI guardrail, whose checks take their models from the config_path file; left for custom guardrails
     - **Environment Variable**: `AK_GUARDRAIL__OUTPUT__MODEL`
 
   - **ID**
@@ -1915,11 +1906,9 @@ export AK_TEST__LLM__EMBEDDING_MODEL=text-embedding-3-small
 # Guardrails configuration
 export AK_GUARDRAIL__INPUT__ENABLED=false
 export AK_GUARDRAIL__INPUT__TYPE=openai
-export AK_GUARDRAIL__INPUT__MODEL=gpt-6-luna
 export AK_GUARDRAIL__INPUT__CONFIG_PATH=/path/to/guardrails_input.json
 export AK_GUARDRAIL__OUTPUT__ENABLED=false
 export AK_GUARDRAIL__OUTPUT__TYPE=openai
-export AK_GUARDRAIL__OUTPUT__MODEL=gpt-6-luna
 export AK_GUARDRAIL__OUTPUT__CONFIG_PATH=/path/to/guardrails_output.json
 # Walled AI guardrails
 export WALLED_API_KEY=your-walledai-api-key
@@ -1981,7 +1970,7 @@ thread: # optional; configures Conversation Thread Support (enabled by mounting 
     ttl: 2592000
     prefix: "ak:thread:"
 execution:
-  mode: rest_sync
+  mode: rest
   queues:
     type: sqs # in_memory | sqs | kafka | nats | servicebus, or a dotted path to a QueueTransport subclass — mandatory whenever this block is declared
     input:
@@ -2323,5 +2312,5 @@ SPDX-License-Identifier: Apache-2.0
 
 ## Contributing
 
-Contributions are welcome! Please feel free to submit a Pull Request.
+Contributions are welcome. Every change starts from a GitHub issue: [CONTRIBUTING.md](https://github.com/yaalalabs/agent-kernel/tree/develop/CONTRIBUTING.md) covers the workflow from the issue to the pull request.
 

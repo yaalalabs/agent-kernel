@@ -134,9 +134,9 @@ def _make_inbound(platform: str) -> InboundAdapter:
 
 @pytest.fixture(autouse=True)
 def _environment(monkeypatch):
-    """A deployment LambdaWebhookHost accepts: rest_async on sqs, with the base-path variables set."""
+    """A deployment LambdaWebhookHost accepts: rest_polling on sqs, with the base-path variables set."""
     monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
-    monkeypatch.setenv("AK_EXECUTION__MODE", "rest_async")
+    monkeypatch.setenv("AK_EXECUTION__MODE", "rest_polling")
     monkeypatch.setenv("AK_EXECUTION__QUEUES__TYPE", "sqs")
     for key, value in BASE_PATH_ENV.items():
         monkeypatch.setenv(key, value)
@@ -299,7 +299,7 @@ class TestGuards:
 
         assert "execution.queues.type" in str(excinfo.value)
 
-    @pytest.mark.parametrize("mode", ["async", None])
+    @pytest.mark.parametrize("mode", ["websocket", "websocket_streaming", "realtime", None])
     def test_a_websocket_or_unset_mode_is_refused(self, monkeypatch, mode):
         if mode is None:
             monkeypatch.delenv("AK_EXECUTION__MODE")
@@ -307,22 +307,24 @@ class TestGuards:
             monkeypatch.setenv("AK_EXECUTION__MODE", mode)
         AKConfig._reset()
 
-        with pytest.raises(AKConfigError, match="rest_sync or rest_async"):
+        with pytest.raises(AKConfigError, match="rest or rest_polling"):
             _host(_handler())
 
-    def test_a_delta_message_type_is_refused(self, monkeypatch):
-        """Platform adapters deliver whole messages, so webhooks never take chunked replies."""
-        monkeypatch.setenv("AK_EXECUTION__MODE", "rest_sync")
-        monkeypatch.setenv("AK_EXECUTION__MESSAGE_TYPE", "delta")
+    def test_a_streaming_mode_is_refused(self, monkeypatch):
+        """Platform adapters deliver whole messages, so webhooks never take chunked replies.
+
+        One allowed-names list does what two checks used to: the streaming modes are simply
+        absent from it (#1045).
+        """
+        monkeypatch.setenv("AK_EXECUTION__MODE", "rest_streaming")
         AKConfig._reset()
 
-        with pytest.raises(AKConfigError, match="message_type complete only"):
+        with pytest.raises(AKConfigError, match="rest or rest_polling"):
             _host(_handler())
 
-    @pytest.mark.parametrize("mode", ["rest_sync", "rest_async"])
-    def test_a_rest_mode_with_complete_replies_is_hosted(self, monkeypatch, mode):
+    @pytest.mark.parametrize("mode", ["rest", "rest_polling"])
+    def test_a_whole_reply_rest_mode_is_hosted(self, monkeypatch, mode):
         monkeypatch.setenv("AK_EXECUTION__MODE", mode)
-        monkeypatch.setenv("AK_EXECUTION__MESSAGE_TYPE", "complete")
         AKConfig._reset()
 
         _host(_handler())

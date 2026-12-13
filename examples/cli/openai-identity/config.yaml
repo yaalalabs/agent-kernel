@@ -1,0 +1,11 @@
+# Who may use the CLI. The static provider maps one credential to one principal. The credential VALUE
+# is not written here: DEMO_TOKEN names a secret the secret capability resolves when the CLI starts
+# (an environment variable by default). Pass that same value to the CLI as the token.
+identity:
+  provider:
+    type: static
+    static:
+      principals:
+        DEMO_TOKEN:
+          subject: demo-user
+          groups: [ops]

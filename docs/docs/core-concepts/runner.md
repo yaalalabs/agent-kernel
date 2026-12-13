@@ -58,7 +58,7 @@ class Runner(ABC):
 
     @abstractmethod
     async def stream(self, agent: "Agent", session: Session, requests: list[AgentRequest]) -> AsyncGenerator[StreamEvent, None]:
-        """Yield AK stream events for streaming execution (execution.message_type: delta)."""
+        """Yield AK stream events for streaming execution (a streaming execution.mode)."""
 ```
 
 - `run()` takes a **list of typed requests** (`AgentRequestText`, `AgentRequestImage`, `AgentRequestFile`, `AgentRequestAny`), not a raw prompt string, and returns an `AgentReply`.
@@ -74,8 +74,8 @@ class Runner(ABC):
 | `PydanticAIRunner` | Pydantic AI | ✅ (`run_stream_events`) |
 | `ClaudeRunner` | Claude Agent SDK | ✅ (partial messages) |
 | `MAFRunner` | Microsoft Agent Framework | ✅ (`agent.run(..., stream=True)`) |
-| `CrewAIRunner` | CrewAI | ❌ raises `NotImplementedError` |
-| `SmolagentsRunner` | Smolagents | ❌ raises `NotImplementedError` |
+| `CrewAIRunner` | CrewAI | ✅ (`kickoff_async` with `stream=True`) |
+| `SmolagentsRunner` | Smolagents | ✅ (`run(..., stream=True)`) |
 
 Each runner follows the same shape internally:
 
@@ -131,7 +131,7 @@ per-framework truncation behavior, see each framework's page for streaming fidel
 
 ## Streaming Execution
 
-When `execution.message_type: delta` is configured, the pipeline calls `Runner.stream()` instead of `run()`:
+When a streaming `execution.mode` is configured, the pipeline calls `Runner.stream()` instead of `run()`:
 
 ```python
 async for event in runner.stream(agent, session, requests):
@@ -150,9 +150,8 @@ async for chunk in service.stream_multi(requests):
 
 `delta` is populated only when `chunk.event` is a `TextDelta`, so a plain-text consumer can keep
 concatenating `delta` unchanged; a consumer that wants tool calls, reasoning, or message/step
-boundaries reads the full `event`. Frameworks without native token streaming (CrewAI, Smolagents)
-declare `supports_streaming = False` and raise `NotImplementedError` from `stream()`; use the default
-synchronous mode (or `rest_sync` on AWS) with those frameworks.
+boundaries reads the full `event`. Every built-in adapter implements native token streaming; the
+per-adapter mapping details differ, so check each framework's page for fidelity notes.
 
 ## Realtime Runners
 
@@ -331,9 +330,9 @@ session. A factory that raises, returns a non-mapping or names a reserved key fa
 a framework error does: a user-facing error reply in `run`, a propagated exception in `stream`.
 Nothing is cached, so the failure repeats until the factory is fixed.
 
-**Progress: two paths.** With `execution.message_type: delta`, [`PostHook.on_stream_event`](../integrations/hooks.md#streaming-hooks-on_stream_event)
+**Progress: two paths.** With a streaming `execution.mode`, [`PostHook.on_stream_event`](../integrations/hooks.md#streaming-hooks-on_stream_event)
 sees OAK's framework-agnostic `StreamEvent`s for whatever the adapter maps. Native hooks
-through run options work in **any** mode, including `rest_sync`, and expose the framework's full
+through run options work in **any** mode, including `rest`, and expose the framework's full
 lifecycle (LLM start, agent start, handoffs). A native hook's callbacks run inside the OAK
 run, so `Session.current()` and `Agent.current()` resolve in them; a hook instance declared once at
 load time therefore needs no per-request plumbing. It is shared by every concurrent run of that
@@ -379,7 +378,7 @@ except Exception as e:
 
 - Runners execute framework-specific agent logic and expose both `run()` and `stream()`
 - Each framework has its own Runner implementation
-- OpenAI Agents SDK, LangGraph, Google ADK, Pydantic AI, Microsoft Agent Framework, and the Claude Agent SDK support native token streaming (as OAK `StreamEvent`s); the CrewAI and Smolagents adapters do not implement it yet
+- All built-in adapters (OpenAI Agents SDK, CrewAI, LangGraph, Google ADK, Smolagents, Pydantic AI, Microsoft Agent Framework, Claude Agent SDK) support native token streaming as OAK `StreamEvent`s
 - Runners convert typed requests/replies and manage framework session state
 - Runners inject the reserved `framework_context` into the native call and write the produced state back on success (fidelity varies per framework)
 - Always use async/await, and prefer `Runtime.run()`/`AgentService` over calling runners directly

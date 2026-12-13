@@ -370,6 +370,70 @@ def purge_gcp_orphan_firestore(deploy_path: Path) -> None:
     )
 
 
+def _identity_platform_absent(error: urllib.error.HTTPError) -> bool:
+    """Whether an Identity Toolkit admin API error says the project has no Identity Platform.
+
+    Two answers do: a 404 for the configuration (the provider reads it the same way), and a 403 whose reason is
+    SERVICE_DISABLED, which the API answers while it is still off (the example enables it). Any other error (a 401,
+    another 403, a 429, a 5xx) says nothing either way.
+    """
+    if error.code == 404:
+        return True
+    if error.code != 403:
+        return False
+    try:
+        details = json.loads(error.read() or b'{}').get('error', {}).get('details', [])
+    except (ValueError, AttributeError, OSError):
+        return False
+    return any(isinstance(d, dict) and d.get('reason') == 'SERVICE_DISABLED' for d in details)
+
+
+def gcp_identity_platform_env(deploy_path: Path) -> dict | None:
+    """TF_VAR_identity_platform_enabled=true when the example declares the variable and its project has Identity Platform.
+
+    Identity Platform is enabled once per project and never disabled: google_identity_platform_config's delete only
+    drops it from the state, and enabling it again fails ("Identity Platform has already been enabled for this
+    project"). An example that declares identity_platform_enabled imports the configuration when it is true. The
+    Identity Toolkit admin API is asked for the configuration with the job's gcloud credentials, as the provider reads
+    it. Returns the variable when the configuration comes back, {} when the answer is that there is none (or the
+    example declares no such variable), and None, with a warning, when it could not tell: the caller asks again
+    before its next attempt.
+    """
+    variables = deploy_path / 'variables.tf'
+    if not variables.exists() or 'variable "identity_platform_enabled"' not in variables.read_text():
+        return {}
+    project = _read_tfvar(deploy_path, 'project_id')
+    if not project:
+        print("::warning::Could not resolve project_id from terraform.tfvars; leaving identity_platform_enabled unset")
+        return None
+    try:
+        token = subprocess.run(['gcloud', 'auth', 'print-access-token'],
+                               check=True, capture_output=True, text=True).stdout.strip()
+    except (subprocess.CalledProcessError, FileNotFoundError) as e:
+        print(f"::warning::Could not get a gcloud access token ({e}); leaving identity_platform_enabled unset")
+        return None
+    request = urllib.request.Request(
+        f"https://identitytoolkit.googleapis.com/admin/v2/projects/{project}/config",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30):
+            pass
+    except urllib.error.HTTPError as e:
+        if _identity_platform_absent(e):
+            print(f"Identity Platform is not enabled on {project} (HTTP {e.code}): Terraform enables it", flush=True)
+            return {}
+        print(f"::warning::Could not tell whether Identity Platform is enabled on {project} (HTTP {e.code}); "
+              "leaving identity_platform_enabled unset, so the apply fails if it is")
+        return None
+    except (urllib.error.URLError, OSError) as e:
+        print(f"::warning::Could not ask whether Identity Platform is enabled on {project} ({e}); "
+              "leaving identity_platform_enabled unset, so the apply fails if it is")
+        return None
+    print(f"Identity Platform is already enabled on {project}: Terraform imports its configuration", flush=True)
+    return {'TF_VAR_identity_platform_enabled': 'true'}
+
+
 def sweep_azure_orphan_container_env(deploy_path: Path, tf_env: dict) -> None:
     """Self-heal a Container Apps environment that exists in Azure but not in terraform state.
 
@@ -524,6 +588,11 @@ def deploy_gcp_resources(path: str, deploy_dir: str = 'deploy', vpc_id: str = No
 
     max_attempts = 3
     for attempt in range(1, max_attempts + 1):
+        # Asked before every attempt, so an answer that could not be had gets another chance. A retry after an attempt
+        # that created or imported the configuration finds it in the state, where the import does nothing.
+        identity_platform = gcp_identity_platform_env(deploy_path)
+        if identity_platform is not None:
+            tf_env.update(identity_platform)
         adopt_gcp_orphan_firestore(deploy_path, tf_env)
         if run_command(
             ['./deploy.sh', 'local'],

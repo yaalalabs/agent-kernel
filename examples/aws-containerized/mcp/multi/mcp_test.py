@@ -40,13 +40,14 @@ async def mcp_client():
 
 @pytest.mark.asyncio
 async def test_call_api(mcp_client: MCPHttpClient):
-    response = await mcp_client.send("Who won the 1996 cricket world cup?, answer with only the country name")
-    Test.compare(response, ["Sri Lanka"])
+    prompt = "Who won the 1996 cricket world cup?, answer with only the country name"
+    response = await mcp_client.send(prompt)
+    Test.compare(response, ["Sri Lanka"], user_input=prompt)
 
-    response = await mcp_client.send(
-        "Which countries hosted the tournament?, answer with only the country names and make sure to mention all the contries that hosted this tournament"
-    )
-    Test.compare(response, ["Sri Lanka, India and Pakistan"])
+    prompt = "Who captained that team? Answer with only the captain's name."
+    response = await mcp_client.send(prompt)
+    Test.compare(response, ["Arjuna Ranatunga"], user_input=prompt)
 
-    response = await mcp_client.send("What protocols are supported by Agent Kernel?", tool="agent_kernel_knowledge")
-    Test.compare(response, ["Agent Kernel supports both MCP and A2A"])
+    prompt = "What protocols are supported by Agent Kernel?"
+    response = await mcp_client.send(prompt, tool="agent_kernel_knowledge")
+    Test.compare(response, ["Agent Kernel supports both MCP and A2A"], user_input=prompt)

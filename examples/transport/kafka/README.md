@@ -90,7 +90,7 @@ permanently failed record can only be preserved if its DLQ already exists.
 uv run pytest -s
 ```
 
-The suite brings the stack up, starts both processes, exercises `rest_sync` including a
+The suite brings the stack up, starts both processes, exercises `rest` including a
 multi-turn session, checks that both topics carry traffic with the `request_id` header, and then
 feeds the runner a record it cannot parse to prove the retry and dead-letter path works against a
 real broker: retried up to `max_receive_count`, routed to `agent-input.dlq` with an `ak-error`
