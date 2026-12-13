@@ -1,7 +1,7 @@
 # #915: AWS ECS benchmark host (`ecs`, WebSocket), implementation spec
 
 - **Issues:** #915
-- **Follows:** `design.md`, in review
+- **Follows:** `design.md`, approved
 - **Readers:** the agent that implements it, then a maintainer spot-checking.
 
 How [design.md](design.md) is built. There are five parts:
@@ -29,7 +29,6 @@ ak-deployment/ak-aws/containerized/
 └── modules/rest-service/main.tf           # module "ecs_service": propagate_tags = "SERVICE"
 changelog.d/
 ├── 915.changed.md                         # the module change
-├── 915.changed.1.md                       # ak-bench max_cooldown_s default
 └── 915.added.md                           # the ecs host
 benchmark/
 ├── ak-bench.example.yaml                  # fetchers.aws.ecs_api; max_cooldown_s comment
@@ -45,12 +44,11 @@ benchmark/
 │       ├── resources/ecs_container_insights.py    # NEW EcsContainerInsightsResourceFetcher
 │       └── resources/cloudwatch_metric.py         # NEW CloudWatchMetricResourceFetcher (not bound)
 ├── app/
-│   ├── pyproject.toml                     # rest_service extra; agentkernel pin moves (DD3)
+│   ├── pyproject.toml                     # rest_service extra
 │   ├── README.md                          # the ECS entry files
 │   └── deploy/
 │       ├── README.md                      # folder tree: aws/ecs/websocket/
 │       └── aws/
-│           ├── lambda/websocket/          # main.tf registry source, deploy.sh guard removed (DD3)
 │           └── ecs/websocket/             # NEW
 │               ├── README.md
 │               ├── providers.tf  variables.tf  main.tf  outputs.tf  terraform.tfvars  .terraform.lock.hcl
@@ -101,7 +99,7 @@ All per-deployment files live under `W = $AK_BENCH_OUTPUT/ecs/`:
 
 - `TF_PLUGIN_CACHE_DIR` and the committed `.terraform.lock.hcl` work as on Lambda (914 spec, "Working files"). The lock
   file is made with `terraform providers lock -platform=linux_amd64 -platform=darwin_arm64 -platform=darwin_amd64`
-  after `main.tf` points at the release (DD3).
+  (with the local module source, as on Lambda).
 
 #### Inputs (`terraform_env.sh`)
 
@@ -148,8 +146,9 @@ tf_init() {
 
 1. `source ./terraform_env.sh`; `TARGET=(--python-platform x86_64-manylinux_2_34 --python-version 3.12)` (the
    images are `linux/amd64` with Python 3.12; the `ecr` module builds with `platform = "linux/amd64"`).
-2. `AK_REQUIREMENT` and `BUILD_AK_LOCAL`, as in `lambda/websocket/deploy.sh:75-85`, without the
-   `--build-ak-local` guard of `:76-77` (the pinned release has the mode names after DD3).
+2. `BUILD_AK_LOCAL`, the `--build-ak-local` guard and `AK_REQUIREMENT`, as in `lambda/websocket/deploy.sh:55-65`.
+   The guard's message: `the ecs websocket deployment needs --build-ak-local until an agentkernel release has
+   execution.mode websocket and TRACE` (DD3: the pinned 0.10.2 refuses both).
 3. `create_image_folder <entry>` for `rest_service`, then `agent_runner`. Each one runs from `benchmark/app/`
    (`pushd ../../../..`):
    - `rm -rf "$W/dist_<entry>"`; `mkdir -p "$W/dist_<entry>/app"`;
@@ -262,8 +261,8 @@ locals {
 }
 
 module "ak" {
-  source  = "yaalalabs/ak-containerized/aws"
-  version = "<AK_RELEASE>" # design DD3: the first release with execution_mode "websocket" and propagate_tags
+  # The repo's module, not the registry release: 0.10.2 has no websocket execution_mode and no propagate_tags (design DD3)
+  source = "../../../../../../ak-deployment/ak-aws/containerized"
 
   providers = { aws = aws, docker = docker }
 
@@ -323,10 +322,8 @@ resource "aws_ssm_parameter" "openai_api_key" {
 }
 ```
 
-- `<AK_RELEASE>` is the module release that ships #1045 and this issue's `propagate_tags`. It is expected to be
-  `0.11.0`, because `changelog.d/1045.breaking.md` makes it a minor release after `0.10.2`. The implementer writes the
-  real tag. The same tag goes into the Lambda folder, and the matching `agentkernel` version goes into
-  `benchmark/app/pyproject.toml` (see "Lambda folder and app pin").
+- The local path is six levels up, as in `lambda/websocket/main.tf:61`. Moving to a registry release later is done by
+  hand, out of this issue (DD3).
 - The queues are FIFO (`modules/queues/main.tf:13,45`); there is no setting for it. `receive_wait_time_seconds`,
   `max_message_size` and the max receive counts keep the module's defaults. They don't change how the benchmark
   behaves, because there is no DLQ.
@@ -423,17 +420,6 @@ if __name__ == "__main__":
   `[project.optional-dependencies]`, then run `uv lock` in `benchmark/app/`. `agent_runner` stays
   `agentkernel[aws,openai]`.
 
-#### Lambda folder and app pin (DD3)
-
-These are done in the same iteration as the release:
-
-- `benchmark/app/pyproject.toml:8`: `agentkernel==<the agentkernel release with TRACE and the #1045 names>`; `uv lock`.
-- `lambda/websocket/main.tf`: `source = "yaalalabs/ak-serverless/aws"`, `version = "<AK_RELEASE>"`, in place of the
-  local path. The comment `# The repo's module, not the registry release: ...` is deleted.
-- `lambda/websocket/deploy.sh:76-77`: the `--build-ak-local` guard is deleted.
-- `lambda/websocket/README.md:51-53`: the note about needing `--build-ak-local` is deleted.
-- `lambda/websocket/.terraform.lock.hcl` is regenerated if the registry module needs other providers.
-
 #### Folder `README.md`
 
 The folder's README covers these points:
@@ -444,7 +430,8 @@ The folder's README covers these points:
 - **What the folder sets:** the sizes, the scaling and the queue settings (DD8 and DD9, with the 60 s scale-in
   cooldown and the reason for it), the `batch_size × max delay < 360` rule, the hashed `prefix` (DD5), and the
   optional `TF_VAR_vpc_id` / `TF_VAR_private_subnet_ids`.
-- **Running a benchmark:** set `step_run.after_all_steps_wait_s` to at least 300 and keep `max_cooldown_s` at 1800.
+- **Running a benchmark:** pass `--build-ak-local` (required for now, DD3); set `step_run.after_all_steps_wait_s` to
+  at least 300 and keep `max_cooldown_s` at 1800.
   Run `after-all-steps` before `finish`.
 - **Left after teardown:** nothing. `destroy.sh` deletes the Container Insights log group and takes about 5 minutes
   more for it.
@@ -671,8 +658,8 @@ HOSTS: dict[str, Host] = {
   - `ak-dev-bench-new-fetcher`: `CloudWatchMetricResourceFetcher` sits beside `CloudWatchMetricScalingInfoFetcher` as
     the generic metric fetcher (`:22-23`, `:154`).
 - `docs/specs/786-benchmark-system/design.md`: the R1, R5, R6, R7 and R9 answers, after the first run (D9).
-- `changelog.d/915.changed.1.md`: "ak-bench: `step_run.max_cooldown_s` defaults to 1800 s (30 min), down from 2700 s.
-  Set it in `ak-bench.yaml` to keep the old value."
+- No changelog fragment for the `max_cooldown_s` default: `ak-bench` is not released yet (`changelog.d/912.added.md`
+  is pending), so no user has the old default.
 - `changelog.d/915.added.md`: "ak-bench: the `ecs` host benchmarks AK on ECS Fargate with SQS queue mode over
   WebSocket. It records worker counts from the ECS API and per-task CPU / memory from Container Insights."
 - **Unchanged:** the rest of `run/`, `results/`, `fetchers/core/`, `load/`, every #914 fetcher, `ak-py/`, the
@@ -688,13 +675,13 @@ HOSTS: dict[str, Host] = {
   - `step_run.max_cooldown_s` defaults to 1800, down from 2700. A file that sets it keeps its value;
   - `fetchers.aws.ecs_api` is a new accepted name, because it is now a fetcher name (`config.py:77-80`);
   - `host_settings.ecs` keys go to `deploy.sh` and are ignored there.
-- **`benchmark/app/pyproject.toml`:** a new `rest_service` extra, and the `agentkernel` pin (DD3).
+- **`benchmark/app/pyproject.toml`:** a new `rest_service` extra. The `agentkernel` pin stays 0.10.2 (DD3).
 
 ### Behavioural changes
 
 1. **`HostRegistry.names()` returns `["lambda", "ecs"]`.** With no `--host` and no `hosts` in the config, `ak-bench
-   run` deploys both. This is intended: ECS is the second built-in host. Until `<AK_RELEASE>` is out, the `ecs`
-   deployment of such a run fails at `terraform init`, so runs before the release pass `--host lambda`.
+   run` deploys both. This is intended: ECS is the second built-in host. Like Lambda, it needs `--build-ak-local`
+   for now (DD3).
 2. **`step_run.max_cooldown_s` defaults to 1800 s instead of 2700 s,** for every host. This is intended and was
    decided 2026-12-13. On Lambda, the cool-down already ends when the queues are empty.
 3. **Tier panels draw `rest_service` first.** No other deployment has that tier, so nothing else moves.
@@ -755,7 +742,7 @@ HOSTS: dict[str, Host] = {
 | Failure | Where it surfaces |
 |---|---|
 | Delay rule broken, or `OPENAI_API_KEY` missing for a real-agent run | `terraform apply` fails at plan with the validation message, and nothing is created |
-| `<AK_RELEASE>` not published yet | `terraform init` fails with "no available releases match"; `destroy.sh` fails the same way. That is expected before the release (DD3), and there is nothing to clean up |
+| `--build-ak-local` not given | `deploy.sh` exits 1 with the guard's message before anything is built or created (DD3) |
 | Packaging fails, or there is no Docker daemon | `deploy.sh` exits non-zero; `destroy.sh` destroys what the state holds |
 | A task definition with zero or two `awslogs` containers | `deploy.sh` exits 1 naming the family; the harness runs `destroy.sh` |
 | `describe-services` / `describe-task-definition` refused (IAM) | `deploy.sh` exits non-zero (`set -e`); the harness runs `destroy.sh` |
@@ -813,10 +800,10 @@ Changed tests:
 - `tests/results/test_plots.py:196-200`: add `rest_service` to the tiered deployment. The expected order becomes
   `["rest_service", "request_handler", "runner", "response_handler", "api"]`.
 
-**Not tested in CI:** `deploy.sh`, `destroy.sh` and the Terraform (they need the cloud and the release). Before the
-release, these are checked by hand:
+**Not tested in CI:** `deploy.sh`, `destroy.sh` and the Terraform (they need the cloud). Before the first real run,
+these are checked by hand:
 
-- `terraform validate`, with `main.tf` temporarily pointed at `../../../../../../ak-deployment/ak-aws/containerized`;
+- `terraform validate`;
 - `bash -n deploy.sh destroy.sh`;
 - the two entry files imported from a built image folder.
 
@@ -826,7 +813,7 @@ The first real run (D9) covers the rest.
 
 | Done item | Proved by |
 |---|---|
-| D1 | by hand: `ak-bench deploy --host ecs --mode websocket` writes `deployment.json` with `endpoint`, both tiers' `cluster` / `service` / `task_family`, both queues, both `logs`, `settings`; `run-metadata.json` holds `tiers` / `transport`; `ak-bench finish` ends with `destroy.sh` exit 0 |
+| D1 | by hand: `ak-bench deploy --host ecs --mode websocket --build-ak-local` writes `deployment.json` with `endpoint`, both tiers' `cluster` / `service` / `task_family`, both queues, both `logs`, `settings`; `run-metadata.json` holds `tiers` / `transport`; `ak-bench finish` ends with `destroy.sh` exit 0 |
 | D2 | by hand after deploy: `aws resourcegroupstaggingapi get-resources --tag-filters Key=ak-bench-run-id,Values=<id>` lists the services, queues, ALB / NLB, VPC Link and ECR repositories; `aws ecs describe-tasks --include TAGS` shows the tag on a running task of each service |
 | D3 | by hand: `aws ecs describe-task-definition` of both families has no `AK_BENCH_AUTH_SECRET` in `environment`; `aws ssm get-parameter --name /ak/<prefix>/ak_bench_auth_secret` exists; a step's requests complete (`per-request.csv` has no auth errors) |
 | D4 | `outputs.tf` `settings.tiers.runner.autoscaling` and `min_workers = 1`, recorded in `run-metadata.json`; by hand: `aws application-autoscaling describe-scalable-targets --service-namespace ecs` lists the runner with min 1 / max 10 |
@@ -834,6 +821,6 @@ The first real run (D9) covers the rest.
 | D6 | `test_ecs_lists_match_the_design` (`cooldown_checks == ["sqs", "aws.ecs_api"]`, `settle_window_s == 60`); `test_aws_scaling_ecs_api.py` `is_settled` cases; by hand: the run log's cool-down lines name both checks |
 | D7 | `test_aws_resources_ecs_container_insights.py` (no rows → empty; `ResourceNotFoundException` raises); `tests/run/test_step_runner.py:122` (a raising fetcher is logged as `fetcher <name> in <list> failed` and the step goes on) |
 | D8 | the five new test files and the changed `test_aws_hosts.py` / `test_registries.py` |
-| D9 | the first real run after the release; the R1, R5, R6, R7 and R9 answers written in #786 `design.md`, "Check on the first runs" |
+| D9 | the first real run; the R1, R5, R6, R7 and R9 answers written in #786 `design.md`, "Check on the first runs" |
 | D10 | by hand: `ak-bench post-run` about a day after `finish` writes `cost.aws.cost_explorer.csv`, with an `Amazon Elastic Container Service` row |
-| Standard items | `uv run pytest -q` and `make lint-check-all` pass; the docs, dev skills and changelog fragments above; the example (`ak-bench.example.yaml`); migration note: `915.changed.1.md` (`max_cooldown_s` default 1800). No bundled skill covers ak-bench, so none changes |
+| Standard items | `uv run pytest -q` and `make lint-check-all` pass; the docs, dev skills and changelog fragments above; the example (`ak-bench.example.yaml`); migration note: none (`ak-bench` is unreleased, so the `max_cooldown_s` default change needs none). No bundled skill covers ak-bench, so none changes |

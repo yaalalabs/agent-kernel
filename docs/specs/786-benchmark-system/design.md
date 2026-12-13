@@ -1026,14 +1026,16 @@ flowchart TD
     - `scale_in_cooldown = 60` (AK's default is 120 s), so even a one-task-at-a-time scale-in fits the 30 min maximum
       cool-down;
     - the Fargate tasks carry the run tag: the `ak-aws/containerized` module sets `propagate_tags = "SERVICE"` on both
-      ECS services (shipped in its next release). Without it the Fargate compute is missing from the billed cost;
+      ECS services (the folder uses it at once through the local module path). Without it the Fargate compute is
+      missing from the billed cost;
     - resource names use the prefix `akb-` + the first 12 hex characters of the SHA-256 of the deployment id (ALB and
       target group names allow at most 32 characters). The run tag, the Terraform state
       key and `deployment.json` keep the full id;
     - ECS creates the Container Insights log group on first write (untagged, so a fixed allocation under R7);
       `destroy.sh` deletes it after `terraform destroy`, waiting first and checking again, as ECS can recreate it;
-    - the folder uses the next registry releases of the module and `agentkernel` (0.10.2 refuses `TRACE`, and module
-      0.10.2 knows only `execution_mode = "async"`), as does the Lambda folder; the first ECS run waits for them.
+    - the folder uses the in-repo module by local path and requires `--build-ak-local`, as the Lambda folder does
+      (0.10.2 refuses `TRACE`, and module 0.10.2 knows only `execution_mode = "async"`); both folders move to the next
+      registry releases by hand later.
   - `lambda`: the agent runner is a container image (`package_type = "Image"`, built from the deployment folder's
     Dockerfile and pushed to ECR, with the Lambda Insights extension installed in it); the request handler,
     response handler and connection handler are zips (`LocalZip`, Lambda Insights layer) (decided 2026-11-30,

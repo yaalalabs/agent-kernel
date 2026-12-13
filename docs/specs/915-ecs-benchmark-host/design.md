@@ -1,7 +1,7 @@
 # #915: AWS ECS benchmark host (`ecs`, WebSocket)
 
 - **Issues:** #915
-- **Status:** In review
+- **Status:** Approved
 - **Readers:** the maintainer who approves it, then the agent that writes `spec.md` from it.
 - **Length:** a deployment folder, four fetchers and a module change, plus the code facts behind DD1–DD5.
 
@@ -109,14 +109,16 @@ The issue gives the goal. These are the facts found in the code while designing;
   - Why: the same decision Lambda made on 2026-12-06. Both sources keep their data far longer than a run.
   - ECS runs set `step_run.after_all_steps_wait_s` to at least 300 s (CloudWatch Logs ingestion lag, R3).
 
-- **DD3: Use the next registry release of the module and of `agentkernel`** (decided 2026-12-13).
-  - Chosen: `main.tf` uses `yaalalabs/ak-containerized/aws` at the first release that has `execution_mode =
-    "websocket"` and DD4's `propagate_tags`. The app pin in `benchmark/app/pyproject.toml` moves to the first
-    `agentkernel` release with `TRACE` and the #1045 mode names. The Lambda folder moves to the same releases.
-  - Rejected: point `main.tf` at the in-repo module path until then (it differs from the examples and the Lambda
-    folder).
-  - Effect: the folder, fetchers and tests can be built and merged now. The first real run (D9, D10) waits for the
-    release.
+- **DD3: Use the in-repo module by local path, and require `--build-ak-local`, as the Lambda folder does**
+  (decided 2026-12-13, changed the same day).
+  - Chosen: `main.tf` uses `ak-deployment/ak-aws/containerized` by relative path, and `deploy.sh` stops without
+    `AK_BENCH_BUILD_AK_LOCAL=true`, both as in `lambda/websocket/` (`main.tf:60-61`, `deploy.sh:55-57`). The app pin
+    stays at 0.10.2.
+  - Rejected: wait for the next registry release of the module and `agentkernel` (the first real run, and D1-D5, D9
+    and D10 with it, could only happen after this issue's module change was merged and released).
+  - Effect: every done item, the first real run included, is checked before merge.
+  - Later, out of this issue: once a release has `execution_mode = "websocket"`, `TRACE` and DD4's `propagate_tags`,
+    the maintainer moves both folders and the app pin to it by hand.
 
 - **DD4: Fargate tasks get the run tag through the module: `propagate_tags = "SERVICE"`** (decided 2026-12-13).
   - Chosen: set it on both ECS services in `ak-deployment/ak-aws/containerized` (the agent runner's `aws_ecs_service`
@@ -182,7 +184,8 @@ The issue gives the goal. These are the facts found in the code while designing;
 ### Module change (`ak-deployment/ak-aws/containerized/`)
 
 - Both ECS services set `propagate_tags = "SERVICE"` (DD4). Nothing else in the module changes.
-- A changelog fragment for it (`changelog.d/915.changed.md`). It ships in the next module release (DD3).
+- A changelog fragment for it (`changelog.d/915.changed.md`). The ECS folder uses it at once through the local
+  path (DD3).
 
 ### Deployment folder `benchmark/app/deploy/aws/ecs/websocket/`
 
@@ -208,9 +211,8 @@ The issue gives the goal. These are the facts found in the code while designing;
     `rest_service` extra in `benchmark/app/pyproject.toml` (`agentkernel[aws,api]`).
   - Agent runner: `agent_runner.py` (`import agent` first, then `AgentRunner.run`), `agent.py`, `mock_agent.py`,
     `identity.py`, `config.yaml`; installs the existing `agent_runner` extra.
-  - Where `agentkernel` comes from follows the contract's rules: the pinned release, or with
-    `AK_BENCH_BUILD_AK_LOCAL=true` a fresh wheel from `ak-py/`. `deploy.sh` fails if an image's `agentkernel` folder
-    differs from `ak-py/src/agentkernel`.
+  - `agentkernel` is a fresh wheel from `ak-py/` (`AK_BENCH_BUILD_AK_LOCAL=true`, required for now, DD3).
+    `deploy.sh` fails if an image's `agentkernel` folder differs from `ak-py/src/agentkernel`.
 - **AK configuration set by the folder** (environment variables on both services, none of them a secret):
   `AK_EXECUTION__QUEUES__TYPE=sqs`, `AK_SECRET__PROVIDER__TYPE=aws_ssm`. Everything else comes from
   `benchmark/app/config.yaml` (`session.type: in_memory`, `logging.ak.level: TRACE`, `execution.mode: websocket`,
@@ -345,7 +347,7 @@ every tier in `deployment.resources`. Errors raise; `FetcherInvoker` logs them a
 
 ## Definition of done
 
-The issue's checklist. D9 / D10 wait for the release (DD3).
+The issue's checklist.
 
 - [ ] **D1:** `ak-bench deploy --host ecs --mode websocket` deploys with the settings above and writes `deployment.json`
   and `run-metadata.json`; `ak-bench finish` tears it down.
@@ -371,7 +373,8 @@ The issue's checklist. D9 / D10 wait for the release (DD3).
 ## Non-goals
 
 - Custom / estimated cost (#916).
-- Lambda and the shared AWS fetchers (#914), except moving the Lambda folder to the new releases (DD3).
+- Lambda and the shared AWS fetchers (#914).
+- Moving the ECS and Lambda folders and the app pin to the next registry releases (done by hand later, DD3).
 - Other modes (`websocket_streaming`, `rest_polling`).
 - The task metadata endpoint `/task/stats`, and Container Insights enhanced observability (only if R5 fails and the
   service metrics aren't enough).
@@ -381,8 +384,8 @@ The issue's checklist. D9 / D10 wait for the release (DD3).
 
 ## Open questions
 
-None. Decided on 2026-12-13 with the maintainer: one fetcher per family (DD1), the next registry release (DD3), and
-`propagate_tags` in the module (DD4).
+None. Decided on 2026-12-13 with the maintainer: one fetcher per family (DD1), the in-repo module by local path
+(DD3, changed the same day from the next registry release), and `propagate_tags` in the module (DD4).
 
 ## Check on the first runs
 
