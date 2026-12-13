@@ -91,8 +91,6 @@ The REST service contains both request handling and agent execution in a single 
 
 The REST service handles HTTP requests while Agent Runner processes the actual agent logic from queues.
 
-Both ECS services set `propagate_tags = "SERVICE"`, so each task carries its service's tags (the `tags` input and the provider's `default_tags`), and tag-based cost reports include Fargate tasks.
-
 ## Quick Start
 
 ### Basic Deployment

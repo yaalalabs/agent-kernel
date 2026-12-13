@@ -8,12 +8,12 @@ Everything is in one PR. The ECS folder uses the in-repo module by local path an
 Lambda folder does (DD3), so the real run is done before merge. Each code iteration leaves
 `cd benchmark && uv run pytest -q` passing. New tests land with the code they test; the Tests iteration fills the gaps.
 
-Order: 1 and 2 depend on nothing. Then 3 → 4 → 5 → 6, because the host binds the fetchers. 7 can be done at any point
-before 8. 8 needs 1-7. 9 runs about a day after 8's `finish`; 10 and 11 can go on meanwhile, and 12 comes last.
+Order: 2 depends on nothing (1 and 9 moved to #916). Then 3 → 4 → 5 → 6, because the host binds the fetchers. 7 can be done at any point
+before 8. 8 needs 2-7; 10 and 11 can go on meanwhile, and 12 comes last.
 
 ## Progress
 
-- [x] Iteration 1: Module `propagate_tags`
+- [x] Iteration 1: Module `propagate_tags` (moved to #916)
 - [x] Iteration 2: Harness changes (`TIER_ORDER`, `max_cooldown_s`)
 - [x] Iteration 3: `aws.ecs_api` fetcher
 - [x] Iteration 4: `aws.ecs_container_insights` fetcher
@@ -21,24 +21,14 @@ before 8. 8 needs 1-7. 9 runs about a day after 8's `finish`; 10 and 11 can go o
 - [x] Iteration 6: `ecs` host and registry
 - [x] Iteration 7: Deployment folder `aws/ecs/websocket/`
 - [ ] Iteration 8: Acceptance run (by hand)
-- [ ] Iteration 9: Billed cost (a day after 8)
+- [x] Iteration 9: Billed cost (moved to #916)
 - [ ] Iteration 10: Record the first-run answers
 - [x] Iteration 11: Tests
 - [x] Iteration 12: Sync docs, skills and changelog
 
 ## Iteration 1: Module `propagate_tags`
 
-- **Goal:** both ECS services of the containerized module copy their tags onto their tasks.
-- **Files:** `ak-deployment/ak-aws/containerized/modules/agent-runner/main.tf`,
-  `ak-deployment/ak-aws/containerized/modules/rest-service/main.tf`, the module's `README.md`,
-  `changelog.d/915.changed.md`.
-- **Steps:**
-  1. `propagate_tags = "SERVICE"` with its one-line comment in both services: after `launch_type` in the agent runner,
-     after `security_group_ids` in the REST service (spec: Module change).
-  2. The README line and the changelog fragment (spec: Module change).
-- **Closes:** none (D2 is checked on the real run, iteration 8).
-- **Verify:** in `ak-deployment/ak-aws/containerized/`, `TF_DATA_DIR=$(mktemp -d) terraform init -backend=false &&
-  terraform validate`; `git diff --stat ak-deployment/` shows only the two `main.tf` files and the README.
+Moved to #916 (`docs/specs/916-aws-benchmark-cost/`).
 
 ## Iteration 2: Harness changes (`TIER_ORDER`, `max_cooldown_s`)
 
@@ -104,7 +94,7 @@ before 8. 8 needs 1-7. 9 runs about a day after 8's `finish`; 10 and 11 can go o
   `tests/test_registries.py`, `tests/test_config.py`.
 - **Steps:**
   1. `ecs_api`, `container_insights`, the "written, not bound" comment and `HOSTS["ecs"]`, sharing `sqs`, `traces` and
-     `cost` with `lambda` (spec: `ecs` host).
+     with `lambda`; `after_teardown` empty (spec: `ecs` host).
   2. The registry docstring and the `README.md:8` note lose "ecs comes with #915" (spec: `ecs` host).
   3. `ak-bench.example.yaml`: `fetchers.aws.ecs_api.poll_interval_s: 1` and `host_settings.ecs: {}` (spec: Consumer
      changes).
@@ -142,30 +132,24 @@ before 8. 8 needs 1-7. 9 runs about a day after 8's `finish`; 10 and 11 can go o
 
 - **Goal:** D1-D5 hold on real AWS.
 - **Steps:**
-  1. Activate `ak-bench-run-id` as a cost allocation tag if not yet.
   2. Mock-agent run with `after_all_steps_wait_s: 300`, command by command (`ak-bench run` calls `finish` itself, so
      it leaves no time for step 3): `ak-bench deploy --host ecs --mode websocket
      --build-ak-local`, `step` steady and burst,
      `after-all-steps`, `plot`.
-  3. Before `finish`, the by-hand checks of the spec's Done map for D1-D4 (tags on a running task of each service,
+  3. Before `finish`, the by-hand checks of the spec's Done map for D1-D4 (the run tag on the resources,
      no secret in the task definitions, the runner's scalable target).
   4. The step's CSVs and the cool-down lines in the run log (Done map D5, D6).
   5. `ak-bench finish --deployment <id>`; then nothing is tagged with the deployment id, and the Container Insights
      log group is still gone a few minutes after `destroy.sh` (design: Check on the first runs).
   6. R1 (in step 3, before `finish`): call `aws.ecs_scaling_activities`' `fetch()` once by hand on the deployment,
      and read each activity's `StatusCode` and `StatusMessage` (design: R1).
-     R5, R6, R7, R9: read and note per the design's "Check on the first runs".
+     R5, R6, R9: read and note per the design's "Check on the first runs".
 - **Closes:** D1, D2, D3, D4, D5.
 - **Verify:** the results folder has the four ECS CSVs per step and the graphs; the R notes are written down for 10.
 
-## Iteration 9: Billed cost (a day after 8)
+## Iteration 9: Billed cost
 
-- **Goal:** `post-run` writes the billed cost of the ECS deployment.
-- **Steps:**
-  1. `ak-bench post-run --deployment <id>` about a day after `finish`.
-  2. Check `cost.aws.cost_explorer.csv` has an `Amazon Elastic Container Service` row (Fargate tagged through DD4).
-- **Closes:** D10.
-- **Verify:** the CSV and `graphs/cost-by-service.png` exist; the ECS row is non-zero.
+Moved to #916 (`docs/specs/916-aws-benchmark-cost/`).
 
 ## Iteration 10: Record the first-run answers
 
@@ -175,7 +159,7 @@ before 8. 8 needs 1-7. 9 runs about a day after 8's `finish`; 10 and 11 can go o
   `ak_bench/fetchers/aws/resources/ecs_container_insights.py` (`TIMESTAMP_TO_END_S`), `ak_bench/hosts/aws.py`
   (swap in `aws.ecs_service_metrics` if R5 fails), `host_settings.ecs.max_cooldown_s` (if R6 fails), with their tests.
 - **Steps:**
-  1. Write the R1, R5, R6, R7 and R9 answers and the teardown result in both folders.
+  1. Write the R1, R5, R6 and R9 answers and the teardown result in both folders.
   2. Apply what they change, with the matching test updates.
   3. A changelog fragment only if a user-visible default changed.
 - **Closes:** D9.
@@ -211,8 +195,8 @@ turn. The #915 decisions are already in both (`implementation/code-layout.md:188
     `CloudWatchMetricScalingInfoFetcher`.
   - `ak-dev-bench-architecture`: check it; it's a generic code map, expected no change. Bundled skills under
     `ak-py/src/agentkernel/skills/` don't mention `ak-bench`: no change.
-- **Changelog:** `changelog.d/915.changed.md` (the module, iteration 1, Behavioural change 4) and new
-  `changelog.d/915.added.md` (the `ecs` host, Behavioural change 1). Behavioural changes 2, 3 and 5 need none:
+- **Changelog:** new `changelog.d/915.added.md` (the `ecs` host, Behavioural change 1). Behavioural changes 2, 3
+  and 4 need none:
   `ak-bench` is unreleased (`changelog.d/912.added.md` is pending), so no user has the old behaviour. No migration
   note.
 - Run `ak-dev-sync-docs-from-branch`, `ak-dev-sync-skills-from-branch` and `ak-dev-sync-changelog-from-branch` to

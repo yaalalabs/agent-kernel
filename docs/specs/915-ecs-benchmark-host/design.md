@@ -3,7 +3,7 @@
 - **Issues:** #915
 - **Status:** Approved
 - **Readers:** the maintainer who approves it, then the agent that writes `spec.md` from it.
-- **Length:** a deployment folder, four fetchers and a module change, plus the code facts behind DD1–DD5.
+- **Length:** a deployment folder and four fetchers, plus the code facts behind DD1–DD5.
 
 This adds the second real host to `ak-bench`: `ecs`. It has three parts:
 
@@ -12,7 +12,7 @@ This adds the second real host to `ak-bench`: `ecs`. It has three parts:
 3. The `ecs` entry in the host registry.
 
 Everything else is reused: the #912 harness, plus the shared AWS code from #914 (SQS queue depth, the CloudWatch Logs
-trace fetcher, Cost Explorer, and the boto3 / Logs Insights / `GetMetricData` helpers). The system design is
+trace fetcher and the boto3 / Logs Insights / `GetMetricData` helpers). The system design is
 `docs/specs/786-benchmark-system/design.md`. This document cites it and doesn't repeat it. The sibling host's design
 is `docs/specs/914-lambda-ws-complete-host/design.md`. Where nothing here says otherwise, ECS does what Lambda does.
 
@@ -46,13 +46,6 @@ The issue gives the goal. These are the facts found in the code while designing;
   - The latest `yaalalabs/ak-containerized/aws` module, 0.10.2, only knows `execution_mode = "async"`. Since #1045,
     ak-py refuses that name, so `--build-ak-local` fails too. The Lambda folder has the same problem
     (`benchmark/app/deploy/aws/lambda/websocket/README.md:51-53`).
-- **Fargate tasks won't carry the run tag** (DD4). Neither ECS service sets `propagate_tags`: the agent runner's
-  `aws_ecs_service` has none (`ak-deployment/ak-aws/containerized/modules/agent-runner/main.tf:368-386`), and the
-  rest service module's default is `null` (`terraform-aws-modules/ecs` 6.10.0, `modules/service/variables.tf:250-254`).
-  ECS copies tags onto a task only when `propagateTags` is set when the task is created, and Cost Explorer needs it
-  ([ECS tagging troubleshooting](https://aws.amazon.com/premiumsupport/knowledge-center/ecs-troubleshoot-tagging-tasks/),
-  [`AWS::ECS::Service`](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-ecs-service.html)).
-  Without it, the Fargate compute (the biggest cost) is missing from `cost.aws.cost_explorer.csv`.
 - **The default deployment id is too long for the module's resource names** (DD5). The id is 30 characters
   (`20261127T101500Z-ecs-websocket`, run id format `benchmark/ak_bench/run/commands.py:67`), more with `--run-id`. The
   module names resources after `prefix`:
@@ -115,18 +108,12 @@ The issue gives the goal. These are the facts found in the code while designing;
     `AK_BENCH_BUILD_AK_LOCAL=true`, both as in `lambda/websocket/` (`main.tf:60-61`, `deploy.sh:55-57`). The app pin
     stays at 0.10.2.
   - Rejected: wait for the next registry release of the module and `agentkernel` (the first real run, and D1-D5, D9
-    and D10 with it, could only happen after this issue's module change was merged and released).
+    with it, could only happen after the repo's module was released).
   - Effect: every done item, the first real run included, is checked before merge.
-  - Later, out of this issue: once a release has `execution_mode = "websocket"`, `TRACE` and DD4's `propagate_tags`,
+  - Later, out of this issue: once a release has `execution_mode = "websocket"` and `TRACE`,
     the maintainer moves both folders and the app pin to it by hand.
 
-- **DD4: Fargate tasks get the run tag through the module: `propagate_tags = "SERVICE"`** (decided 2026-12-13).
-  - Chosen: set it on both ECS services in `ak-deployment/ak-aws/containerized` (the agent runner's `aws_ecs_service`
-    and the rest service's `ecs_service` module call). Each task then carries the service's tags, including the
-    `default_tags` the folder sets.
-  - Rejected: `aws ecs update-service --propagate-tags` in `deploy.sh` (drifts from the Terraform state); accepting
-    untagged tasks (the billed cost would miss Fargate compute).
-  - Why it's safe for every module user: tags cost nothing, and a normal app just gets its service tags on its tasks.
+- **DD4: moved to #916** (Fargate tasks get the run tag through the module's `propagate_tags`, for the billed cost).
 
 - **DD5: Resource names use a short hash of the deployment id, not the id itself.**
   - Chosen: Terraform `prefix` = `akb-` + the first 12 hex characters of the SHA-256 of `AK_BENCH_DEPLOYMENT_ID`
@@ -137,7 +124,7 @@ The issue gives the goal. These are the facts found in the code while designing;
 
 - **DD6: ECS creates the Container Insights log group; `destroy.sh` deletes it** (decided 2026-12-13).
   - Chosen: ECS creates `/aws/ecs/containerinsights/<cluster>/performance` itself on its first write. It carries no
-    run tag (its ingestion cost is a fixed allocation under R7). Terraform doesn't own it, so `destroy.sh` deletes it
+    run tag (its ingestion cost is a fixed allocation under R7, #916). Terraform doesn't own it, so `destroy.sh` deletes it
     with the AWS CLI after `terraform destroy`.
   - Rejected: create it in Terraform (tagged, deleted at `finish`); not worth the extra resource. Leaving it behind
     after teardown.
@@ -186,12 +173,6 @@ The issue gives the goal. These are the facts found in the code while designing;
   - Rejected: leave it to sort after `runner` as an unknown tier (the panels would read in the wrong order).
 
 ## Requirements
-
-### Module change (`ak-deployment/ak-aws/containerized/`)
-
-- Both ECS services set `propagate_tags = "SERVICE"` (DD4). Nothing else in the module changes.
-- A changelog fragment for it (`changelog.d/915.changed.md`). The ECS folder uses it at once through the local
-  path (DD3).
 
 ### Deployment folder `benchmark/app/deploy/aws/ecs/websocket/`
 
@@ -307,7 +288,7 @@ every tier in `deployment.resources`. Errors raise; `FetcherInvoker` logs them a
 
 ### `ecs` host (`benchmark/ak_bench/hosts/aws.py`)
 
-- Added to `HOSTS` next to `lambda`, sharing the same `sqs`, trace and cost objects:
+- Added to `HOSTS` next to `lambda`, sharing the same `sqs` and trace objects:
 
   | List | Fetchers, in order |
   |---|---|
@@ -315,7 +296,7 @@ every tier in `deployment.resources`. Errors raise; `FetcherInvoker` logs them a
   | `cooldown_checks` | `sqs` (`settle_window_s = 60`), then `aws.ecs_api`: requests → queues → workers |
   | `after_step` | none |
   | `after_all_steps` | trace, `aws.ecs_container_insights` (per step) |
-  | `after_teardown` | `aws.cost_explorer` |
+  | `after_teardown` | none (the billed cost is #916) |
 
 - The step's cool-down ends once every request settled, both queues were empty in every poll of the last 60 s, and
   every tier's running count is back at its starting count and equals its desired count. Checking desired too stops a
@@ -341,7 +322,7 @@ every tier in `deployment.resources`. Errors raise; `FetcherInvoker` logs them a
 - Dev skills: `ak-dev-bench-new-host` and `ak-dev-bench-new-fetcher` name `ecs` as the second reference host and
   `CloudWatchMetricResourceFetcher` as the generic metric fetcher.
 - Changelog: `changelog.d/915.added.md` for the `ecs` host.
-- #786 `design.md` gets DD1, DD2, DD4, DD5 and DD6, and the answered R checks after the first run.
+- #786 `design.md` gets DD1, DD2, DD5 and DD6, and the answered R checks after the first run.
 
 ### Tests (cloud-free, `benchmark/tests/`)
 
@@ -363,8 +344,8 @@ The issue's checklist.
 
 - [ ] **D1:** `ak-bench deploy --host ecs --mode websocket` deploys with the settings above and writes `deployment.json`
   and `run-metadata.json`; `ak-bench finish` tears it down.
-- [ ] **D2:** Every resource the folder creates carries the `ak-bench-run-id` tag with the deployment id, the Fargate
-  tasks included (DD4).
+- [ ] **D2:** Every resource the folder creates carries the `ak-bench-run-id` tag with the deployment id (the Fargate
+  tasks get it with #916).
 - [ ] **D3:** The auth secret is in SSM and in no component's environment, and the clients' signed tokens are accepted.
 - [ ] **D4:** The agent runner autoscales (`scaling_config.enabled = true`, `min_count >= 1`), recorded in the run
   metadata.
@@ -377,27 +358,26 @@ The issue's checklist.
   and the run carries on.
 - [ ] **D8:** Cloud-free tests (stubbed SDK) for every fetcher in this issue, including the unparseable scaling
   activity description and the host's lists.
-- [ ] **D9:** First real run done, with R1, R5, R6, R7 (for the ECS resources) and R9 answered in #786 `design.md`.
-- [ ] **D10:** `post-run` about a day after `finish` writes `cost.aws.cost_explorer.csv` for the ECS deployment.
+- [ ] **D9:** First real run done, with R1, R5, R6 and R9 answered in #786 `design.md`.
 - [ ] **Standard items:** tests; `make lint-check-all`; docs; dev skills; bundled skills; changelog; example;
   migration note
 
 ## Non-goals
 
-- Custom / estimated cost (#916).
+- The billed cost (`aws.cost_explorer`, `post-run`, `propagate_tags`, R7) and custom cost (#916).
 - Lambda and the shared AWS fetchers (#914).
 - Moving the ECS and Lambda folders and the app pin to the next registry releases (done by hand later, DD3).
 - Other modes (`websocket_streaming`, `rest_polling`).
 - The task metadata endpoint `/task/stats`, and Container Insights enhanced observability (only if R5 fails and the
   service metrics aren't enough).
 - AK trace points (#911) and the harness (#912), apart from `TIER_ORDER` (DD10).
-- Any `ak-deployment/` change other than `propagate_tags` (DD4).
+- Any `ak-deployment/` change.
 - Changing the rest service's autoscaling. It keeps the upstream module's default (DD9), and its count is recorded.
 
 ## Open questions
 
 None. Decided on 2026-12-13 with the maintainer: one fetcher per family (DD1), the in-repo module by local path
-(DD3, changed the same day from the next registry release), and `propagate_tags` in the module (DD4).
+(DD3, changed the same day from the next registry release).
 
 ## Check on the first runs
 
@@ -414,8 +394,6 @@ None. Decided on 2026-12-13 with the maintainer: one fetcher per family (DD1), t
   (no `cooldown_max_reached = true`); if not, `host_settings.ecs.max_cooldown_s` is raised. The same for the rest
   service: whether a step scales it out, what its CPU / memory alarms use, and whether its scale-in (300 s cooldown)
   also ends within the 30 min.
-- **R7:** the run tag reaches every billed ECS resource (Fargate tasks, NLB / ALB, VPC Link, the backlog Lambda).
-  The Container Insights log group is untagged (DD6). Anything untagged is listed as a fixed allocation.
 - **R9:** no ECS API throttling errors in the run log (`DescribeServices` back to back during the step with
   `poll_interval_s: 0`, plus every 10 s in the cool-down; ECS allows 20 per second).
 - Teardown leaves nothing tagged with the deployment id, and the Container Insights log group is still gone a few

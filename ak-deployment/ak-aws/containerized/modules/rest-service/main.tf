@@ -341,9 +341,6 @@ module "ecs_service" {
   subnet_ids         = var.subnet_ids
   security_group_ids = [local.ecs_service_security_group_id]
 
-  # copy the service's tags (and the provider's default_tags) onto each task, so its cost carries them
-  propagate_tags = "SERVICE"
-
   # The service security group above (provided or created by this module) carries all the rules; skip the upstream module's own empty one
   create_security_group = false
 

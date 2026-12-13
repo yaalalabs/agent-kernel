@@ -4,16 +4,15 @@
 - **Follows:** `design.md`, approved
 - **Readers:** the agent that implements it, then a maintainer spot-checking.
 
-How [design.md](design.md) is built. There are five parts:
+How [design.md](design.md) is built. There are four parts:
 
-1. a one-line module change in `ak-deployment/ak-aws/containerized/` (`propagate_tags`);
-2. the deployment folder `benchmark/app/deploy/aws/ecs/websocket/`;
-3. four fetchers under `benchmark/ak_bench/fetchers/aws/`;
-4. the `ecs` entry in `benchmark/ak_bench/hosts/aws.py`;
-5. two small harness changes (`TIER_ORDER`, the `max_cooldown_s` default).
+1. the deployment folder `benchmark/app/deploy/aws/ecs/websocket/`;
+2. four fetchers under `benchmark/ak_bench/fetchers/aws/`;
+3. the `ecs` entry in `benchmark/ak_bench/hosts/aws.py`;
+4. two small harness changes (`TIER_ORDER`, the `max_cooldown_s` default).
 
 Everything else is #914's shared AWS code, used as it is: `AwsClients`, `LogsInsights`, `MetricData`,
-`DelayedPeriods`, `SqsQueueDepthFetcher`, `CloudWatchLogsTraceFetcher` and `CostExplorerCostFetcher`. The Lambda spec
+`DelayedPeriods`, `SqsQueueDepthFetcher`, and `CloudWatchLogsTraceFetcher`. The Lambda spec
 ([914 spec.md](../914-lambda-ws-complete-host/spec.md)) is the pattern. Where this spec says "as on Lambda", the
 Lambda folder's file is copied and only the named lines change.
 
@@ -24,11 +23,7 @@ Dev skills this follows: `ak-dev-bench-new-host`, `ak-dev-bench-new-fetcher`, `a
 ### Layout of new and changed files
 
 ```
-ak-deployment/ak-aws/containerized/
-├── modules/agent-runner/main.tf           # aws_ecs_service.agent_runner: propagate_tags = "SERVICE"
-└── modules/rest-service/main.tf           # module "ecs_service": propagate_tags = "SERVICE"
 changelog.d/
-├── 915.changed.md                         # the module change
 └── 915.added.md                           # the ecs host
 benchmark/
 ├── ak-bench.example.yaml                  # fetchers.aws.ecs_api; max_cooldown_s comment
@@ -71,25 +66,6 @@ docs/specs/786-benchmark-system/design.md  # R answers after the first run (D9)
 
 The design names every file in this tree except `tests/deploy/test_ecs_terraform_env.py` (SD3).
 
-### Module change (`ak-deployment/ak-aws/containerized/`)
-
-- `modules/agent-runner/main.tf:368` (`resource "aws_ecs_service" "agent_runner"`): add
-  `propagate_tags = "SERVICE"` after `launch_type`.
-- `modules/rest-service/main.tf:330` (`module "ecs_service"`, `terraform-aws-modules/ecs` 6.10.0): add
-  `propagate_tags = "SERVICE"` as its own commented paragraph after `security_group_ids` (module variable
-  `propagate_tags`, `modules/service/variables.tf:250`); after `launch_type`, the comment line would make
-  `terraform fmt` realign the six lines above it.
-- Provider 6.70.0 changes `propagate_tags` in place (`UpdateService`), so an existing service isn't replaced; tasks
-  started after the apply carry the tags.
-- Both get the one-line comment `# copy the service's tags (and the provider's default_tags) onto each task, so its
-  cost carries them`.
-- `README.md` of the module: one line under the ECS services saying tasks carry their service's tags.
-- `changelog.d/915.changed.md`: "Terraform (`ak-aws` containerized): both ECS services set `propagate_tags =
-  "SERVICE"`, so their tasks carry the service's tags and tag-based cost reports include Fargate tasks. On the next
-  `terraform apply` the REST service rolls its tasks; agent runner tasks get the tags as they are replaced." (The
-  upstream service module defaults `force_new_deployment = true`; the agent runner's own `aws_ecs_service` doesn't.)
-
-Nothing else in `ak-deployment/` changes.
 
 ### Deployment folder `benchmark/app/deploy/aws/ecs/websocket/`
 
@@ -270,7 +246,7 @@ locals {
 }
 
 module "ak" {
-  # The repo's module, not the registry release: 0.10.2 has no websocket execution_mode and no propagate_tags (design DD3)
+  # The repo's module, not the registry release: 0.10.2 has no websocket execution_mode (design DD3)
   source = "../../../../../../ak-deployment/ak-aws/containerized"
 
   providers = { aws = aws, docker = docker }
@@ -452,7 +428,6 @@ The folder's README covers these points:
   Run `after-all-steps` before `finish`.
 - **Left after teardown:** nothing. `destroy.sh` deletes the Container Insights log group and takes about 5 minutes
   more for it.
-- **Billed cost:** the Lambda README's paragraph, copied.
 
 `benchmark/app/deploy/README.md`: the tree gets `ecs/websocket/` under `aws/`.
 
@@ -650,13 +625,13 @@ HOSTS: dict[str, Host] = {
             cooldown_checks=[sqs, ecs_api],  # requests -> queues -> workers
             after_step=[],
             after_all_steps=[traces, container_insights],  # read per step, at the end
-            after_teardown=[cost],
+            after_teardown=[],  # billed cost: #916
         ),
     ),
 }
 ```
 
-- `sqs`, `traces` and `cost` are the same objects the `lambda` host uses. `FetcherSchedule.validate()` checks one host
+- `sqs` and `traces` are the same objects the `lambda` host uses. `FetcherSchedule.validate()` checks one host
   at a time, so sharing them is fine.
 - `ecs_api` takes `fetchers.aws.ecs_api.poll_interval_s`, or `fetchers.default` (`config.py:71-75`).
 - `registry.py`: the docstring `"""Built-in hosts by name. ecs comes with #915."""` becomes
@@ -690,7 +665,7 @@ HOSTS: dict[str, Host] = {
   - `ak-dev-bench-new-host`: `ecs` is named as the second reference host, with its folder path;
   - `ak-dev-bench-new-fetcher`: `CloudWatchMetricResourceFetcher` sits beside `CloudWatchMetricScalingInfoFetcher` as
     the generic metric fetcher (`:22-23`, `:154`).
-- `docs/specs/786-benchmark-system/design.md`: the R1, R5, R6, R7 and R9 answers, after the first run (D9).
+- `docs/specs/786-benchmark-system/design.md`: the R1, R5, R6 and R9 answers, after the first run (D9).
 - No changelog fragment for the `max_cooldown_s` default: `ak-bench` is not released yet (`changelog.d/912.added.md`
   is pending), so no user has the old default.
 - `changelog.d/915.added.md`: "ak-bench: the `ecs` host benchmarks AK on ECS Fargate with SQS queue mode over
@@ -718,9 +693,7 @@ HOSTS: dict[str, Host] = {
 2. **`step_run.max_cooldown_s` defaults to 1800 s instead of 2700 s,** for every host. This is intended and was
    decided 2026-12-13. On Lambda, the cool-down already ends when the queues are empty.
 3. **Tier panels draw `rest_service` first.** No other deployment has that tier, so nothing else moves.
-4. **The containerized module's ECS tasks carry their service's tags** for every module user. This is intended (DD4).
-   Tags are free, and AWS applies them only to tasks started after the change.
-5. **`destroy.sh` of the ECS folder takes about 5 minutes longer** than `terraform destroy` alone (DD6).
+4. **`destroy.sh` of the ECS folder takes about 5 minutes longer** than `terraform destroy` alone (DD6).
 
 **Non-changes:**
 
@@ -730,7 +703,7 @@ HOSTS: dict[str, Host] = {
 - every #914 fetcher;
 - the `lambda` host's lists;
 - `ak-py/`;
-- every `ak-deployment/` file except the two `propagate_tags` lines.
+- every `ak-deployment/` file.
 
 ## Implementation decisions
 
@@ -828,7 +801,7 @@ Changed tests:
 - `tests/hosts/test_aws_hosts.py`:
   - add `ECS_LISTS` (`during_step: ["aws.ecs_api", "sqs"]`, `cooldown_checks: ["sqs", "aws.ecs_api"]`,
     `after_step: []`, `after_all_steps: ["aws.cloudwatch_logs", "aws.ecs_container_insights"]`,
-    `after_teardown: ["aws.cost_explorer"]`);
+    `after_teardown: []`);
   - `test_ecs_host_passes_validate`;
   - `test_ecs_lists_match_the_design`, which also checks `settle_window_s == 60` on the cool-down `sqs`;
   - `test_no_two_fetcher_objects_share_a_name` is parametrized over `lambda` and `ecs`;
@@ -859,13 +832,12 @@ The first real run (D9) covers the rest.
 | Done item | Proved by |
 |---|---|
 | D1 | by hand: `ak-bench deploy --host ecs --mode websocket --build-ak-local` writes `deployment.json` with `endpoint`, both tiers' `cluster` / `service` / `task_family`, both queues, both `logs`, `settings`; `run-metadata.json` holds `tiers` / `transport`; `ak-bench finish` ends with `destroy.sh` exit 0 |
-| D2 | by hand after deploy: `aws resourcegroupstaggingapi get-resources --tag-filters Key=ak-bench-run-id,Values=<id>` lists the services, queues, ALB / NLB, VPC Link and ECR repositories; `aws ecs describe-tasks --include TAGS` shows the tag on a running task of each service |
+| D2 | by hand after deploy: `aws resourcegroupstaggingapi get-resources --tag-filters Key=ak-bench-run-id,Values=<id>` lists the services, queues, ALB / NLB, VPC Link and ECR repositories (the tag on the Fargate tasks comes with #916) |
 | D3 | by hand: `aws ecs describe-task-definition` of both families has no `AK_BENCH_AUTH_SECRET` in `environment`; `aws ssm get-parameter --name /ak/<prefix>/ak_bench_auth_secret` exists; a step's requests complete (`per-request.csv` has no auth errors) |
 | D4 | `outputs.tf` `settings.tiers.runner.autoscaling` and `min_workers = 1`, recorded in `run-metadata.json`; by hand: `aws application-autoscaling describe-scalable-targets --service-namespace ecs` lists the runner with min 1 / max 10 |
 | D5 | by hand: `step` steady and burst, `after-all-steps`, `plot`; per step the CSVs `queue-depth.sqs.csv`, `stage-timestamps.aws.cloudwatch_logs.csv`, `scaling-samples.aws.ecs_api.csv` (desired and running per tier), `resource-usage.aws.ecs_container_insights.csv` exist and are non-empty; the cloud-free tests of each fetcher |
 | D6 | `test_ecs_lists_match_the_design` (`cooldown_checks == ["sqs", "aws.ecs_api"]`, `settle_window_s == 60`); `test_aws_scaling_ecs_api.py` `is_settled` cases (start count, and desired equals running); by hand: the run log's cool-down lines name both checks |
 | D7 | `test_aws_resources_ecs_container_insights.py` (no rows → empty; `ResourceNotFoundException` raises); `tests/run/test_step_runner.py:122` (a raising fetcher is logged as `fetcher <name> in <list> failed` and the step goes on) |
 | D8 | the five new test files and the changed `test_aws_hosts.py` / `test_registries.py` |
-| D9 | the first real run; the R1, R5, R6, R7 and R9 answers written in #786 `design.md`, "Check on the first runs" |
-| D10 | by hand: `ak-bench post-run` about a day after `finish` writes `cost.aws.cost_explorer.csv`, with an `Amazon Elastic Container Service` row |
+| D9 | the first real run; the R1, R5, R6 and R9 answers written in #786 `design.md`, "Check on the first runs" |
 | Standard items | `uv run pytest -q` and `make lint-check-all` pass; the docs, dev skills and changelog fragments above; the example (`ak-bench.example.yaml`); migration note: none (`ak-bench` is unreleased, so the `max_cooldown_s` default change needs none). No bundled skill covers ak-bench, so none changes |
