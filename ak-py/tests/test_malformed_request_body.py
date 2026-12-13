@@ -23,13 +23,15 @@ ENDPOINT = "https://abc.execute-api.us-east-1.amazonaws.com/prod"
 WS_LAMBDA_MODULE = "agentkernel.deployment.aws.serverless.core.router.ws_lambda"
 REST_LAMBDA_MODULE = "agentkernel.deployment.aws.serverless.core.router.rest_lambda"
 ECS_MODULE = "agentkernel.deployment.aws.containerized.core.api.websocket_api"
+# Short, so it survives the truncation pydantic applies to the input it echoes.
+PROMPT = "p925"
 GOOD_BODY = json.dumps({"request_id": "r1", "body": {"prompt": "hi", "session_id": "s1"}})
 
 # Each is refused by the parse step with a ValueError (JSONDecodeError and ValidationError are ValueErrors).
 BAD_BODIES = [
     pytest.param("hello", id="not-json"),
-    pytest.param(json.dumps({"request_id": "r1", "body": {"prompt": "hi", "session_id": "s1", "requests": []}}), id="internal-field"),
-    pytest.param(json.dumps({"request_id": "r1", "body": {"prompt": "hi", "session_id": "s1", "user_id": "u"}}), id="user-id"),
+    pytest.param(json.dumps({"request_id": "r1", "body": {"prompt": PROMPT, "session_id": "s1", "requests": []}}), id="internal-field"),
+    pytest.param(json.dumps({"request_id": "r1", "body": {"prompt": PROMPT, "session_id": "s1", "user_id": "u"}}), id="user-id"),
 ]
 
 
@@ -48,9 +50,10 @@ def config(monkeypatch):
 
 
 def _assert_rejected_once(caplog) -> None:
-    """One WARNING ``Rejected request: ...`` and no ERROR record (no traceback)."""
+    """One WARNING ``Rejected request: <exception type>``, no ERROR record (no traceback), and no prompt in the log."""
     assert [r.levelno for r in caplog.records if "Rejected request" in r.getMessage()] == [logging.WARNING]
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert not [r for r in caplog.records if PROMPT in r.getMessage()]
 
 
 # -- REST Lambda: the pattern the WebSocket entry points follow, pinned here for parity --------

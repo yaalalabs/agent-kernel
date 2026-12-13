@@ -52,7 +52,9 @@ with a top-level folder. `ws_lambda.py` is `deployment/aws/serverless/core/route
 
 - `_handle_msg_and_brdcst`, `_handle_stream_direct` and `_handle_queue_mode` each get one
   `except ValueError` branch, ahead of their existing `except Exception`.
-  - It logs `Rejected request: <reason>` at WARNING, with no traceback.
+  - It logs `Rejected request: <exception type>` at WARNING, with no traceback. Only the type: a
+    `ValidationError`'s text repeats the start of the body, prompt included. The caller still gets the reason.
+  - The REST Lambda router's two `Rejected request` lines change to the same, so all three surfaces log alike.
   - It returns `400, self._build_lambda_response(user_id=user_id, msg=str(e), success=False)`.
 - `_handle_stream_direct` still pushes its error chunk to the client on a 400, as it does on a 500.
   - The existing push code moves, unchanged, into one method that both branches call.
@@ -97,7 +99,8 @@ with a top-level folder. `ws_lambda.py` is `deployment/aws/serverless/core/route
   `TypeError` for a non-dict, a `core/` change that touches the pipeline `/ws` gateway as well.
   Default: a follow-up issue.
 - **A WebSocket Lambda frame on a connection with no stored principal** becomes 400, because
-  `_connection_principal` raises `ValueError` (`ws_lambda.py:104`). ECS answers the same case with 401.
+  `_connection_principal` raises `ValueError` (`ws_lambda.py:104`). ECS answers a valid frame on such a
+  connection with 401; a malformed one gets 400 there too, as ECS parses the body before the principal lookup.
   Accept 400 here, or raise a different error there in a follow-up? Default: accept; the client cannot
   see the status either way (Non-goals).
 - **WebSocket Lambda direct chat discards the chat-service status** (`_handle_direct_chat`), so a

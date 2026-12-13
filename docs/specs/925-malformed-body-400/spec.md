@@ -2,7 +2,7 @@
 
 This spec says how to build [design.md](design.md). The idea in one line: give the WebSocket entry
 points the `ValueError` → 400 / `Exception` → 500 mapping the REST Lambda router already has. Two files
-change. No new classes, exceptions or config.
+change, plus the REST Lambda router's log line. No new classes, exceptions or config.
 
 _Evidence at `develop` @ `ff7560a88`. Paths are relative to `ak-py/src/agentkernel/` unless they start
 with a top-level folder._
@@ -19,7 +19,7 @@ try:
     ...
 # A request the parser or the operation refuses is the caller's error, answered with its reason.
 except ValueError as e:
-    self._log.warning(f"Rejected request: {e}")
+    self._log.warning(f"Rejected request: {type(e).__name__}")
     return (400, self._build_failure_body(request_id, message=str(e)))
 except Exception as e:
     self._log.error(f"Request failed: {e}\n{traceback.format_exc()}")
@@ -30,7 +30,8 @@ Rules:
 
 1. The new branch is `except ValueError`, placed directly above the existing `except Exception`.
    Nothing inside the `try` moves.
-2. It logs `Rejected request: <reason>` at WARNING, with no traceback.
+2. It logs `Rejected request: <exception type>` at WARNING, with no traceback. Only the type: a
+   `ValidationError`'s text repeats the start of the body, prompt included.
 3. It replies with the reason (`str(e)`), in the surface's existing error shape.
 4. Every other exception keeps today's 500 and ERROR log.
 
@@ -41,7 +42,7 @@ Rules:
 ```python
 # A request the parser or the operation refuses is the caller's error, answered with its reason.
 except ValueError as e:
-    self._log.warning(f"Rejected request: {e}")
+    self._log.warning(f"Rejected request: {type(e).__name__}")
     return 400, self._build_lambda_response(user_id=user_id, msg=str(e), success=False)
 ```
 
@@ -78,7 +79,7 @@ try:
     payload = json.loads(raw_body) if raw_body else {}
     message = BaseRequest.from_payload(payload) if is_chat_request else payload
 except ValueError as e:
-    self._log.warning(f"Rejected request: {e}")
+    self._log.warning(f"Rejected request: {type(e).__name__}")
     raise self.WSRouteError(400, str(e)) from e
 ```
 
@@ -118,11 +119,12 @@ All intentional.
    A custom route answers a body that is not JSON with 400 instead of 500 `"Route processing failed"`.
    Nothing is pushed to the client in either case, before or after: the custom route's push needs a
    resolved context (`:320`).
-6. **Logs.** Each case above logs one WARNING `Rejected request: <reason>` instead of an ERROR with a traceback.
+6. **Logs.** Each case above logs one WARNING `Rejected request: <exception type>` instead of an ERROR with a
+   traceback. The REST Lambda router's two `Rejected request` lines log the type too (they logged the reason).
 
 **Non-changes:**
 
-- REST Lambda router: no code change.
+- REST Lambda router: its replies are unchanged; only its log line changes (behavioural change 6).
 - A JSON body that is not an object: still 500 everywhere (`TypeError`, see design.md Non-goals).
 - The client sees nothing new over the WebSocket: no route response is configured.
 - ECS: a connection with no stored principal is still 401.

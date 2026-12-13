@@ -354,7 +354,8 @@ class ECSWebSocketRequestHandler(ECSWebSocketHandlerBase):
             payload = json.loads(raw_body) if raw_body else {}
             message = BaseRequest.from_payload(payload) if is_chat_request else payload
         except ValueError as e:
-            self._log.warning(f"Rejected request: {e}")
+            # The type only: a validation error's text repeats the body, prompt included.
+            self._log.warning(f"Rejected request: {type(e).__name__}")
             raise self.WSRouteError(400, str(e)) from e
         if is_chat_request:
             # As soon as the frame names its request_id: before the principal lookup and validation.

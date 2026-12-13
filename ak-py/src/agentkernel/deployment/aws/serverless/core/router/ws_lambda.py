@@ -135,7 +135,8 @@ class LambdaWSHandler(AWSWebSocketHandler):
             )
         # A request the parser or the operation refuses is the caller's error, answered with its reason.
         except ValueError as e:
-            self._log.warning(f"Rejected request: {e}")
+            # The type only: a validation error's text repeats the body, prompt included.
+            self._log.warning(f"Rejected request: {type(e).__name__}")
             return 400, self._build_lambda_response(user_id=user_id, msg=str(e), success=False)
         except Exception as e:
             self._log.error(f"Request failed: {e}\n{traceback.format_exc()}")
@@ -399,7 +400,8 @@ class SystemRoutesHandler(LambdaWSHandler):
             return 200, self._build_lambda_response(user_id=user_id, msg="Stream completed successfully", success=True)
         # A request the parser or the chat service refuses is the caller's error, answered with its reason.
         except ValueError as e:
-            self._log.warning(f"Rejected request: {e}")
+            # The type only: a validation error's text repeats the body, prompt included.
+            self._log.warning(f"Rejected request: {type(e).__name__}")
             self._broadcast_stream_error(event, e, user_id, session_id)
             return 400, self._build_lambda_response(user_id=user_id, msg=str(e), success=False)
         except Exception as e:
@@ -478,7 +480,8 @@ class SystemRoutesHandler(LambdaWSHandler):
             return 200, response_body
         # A request the parser or a check above refuses is the caller's error, answered with its reason.
         except ValueError as e:
-            self._log.warning(f"Rejected request: {e}")
+            # The type only: a validation error's text repeats the body, prompt included.
+            self._log.warning(f"Rejected request: {type(e).__name__}")
             return 400, self._build_lambda_response(user_id=user_id, msg=str(e), success=False)
         except Exception as e:
             self._log.error(f"Queue request failed: {e}\n{traceback.format_exc()}")
