@@ -11,8 +11,8 @@ min / avg / max everywhere on 2026-10-29), and separate graphs. Still open: see 
 ## Design: resource usage fetchers (pluggable)
 
 Same pattern as the scaling info fetchers: one abstract class, one subclass per **way of reading** CPU / memory on one
-platform, and a host puts one or more of them in its fetcher lists (on both AWS hosts: `after_step`, fetched once
-after the cool-down and wait).
+platform, and a host puts one or more of them in its fetcher lists (on both AWS hosts: `after_all_steps`, fetched
+once per step at the end of the run; `ecs` decided 2026-12-13, #915).
 
 - **Why a separate interface, not part of `ScalingInfoFetcher`:**
   - The sources are different (ECS `DescribeServices` gives counts but no usage; Container Insights gives usage but
@@ -123,7 +123,9 @@ class ResourceUsageFetcher(BaseFetcher[ResourceUsage]):
 
 ## ECS (Fargate)
 
-Three places have ECS CPU / memory. Bound: the first two.
+Three places have ECS CPU / memory. Bound: only the second, `aws.ecs_container_insights` (one fetcher per family,
+decided 2026-12-13, #915). The first is written and tested but not bound; if R5 shows no Fargate `Type = "Task"`
+events, it replaces Container Insights.
 
 ### 1. `aws.ecs_service_metrics`: free service metrics (per tier)
 
@@ -139,11 +141,11 @@ Three places have ECS CPU / memory. Bound: the first two.
     aren't in this source, so percentiles can't be worked out from it. This fetcher's columns stay min / avg / max;
     the percentiles come from Container Insights. A spike shorter than the 20 s samples
     isn't seen.
-- Read with `GetMetricData` after each step's cool-down, stats `Average`, `Minimum`, `Maximum`.
+- Read with `GetMetricData`, stats `Average`, `Minimum`, `Maximum`.
 - With CPU set at task level (ours), CPU % doesn't go above 100.
 - Optional 20-second resolution (`resolutionSeconds = 20` on the service's monitoring configuration) exists; not set
   in our Terraform and not proposed.
-- In the `ecs` host's `after_step` list (has history). Implemented as a generic `CloudWatchMetricResourceFetcher` (namespace, metric names, dimensions as
+- Written, not bound (decided 2026-12-13, #915); would go in the `ecs` host's `after_all_steps` list (has history). Implemented as a generic `CloudWatchMetricResourceFetcher` (namespace, metric names, dimensions as
   constructor parameters), so GCP / Azure monitoring-metric fetchers follow the same shape later.
 
 ### 2. `aws.ecs_container_insights`: per-task usage (Container Insights)
@@ -152,9 +154,11 @@ Three places have ECS CPU / memory. Bound: the first two.
   `/aws/ecs/containerinsights/<cluster>/performance`. Events with `Type = "Task"` carry `TaskId`, `CpuUtilized`,
   `CpuReserved`, `MemoryUtilized`, `MemoryReserved` (MiB) and a `Timestamp`; `Type = "Container"` events add
   `ContainerName`.
-- **Per task**, so `worker` = task id, which joins with the `aws.ecs_api` worker spans.
+- **Per task**, so `worker` = task id, the ECS task id. The tier comes from `TaskDefinitionFamily` (each tier's task
+  definition family, recorded in `deployment.json`): a `Type = "Task"` event has no `ServiceName` (AWS's reference
+  example, checked 2026-12-13, #915).
   `cpu_pct = CpuUtilized / CpuReserved × 100`, `mem_pct = MemoryUtilized / MemoryReserved × 100`.
-- Read with one Logs Insights query per step, over (step start, step end), after the cool-down and wait (shared
+- Read with one Logs Insights query per step, over (step start, step end), by `after-all-steps` (shared
   `cloudwatch_logs.py` helper), e.g.
   `filter Type = "Task" | fields Timestamp, TaskId, CpuUtilized, CpuReserved, MemoryUtilized, MemoryReserved`.
 - **Our Terraform already turns it on:** the `terraform-aws-modules/ecs` module (6.10.0) defaults `cluster_setting`
@@ -162,7 +166,12 @@ Three places have ECS CPU / memory. Bound: the first two.
 - **Enhanced observability** (`containerInsights = enhanced`) also publishes per-task metrics with a `TaskId`
   dimension (`TaskCpuUtilization`, `TaskMemoryUtilization`, and `ContainerCpuUtilization` / `ContainerMemoryUtilization`
   per container). Only needed if the log events turn out not to cover Fargate tasks. Costs more than standard.
-- In the `ecs` host's `after_step` list (log ingestion delay).
+- In the `ecs` host's `after_all_steps` list, per step (log ingestion delay; decided 2026-12-13, #915). ECS runs set
+  `step_run.after_all_steps_wait_s` to at least 300 s.
+- ECS creates this log group itself when Container Insights first writes (decided 2026-12-13, #915: the folder
+  doesn't create it). It carries no run tag, so its ingestion cost is a fixed allocation under R7. `destroy.sh` deletes it
+  after `terraform destroy`: wait 180 s, delete, wait 120 s, delete again if it came back (users report ECS recreates
+  it from buffered metrics after the cluster is gone; not on any AWS page).
 - **Fargate:** AWS's reference shows only an EC2 example. A Fargate `Type = "Task"` event with
   `"LaunchType": "FARGATE"` and the same CPU / memory fields is shown by an AWS developer advocate's write-up from
   2022, before enhanced observability existed, so standard Container Insights covers Fargate tasks. Community queries

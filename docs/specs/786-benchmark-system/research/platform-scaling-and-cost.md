@@ -94,7 +94,7 @@ cool-down has to outlast the platform's scale-down delay, otherwise scale-down n
 sets that delay:
 
 - **ECS:** target tracking only scales down after **15 consecutive one-minute datapoints** below target (so ~15 min after
-  the load drops), then each scale-down step is followed by `scale_in_cooldown` (`scaling_config`; our Terraform default is 120 s, the
+  the load drops), then each scale-down step is followed by `scale_in_cooldown` (`scaling_config`; the AK module's default is 120 s and the ECS bench sets 60 s, the
   Application Auto Scaling default for ECS is 300 s).
 - **Lambda:** concurrency falls as soon as invocations stop; the SQS pollers scale back down on their
   own.
@@ -183,17 +183,19 @@ with history. Live tracking runs from the start of "before" to the end of the co
     fetcher only, not to `ak-bench.yaml`. If the 1-minute counts turn out not to be enough, a person can put
     `aws.lambda_log_streams` in the Lambda host's `after_all_steps` list in `hosts/aws.py` instead (a manual choice, not
     automatic).
-- **Maximum cool-down time:** configurable (`step_run.max_cooldown_s`, per-host override in `host_settings`), **default 45 min**, counted from `t_load_down`. If it's reached, the step
+- **Maximum cool-down time:** configurable (`step_run.max_cooldown_s`, per-host override in `host_settings`), **default 30 min** (was 45 min, lowered 2026-12-13), counted from `t_load_down`. If it's reached, the step
   ends, records `cooldown_max_reached = true`, "scale-down done" stays empty and `workers_after_down` shows where it
-  stopped. The next step assumes the system is settled (45 min is more than enough to scale in): no steps are skipped
-  and the next step isn't marked (decided 2026-11-05, PR #893 review). Why 45 min:
+  stopped. The next step assumes the system is settled (30 min is expected to be enough to scale in): no steps are skipped
+  and the next step isn't marked (decided 2026-11-05, PR #893 review). Why 30 min:
   - It's a safety net for a step whose checks never all hold, so it's set from the slowest host.
   - ECS is the slowest: target tracking starts scaling in only after 15 one-minute datapoints below target (~15 min),
-    then waits `scale_in_cooldown` (our Terraform default 120 s) between scale-in activities, and target tracking
+    then waits `scale_in_cooldown` (60 s in the ECS bench, AK's default 120 s) between scale-in activities, and target tracking
     removes capacity more conservatively than it adds it. So a normal ECS scale-in is expected to take ~15–25 min.
   - Lambda (concurrency drops when invocations stop) is expected to finish well within it.
-  - 45 min leaves room for an ECS scale-in that takes several activities, without cutting it off and losing the
-    scale-down result. Waiting too long only costs time; ending too early loses data.
+  - 30 min covers the expected ECS scale-in with room to spare and saves 15 min per step against the old 45 min.
+    Even if target tracking removes one task per activity, 10 → 1 tasks takes about 15 + 9 × 1 = 24 min with the
+    bench's 60 s `scale_in_cooldown`; the first ECS run checks this, and `host_settings.ecs.max_cooldown_s` is raised
+    if a step hits the maximum.
   - Can be set per host (e.g. lower for Lambda) once real scale-in times are known.
 - The steps are run one after another (steady N, then burst N, then the next N; the next starts only after the
   previous step's wait + fetch), so each step starts from the minimum workers.
@@ -281,8 +283,9 @@ class, `ScalingInfoFetcher`, so a new way can be added for any host without touc
 - **All fetchers are recorded side by side:** the per-time-window CSV has one column per tier × count type × fetcher
   (e.g. `runner.running.aws.ecs_api`), and the derived numbers below (later) are computed for every fetcher. Fetchers can
   disagree (different resolution and lag); that's shown, not reconciled.
-- **Candidates for now:** where a host lists two fetchers below, both are kept as candidates while the design is
-  discussed. Each host will be finalized to one fetcher; until then both are recorded side by side.
+- **One fetcher per family per host:** where a host lists two fetchers below, one is bound and the other is written
+  but not bound. ECS binds `aws.ecs_api` alone; `aws.ecs_scaling_activities` is written and tested but not bound, like
+  Lambda's spares (decided 2026-12-13, #915).
 - **The fetcher that ends the cool-down** is the scaling fetcher in the host's `cooldown_checks` list (replaces the
   "first in the list is the primary" rule, 2026-11-06). The (later) summary CSV records which fetcher each number came from.
   - **It must give a `running` count** (decided 2026-11-05). At start-up, before anything is deployed, the runner
@@ -302,7 +305,7 @@ Fetchers per host (✓ = available now, later = when the platform is added):
 | Host | Fetcher | Lists (AWS hosts) | Gives | Resolution |
 |------|---------|-------------------|-------|------------|
 | ECS ✓ | `aws.ecs_api`: `DescribeServices` (`desiredCount`, `runningCount`) + `DescribeTasks` (task `createdAt` / `pullStartedAt` / `startedAt` / `stoppedAt`) | `during_step`, `cooldown_checks` | desired, running, spans | poll interval; spans exact |
-| ECS ✓ | `aws.ecs_scaling_activities`: Application Auto Scaling `DescribeScalingActivities` (`StartTime`, "Setting desired count to N") | `after_step` | desired | exact |
+| ECS ✓ | `aws.ecs_scaling_activities`: Application Auto Scaling `DescribeScalingActivities` (`StartTime`, "Setting desired count to N") none (written, not bound; decided 2026-12-13, #915) | desired | exact |
 | Lambda ✓ | `aws.lambda_invocations`: invocations from their cold-start INIT (or `START`) to their `END` log line, per function (decided 2026-12-09, INIT added 2026-12-12) | `after_all_steps` (per step) | running | exact (one sample per change, ms) |
 | Lambda (written, not bound to the host since 2026-12-09) | `aws.cloudwatch_metric.ConcurrentExecutions`: CloudWatch `AWS/Lambda` metric per function (`FunctionName` dimension), `Maximum` statistic | none (added by hand if needed) | running | 1 min |
 | Lambda (written, not bound to the host) | `aws.lambda_log_streams`: number of execution environments (log streams) with a `REPORT` line in each period | none (added by hand if needed) | running | `period_s` (default 1 min) |
@@ -409,7 +412,7 @@ Fetchers per host (✓ = available now, later = when the platform is added):
   the decision delay isn't limited by the poll interval. The new desired count is parsed from the activity's
   description text; if a description can't be parsed, only the `aws.ecs_api` desired count is used.
 - **ECS scale-down:** target tracking only starts scaling in ~15 min after the load drops, then waits
-  `scale_in_cooldown` (120 s in our Terraform) between steps. `aws.ecs_api` doesn't wait for or detect this; it keeps
+  `scale_in_cooldown` (60 s in the ECS bench) between steps. `aws.ecs_api` doesn't wait for or detect this; it keeps
   polling through the whole cool-down (see [Scale-down delay](#scale-down-delay-per-platform)), and the shared code
   reads "scale-down start" and "scale-down done" from the recorded counts afterwards. If the cool-down hits its maximum,
   "scale-down done" stays empty and `workers_after_down` shows where it stopped.
@@ -635,7 +638,8 @@ The billed cost is AWS Cost Explorer `GetCostAndUsage` filtered by the run tag, 
   to parse.
 - Not verified: the exact API name of the Azure Functions Flex instance count metric (the docs show both
   "Automatic Scaling Instance Count" and `InstanceCount`). Check with `az monitor metrics list-definitions`.
-- Which one fetcher to keep for ECS: `aws.ecs_api` alone, or with `aws.ecs_scaling_activities`.
+- ~~Which one fetcher to keep for ECS~~: decided 2026-12-13, #915, `aws.ecs_api` alone. On the first run,
+  `aws.ecs_scaling_activities`' `fetch()` is called once by hand to check the wording above parses.
 - ~~Whether Lambda stays on `ConcurrentExecutions` or switches to `aws.lambda_log_streams`~~: decided 2026-12-09,
   `aws.lambda_invocations` is bound (see [Lambda: `ConcurrentExecutions` bound, log streams written but not bound](#lambda-concurrentexecutions-bound-log-streams-written-but-not-bound)). Checked on run `20261212T074712Z` (2026-12-12): the per-minute maximum of its count
   against `ConcurrentExecutions` (Maximum) is equal when warm and ~1% lower in the cold-start minute (see "What the

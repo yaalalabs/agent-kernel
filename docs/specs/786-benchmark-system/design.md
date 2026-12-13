@@ -201,8 +201,8 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   - A read that fails or returns no value counts as not met for that poll (and writes a run-log entry); the next poll
     checks again. If it never succeeds, the maximum cool-down ends the step. Such a poll also breaks the
     `settle_window_s` run, so it starts again (decided 2026-11-04, PR #893 review).
-  - **Maximum cool-down** (`step_run.max_cooldown_s`, default 45 min from the end of `load`; a host can override it in `host_settings`): the step ends anyway and
-    records `cooldown_max_reached = true`. 45 min is more than enough for every host to scale in, so the next step
+  - **Maximum cool-down** (`step_run.max_cooldown_s`, default 30 min from the end of `load` (was 45, decided 2026-12-13); a host can override it in `host_settings`): the step ends anyway and
+    records `cooldown_max_reached = true`. 30 min is expected to be enough for every host to scale in, so the next step
     assumes the system is settled: no steps are skipped and the next step isn't marked (decided 2026-11-05, PR #893 review).
   - A fetcher in `cooldown_checks` doesn't have to be in `during_step`; its recorded values then come from an
     after-step `fetch_and_store()`.
@@ -214,17 +214,16 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
        counts towards the interval; decided 2026-12-01, H3; 0 = read again as soon as the last read returns, 2026-12-07):
        worker counts from `aws.ecs_api`
        (`ecs`; none on `lambda`) and queue depth from `SqsQueueDepthFetcher` (both hosts). No CPU / memory fetcher:
-       every AWS CPU / memory source has history, so it's in `after_step` (`ecs`, planned) or `after_all_steps` (`lambda`).
+       every AWS CPU / memory source has history, so it's in `after_all_steps` (both hosts; `ecs` decided 2026-12-13, #915).
   2. **Cool-down only:** the built-in client check, then the `cooldown_checks` list through `fetch()` and
      `is_settled()`; it only decides when the step ends.
-  3. **After each step's cool-down,** after the wait, the `after_step` list for (step start, step end):
-     - `TraceFetcher` → stage timestamps per request, joined to the client rows by `request_id` → stage durations;
-     - the other scaling fetchers (`aws.ecs_scaling_activities`);
-     - the other resource usage fetchers (`aws.ecs_service_metrics`, `aws.ecs_container_insights`);
-     - (`ecs`, planned; `lambda` has none here).
+  3. **After each step's cool-down,** after the wait, the `after_step` list for (step start, step end): empty on both
+     hosts (`lambda` decided 2026-12-06; `ecs` decided 2026-12-13, #915), so steps run back to back. A fetcher there
+     would read history once per step, e.g. `TraceFetcher` → stage timestamps per request, joined to the client rows
+     by `request_id` → stage durations.
   4. **Outside the steps:** the `after_all_steps` list after the last step, by the `after-all-steps` command, before
      `plot`: each per-step fetcher once per step over that step's own time range (`lambda`: `TraceFetcher`,
-     `aws.lambda_invocations`, `aws.lambda_insights`), each
+     `aws.lambda_invocations`, `aws.lambda_insights`; `ecs`: `TraceFetcher`, `aws.ecs_container_insights`), each
      whole-run fetcher once (none on AWS); the `after_teardown` list by the optional `post-run` command (AWS: billed cost, ~1 day after).
 - **Run timeline (one host × mode):**
 
@@ -259,7 +258,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   `request_id`.
   - A `TraceFetcher` per log backend (not per host) fetches the step's trace lines after its cool-down and returns
     a `TraceInfo` (`{request_id: {stage: ts}}`). Parsing is shared and lives in AK. It extends
-    `BaseFetcher[TraceInfo]` and sits in the host's `after_step` list (`ecs`, planned) or `after_all_steps` list (`lambda`, read per step at the end
+    `BaseFetcher[TraceInfo]` and sits in the host's `after_all_steps` list (both hosts, read per step at the end
     of the run) (logs have history; see [Hosts](#hosts)).
   - Per request, one duration per request-path `TraceStage` value (previous stage → this stage), plus `CLIENT_RECEIVED`
     (`RESPONSE_DELIVERED` → client received). Empty when either point is missing. `AGENT_DONE` follows
@@ -296,14 +295,18 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
 - The one that ends the cool-down is the one the host puts in `cooldown_checks` (replaces the "first in the list is
   the primary" rule, 2026-11-06). It must give a `running` count (decided 2026-11-05; checked at start-up, see
   [Step timeline](#step-timeline)).
-- A fetcher can be written but not bound (`aws.lambda_log_streams`): the class exists, no step run uses it. Binding it
-  is a manual edit of the host registry.
+- A fetcher can be written but not bound (`aws.lambda_log_streams`, `aws.ecs_scaling_activities`): the class exists,
+  no step run uses it. Binding it is a manual edit of the host registry.
+- **`ecs`: one fetcher per family** (decided 2026-12-13, #915): `aws.ecs_api` (scaling; the cool-down check needs its
+  `running` count) and `aws.ecs_container_insights` (per-task CPU / memory) are bound. `aws.ecs_scaling_activities`
+  and `aws.ecs_service_metrics` are written and tested but not bound, like Lambda's spares; a comment in the host
+  registry says how to swap them in.
 - Phase 1 fetchers:
 
   | Fetcher | Gives | Host and lists |
   |---|---|---|
   | `aws.ecs_api` (`DescribeServices`) | desired, running | `ecs`: `during_step`, `cooldown_checks` |
-  | `aws.ecs_scaling_activities` | desired (exact decision times) | `ecs`: `after_step` |
+  | `aws.ecs_scaling_activities` | desired (exact decision times) | written, not bound (decided 2026-12-13, #915; one fetcher per family) |
   | `aws.lambda_invocations` (invocations from their cold-start INIT, or `START`, to their `END` log line, one sample per change) | running | `lambda`: `after_all_steps` (per step, decided 2026-12-09) |
   | `aws.cloudwatch_metric.ConcurrentExecutions` (`Maximum`, 60 s) | running | written, not bound since 2026-12-09 (one value per minute) |
   | `aws.lambda_log_streams` (environments with a `REPORT` line per period, counts only) | running | written, not bound; added to a list by hand if needed |
@@ -406,8 +409,8 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
 
   | Fetcher | Gives | Host and list |
   |---|---|---|
-  | `aws.ecs_service_metrics` (`AWS/ECS` CPU / memory, per service) | min / avg / max per tier | `ecs`: `after_step` |
-  | `aws.ecs_container_insights` (performance log events, `Type = "Task"`) | per task | `ecs`: `after_step` |
+  | `aws.ecs_service_metrics` (`AWS/ECS` CPU / memory, per service; the generic `CloudWatchMetricResourceFetcher`) | min / avg / max per tier | written, not bound (decided 2026-12-13, #915; one fetcher per family) |
+  | `aws.ecs_container_insights` (performance log events, `Type = "Task"`) | per task | `ecs`: `after_all_steps` (per step, decided 2026-12-13, #915) |
   | `aws.lambda_report_memory` (`REPORT` `Max Memory Used`) | memory per environment | written, not bound since 2026-12-07 (one fetcher per family) |
   | `aws.lambda_insights` (Lambda Insights extension) | memory per environment | `lambda`: `after_all_steps` (per step), on by default |
 
@@ -513,7 +516,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
 
   step_run:
     before_window_s: 60
-    max_cooldown_s: 2700           # 45 min
+    max_cooldown_s: 1800           # 30 min
     after_step_wait_s: 60          # wait before the after-step fetch
     after_all_steps_wait_s: 900    # 15 min; after-all-steps waits this long after the last step ended; at least the slowest fetcher's data delay
     client_timeout_s: 300
@@ -537,7 +540,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   host_settings:                   # per-host settings
     lambda:
       lambda_insights: true        # applied by deploy
-      max_cooldown_s: 2700         # optional, overrides step_run.max_cooldown_s
+      max_cooldown_s: 1800         # optional, overrides step_run.max_cooldown_s
 
   mock_agent:                      # left out = the real agent; read by deploy
     min_delay: 2                   # seconds
@@ -690,9 +693,9 @@ graph LR
    ├─ 2.3 Load             burst or steady (load_time_s 300 s); t_load_up → t_load_down
    ├─ 2.4 Cool-down        every 10 s: all requests answered, then each cooldown_checks fetcher settled
    │                       for its settle_window_s (lambda: sqs, 60 s; each read covers the last cooldown_lookback_s, 180 s),
-   │                       capped by max_cooldown_s (2700 s); then last during_step read, polling stops,
+   │                       capped by max_cooldown_s (1800 s); then last during_step read, polling stops,
    │                       connections close → `ended`
-   ├─ 2.5 After-step wait  after_step_wait_s (60 s); only when the host has after_step fetchers (lambda: none, skipped)
+   ├─ 2.5 After-step wait  after_step_wait_s (60 s); only when the host has after_step fetchers (lambda, ecs: none, skipped)
    ├─ 2.6 After-step fetch after_step fetchers once over [started, ended]
    │                       → resource-usage.<fetcher>.csv, scaling CSVs, stage-timestamps.<fetcher>.csv
    └─ 2.7 Write            step timestamps into state.json; client-requests.csv (one row per request, as the
@@ -701,13 +704,14 @@ graph LR
 
 3. After all steps
    ▶ ak-bench after-all-steps --deployment D      (refused after teardown; can be run again: re-reads, replaces)
-   ├─ 3.1 Wait       until after_all_steps_wait_s (900 s; Lambda: at least 300 s) since the latest step's `ended` (deploy start
+   ├─ 3.1 Wait       until after_all_steps_wait_s (900 s; Lambda, ECS: at least 300 s) since the latest step's `ended` (deploy start
    │                 if no step ran), only what's left (in run: the full wait; by hand: usually none);
    │                 skipped when the host has no after_all_steps fetchers
    ├─ 3.2 Per step   only with per-step after_all_steps fetchers; for each step in state.json: each per_step = True
    │                 fetcher once over its [started, ended] → stored in its step folder (plot builds the
    │                 step CSVs from it); a step without client-requests.csv (it stopped before its files)
-   │                 is skipped with a run-log line (lambda: traces, invocations, lambda_insights)
+   │                 is skipped with a run-log line (lambda: traces, invocations, lambda_insights;
+   │                 ecs: traces, ecs_container_insights)
    ├─ 3.3 Whole run  each per_step = False fetcher once over [deploy_started, now] → the deployment folder
    └─ 3.4 after_all_steps_at → state.json
    (a failing fetcher is logged and the stage carries on)
@@ -755,9 +759,9 @@ flowchart TD
             CON["<b>2.1 · Connect</b><br/>open the N client connections"]
             B["<b>2.2 · before</b> (no load, 1 min: default, configurable)<br/>idle baseline for the graphs<br/>at its end: read the starting worker counts (fetch only)"]
             L["<b>2.3 · Send requests</b> (this run's test type only)<br/>client stores per request: id, sent, received"]
-            C["<b>2.4 · Check cool-down</b>: over when, in one poll, checked in order:<br/>1. all requests settled (built in, always first)<br/>2. each cooldown_checks fetcher in order: is_settled()<br/>(ECS: queues empty, then workers back; Lambda: queues empty)<br/>(max 45 min: default, configurable)"]
+            C["<b>2.4 · Check cool-down</b>: over when, in one poll, checked in order:<br/>1. all requests settled (built in, always first)<br/>2. each cooldown_checks fetcher in order: is_settled()<br/>(ECS: queues empty, then workers back; Lambda: queues empty)<br/>(max 30 min: default, configurable)"]
             W["<b>2.5 · Wait</b> (1 min: default, configurable)<br/>logs and metrics arrive late<br/>only when the host has after_step fetchers"]
-            H["<b>2.6 · Fetch and store: data with history</b><br/>after_step list · once per step<br/>fetch_and_store(step start, step end)<br/>data deleted before the end of the run<br/>(ECS, planned: scaling activities,<br/>Container Insights, service metrics; Lambda: none)"]
+            H["<b>2.6 · Fetch and store: data with history</b><br/>after_step list · once per step<br/>fetch_and_store(step start, step end)<br/>data deleted before the end of the run<br/>(ECS and Lambda: none)"]
             WR["<b>2.7 · Write</b><br/>step times into state.json;<br/>client-requests.csv, step-metadata.json"]
             LIVE[["<b>Live fetchers, in the background</b><br/>during_step list · no history: only 'what is it now',<br/>so it has to be polled while it happens<br/>one task per fetcher, every poll_interval_s:<br/>fetch_and_store(last poll, now)<br/>ECS API worker counts,<br/>queue depth"]]
 
@@ -770,7 +774,7 @@ flowchart TD
 
         MORE{"More step runs?"}
         WAIT["<b>3.1 · Wait</b> · until after_all_steps_wait_s (default 900) since the last step ended, only what's left<br/>skipped when the host has no after_all_steps fetchers"]
-        AAS["<b>3 · After all steps</b> · ak-bench after-all-steps<br/>per step: per-step fetchers over [step start, step end], into its step folder;<br/>(Lambda: traces, START / END worker count, Lambda Insights)<br/>whole run: per_step = False fetchers over [deploy start, now] (empty on AWS)"]
+        AAS["<b>3 · After all steps</b> · ak-bench after-all-steps<br/>per step: per-step fetchers over [step start, step end], into its step folder;<br/>(Lambda: traces, START / END worker count, Lambda Insights;<br/>ECS: traces, Container Insights)<br/>whole run: per_step = False fetchers over [deploy start, now] (empty on AWS)"]
         PLOT["<b>4 · Plot</b> · ak-bench plot: each step's CSVs<br/>from its raw files, then graphs (PNG)"]
         FIN["<b>5 · Finish</b> · ak-bench finish: tear down (destroy.sh)<br/>prints whether post-run is needed; reads no data, draws nothing"]
     end
@@ -787,8 +791,9 @@ flowchart TD
 - **`during_step`:** sources with no history (ECS API counts, queue depth) only say "what it is
   now", so they're polled in the background from the start of `before`. They stop when the cool-down ends, because
   that's the step's end: the system is back where it started and the next step's samples must not mix in.
-- **`after_step`:** sources with history (logs, CloudWatch metrics, ECS scaling
-  activities) can be asked later for any window, so they're read once per step, after the wait for ingestion.
+- **`after_step`:** sources with history (logs, CloudWatch metrics) can be asked later for any window, so they could
+  be read once per step, after the wait for ingestion. Both hosts read them in `after_all_steps` instead (per step, at
+  the end of the run; `ecs` decided 2026-12-13, #915), so their `after_step` list is empty.
 - **`cooldown_checks`** calls `fetch()` only: it needs the current values to decide, and storing is the other
   lists' job.
 - **Cost:** on AWS the billed cost covers all the steps together and is read about a day later (`post-run`).
@@ -952,9 +957,8 @@ flowchart TD
             fetchers=FetcherSchedule(
                 during_step=[ecs_api, sqs],
                 cooldown_checks=[sqs, ecs_api],
-                after_step=[traces, EcsScalingActivitiesScalingInfoFetcher(),
-                            EcsContainerInsightsResourceFetcher(), CloudWatchMetricResourceFetcher("AWS/ECS", ...)],
-                after_all_steps=[],
+                after_step=[],
+                after_all_steps=[traces, EcsContainerInsightsResourceFetcher()],   # per step, at the end
                 after_teardown=[cost],
             ),
         ),
@@ -1014,11 +1018,22 @@ flowchart TD
 
   | Host | `during_step` | `cooldown_checks` (after "all requests settled") | `after_step` | `after_all_steps` | `after_teardown` |
   |---|---|---|---|---|---|
-  | `ecs` | `aws.ecs_api`, `sqs` | `sqs`, `aws.ecs_api` | trace lines, `aws.ecs_scaling_activities`, `aws.ecs_container_insights`, `aws.ecs_service_metrics` | – | Cost Explorer |
+  | `ecs` | `aws.ecs_api`, `sqs` | `sqs`, `aws.ecs_api` | – | trace lines, `aws.ecs_container_insights` (both per step, decided 2026-12-13, #915) | Cost Explorer |
   | `lambda` | `sqs` | `sqs` | – | trace lines, `aws.lambda_invocations` (decided 2026-12-09), `aws.lambda_insights` (all per step, decided 2026-12-06) | Cost Explorer |
 
 - Benchmark deployment settings, applied by the deployment folders and recorded in the metadata:
-  - `ecs`: `scaling_config.enabled = true`, `min_count >= 1`.
+  - `ecs`: `scaling_config.enabled = true`, `min_count >= 1`. Also (decided 2026-12-13, #915):
+    - `scale_in_cooldown = 60` (AK's default is 120 s), so even a one-task-at-a-time scale-in fits the 30 min maximum
+      cool-down;
+    - the Fargate tasks carry the run tag: the `ak-aws/containerized` module sets `propagate_tags = "SERVICE"` on both
+      ECS services (shipped in its next release). Without it the Fargate compute is missing from the billed cost;
+    - resource names use the prefix `akb-` + the first 12 hex characters of the SHA-256 of the deployment id (ALB and
+      target group names allow at most 32 characters). The run tag, the Terraform state
+      key and `deployment.json` keep the full id;
+    - ECS creates the Container Insights log group on first write (untagged, so a fixed allocation under R7);
+      `destroy.sh` deletes it after `terraform destroy`, waiting first and checking again, as ECS can recreate it;
+    - the folder uses the next registry releases of the module and `agentkernel` (0.10.2 refuses `TRACE`, and module
+      0.10.2 knows only `execution_mode = "async"`), as does the Lambda folder; the first ECS run waits for them.
   - `lambda`: the agent runner is a container image (`package_type = "Image"`, built from the deployment folder's
     Dockerfile and pushed to ECR, with the Lambda Insights extension installed in it); the request handler,
     response handler and connection handler are zips (`LocalZip`, Lambda Insights layer) (decided 2026-11-30,
@@ -1366,24 +1381,27 @@ Parked on purpose; decided when that part is built.
 
 Answered by looking at real data, not by a decision. Each has a fallback already in the design.
 
-- **R1.** Scaling fetchers: ECS keeps `aws.ecs_api` alone or adds `aws.ecs_scaling_activities` (and whether its
-  "Setting desired count to N" wording is stable enough to parse). Lambda: decided 2026-12-09, `aws.lambda_invocations`
+- **R1.** Scaling fetchers: ECS keeps `aws.ecs_api` alone (decided 2026-12-13, #915). Still to check: call
+  `aws.ecs_scaling_activities`' `fetch()` once by hand on the first run's deployment and check that its "Setting
+  desired count to N" wording parses on every activity. Lambda: decided 2026-12-09, `aws.lambda_invocations`
   (START / END lines) is bound; the first runs compare its per-minute maximum with `ConcurrentExecutions` (Maximum).
 - **R2.** Lambda delay: the delay the after-all-steps read allows for. `aws.lambda_invocations` and the trace lines
   need the Logs Insights ingestion lag covered (300 s); `ConcurrentExecutions`' `metric_delay_s` and
   `aws.lambda_log_streams`' `log_delay_s` only if one of them gets bound.
 - **R3.** Whether the 1-min default wait before the after-step fetch is enough for each log backend (ingestion delay).
-  CloudWatch: no (2026-12-01 run, 60 s lost two trace lines that were ingested 2 min before the query); Lambda runs
-  use 300 s.
+  CloudWatch: no (2026-12-01 run, 60 s lost two trace lines that were ingested 2 min before the query); Lambda and
+  ECS runs use 300 s (`after_all_steps_wait_s`).
 - **R4.** Lambda Insights: whether its events carry `function_name`, and whether its log stream is one per execution
   environment (fallback: per-tier values). Answered 2026-12-12 (run `20261212T074712Z`): both yes, every row maps to
   its tier through `function_name` and the log stream is one per execution environment (`<function>/<id>`), so
   `per_log_stream` stays `true`.
-- **R5.** ECS: Container Insights `Type = "Task"` events exist for Fargate tasks (only non-AWS examples so far).
+- **R5.** ECS: Container Insights `Type = "Task"` events exist for Fargate tasks (only non-AWS examples so far). If
+  not, `aws.ecs_service_metrics` replaces `aws.ecs_container_insights` (decided 2026-12-13, #915).
 - **R6.** ECS: whether target tracking on a custom metric still uses the 3 / 15 one-minute datapoint rule after AWS's
   June 2026 faster-scaling change (check the CloudWatch alarms the policy creates).
-- **R7.** Cost: the run tag reaches every billed resource; anything untagged or shared is listed as a fixed
-  allocation. Also confirm that Cost Explorer returns the tagged cost of torn-down resources (`post-run` reads it
+- **R7.** Cost: the run tag reaches every billed resource (ECS: the Fargate tasks through `propagate_tags`, NLB /
+  ALB, VPC Link, the backlog Lambda; the Container Insights log group is untagged); anything untagged or shared is listed as a
+  fixed allocation. Also confirm that Cost Explorer returns the tagged cost of torn-down resources (`post-run` reads it
   after teardown).
 - **R10** (added 2026-11-27, #914). Lambda deployment: the zip stays under Lambda's size limits with the real agent's
   dependencies and the Lambda Insights layer; the Logs Insights `@timestamp` millisecond filter works; the 128 MB
