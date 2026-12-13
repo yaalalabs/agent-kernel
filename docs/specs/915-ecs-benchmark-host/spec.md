@@ -76,7 +76,11 @@ The design names every file in this tree except `tests/deploy/test_ecs_terraform
 - `modules/agent-runner/main.tf:368` (`resource "aws_ecs_service" "agent_runner"`): add
   `propagate_tags = "SERVICE"` after `launch_type`.
 - `modules/rest-service/main.tf:330` (`module "ecs_service"`, `terraform-aws-modules/ecs` 6.10.0): add
-  `propagate_tags = "SERVICE"` after `launch_type` (module variable `propagate_tags`, `modules/service/variables.tf:250`).
+  `propagate_tags = "SERVICE"` as its own commented paragraph after `security_group_ids` (module variable
+  `propagate_tags`, `modules/service/variables.tf:250`); after `launch_type`, the comment line would make
+  `terraform fmt` realign the six lines above it.
+- Provider 6.70.0 changes `propagate_tags` in place (`UpdateService`), so an existing service isn't replaced; tasks
+  started after the apply carry the tags.
 - Both get the one-line comment `# copy the service's tags (and the provider's default_tags) onto each task, so its
   cost carries them`.
 - `README.md` of the module: one line under the ECS services saying tasks carry their service's tags.

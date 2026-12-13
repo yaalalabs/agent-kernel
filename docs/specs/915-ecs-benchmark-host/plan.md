@@ -13,7 +13,7 @@ before 8. 8 needs 1-7. 9 runs about a day after 8's `finish`; 10 and 11 can go o
 
 ## Progress
 
-- [ ] Iteration 1: Module `propagate_tags`
+- [x] Iteration 1: Module `propagate_tags`
 - [ ] Iteration 2: Harness changes (`TIER_ORDER`, `max_cooldown_s`)
 - [ ] Iteration 3: `aws.ecs_api` fetcher
 - [ ] Iteration 4: `aws.ecs_container_insights` fetcher
@@ -33,7 +33,8 @@ before 8. 8 needs 1-7. 9 runs about a day after 8's `finish`; 10 and 11 can go o
   `ak-deployment/ak-aws/containerized/modules/rest-service/main.tf`, the module's `README.md`,
   `changelog.d/915.changed.md`.
 - **Steps:**
-  1. `propagate_tags = "SERVICE"` with its one-line comment, after `launch_type` in both services (spec: Module change).
+  1. `propagate_tags = "SERVICE"` with its one-line comment in both services: after `launch_type` in the agent runner,
+     after `security_group_ids` in the REST service (spec: Module change).
   2. The README line and the changelog fragment (spec: Module change).
 - **Closes:** none (D2 is checked on the real run, iteration 8).
 - **Verify:** in `ak-deployment/ak-aws/containerized/`, `TF_DATA_DIR=$(mktemp -d) terraform init -backend=false &&
