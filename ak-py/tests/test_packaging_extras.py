@@ -28,6 +28,11 @@ def test_the_slack_extra_ships_aiohttp():
     assert "aiohttp" in _requirement_names("slack")
 
 
+def test_the_attendee_extra_ships_httpx_and_fastapi():
+    """The Attendee edge calls Attendee's REST API with httpx and mounts a webhook and a media websocket with FastAPI (#1035)."""
+    assert {"httpx", "fastapi"} <= _requirement_names("attendee")
+
+
 def test_the_gmail_extra_stays_fastapi_free():
     assert "fastapi" not in _requirement_names("gmail")
 

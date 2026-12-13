@@ -1,0 +1,89 @@
+# Attendee v1.105.3 (commit 18c1d679cd5040ac9fdab4a32117ba214de0b21f), the version this example was built and tested against.
+# Attendee is a separate project under the Elastic License 2.0: https://github.com/attendee-labs/attendee
+#
+# This follows Attendee's own dev.docker-compose.yaml at that tag (its self-hosting path), pinned to the release tag and with
+# the source bind-mounts removed so the image is the release. The image is built from the tag, which takes about 5 minutes the
+# first time. Attendee's API is published on host port 8080 (its own 8000 would clash with Agent Kernel's).
+#
+#   docker compose build                                                       # first: the build log must not end up in attendee.env
+#   touch attendee.env && docker compose run --rm -T attendee-app python init_env.py > attendee.env   # once: encryption and Django keys
+#   docker compose up
+#   docker compose exec attendee-app python manage.py migrate                # once, in another terminal
+#
+# Then open http://localhost:8080, sign up (the confirmation link is written to the `attendee-app` logs; it says :8000, use :8080), and create an API key
+# (Settings > API Keys) and a webhook secret (Settings > Webhooks) for Agent Kernel.
+
+name: attendee-voice-example
+
+x-attendee: &attendee
+  image: attendee-voice-example/attendee:v1.105.3
+  pull_policy: build
+  build:
+    context: https://github.com/attendee-labs/attendee.git#v1.105.3
+  env_file:
+    - attendee.env
+  networks:
+    - attendee_network
+  environment: &attendee-environment
+    POSTGRES_HOST: postgres
+    REDIS_URL: redis://redis:6379/5
+    DJANGO_SETTINGS_MODULE: attendee.settings.development
+
+services:
+  attendee-app:
+    <<: *attendee
+    ports:
+      - "8080:8000"
+    command: python manage.py runserver 0.0.0.0:8000
+    entrypoint: []
+    depends_on:
+      - postgres
+      - redis
+
+  # Runs the bots: each one is a Chrome that opens the meeting link.
+  attendee-worker:
+    <<: *attendee
+    environment:
+      <<: *attendee-environment
+      ENABLE_CHROME_SANDBOX: "false"
+    command: celery -A attendee worker -l INFO
+    depends_on:
+      - postgres
+      - redis
+
+  attendee-scheduler:
+    <<: *attendee
+    command: python manage.py run_scheduler
+    entrypoint: []
+    depends_on:
+      - postgres
+      - redis
+
+  postgres:
+    image: postgres:15.3-alpine
+    environment:
+      POSTGRES_DB: attendee_development
+      POSTGRES_USER: attendee_development_user
+      POSTGRES_PASSWORD: attendee_development_user
+      PGDATA: /data/postgres
+    volumes:
+      - postgres:/data/postgres
+    networks:
+      - attendee_network
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    networks:
+      - attendee_network
+    restart: unless-stopped
+    volumes:
+      - redis:/data/redis
+
+networks:
+  attendee_network:
+    driver: bridge
+
+volumes:
+  postgres:
+  redis:

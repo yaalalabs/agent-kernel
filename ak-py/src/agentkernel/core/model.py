@@ -448,6 +448,7 @@ class Principal(BaseModel):
     #   messaging:messenger / instagram     the page id of the delivery
     #   messaging:telegram                  the bot id
     #   realtime:livekit                    the API key id
+    #   realtime:attendee                   the session id (the meeting)
     # Ownership checks compare ``namespace`` and ``subject`` together, and the omnichannel link
     # (#243) keys a person on provider + namespace + subject. ``None`` only for the anonymous
     # principal.

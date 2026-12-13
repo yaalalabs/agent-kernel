@@ -118,6 +118,7 @@ const sidebars = {
         'integrations/hooks',
         'integrations/agui',
         'integrations/livekit',
+        'integrations/attendee',
       ],
     },
     {

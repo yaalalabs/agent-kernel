@@ -28,7 +28,7 @@ have (env wins without asking the provider, provider used when the env is unset,
   and Gmail (client id/secret) follow the same shape.
   Never inside `AKConfig` or a validator — `SecretManager` is built from `AKConfig`, so that would recurse.
   Covered: whatsapp/messenger/instagram `verify_token`/`access_token`/`app_secret`, telegram
-  `bot_token`/`webhook_secret`, teams `app_password`, livekit `api_key`/`api_secret`, and
+  `bot_token`/`webhook_secret`, teams `app_password`, livekit `api_key`/`api_secret`, attendee `api_key`/`webhook_secret`, and
   `websocket_api.push_auth_token` through `pipeline/ws/push.py::push_auth_token(config)` (one resolver for
   its four readers). A new secret field gets the same fallback and a row in the consumer table.
 

@@ -1083,7 +1083,7 @@ much of it each message carries, so there is nothing else to set.
 - `rest_polling` - Asynchronous REST: submits the request and returns immediately with a `request_id`, then poll for the reply from the response store (requires queues and response_store)
 - `websocket` - One `CHAT_RESPONSE` message carrying the whole reply over the connection (queues optional, response_store not used)
 - `websocket_streaming` - One `STREAM_CHUNK` message per chunk, ending with `done: true` (queues optional, response_store not used)
-- `realtime` - Persistent realtime sockets, such as the [LiveKit](../integrations/livekit) voice gateway
+- `realtime` - Persistent realtime sockets, such as the [LiveKit](../integrations/livekit) voice gateway or the [Attendee](../integrations/attendee) meeting bot
 
 Unset `mode` runs as `rest`. Every built-in framework adapter supports the streaming modes.
 
@@ -1321,6 +1321,20 @@ teams:
                                 # only for a single-tenant registration; empty for a multi-tenant
                                 # bot. Also the fallback tenant for the app-only token used to
                                 # download attachments whose URL is not pre-authenticated
+
+# Realtime voice integrations (execution.mode: realtime)
+livekit:
+  agent: ""                     # Default agent for LiveKit calls
+  url: ""                       # LiveKit server WebSocket URL
+  api_key: ""                   # LiveKit API key; empty resolves AK_LIVEKIT__API_KEY through the secret provider
+  api_secret: ""                # LiveKit API secret; empty resolves AK_LIVEKIT__API_SECRET through the secret provider
+
+attendee:                       # Experimental: a realtime agent in a Google Meet call (see Integrations > Attendee)
+  agent: ""                     # Default agent for Attendee calls
+  url: ""                       # Attendee API base URL, e.g. http://attendee:8000
+  public_url: ""                # Open Agent Kernel's public https:// base URL that Attendee calls back (webhooks and the media websocket)
+  api_key: ""                   # Attendee API key; empty resolves AK_ATTENDEE__API_KEY through the secret provider
+  webhook_secret: ""            # Attendee webhook secret (base64); empty resolves AK_ATTENDEE__WEBHOOK_SECRET through the secret provider
 
 # Trace / Observability
 trace:

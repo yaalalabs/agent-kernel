@@ -72,7 +72,7 @@ The rest of this skill is in `references/`, beside this file, one file per area.
 | `threads.md` | *Conversation Threads* | `integration/thread/` |
 | `agui.md` | *AG-UI Integration* | `integration/agui/`, the AG-UI system tools in `core/tool.py`, or the `agui` configuration |
 | `messaging.md` | *Messaging Integrations*: the inbound and outbound adapter seam | `integration/adapter/` or a platform package under `integration/` |
-| `realtime.md` | *Realtime Voice* | `realtime/` or `integration/livekit/` |
+| `realtime.md` | *Realtime Voice* | `realtime/`, `integration/livekit/` or `integration/attendee/` |
 | `scheduling.md` | *Scheduling* | `schedule/` |
 | `secrets.md` | *Secret Resolution* | `secret/` |
 | `identity.md` | *Identity and Access*: identity providers, the access gate, authorization, tool gates, credentials, the agent registry | `identity/`, or authentication or authorization on any surface |

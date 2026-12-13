@@ -321,7 +321,7 @@ deployment scope. Terraform never sets `AK_SECRET__PROVIDER__TYPE`.
   containerized REST service always, plus the agent runner and (serverless) the response handler when
   `queue_mode = true`. The WebSocket connection handler never gets SSM access.
 - **Framework credentials resolve the same way**: messaging tokens (`SLACK_BOT_TOKEN`,
-  `SLACK_SIGNING_SECRET`, and any empty `whatsapp`/`messenger`/`instagram`/`telegram`/`teams`/`livekit`
+  `SLACK_SIGNING_SECRET`, and any empty `whatsapp`/`messenger`/`instagram`/`telegram`/`teams`/`livekit`/`attendee`
   secret field under its `AK_*` name, e.g. `/ak/<prefix>/ak_telegram__bot_token`), `WALLED_API_KEY`, the
   E2B/Daytona/boxd keys and the OpenAI realtime model key need no code — store them in SSM and drop them from
   `environment_variables`. The full list is in the Secret Resolution docs.

@@ -140,6 +140,7 @@ class EdgeLifecycleRESTRequestHandler(RESTRequestHandler):
         if not adapter.webhook_path:
             raise ValueError(f"{type(adapter).__name__} must declare a webhook_path for its platform's lifecycle webhooks")
         self._adapter = adapter
+        adapter.bind_host(self._start_session)
         self._runners: dict[str, _EdgeRunner] = {}
         # Sessions whose start arrived while their edge was ending: a new edge starts once that one has ended.
         self._restart: set[str] = set()
@@ -155,6 +156,7 @@ class EdgeLifecycleRESTRequestHandler(RESTRequestHandler):
     def get_router(self) -> APIRouter:
         router = APIRouter()
         router.add_api_route(self._adapter.webhook_path, self.handle, methods=["POST"])
+        self._adapter.extend_router(router)
         return router
 
     async def handle(self, request: Request) -> dict:
@@ -166,11 +168,15 @@ class EdgeLifecycleRESTRequestHandler(RESTRequestHandler):
         if event is None:
             self._log.debug(f"Ignored delivery: integration={self._adapter.name}")
         elif event.start:
-            if self._adapter.should_start(event.session_id):
-                self._start(event.session_id)
+            self._start_session(event.session_id)
         else:
             self._stop(event.session_id)
         return {"status": "ok"}
+
+    def _start_session(self, session_id: str) -> None:
+        """Start the session's edge if the adapter accepts it; what a start event does, and what ``bind_host`` hands the adapter."""
+        if self._adapter.should_start(session_id):
+            self._start(session_id)
 
     def _start(self, session_id: str) -> None:
         # A platform may deliver a webhook more than once: a session already served is left alone.

@@ -56,7 +56,7 @@ export const SOURCES: ArchCard[] = [
       { name: "Web apps", href: "/docs/api/rest-api", icon: <TbBrowser /> },
       { name: "Mobile apps", href: "/docs/api/rest-api", icon: <TbDeviceMobile /> },
       { name: "CLI", href: "/docs/quick-start", icon: <TbTerminal2 /> },
-      ...pick("LiveKit"),
+      ...pick("LiveKit", "Attendee"),
       { name: "Scheduled tasks", href: "/docs/advanced/scheduling", icon: <TbClockHour4 /> },
     ],
   },
