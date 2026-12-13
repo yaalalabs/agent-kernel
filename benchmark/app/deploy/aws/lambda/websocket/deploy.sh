@@ -53,6 +53,8 @@ create_deployment_package() {
 }
 
 BUILD_AK_LOCAL="${AK_BENCH_BUILD_AK_LOCAL:-false}"
+# main.tf sets execution_mode = "websocket", which the pinned PyPI release (0.10.2) doesn't know
+[ "$BUILD_AK_LOCAL" = true ] || { echo "the lambda websocket deployment needs --build-ak-local until an agentkernel release has execution.mode websocket" >&2; exit 1; }
 # The app's pinned release (benchmark/app/pyproject.toml); the harness records the same pin as ak_version
 AK_REQUIREMENT="$(grep -o '"agentkernel==[^"]*"' ../../../../pyproject.toml | tr -d '"' || true)"
 [ -n "$AK_REQUIREMENT" ] || { echo "benchmark/app/pyproject.toml pins no agentkernel==<version>" >&2; exit 1; }

@@ -263,14 +263,12 @@ locals {
 }
 
 module "ak" {
-  source  = "yaalalabs/ak-serverless/aws"
-  version = "0.10.2"
+  source = "../../../../../../ak-deployment/ak-aws/serverless"
 
   region         = var.region
   prefix         = var.deployment_id
   queue_mode     = true
-  execution_mode = "async"
-  message_type   = "complete"
+  execution_mode = "websocket"
   ssm_enabled    = true
   create_redis_cluster         = false
   create_valkey_cluster        = false

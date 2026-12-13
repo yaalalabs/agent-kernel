@@ -91,8 +91,9 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
 - Files: Terraform (`main.tf`, `variables.tf`, `outputs.tf`, `providers.tf`), `deploy.sh`, `destroy.sh`, one entry
   file per function, the agent runner's `Dockerfile`, and a `README.md` (prerequisites: Terraform, uv, zip, a Docker
   daemon, AWS credentials).
-- Uses the published registry module, `yaalalabs/ak-serverless/aws` at its latest version (`0.10.2`), like the
-  examples (decided 2026-11-29).
+- Uses the repo's module by local path (`ak-deployment/ak-aws/serverless`) with `--build-ak-local` required: the
+  published release (`0.10.2`) has no `execution_mode = "websocket"` (#1045). Back to the registry module once a
+  release has the new mode names (decided 2026-12-13; was the registry module, 2026-11-29).
 - **Script contract** (`app/deploy/README.md`): inputs only from `AK_BENCH_*` and the caller's AWS environment, plus the optional
   network IDs (below); exit 0 = done; `deploy.sh` writes `$AK_BENCH_OUTPUT/deployment.json`.
 - **Terraform state in S3**, like the examples (`examples/aws-serverless/openai/deploy/backend.tf`): `backend "s3"`
@@ -141,7 +142,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
     and from the folder on the connection handler;
   - everything else from `app/config.yaml`: `session.type: in_memory`, `logging.ak.level: TRACE`, `execution.mode:
     websocket`, `identity.provider`.
-- **Module settings:** `queue_mode = true`, `execution_mode = "async"`, `message_type = "complete"`;
+- **Module settings:** `queue_mode = true`, `execution_mode = "websocket"`;
   `create_redis_cluster`, `create_valkey_cluster`, `create_dynamodb_memory_table` = `false`; `enable_api_gateway_logs`
   stays `false`.
 - **Auth signing secret:**
