@@ -888,7 +888,10 @@ class PydanticAIAgent(BaseAgent):
             return self.agent.description
         try:
             instructions = getattr(self.agent, "_instructions", None) or []
-            return " ".join(i for i in instructions if isinstance(i, str))
+            # pydantic-ai 2.53 wraps each instruction in a SourcedInstruction whose `.instruction`
+            # holds the text; older releases store the text itself. Functions are dynamic: skipped.
+            texts = (getattr(i, "instruction", i) for i in instructions)
+            return " ".join(t for t in texts if isinstance(t, str))
         except Exception:
             return ""
 
