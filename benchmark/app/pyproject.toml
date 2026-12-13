@@ -10,7 +10,10 @@ dependencies = ["agentkernel==0.10.2"]
 [project.optional-dependencies]
 # Per-tier dependency sets; each deployment folder installs a tier with `uv export --extra <name>`.
 # Only the agent runner imports agent.py, so only it needs the OpenAI Agents SDK (for the real agent). Only the
-# request handler serves REST, so only it needs FastAPI.
+# request handler (Lambda) and the rest service (ECS) serve REST, so only they need FastAPI.
+rest_service = [
+    "agentkernel[aws,api]",
+]
 request_handler = [
     "agentkernel[aws,api]",
 ]

@@ -177,6 +177,9 @@ tf_init() {
 7. Task definition fields (DD7). For each tier in `rest_service runner`:
    - `SERVICE` and `CLUSTER` are read from `terraform-output.json` (`resources.<tier>.service` / `.cluster`) with
      `python3 -c`;
+   - `aws ecs wait services-stable --region "$REGION" --cluster "$CLUSTER" --services "$SERVICE"` (every 15 s, at most
+     10 min): `terraform apply` returns before the tasks run, and a step started first would take 0 running tasks as
+     its start count, so its cool-down would never settle;
    - `TD="$(aws ecs describe-services --region "$REGION" --cluster "$CLUSTER" --services "$SERVICE" --query
      'services[0].taskDefinition' --output text)"`;
    - `aws ecs describe-task-definition --region "$REGION" --task-definition "$TD" --query 'taskDefinition'
@@ -340,6 +343,14 @@ resource "aws_ssm_parameter" "openai_api_key" {
 
 ```hcl
 locals {
+  # The module leaves terraform-aws-modules/ecs's service autoscaling on for the rest service: its defaults
+  # (modules/service/variables.tf, 6.10.0), 1 to 10 tasks on CPU and on memory
+  rest_service_autoscaling = {
+    metric               = "ECSServiceAverageCPUUtilization and ECSServiceAverageMemoryUtilization"
+    target_pct           = 75
+    scale_in_cooldown_s  = 300
+    scale_out_cooldown_s = 60
+  }
   autoscaling = {
     metric               = "BacklogPerTask"
     backlog_target       = local.scaling.backlog_target
@@ -363,7 +374,7 @@ output "deployment" {
       name_prefix = var.prefix
       tiers = {
         rest_service = { cpu_units = local.rest_service.cpu, memory_mib = local.rest_service.memory,
-                         min_workers = local.rest_service.desired_count, max_workers = local.rest_service.desired_count, autoscaling = null }
+                         min_workers = 1, max_workers = 10, autoscaling = local.rest_service_autoscaling }
         runner       = { cpu_units = local.runner.cpu, memory_mib = local.runner.memory,
                          min_workers = local.scaling.min_count, max_workers = local.scaling.max_count, autoscaling = local.autoscaling }
       }

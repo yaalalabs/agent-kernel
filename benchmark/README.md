@@ -5,7 +5,7 @@ throughput, latency, scaling, resource usage and cost, and draws graphs. See
 [docs/specs/786-benchmark-system/design.md](../docs/specs/786-benchmark-system/design.md) for the system design.
 
 > Status: two built-in hosts, `lambda` (AWS Lambda + SQS, [deployment folder](app/deploy/aws/lambda/websocket/README.md))
-> and `ecs` (AWS ECS Fargate + SQS, deployment folder `app/deploy/aws/ecs/websocket/`).
+> and `ecs` (AWS ECS Fargate + SQS, [deployment folder](app/deploy/aws/ecs/websocket/README.md)).
 
 ## Install
 

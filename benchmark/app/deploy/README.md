@@ -8,9 +8,11 @@ One folder per host × mode, at `<platform>/<host>/<mode>/` (for example
 deploy/
 ├── aws/
 │   ├── modules/                 # Terraform modules shared by every AWS host (when one exists)
-│   └── lambda/
-│       ├── modules/
-│       │   └── lambda_insights/ # the Lambda Insights layer ARN per region, for every lambda folder
+│   ├── lambda/
+│   │   ├── modules/
+│   │   │   └── lambda_insights/ # the Lambda Insights layer ARN per region, for every lambda folder
+│   │   └── websocket/           # a deployment folder
+│   └── ecs/
 │       └── websocket/           # a deployment folder
 ├── gcp/
 └── azure/

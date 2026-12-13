@@ -170,6 +170,9 @@ request-handler = [
 response-handler = [
     { name = "agentkernel", extra = ["aws"] },
 ]
+rest-service = [
+    { name = "agentkernel", extra = ["api", "aws"] },
+]
 ws-connection-handler = [
     { name = "agentkernel", extra = ["aws"] },
 ]
@@ -187,9 +190,10 @@ requires-dist = [
     { name = "agentkernel", extras = ["aws"], marker = "extra == 'response-handler'", editable = "../../ak-py" },
     { name = "agentkernel", extras = ["aws"], marker = "extra == 'ws-connection-handler'", editable = "../../ak-py" },
     { name = "agentkernel", extras = ["aws", "api"], marker = "extra == 'request-handler'", editable = "../../ak-py" },
+    { name = "agentkernel", extras = ["aws", "api"], marker = "extra == 'rest-service'", editable = "../../ak-py" },
     { name = "agentkernel", extras = ["aws", "openai"], marker = "extra == 'agent-runner'", editable = "../../ak-py" },
 ]
-provides-extras = ["request-handler", "agent-runner", "response-handler", "ws-connection-handler"]
+provides-extras = ["rest-service", "request-handler", "agent-runner", "response-handler", "ws-connection-handler"]
 
 [package.metadata.requires-dev]
 dev = [

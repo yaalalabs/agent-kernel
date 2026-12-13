@@ -19,7 +19,7 @@ before 8. 8 needs 1-7. 9 runs about a day after 8's `finish`; 10 and 11 can go o
 - [x] Iteration 4: `aws.ecs_container_insights` fetcher
 - [x] Iteration 5: Spare fetchers (written, not bound)
 - [x] Iteration 6: `ecs` host and registry
-- [ ] Iteration 7: Deployment folder `aws/ecs/websocket/`
+- [x] Iteration 7: Deployment folder `aws/ecs/websocket/`
 - [ ] Iteration 8: Acceptance run (by hand)
 - [ ] Iteration 9: Billed cost (a day after 8)
 - [ ] Iteration 10: Record the first-run answers
