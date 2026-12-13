@@ -18,6 +18,11 @@ ecs` runs `deploy.sh`; `ak-bench finish` (or a failed deploy) runs `destroy.sh`.
   `/aws/ecs/containerinsights/<prefix>/performance`, and `sqs:GetQueueAttributes` (queue depth, `step`) on the input
   and output queues.
 - `OPENAI_API_KEY` in the shell for a real-agent run (no `mock_agent` in `ak-bench.yaml`).
+- For the billed cost (`post-run`): `ak-bench-run-id` activated once as a cost allocation tag in the billing /
+  management account (Billing console → Cost allocation tags), and `ce:GetCostAndUsage` for the caller. Without the
+  activation Cost Explorer's tag filter returns nothing. The key is listed there only once a resource has carried it
+  (up to 24 hours after the first deploy), and costs show from activation on; for a deployment that ran before it,
+  request a cost allocation tag backfill (up to 12 months back, one request per 24 hours).
 
 ## What it deploys
 
@@ -29,7 +34,7 @@ ecs` runs `deploy.sh`; `ak-bench finish` (or a failed deploy) runs `destroy.sh`.
 - `<prefix>` is `akb-` and the first 12 hex characters of the SHA-256 of `AK_BENCH_DEPLOYMENT_ID` (16 characters,
   [`terraform_env.sh`](terraform_env.sh)): the prefix of every resource name, the cluster name and the SSM prefix. The
   id itself is too long for the module's ALB and target group names (32 characters). The `ak-bench-run-id` tag every
-  resource gets (provider `default_tags`) keeps the id as
+  resource gets (provider `default_tags`, copied onto each task by the module's `propagate_tags`) keeps the id as
   given.
 - The front door: API Gateway WebSocket → VPC Link → NLB → ALB → `rest_service`. The rest service authenticates
   `$connect`, puts chat frames on the input queue and pushes the replies from the output queue; the connections are
@@ -119,6 +124,7 @@ uv run ak-bench step --deployment $DEP --test-type burst  --step 10
 uv run ak-bench after-all-steps --deployment $DEP                           # reads every step's cloud data (see below)
 uv run ak-bench plot --deployment $DEP                                      # any time, as often as you like
 uv run ak-bench finish --deployment $DEP                                    # destroy.sh only: reads no data, draws no graphs
+uv run ak-bench post-run --deployment $DEP                                  # about a day after finish: billed cost
 ```
 
 **When the cloud data is read:** a step reads the SQS queue depth and the desired and running task counts per tier
@@ -126,6 +132,12 @@ uv run ak-bench finish --deployment $DEP                                    # de
 read by `after-all-steps`, each over its own step's time range, after one wait of `step_run.after_all_steps_wait_s`
 since the last step ended. Run it **before `finish`**: `terraform destroy` deletes the services' log groups, so the
 trace lines are gone after teardown.
+
+`post-run` reads the deployment's billed cost from Cost Explorer (UnblendedCost per UTC day × service, by the
+`ak-bench-run-id` tag), for the whole deployment, never one step, and draws only the cost-by-service graph (the step
+graphs are `plot`'s). It can be run again: a later run picks up late charges and replaces the earlier rows. No
+`cost.aws.cost_explorer.csv` after `post-run`: check the tag activation, wait for Cost Explorer (up to a day or
+more), and run `post-run` again.
 
 Check that teardown left nothing behind (empty list; deleted resources can show for a few minutes):
 
@@ -135,7 +147,7 @@ aws resourcegroupstaggingapi get-resources --region us-east-2 \
 ```
 
 All at once: `uv run ak-bench run --host ecs --build-ak-local` does deploy, every step (steady then burst),
-after-all-steps, plot and finish. A failed step, after-all-steps or plot stops
+after-all-steps, plot and finish; `post-run` stays a separate command. A failed step, after-all-steps or plot stops
 `run` and **leaves the deployment up** (and billing): the error prints `ak-bench finish --deployment $DEP`, which
 tears it down.
 

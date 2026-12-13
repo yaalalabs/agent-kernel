@@ -371,6 +371,8 @@ resource "aws_ecs_service" "agent_runner" {
   task_definition = aws_ecs_task_definition.agent_runner.arn
   desired_count   = var.agent_runner.desired_count
   launch_type     = "FARGATE"
+  # copy the service's tags (and the provider's default_tags) onto each task, so its cost carries them
+  propagate_tags = "SERVICE"
 
   network_configuration {
     subnets          = var.subnet_ids

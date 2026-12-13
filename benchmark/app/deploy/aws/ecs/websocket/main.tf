@@ -23,7 +23,7 @@ locals {
 }
 
 module "ak" {
-  # The repo's module, not the registry release: 0.10.2 has no websocket execution_mode (design DD3)
+  # The repo's module, not the registry release: 0.10.2 has no websocket execution_mode and no propagate_tags (design DD3)
   source = "../../../../../../ak-deployment/ak-aws/containerized"
 
   providers = { aws = aws, docker = docker }
