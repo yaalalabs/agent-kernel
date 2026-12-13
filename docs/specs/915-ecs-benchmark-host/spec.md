@@ -470,8 +470,10 @@ class EcsApiScalingInfoFetcher(ScalingInfoFetcher):
 2. For each cluster, make one `ecs.describe_services(cluster=cluster, services=sorted(services))` call. A deployment has
    two services, under the API's limit of 10 per call, so there is no splitting (shortcut: a cluster with more than 10
    services raises `ValueError` naming the cluster; split the call if a host ever has that many).
-3. A `failures` entry raises `RuntimeError(f"aws.ecs_api: service {arn or service} of tier {tier}: {reason}")`. A
-   service in the request with no entry in `services` raises the same error with the reason `not returned`.
+3. A requested service that is not in `services` with `status` `ACTIVE` raises
+   `RuntimeError(f"aws.ecs_api: service {service} of tier {tier}: {reason}")`. The reason is its `failures` entry's
+   (matched by the last part of the entry's `arn`), else `status DRAINING` / `status INACTIVE` (a deleted service is
+   still answered for a while, with stale counts), else `not returned`.
 4. For each service in the answer: `CountSample(end, tier, "desired", desiredCount)` and
    `CountSample(end, tier, "running", runningCount)`. The answer is matched to a tier by `serviceName`.
 
@@ -753,7 +755,7 @@ HOSTS: dict[str, Host] = {
 | A task definition with zero or two `awslogs` containers | `deploy.sh` exits 1 naming the family; the harness runs `destroy.sh` |
 | `describe-services` / `describe-task-definition` refused (IAM) | `deploy.sh` exits non-zero (`set -e`); the harness runs `destroy.sh` |
 | `aws logs delete-log-group` fails other than "not found" | `destroy.sh` exits 1 after `terraform destroy` succeeded; the harness logs "resources may be left running"; the log is deleted by hand |
-| A service missing from `DescribeServices` | `RuntimeError` naming the tier → `FetcherInvoker` logs it; the cool-down check counts it as not settled |
+| A service missing from `DescribeServices`, or not `ACTIVE` there | `RuntimeError` naming the tier → `FetcherInvoker` logs it; the cool-down check counts it as not settled |
 | Container Insights log group missing | `ResourceNotFoundException` → `ERROR` in the run log, the columns stay empty, and the run carries on (D7) |
 | Container Insights off | no rows → empty columns, and the read's progress line shows 0 samples |
 | An unparseable scaling activity description | no sample, one entry in `ScalingInfo.errors`, which the harness logs as an error |
@@ -781,7 +783,7 @@ All tests are cloud-free. Run them with `cd benchmark && uv run pytest -q`, and 
 
 | File | Asserts |
 |---|---|
-| `tests/fetchers/aws/scaling/test_aws_scaling_ecs_api.py` | both tiers in one `describe_services` call (`expected_params`: one cluster, both services sorted); `desired` / `running` samples per tier at `end`; `count_types`; a `failures` entry raises naming the tier; a service not returned raises; two clusters → two calls; 11 services in one cluster → `ValueError`; empty `resources` → no call; `is_settled` true once every tier's latest running equals its start count, false while one differs |
+| `tests/fetchers/aws/scaling/test_aws_scaling_ecs_api.py` | both tiers in one `describe_services` call (`expected_params`: one cluster, both services sorted); `desired` / `running` samples per tier at `end`; `count_types`; a `failures` entry raises naming the service and tier; a `DRAINING` or `INACTIVE` service raises naming its status; a service not returned raises; two clusters → two calls; 11 services in one cluster → `ValueError`; empty `resources` → no call; `is_settled` true once every tier's latest running equals its start count, false while one differs; `fetch_and_store` writes `scaling-samples.aws.ecs_api.csv` |
 | `tests/fetchers/aws/resources/test_aws_resources_ecs_container_insights.py` | the query string and the log group from the cluster (`expected_params`); a row with `Timestamp` before `start` or at `end` skipped; the search ends at `end + 300 s`; `cpu_pct` = 128 / 256 × 100 = 50, `mem_pct` maths; `mem_mb` = 500 MiB → 524.288 MB; tier from `TaskDefinitionFamily`; a row of another family skipped; `worker` = `TaskId`; `ts` = `Timestamp` + 60 s; `CpuReserved` 0 → no `cpu_pct` sample; no rows → empty `ResourceUsage`; `ResourceNotFoundException` raises; `period_s == 60`; `fetch_and_store` writes `resource-usage.aws.ecs_container_insights.csv` |
 | `tests/fetchers/aws/scaling/test_aws_scaling_ecs_scaling_activities.py` | "Setting desired count to 3." → one `desired` sample of 3 at `StartTime`; two pages read through `NextToken`; an activity before `start` or at `end` left out; an unparseable description → no sample and one error naming the activity; the rest service's empty answer → no samples, no errors; `count_types == {"desired"}`; `ResourceId` = `service/<cluster>/<service>` |
 | `tests/fetchers/aws/resources/test_aws_resources_cloudwatch_metric.py` | with the ECS setup: one `get_metric_data` call with 2 tiers × 2 metrics × 3 statistics; `Minimum` / `Average` / `Maximum` → `min` / `avg` / `max`; `CPUUtilization` → `cpu_pct`; `ts` = period start + 60 s; `worker` is `None`; minutes newer than `metric_delay_s` not requested (`EndTime` = `known_until`, clock patched with `_now`); a missing minute → no sample; `name == "aws.ecs_service_metrics"`; `metrics` holds the six pairs |

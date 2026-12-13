@@ -15,7 +15,7 @@ before 8. 8 needs 1-7. 9 runs about a day after 8's `finish`; 10 and 11 can go o
 
 - [x] Iteration 1: Module `propagate_tags`
 - [x] Iteration 2: Harness changes (`TIER_ORDER`, `max_cooldown_s`)
-- [ ] Iteration 3: `aws.ecs_api` fetcher
+- [x] Iteration 3: `aws.ecs_api` fetcher
 - [ ] Iteration 4: `aws.ecs_container_insights` fetcher
 - [ ] Iteration 5: Spare fetchers (written, not bound)
 - [ ] Iteration 6: `ecs` host and registry
@@ -62,8 +62,8 @@ before 8. 8 needs 1-7. 9 runs about a day after 8's `finish`; 10 and 11 can go o
 - **Files:** new `benchmark/ak_bench/fetchers/aws/scaling/ecs_api.py`; new
   `tests/fetchers/aws/scaling/test_aws_scaling_ecs_api.py`.
 - **Steps:**
-  1. The class and `fetch` steps 1-4: grouping by cluster, the 10-service `ValueError`, `failures` and "not returned"
-     raise, samples at `end` (spec: `EcsApiScalingInfoFetcher`, SD4).
+  1. The class and `fetch` steps 1-4: grouping by cluster, the 10-service `ValueError`, `failures`, not `ACTIVE`
+     and "not returned" raise, samples at `end` (spec: `EcsApiScalingInfoFetcher`, SD4).
   2. The test file's row of the spec's Testing table.
 - **Closes:** none.
 - **Verify:** `cd benchmark && uv run pytest -q tests/fetchers/aws/scaling/test_aws_scaling_ecs_api.py`.
