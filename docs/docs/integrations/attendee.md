@@ -114,6 +114,9 @@ class NameCalledAttendeeLifecycle(AttendeeLifecycleAdapter):
     def create_edge(self, session_id: str) -> AttendeeEdgeAdapter:
         return NameCalledAttendeeEdge(session_id, **self.edge_args(session_id))
 
+
+lifecycle = NameCalledAttendeeLifecycle()  # in place of AttendeeLifecycleAdapter() in the setup above
+
 OpenAIModule([max_agent]).run_options(
     max_agent,
     model_config={"initial_model_settings": {
@@ -129,7 +132,7 @@ The model still hears everything, so its answer uses the whole conversation. The
 
 `on_utterance` gets the platform's caption text. For Google Meet and Teams that is Attendee's default when you pass no `transcription_settings` to `join` (free, no credentials); pass Attendee's own `transcription_settings` for more, for example `meeting_closed_captions.google_meet_language`, and `{"enabled": false}` turns it off. Captions are saved only once final, so an utterance arrives after its sentence is done and usually once. `timestamp_ms` is when Attendee first saw the caption, not when it was spoken. Delivery order is not guaranteed, so sort by `timestamp_ms`, and `(speaker_uuid, timestamp_ms)` identifies an utterance Attendee re-sends updated. A meeting event Attendee re-sends is dropped while it is among the last 256 deliveries the edge has seen (`EVENT_DEDUP_MEMORY`); a re-send after that, or after the edge was replaced (a server restart), reaches your hook again, so make a hook that must run once idempotent.
 
-`on_meeting_ended` runs before the edge releases anything and is bounded (5 s), and an exception in it is logged. The meeting is over, so `send_chat` may fail: decide and hand off in the hook, and run long work (an LLM call, an email) in a thread it starts. A participant removing the bot is also reported as `meeting_ended`, although the meeting may still be going.
+`on_meeting_ended` runs before the edge releases anything and is bounded (5 s), and an exception in it is logged. The meeting is over, so `send_chat` may fail: decide and hand off in the hook, and run long work (an LLM call, an email) in a thread it starts. At 5 s the hook is cancelled and the edge releases without waiting for it; a hook that catches the cancel and keeps working still holds the edge's thread, and a new join of the same meeting, until it returns. A participant removing the bot is also reported as `meeting_ended`, although the meeting may still be going.
 
 ## Smooth speech: `playback_lead_ms`
 

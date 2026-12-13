@@ -105,9 +105,12 @@ class _Producer:
     def __init__(self):
         self.calls = []
         self.gate: threading.Event | None = None
+        # Set once a send is inside enqueue, held by ``gate``.
+        self.in_broker = threading.Event()
 
     def enqueue(self, adapter_name, request, source=None):
         if self.gate is not None:
+            self.in_broker.set()
             self.gate.wait(10)
         self.calls.append({"adapter_name": adapter_name, "request": request, "source": source})
 
@@ -1044,7 +1047,7 @@ class TestEnd:
         run = make_edge(batch_bytes=0)
         run.producer.gate = threading.Event()
         run.edge.on_media_message(_mixed_audio())
-        _wait_until(lambda: run.edge._pending.empty())  # the sender holds the frame, blocked in the broker
+        assert run.producer.in_broker.wait(3)  # the sender holds the frame, blocked in the broker
 
         stopping = asyncio.run_coroutine_threadsafe(run.edge.stop(), run.loop)
         run.loop.call_soon_threadsafe(run.edge._stop_event.set)  # what leave() does
@@ -1074,7 +1077,7 @@ class TestEnd:
         try:
             _wait_until(lambda: edge.ready)
             edge.on_media_message(_mixed_audio())
-            _wait_until(lambda: edge._pending.empty())
+            assert producer.in_broker.wait(3)
             edge._loop.call_soon_threadsafe(edge._stop_event.set)
 
             assert not ended.wait(0.6)  # the drain gave up, but the send is still in the broker
@@ -1155,6 +1158,40 @@ class TestEnd:
         assert first.closed == 1
         assert second.closed == 0
         assert run.edge._link is second
+
+    def test_audio_read_from_a_replaced_link_is_dropped(self, make_edge):
+        run = make_edge(batch_bytes=0)
+        first = run.attach()
+        second = run.attach()
+
+        run.edge.on_media_message(_mixed_audio(), first)
+        run.edge.on_media_message(_mixed_audio(), second)
+        _wait_until(lambda: len(run.producer.voice()) >= 1)
+        time.sleep(0.1)
+
+        assert len(run.producer.voice()) == 1
+
+    def test_audio_read_from_a_link_the_ending_edge_refused_is_dropped(self, make_edge):
+        run = make_edge(batch_bytes=0)
+        run.edge._stopping = True  # stop() has begun; the end control is not sent yet
+        link = _Link()
+        run.edge.attach_media(link)
+        run.edge.on_media_message(_mixed_audio(), link)
+        _wait_until(lambda: link.closed >= 1)
+        time.sleep(0.1)
+
+        assert run.producer.voice() == []
+
+    def test_an_edge_built_with_no_join_recorded_ends_at_once(self):
+        """The join's stop webhook came while the host was building this edge: it must not hold the session for the next join."""
+        edge = AttendeeEdgeAdapter(SESSION, client=_Client(), bot_id=None, media_nonce=None)
+        producer = _Producer()
+        edge._init_producer = lambda: setattr(edge, "_producer", producer)
+
+        asyncio.run(asyncio.wait_for(edge.start(), 2))
+
+        assert producer.calls == []
+        assert not edge.ready
 
     def test_a_late_detach_of_a_replaced_link_leaves_the_new_one(self, make_edge):
         run = make_edge()

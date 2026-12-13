@@ -270,7 +270,9 @@ def _parse(request, adapter: AttendeeLifecycleAdapter | None = None):
 
 
 @pytest.fixture(autouse=True)
-def _clean(monkeypatch):
+def _clean(monkeypatch, tmp_path):
+    # AKConfig also reads a .env in the working directory: run where there is none.
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
     # A broker exported in the shell must not receive the frames of the edges these tests start.
     monkeypatch.setenv("AK_EXECUTION__QUEUES__TYPE", "in_memory")
@@ -1612,23 +1614,29 @@ class TestSeveralMeetingsAtOnce:
         with client.websocket_connect(urls["aaa-bbbb-ccc"]) as a, client.websocket_connect(urls["ddd-eeee-fff"]) as d:
             with client.websocket_connect(urls["ggg-hhhh-iii"]) as g:
                 _wait_until(lambda: all(e._link is not None for e in edges.values()))
-                for socket, (_, _, bot) in zip((a, d, g), self.MEETINGS):
-                    socket.send_text(_mixed_audio(chunk=PCM * 5, bot_id=bot))  # enough for one input batch
+                # A sample of its own per meeting (one input batch each), so audio routed to the wrong edge shows.
+                samples = {session: bytes([n]) * len(PCM) * 5 for n, (session, _, _) in enumerate(self.MEETINGS, start=1)}
+                for socket, (session, _, bot) in zip((a, d, g), self.MEETINGS):
+                    socket.send_text(_mixed_audio(chunk=samples[session], bot_id=bot))
 
                 consumer = InMemoryTransport().create_consumer(QueueName.INPUT)
-                seen: dict[str, set] = {}
+                heard: dict[str, set] = {}
 
                 def collect():
+                    # Voice requests only: each edge's opening is a text request with the same principal.
                     for message in consumer.fetch(10, 0.1):
+                        consumer.ack(message)  # a session's next message is held until this one is acked
                         body = json.loads(message.body)
                         principal = body.get("principal") or {}
-                        if principal.get("subject") == "meeting":
-                            seen.setdefault(body["session_id"], set()).add(principal.get("namespace"))
-                    return len(seen) == 3
+                        for request in body.get("requests") or []:
+                            if request.get("type") == "voice" and principal.get("subject") == "meeting":
+                                audio = base64.b64decode(request["audio_data"])
+                                heard.setdefault(body["session_id"], set()).add((principal.get("namespace"), audio))
+                    return len(heard) == 3
 
                 _wait_until(collect)
-                # Each meeting's audio is its own session, under a principal scoped by that session.
-                assert seen == {s: {s} for s, _, _ in self.MEETINGS}
+                # Each meeting's own audio is its own session, under a principal scoped by that session.
+                assert heard == {s: {(s, samples[s])} for s, _, _ in self.MEETINGS}
 
                 # The first meeting ends; the other two keep their edges and sockets.
                 stop = self._of(_state_change("post_processing", "meeting_ended", old_state="joined_recording"), *self.MEETINGS[0])

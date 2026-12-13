@@ -571,8 +571,9 @@ class TestAttendeeConfig:
     """The ``attendee`` block: empty by default, so nothing changes until an Attendee adapter is built (#1035)."""
 
     @pytest.fixture(autouse=True)
-    def _no_attendee_env(self, monkeypatch):
-        # A developer running the example has these exported; the tests must read only what they set themselves.
+    def _no_attendee_env(self, monkeypatch, tmp_path):
+        # A developer running the example has these exported or in a .env; the tests must read only what they set themselves.
+        monkeypatch.chdir(tmp_path)
         for field in ("AGENT", "URL", "PUBLIC_URL", "API_KEY", "WEBHOOK_SECRET"):
             monkeypatch.delenv(f"AK_ATTENDEE__{field}", raising=False)
 

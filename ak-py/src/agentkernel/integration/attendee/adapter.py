@@ -358,6 +358,11 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
 
     async def start(self) -> None:
         """Run the meeting's edge until it ends: the bot left or the meeting ended, ``leave()`` was called, or the process shuts down."""
+        if self._media_nonce is None:
+            # No join is recorded for the session: its stop webhook came while the host was starting this edge. With no nonce no media
+            # socket can attach, and a running edge would make the host drop the next join's start, so it ends at once.
+            _log.info(f"Not starting the Attendee edge for session {self.session_id}: no join is recorded for it")
+            return
         _log.info(f"Starting the Attendee edge for session {self.session_id}")
 
         self._stop_event = asyncio.Event()
@@ -509,9 +514,12 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         """``link``'s socket is gone: flush the audio batched from it and, when no other link is attached, start the countdown to leaving."""
         self._call_on_loop(self._on_detach, link)
 
-    def on_media_message(self, text: str) -> None:
-        """Hand one text message from Attendee's media socket to the edge's loop."""
-        self._call_on_loop(self._handle_media_message, text)
+    def on_media_message(self, text: str, link: "AttendeeEdgeAdapter._MediaLink | None" = None) -> None:
+        """Hand one text message from Attendee's media socket to the edge's loop.
+
+        :param link: The socket it came from; a message from a socket the edge refused or replaced is dropped. None accepts it.
+        """
+        self._call_on_loop(self._handle_media_message, text, link)
 
     def on_meeting_event(self, trigger: str, data: dict[str, Any], delivery_id: str) -> None:
         """Hand one webhook event (chat, participants, speech) to the edge's loop; returns at once.
@@ -588,8 +596,11 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
 
     # -- inbound: meeting -> queue -----------------------------------------------------------------
 
-    def _handle_media_message(self, text: str) -> None:
+    def _handle_media_message(self, text: str, link: "AttendeeEdgeAdapter._MediaLink | None" = None) -> None:
         """Stage one mixed-audio message, batched per ``execution.realtime.input_batch_ms``, as the meeting."""
+        if link is not None and link is not self._link:
+            # Read before the edge refused or replaced its socket: only the attached socket speaks for the meeting.
+            return
         try:
             message = json.loads(text)
         except ValueError:
@@ -876,7 +887,9 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         participant removing the bot is also this), ``left_meeting``, ``fatal_error``, ...), when :meth:`leave` is called
         (``leave_requested``) and when the media watchdog makes the bot leave (``media_lost``). **Not** called when the process shuts
         down, because the meeting may still be going. It is bounded by ``MEETING_ENDED_HOOK_TIMEOUT_SECONDS`` and an exception is
-        logged: decide and hand off here, and run long work (an LLM call, an email) in a thread the hook starts.
+        logged: decide and hand off here, and run long work (an LLM call, an email) in a thread the hook starts. At the bound the hook
+        is cancelled and the release goes on; a hook that keeps working after the cancel (catching ``CancelledError``) still holds the
+        edge's thread until it returns, and with it a new edge for the same session.
         """
 
     async def on_input_transcript(self, text: str) -> None:
@@ -1302,10 +1315,10 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
         link = edge._MediaLink(websocket, edge.OUTBOX_MAX_MESSAGES)
         edge.attach_media(link)
         if first is not None:
-            edge.on_media_message(first)
+            edge.on_media_message(first, link)
         _log.info(f"Attendee media socket attached for session {session_id}")
         try:
-            await link.pump(edge.on_media_message)
+            await link.pump(lambda text: edge.on_media_message(text, link))
         finally:
             edge.detach_media(link)
             if edge.meeting_over:

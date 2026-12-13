@@ -595,10 +595,13 @@ async def on_meeting_ended(self, reason: str) -> None: ...             # no-op
   `leave()`'s public signature and behaviour are unchanged.
 - **Where the hook runs.** `_notify_meeting_ended()` is awaited first in `stop()` and first after `start()`'s `await
   self._stop_event.wait()`, before `_release()` in both. It does nothing without a reason. With one it creates a single task
-  (`self._ended_task`) running `on_meeting_ended(reason)` under `asyncio.wait_for(..., MEETING_ENDED_HOOK_TIMEOUT_SECONDS)`, logs a
-  timeout (WARNING) or an exception (`logger.exception`, the session id in the message) and swallows both; every caller then awaits
-  that one task through `asyncio.shield`, so the hook runs once and `_release()` never starts while it is running, whichever of
-  `stop()` and `start()` gets there first. A process shutdown reaches `stop()` with no reason, so the hook does not run.
+  (`self._ended_task`) running `on_meeting_ended(reason)` under `asyncio.wait({hook}, timeout=MEETING_ENDED_HOOK_TIMEOUT_SECONDS)`.
+  An exception is logged by its type (ERROR, the session id in the message) with its stack frames (`file:line in function`) at DEBUG,
+  never its message, and swallowed. At the timeout the hook is cancelled, a WARNING is logged, and the task returns without waiting
+  for the cancel to finish; a done-callback logs a later exception the same way. Every caller awaits that one task through
+  `asyncio.shield`, so the hook runs once and `_release()` starts only after it returned or timed out, whichever of `stop()` and
+  `start()` gets there first. A hook that catches the cancel and keeps working runs on beside the release, and `asyncio.run` waits for
+  it before the edge's thread ends. A process shutdown reaches `stop()` with no reason, so the hook does not run.
 - The hook is for deciding and handing off. The meeting is over, so `send_chat` may fail; long work (an LLM call, an email) runs in a
   thread the hook starts. The timeout cancels only the hook's own coroutine.
 
@@ -643,7 +646,11 @@ edge or the wire format AK sends. `leave()` and `stop()` keep their signatures.
 **Logging of the media token.** The token rides in the media URL's query string, and uvicorn logs the path with its
 query string on every websocket accept and refusal (`uvicorn/protocols/websockets/websockets_impl.py:280-310`, through
 the `uvicorn.error` logger). The design limits what a logged token is worth: it is bound to one `join` (the nonce),
-accepted only while that join's edge lives, and a takeover attempt closes the older socket, which shows in the logs.
+refused once this process saw that join end (its stop webhook, or its edge closing the socket as the bot leaves) and while an
+edge of another join runs, and a takeover attempt closes the older socket, which shows in the logs. It is not limited to its
+edge's lifetime: with no edge running, a valid token starts one through recovery (`_recover_edge`) when Attendee reports the bot
+it names as this join's (the metadata's session id and nonce) and in a state that has not ended (`_bot_serves_join`), the
+waiting room included. After a restart the end records are gone and that Attendee check is the only one.
 AK ships `AttendeeLifecycleAdapter.mask_media_token(logger)`, which installs the private `_MediaTokenLogFilter` once (tested
 in `tests/test_attendee_lifecycle_adapter.py`), a `logging.Filter` that masks `token=` and `nonce=` on the media path while keeping `record.args` a tuple (uvicorn's formatters
 unpack it). The adapter does not install it: it changes a logger the server owns, AK installs no filter anywhere else, and
