@@ -216,7 +216,7 @@ class LambdaProtocolHost:
 class LambdaProtocolGuard:
     """The cold-start checks LambdaProtocolHost runs (#932): fail at import, not on the first call."""
 
-    REST_MODES = (ExecutionMode.REST_SYNC, ExecutionMode.REST_ASYNC)
+    REST_MODES = (ExecutionMode.REST, ExecutionMode.REST_POLLING)
     BASE_PATH_ENV = ("API_BASE_PATH", "API_VERSION", "AGENT_ENDPOINT")
     # API Gateway stops waiting for a REST integration at 29 seconds; raising it is a quota request.
     API_GATEWAY_TIMEOUT_SECONDS = 29
@@ -255,17 +255,18 @@ class LambdaProtocolGuard:
         return max(response_store.retry_count - 1, 0) * response_store.delay
 
     def _check_mode(self) -> None:
-        mode = AKConfig.get().execution.mode or ExecutionMode.REST_SYNC  # an unset mode runs as rest_sync, as in the pipeline
-        if mode == ExecutionMode.ASYNC:
-            # An async deployment has no REST API and no response store; serving A2A and MCP there is tracked in #985.
+        execution = AKConfig.get().execution
+        mode = execution.mode or ExecutionMode.REST  # an unset mode runs as rest, as in the pipeline
+        if execution.is_websocket:
+            # A WebSocket deployment has no REST API and no response store; serving A2A and MCP there is tracked in #985.
             raise AKConfigError(
-                "LambdaProtocolHost serves A2A and MCP in execution.mode rest_sync or rest_async only; got async. "
-                "An async (WebSocket) deployment has no REST API for the /a2a and /mcp routes"
+                f"LambdaProtocolHost serves A2A and MCP in execution.mode rest or rest_polling only; got {mode.value}. "
+                "A WebSocket deployment has no REST API for the /a2a and /mcp routes"
             )
         if mode not in self.REST_MODES:
             raise AKConfigError(
-                f"LambdaProtocolHost serves A2A and MCP in execution.mode rest_sync or rest_async only; got {mode.value}. "
-                "Lambda routes the other modes' events to WSLambdaRouter"
+                f"LambdaProtocolHost serves A2A and MCP in execution.mode rest or rest_polling only; got {mode.value}. "
+                "The Lambda REST router serves neither SSE nor realtime"
             )
 
     def _check_transport(self) -> None:

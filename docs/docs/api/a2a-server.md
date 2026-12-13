@@ -106,7 +106,7 @@ separate process only in split deployments.
 
 ### On AWS Lambda
 
-The request-handler Lambda serves A2A through `LambdaProtocolHost`, in `rest_sync` or `rest_async` with
+The request-handler Lambda serves A2A through `LambdaProtocolHost`, in `rest` or `rest_polling` with
 `queue_mode = true`. The host runs the same A2A routes the pipeline's `IOHandler` serves and hands each call to the
 unchanged queue workers. Set up the host, the Terraform flag (`enable_a2a_server`) and the authentication (the request handler's own `identity` block, no authorizer) as in
 [A2A and MCP on Lambda](../deployment/aws-serverless.md#a2a-and-mcp-on-lambda). On Lambda:
@@ -116,7 +116,7 @@ unchanged queue workers. Set up the host, the Terraform flag (`enable_a2a_server
 - **Task store.** `tasks/get` across instances is not supported, on Lambda or ECS: both `a2a.task_store_type` values (`in_memory`, `redis`) keep tasks in the memory of one process.
 - **No streaming.** `message:stream` is not supported on Lambda.
 - **Public URL.** `a2a.url` has to be the API's public URL, stage and base path included: it is what the agent card advertises.
-- **WebSocket `async` mode** is not supported; it is tracked in #985.
+- **WebSocket modes** (`websocket`, `websocket_streaming`) are not supported; it is tracked in #985.
 
 ### Authentication
 

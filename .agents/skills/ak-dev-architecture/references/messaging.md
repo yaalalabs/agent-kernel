@@ -80,7 +80,7 @@ Platform --poll-----> PollerRunner ---------------> (same adapter surface) -----
   API Gateway v1 event into a real Starlette `Request` and the result or `HTTPException` back into the
   proxy response FastAPI would send. Both modules import FastAPI, so `agentkernel.aws` exports
   `LambdaWebhookHost` lazily and `Lambda` never imports them. The host's constructor runs
-  `LambdaWebhookGuard`, which fails the cold start on a non-webhook handler, a non-REST mode, `message_type: delta` (platform adapters deliver whole messages), a non-`sqs`
+  `LambdaWebhookGuard`, which fails the cold start on a non-webhook handler, a non-REST mode, a streaming mode (platform adapters deliver whole messages), a non-`sqs`
   transport, missing `API_BASE_PATH`/`API_VERSION`/`AGENT_ENDPOINT`, or an adapter whose
   `missing_verification_settings()` is non-empty (default `[]`; WhatsApp, Messenger, Instagram and
   Telegram override it — Slack and Teams refuse to construct without their secrets). The built-in
@@ -96,7 +96,7 @@ Platform --poll-----> PollerRunner ---------------> (same adapter surface) -----
   platform event through the whole `in_memory` topology to a recording outbound adapter.
 - **A2A and MCP on AWS Lambda (#932)**: the request-handler Lambda serves both through
   `deployment/aws/serverless/core/protocol_host.py::LambdaProtocolHost`, the mirror of `LambdaWebhookHost`
-  (queue mode, `rest_sync`/`rest_async`, `sqs`). The application builds `LambdaProtocolHost()` at module scope and
+  (queue mode, `rest`/`rest_polling`, `sqs`). The application builds `LambdaProtocolHost()` at module scope and
   registers `handle` with one stacked `@Lambda.register` per `(path, method)`, the set `core/protocol_paths.py::ProtocolPaths.ROUTES`
   defines and the tests pin against the Terraform verbs (the router looks a route up by the API Gateway resource template,
   e.g. `/api/v1/a2a/{proxy+}`). The host runs the
@@ -109,4 +109,4 @@ Platform --poll-----> PollerRunner ---------------> (same adapter surface) -----
   the bearer token through its own `identity` block (A2A: no token is the anonymous principal, which an `authorization` block granting `authenticated` refuses, a bad one a 401; MCP: either is a 401 from FastMCP). Terraform:
   `enable_a2a_server` and `enable_mcp_server` (both need `queue_mode` and a REST `execution_mode`, checked at plan) add `proxy_routes`, one API Gateway method per verb.
   `agentkernel.aws` exports `LambdaProtocolHost` and `ProtocolPaths` lazily. WebSocket
-  `async` mode is #985; direct mode is #959.
+  WebSocket mode (`websocket`, `websocket_streaming`) is #985; direct mode is #959.

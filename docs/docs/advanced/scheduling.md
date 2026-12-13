@@ -58,7 +58,7 @@ schedule:
   # agents: [planner]     # agents the schedule tools attach to; omitted = all agents
 
 execution:
-  mode: rest_sync
+  mode: rest
   queues:
     type: in_memory
 ```

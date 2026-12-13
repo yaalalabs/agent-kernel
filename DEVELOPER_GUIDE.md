@@ -98,7 +98,7 @@ For applying formatting on a remote branch without running the tools locally, us
 **Lint and Commit** GitHub Actions workflow (`.github/workflows/lint-fix.yml`). Trigger it
 manually from the Actions tab (`workflow_dispatch`) with two inputs:
 
-- **`lint_target`**: which Makefile target to run — `lint`, `lint-examples`, or `lint-all`
+- **`lint_target`**: which Makefile target to run — `lint`, `lint-examples`, `lint-benchmark`, or `lint-all`
   (default).
 - **`branch`**: the branch to format and commit the changes to.
 

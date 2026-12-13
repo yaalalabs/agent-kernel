@@ -103,7 +103,7 @@ locals {
     if var.enable_cors
   }
 
-  # One path object per external path, carrying every method served on it: the rest_async poll route
+  # One path object per external path, carrying every method served on it: the rest_polling poll route
   # shares the default chat path with the POST.
   openapi_paths_block = {
     for path in distinct([for ep in values(local._eps) : ep.ext_path]) :

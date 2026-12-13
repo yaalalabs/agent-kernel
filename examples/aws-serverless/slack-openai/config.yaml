@@ -19,7 +19,7 @@ slack:
 # Webhooks on Lambda are served in the REST modes, on the sqs transport: the Slack message is
 # enqueued at the edge and the agent runs behind the Input Queue.
 execution:
-  mode: rest_async
+  mode: rest_polling
   queues:
     # The transport every component of this deployment runs on. Mandatory: the queue URLs
     # below are injected per component, so only this declaration tells each process which

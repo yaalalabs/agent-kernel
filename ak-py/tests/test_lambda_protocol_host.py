@@ -260,7 +260,7 @@ PUBLIC_URLS = {
 }
 DEPLOYMENT = {
     "AK_CONFIG_PATH_OVERRIDE": "/nonexistent/config.yaml",
-    "AK_EXECUTION__MODE": "rest_sync",
+    "AK_EXECUTION__MODE": "rest",
     "AK_EXECUTION__QUEUES__TYPE": "sqs",
     "AK_EXECUTION__RESPONSE_STORE__TYPE": "dynamodb",
     "AK_A2A__ENABLED": "true",
@@ -595,11 +595,11 @@ class TestBuildingTheHost:
         assert handlers_seen == [[]]
 
     def test_a_deployment_the_guard_refuses_fails_before_the_app_is_built(self, deployment, monkeypatch):
-        monkeypatch.setenv("AK_EXECUTION__MODE", "async")
+        monkeypatch.setenv("AK_EXECUTION__MODE", "websocket")
         AKConfig._reset()
         monkeypatch.setattr(RESTAPI, "build_app", classmethod(lambda cls, handlers=None: pytest.fail("the app was built")))
 
-        with pytest.raises(AKConfigError, match="got async"):
+        with pytest.raises(AKConfigError, match="got websocket"):
             LambdaProtocolHost()
 
 

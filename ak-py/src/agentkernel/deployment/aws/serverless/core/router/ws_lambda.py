@@ -367,7 +367,7 @@ class SystemRoutesHandler(LambdaWSHandler):
 
     def _handle_stream_direct(self, event: dict[str, Any], context: Any | None = None) -> tuple[int, dict[str, Any]]:
         """
-        Handle direct streaming chat request without queue (non-queue async + delta).
+        Handle direct streaming chat request without queue (websocket_streaming, no queue).
 
         Streams agent response chunks directly via WebSocket.
 

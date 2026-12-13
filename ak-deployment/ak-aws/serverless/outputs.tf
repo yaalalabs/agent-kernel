@@ -184,7 +184,7 @@ output "output_dlq_url" {
   value       = var.queue_mode ? module.queues[0].output_dlq_url : null
 }
 
-# WebSocket API Gateway outputs (conditional based on execution_mode == "async")
+# WebSocket API Gateway outputs (conditional based on execution_mode being a WebSocket mode)
 output "websocket_api_endpoint_url" {
   description = "WebSocket API endpoint URL"
   value       = try(module.websocket_api_gateway[0].websocket_api_endpoint_url, null)
@@ -230,7 +230,7 @@ output "websocket_cloudwatch_log_group_name" {
   value       = try(module.websocket_api_gateway[0].websocket_cloudwatch_log_group_name, null)
 }
 
-# WebSocket Connection Handler outputs (conditional based on execution_mode == "async")
+# WebSocket Connection Handler outputs (conditional based on execution_mode being a WebSocket mode)
 output "ws_connection_handler_lambda_function_arn" {
   description = "ARN of the WebSocket connection handler Lambda function"
   value       = try(module.ws_connection_handler[0].ws_connection_handler_lambda_function_arn, null)

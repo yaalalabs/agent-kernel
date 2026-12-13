@@ -16,7 +16,7 @@ module "serverless_agents" {
   # ---- Queue Mode ----
   # Mandatory for scheduling: EventBridge Scheduler delivers each occurrence to the Input Queue.
   queue_mode     = true
-  execution_mode = "rest_sync"
+  execution_mode = "rest"
 
   # ---- Stores ----
   create_dynamodb_memory_table   = true

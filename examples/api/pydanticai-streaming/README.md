@@ -1,7 +1,7 @@
 # Open Agent Kernel streaming Pydantic AI Agents over SSE
 
 This package contains a demo of Open Agent Kernel streaming a Pydantic AI agent's response as it is
-produced. With `execution.mode: rest_sync` and `execution.message_type: delta` in `config.yaml`,
+produced. With `execution.mode: rest_streaming` in `config.yaml`,
 `POST /api/v1/chat` returns a Server-Sent Events (SSE) stream instead of a single JSON body — each
 frame carries one typed **stream event** as the model produces it, driven by
 `PydanticAIRunner.stream()` (Pydantic AI's `run_stream_events()` under the hood).

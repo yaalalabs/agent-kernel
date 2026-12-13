@@ -15,7 +15,7 @@ session:
   type: in_memory
 
 execution:
-  mode: rest_sync
+  mode: rest
 
 # Mounting AGUIPipelineRequestHandler in app.py is what turns AG-UI on; this block only parameterizes it.
 # AG-UI always delivers a run as a stream of events, so it does not consult `execution.mode`.

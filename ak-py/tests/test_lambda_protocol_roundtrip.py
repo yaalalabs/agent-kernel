@@ -133,7 +133,7 @@ class LambdaPipeline:
         return BaseRunRequest(**{"prompt": "hi", "session_id": "s1", "agent": "triage", **overrides})
 
 
-@pytest.fixture(params=[ExecutionMode.REST_SYNC, ExecutionMode.REST_ASYNC], ids=["rest_sync", "rest_async"])
+@pytest.fixture(params=[ExecutionMode.REST, ExecutionMode.REST_POLLING], ids=["rest", "rest_polling"])
 def pipeline(request, monkeypatch) -> LambdaPipeline:
     """The unchanged Lambda workers behind a real SQS transport, once per in-scope execution mode."""
 

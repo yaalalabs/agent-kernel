@@ -78,8 +78,7 @@ websocket_api:
 
 # Execution configuration (for AWS serverless and containerized deployments)
 execution:
-  mode: rest_sync  # Execution mode: rest_sync, rest_async, async (WebSocket), or realtime. Unset runs as rest_sync
-  message_type: complete  # Reply delivery: complete (one whole reply) or delta (one message per chunk). Unset: delta for realtime, complete otherwise
+  mode: rest  # rest | rest_streaming | rest_polling | websocket | websocket_streaming | realtime. Unset runs as rest
   queues:
     type: sqs  # Queue transport: in_memory | sqs | kafka | nats | pubsub | servicebus, or a dotted path to a QueueTransport subclass. Mandatory whenever this block is declared
     input:
@@ -101,7 +100,7 @@ execution:
     #   request_timeout: 10  # Seconds to wait for a Pub/Sub call
     #   auto_provision: false  # Create missing topics/subscriptions at startup (emulator and dev only)
   response_store:
-    type: redis  # Response store type: redis, valkey, or dynamodb (required for rest_sync and rest_async modes)
+    type: redis  # Response store type: redis, valkey, or dynamodb (required for rest and rest_polling modes)
     retry_count: 5  # Number of retry attempts for response store reads
     delay: 5  # Delay in seconds between response store reads retry attempts
     redis:
@@ -450,7 +449,7 @@ logging:
 > Every line OAK's formatter writes starts with a UTC timestamp at millisecond precision, e.g. `2026-10-21T08:15:12.345Z`.
 > `TRACE` sits below `DEBUG` and adds one line per request-path stage (`REQUEST_HANDLER_START`, `INPUT_ENQUEUED`, `AGENT_RECEIVED`, `AGENT_START`, `AGENT_FIRST_CHUNK`, `AGENT_DONE`, `OUTPUT_ENQUEUED`, `OUTPUT_RECEIVED`, `RESPONSE_DELIVERED`, and `RESPONSE_POLL_START` / `RESPONSE_FOUND` for synchronous REST), for benchmarking where a request spends its time:
 > `2026-10-21T08:15:12.345Z - ak.pipeline.agent_runner - TRACE - [AGENT_DONE] request_id=<id>`
-> Each stage is written once per request. With `message_type: delta`, `AGENT_FIRST_CHUNK` marks the first chunk, and `OUTPUT_RECEIVED` / `RESPONSE_DELIVERED` are written for the last chunk only.
+> Each stage is written once per request. In a streaming mode, `AGENT_FIRST_CHUNK` marks the first chunk, and `OUTPUT_RECEIVED` / `RESPONSE_DELIVERED` are written for the last chunk only.
 > **Note:** the first stage, `REQUEST_HANDLER_START`, is written when OAK's request handler starts. Authentication (the identity dependency or an API Gateway authorizer) and request body parsing run before it and are not traced.
 > `agentkernel.core.TraceLine.parse(line)` reads such a line back (timestamp, stage, request id, and an optional `message="..."` written before `request_id`) and returns `None` for any other line, so it also works on lines with a log-backend prefix such as CloudWatch's.
 
@@ -513,8 +512,7 @@ Alternatively, use `config.json`:
     "chat_route": "chat"
   },
   "execution": {
-    "mode": "rest_sync",
-    "message_type": "complete",
+    "mode": "rest",
     "queues": {
       "type": "sqs",
       "input": {
@@ -1044,8 +1042,7 @@ export AK_GUARDRAIL__OUTPUT__VERSION=1  # AWS Bedrock guardrail version
 
 ```bash
 # Execution mode
-export AK_EXECUTION__MODE=rest_sync  # Options: 'rest_sync', 'rest_async', 'async', 'realtime'
-export AK_EXECUTION__MESSAGE_TYPE=complete  # Options: 'complete', 'delta' (unset: delta for realtime, complete otherwise)
+export AK_EXECUTION__MODE=rest  # Options: 'rest', 'rest_streaming', 'rest_polling', 'websocket', 'websocket_streaming', 'realtime'
 
 # Queue configuration
 export AK_EXECUTION__QUEUES__INPUT__URL=https://sqs.us-east-1.amazonaws.com/123456789012/agent-input
@@ -1078,25 +1075,56 @@ export AK_EXECUTION__RESPONSE_STORE__DYNAMODB__TABLE_NAME=agent-responses
 export AK_EXECUTION__RESPONSE_STORE__DYNAMODB__TTL=604800
 ```
 
-**Execution Modes**:
-- `rest_sync` - Synchronous REST: sends request to queue and immediately waits for response from response store (requires queues and response_store)
-- `rest_async` - Asynchronous REST: submits request to queue and returns immediately with request_id, then poll for response from response store (requires queues and response_store)
-- `async` - WebSocket mode for real-time bidirectional communication on AWS serverless (queues optional, response_store not used)
-- `realtime` - Persistent realtime sockets, such as the [LiveKit](../integrations/livekit) voice gateway; always streams
+**Execution Modes**: one name per reply mode. The name fixes both where the reply goes and how
+much of it each message carries, so there is nothing else to set.
 
-Unset `mode` runs as `rest_sync`.
+- `rest` - Synchronous REST: sends the request to the queue and waits for the whole reply from the response store (requires queues and response_store)
+- `rest_streaming` - SSE (`text/event-stream`) on `POST /api/v1/chat`, one message per `StreamChunk` as it is produced (requires queues and a chunk-capable response_store)
+- `rest_polling` - Asynchronous REST: submits the request and returns immediately with a `request_id`, then poll for the reply from the response store (requires queues and response_store)
+- `websocket` - One `CHAT_RESPONSE` message carrying the whole reply over the connection (queues optional, response_store not used)
+- `websocket_streaming` - One `STREAM_CHUNK` message per chunk, ending with `done: true` (queues optional, response_store not used)
+- `realtime` - Persistent realtime sockets, such as the [LiveKit](../integrations/livekit) voice gateway
 
-**Message Types** (`execution.message_type`, env `AK_EXECUTION__MESSAGE_TYPE`) choose how the reply is delivered:
-- `complete` - One message carrying the whole reply: a JSON body for `rest_sync`, a stored reply for `rest_async`, one `CHAT_RESPONSE` for `async`
-- `delta` - One message per `StreamChunk` as it is produced: SSE (`text/event-stream`) on `POST /api/v1/chat` for `rest_sync`, one `STREAM_CHUNK` WebSocket message per chunk (ending with `done: true`) for `async`. Requires a streaming-capable framework; all built-in adapters implement it
+Unset `mode` runs as `rest`. Every built-in framework adapter supports the streaming modes.
 
-Unset `message_type` resolves to `delta` for `realtime` and `complete` otherwise. `rest_async` + `delta` and `realtime` + `complete` are rejected when the configuration loads (`AKConfigError`).
+#### Migrating from `mode` + `message_type`
 
-`execution.mode: stream` was removed and fails on load with a migration message. For SSE over REST use `mode: rest_sync` with `message_type: delta`; for chunks over WebSocket use `mode: async` with `message_type: delta`.
+`execution.message_type` was removed: the mode name carries it. Every old spelling fails on load
+with a message naming its replacement, in `config.yaml` and in `AK_EXECUTION__MODE` /
+`AK_EXECUTION__MESSAGE_TYPE` alike — nothing is remapped silently, because a bare `rest_sync` did
+not say whether streaming was wanted.
+
+| Old `mode` | Old `message_type` | New `mode` |
+|---|---|---|
+| `rest_sync` | unset or `complete` | `rest` |
+| `rest_sync` | `delta` | `rest_streaming` |
+| `rest_async` | unset or `complete` | `rest_polling` |
+| `async` | unset or `complete` | `websocket` |
+| `async` | `delta` | `websocket_streaming` |
+| `realtime` | unset or `delta` | `realtime` |
+| `stream` (removed earlier) | — | `rest_streaming` or `websocket_streaming` |
+
+The two pairs that no transport could deliver — `rest_async` + `delta` and `realtime` + `complete`
+— have no name, so they can no longer be written.
+
+**Upgrade order**: the package, the Terraform modules and the Helm chart all validate these names,
+so move them together. A `main.tf` using a new name against an older published module version is
+rejected at `terraform plan`.
+
+**Set the mode in your deployment too, not only in `config.yaml`.** The AWS ECS and Lambda
+modules, the Cloud Run modules in queue mode and the Helm chart all inject `AK_EXECUTION__MODE`,
+which wins over `config.yaml`, and its default is `rest`. Set `execution_mode` in your tfvars, or
+`execution.mode` in your Helm values, to the same name as `config.yaml`. Streaming used to be
+settable in `config.yaml` alone, through `message_type: delta`, because these deployments injected
+a message type only when you set one. Now streaming is part of the mode name, so a deployment that
+leaves its mode at the default stops streaming on upgrade, with no error: `rest_streaming` turns
+into JSON replies and `websocket_streaming` into whole WebSocket messages. The ECS modules
+previously injected the mode only for the WebSocket and realtime modes; they now inject it in every
+mode.
 
 **Notes**:
-- Queues and response_store are required for `rest_sync` and `rest_async` modes
-- For `async` (WebSocket) mode, queues are optional but response_store is not used since responses are broadcast directly through the WebSocket connection
+- Queues and response_store are required for the REST modes
+- For the WebSocket modes, queues are optional but response_store is not used since responses are broadcast directly through the WebSocket connection
 - When queues are not configured, the request handler processes requests directly without queuing
 - `execution.queues.type` is mandatory whenever an `execution.queues` block is declared: the transport is what decides the topology, and the queue URLs a deployment injects per component are never used to infer it
 
@@ -1314,8 +1342,7 @@ guardrail:
 
 # Execution configuration (for AWS serverless and containerized deployments)
 execution:
-  mode: "rest_sync"             # Execution mode: 'rest_sync', 'rest_async', 'async', or 'realtime'
-  message_type: "complete"      # Reply delivery: 'complete' or 'delta' (unset: delta for realtime, complete otherwise)
+  mode: "rest"                  # rest | rest_streaming | rest_polling | websocket | websocket_streaming | realtime
   queues:                       # Queue transport + coordinates for queue-based execution
     type: "sqs"                 # in_memory | sqs | kafka | nats | pubsub | servicebus, or a dotted path to a QueueTransport subclass - mandatory whenever this block is declared
     input:
@@ -1327,7 +1354,7 @@ execution:
       max_receive_count: 3      # Max receive count before message is treated as failed
       no_of_consumers: 2        # Containerized only - consumer threads polling the output queue (default: 2, ignored by serverless)
     # batch_size is ECS-only and Terraform-controlled via AK_EXECUTION__QUEUES__BATCH_SIZE - do not set here
-  response_store:               # Response storage configuration (required for rest_sync and rest_async modes)
+  response_store:               # Response storage configuration (required for rest and rest_polling modes)
     type: "redis"               # Response store type: 'redis', 'valkey', or 'dynamodb'
     retry_count: 5              # Number of retry attempts for response store reads
     delay: 5                    # Delay in seconds between response store reads retry attempts
@@ -1562,7 +1589,7 @@ Example validation errors:
 export AK_SESSION__TYPE=invalid_storage  # Must be 'in_memory', 'redis', 'valkey', 'dynamodb', 'cosmosdb', or 'firestore'
 export AK_A2A__TASK_STORE_TYPE=invalid   # Must be 'in_memory' or 'redis'
 export AK_TRACE__TYPE=invalid_tracer     # Must be 'langfuse', 'openllmetry', 'logfire', 'cloudwatch', or a dotted BaseTrace path
-export AK_EXECUTION__MODE=invalid        # Must be 'rest_sync', 'rest_async', 'async', or 'realtime' ('stream' was removed)
+export AK_EXECUTION__MODE=invalid        # Must be one of the six execution mode names ('stream' was removed)
 ```
 
 ## Best Practices
@@ -1584,7 +1611,7 @@ export AK_EXECUTION__MODE=invalid        # Must be 'rest_sync', 'rest_async', 'a
 - Support for nested configuration using underscore delimiter
 - Built-in validation ensures configuration integrity
 - Flexible session storage options (in-memory, Redis, Valkey, DynamoDB, Cosmos DB, Firestore)
-- Execution modes (`rest_sync`, `rest_async`, `async`, `realtime`), the reply `message_type` (`complete`, `delta`) and queue settings live under `execution`
+- Execution modes (`rest`, `rest_streaming`, `rest_polling`, `websocket`, `websocket_streaming`, `realtime`) and queue settings live under `execution`
 - Optional multimodal and conversation-thread features via their own config blocks
 - Optional A2A and MCP functionality with granular control
 - DynamoDB recommended for non-performance-critical deployments

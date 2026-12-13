@@ -13,10 +13,10 @@ from agentkernel.deployment.aws.serverless.core.protocol_host import LambdaProto
 PUBLIC_A2A_URL = "https://abc.execute-api.us-east-1.amazonaws.com/agents/api/v1/a2a"
 PUBLIC_MCP_URL = "https://abc.execute-api.us-east-1.amazonaws.com/agents/api/v1/mcp"
 
-# A deployment the host accepts: rest_sync on sqs with a shared response store, A2A and stateless MCP on, public URLs.
+# A deployment the host accepts: rest on sqs with a shared response store, A2A and stateless MCP on, public URLs.
 ACCEPTED = {
     "AK_CONFIG_PATH_OVERRIDE": "/nonexistent/config.yaml",
-    "AK_EXECUTION__MODE": "rest_sync",
+    "AK_EXECUTION__MODE": "rest",
     "AK_EXECUTION__QUEUES__TYPE": "sqs",
     "AK_EXECUTION__RESPONSE_STORE__TYPE": "dynamodb",
     "AK_A2A__ENABLED": "true",
@@ -62,7 +62,7 @@ class TestAnAcceptedDeployment:
     def test_every_check_passes(self):
         LambdaProtocolGuard().check()
 
-    @pytest.mark.parametrize("mode", ["rest_sync", "rest_async"])
+    @pytest.mark.parametrize("mode", ["rest", "rest_polling"])
     def test_both_rest_modes_pass(self, monkeypatch, mode):
         _set(monkeypatch, AK_EXECUTION__MODE=mode)
 
@@ -81,23 +81,24 @@ class TestAnAcceptedDeployment:
 
 
 class TestMode:
-    def test_async_is_refused_because_it_has_no_rest_api(self, monkeypatch):
+    @pytest.mark.parametrize("mode", ["websocket", "websocket_streaming"])
+    def test_a_websocket_mode_is_refused_because_it_has_no_rest_api(self, monkeypatch, mode):
         """The follow-up issue (#985) is in the code, not in the message a deployer reads."""
-        _set(monkeypatch, AK_EXECUTION__MODE="async")
+        _set(monkeypatch, AK_EXECUTION__MODE=mode)
 
-        with pytest.raises(AKConfigError, match=r"execution\.mode rest_sync or rest_async only; got async.*no REST API") as refused:
+        with pytest.raises(AKConfigError, match=rf"execution\.mode rest or rest_polling only; got {mode}\..*no REST API") as refused:
             LambdaProtocolGuard().check()
 
         assert "#985" not in str(refused.value)
 
-    @pytest.mark.parametrize("mode", ["realtime"])
-    def test_a_mode_with_no_rest_api_is_refused(self, monkeypatch, mode):
-        _set(monkeypatch, AK_EXECUTION__MODE=mode, AK_EXECUTION__MESSAGE_TYPE="delta")
+    @pytest.mark.parametrize("mode", ["rest_streaming", "realtime"])
+    def test_a_mode_the_lambda_rest_router_does_not_serve_is_refused(self, monkeypatch, mode):
+        _set(monkeypatch, AK_EXECUTION__MODE=mode)
 
         _refuses(f"got {mode}")
 
-    def test_an_unset_mode_runs_as_rest_sync_and_passes(self, monkeypatch):
-        """The pipeline treats an unset mode as rest_sync (``execution.mode`` documents it), so the guard does too."""
+    def test_an_unset_mode_runs_as_rest_and_passes(self, monkeypatch):
+        """The pipeline treats an unset mode as rest (``execution.mode`` documents it), so the guard does too."""
         _unset(monkeypatch, "AK_EXECUTION__MODE")
 
         LambdaProtocolGuard().check()
@@ -186,9 +187,9 @@ class TestToolOnlyMcp:
         LambdaProtocolGuard().check()
 
     def test_the_lambda_checks_still_apply(self, monkeypatch):
-        _set(monkeypatch, AK_EXECUTION__MODE="async")
+        _set(monkeypatch, AK_EXECUTION__MODE="websocket")
 
-        _refuses("got async")
+        _refuses("got websocket")
 
 
 class TestNoAgents:
@@ -245,10 +246,10 @@ class TestOrder:
     """The first failing check is the one reported, in the order the guard runs them."""
 
     def test_the_mode_comes_before_the_base_path_variables(self, monkeypatch):
-        _set(monkeypatch, AK_EXECUTION__MODE="async", AK_EXECUTION__QUEUES__TYPE="kafka")
+        _set(monkeypatch, AK_EXECUTION__MODE="websocket", AK_EXECUTION__QUEUES__TYPE="kafka")
         _unset(monkeypatch, "API_VERSION")
 
-        _refuses("got async")
+        _refuses("got websocket")
 
     def test_the_base_path_variables_come_before_the_stateless_check(self, monkeypatch):
         _set(monkeypatch, AK_MCP__STATELESS_HTTP="false")
