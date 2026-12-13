@@ -1385,7 +1385,9 @@ Answered by looking at real data, not by a decision. Each has a fallback already
 
 - **R1.** Scaling fetchers: ECS keeps `aws.ecs_api` alone (decided 2026-12-13, #915). Still to check: call
   `aws.ecs_scaling_activities`' `fetch()` once by hand on the first run's deployment and check that its "Setting
-  desired count to N" wording parses on every activity. Lambda: decided 2026-12-09, `aws.lambda_invocations`
+  desired count to N" wording parses on every activity; also read each activity's `StatusCode` and `StatusMessage`, to confirm that a `Successful` or
+  `Unfulfilled` activity's N is a desired count that was set and a `Failed` one's was not
+  (AWS documents neither). Lambda: decided 2026-12-09, `aws.lambda_invocations`
   (START / END lines) is bound; the first runs compare its per-minute maximum with `ConcurrentExecutions` (Maximum).
 - **R2.** Lambda delay: the delay the after-all-steps read allows for. `aws.lambda_invocations` and the trace lines
   need the Logs Insights ingestion lag covered (300 s); `ConcurrentExecutions`' `metric_delay_s` and

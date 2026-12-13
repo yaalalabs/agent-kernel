@@ -549,9 +549,13 @@ class EcsScalingActivitiesScalingInfoFetcher(ScalingInfoFetcher):
   ResourceId=f"service/{cluster}/{service}", ScalableDimension="ecs:service:DesiredCount")`, following `NextToken`.
 - Activities whose `StartTime` is in `[start, end)` are kept. `DESIRED.search(Description)` gives
   `CountSample(StartTime, tier, "desired", int(n))`.
+- An activity with `StatusCode` `Failed` hit an error, so the count it names was not set: it adds no sample and adds
+  `f"{where}: Failed: {StatusMessage!r}"` to `ScalingInfo.errors`. `Unfulfilled` and `InProgress` keep their sample:
+  the count was set, ECS just hadn't reached it.
 - An activity with no match adds no sample. It adds
-  `f"aws.ecs_scaling_activities: tier {tier}: activity {ActivityId} at {StartTime.isoformat()}: no desired count in {Description!r}"`
-  to `ScalingInfo.errors`.
+  `f"{where}: no desired count in {Description!r}"` to `ScalingInfo.errors`, where
+  `where = f"aws.ecs_scaling_activities: tier {tier}: activity {ActivityId} at {StartTime in UTC, isoformat}"` (boto
+  gives `StartTime` in the machine's zone).
 - A tier with no scalable target (`rest_service`) gets an empty list from AWS, so it has no samples and no error.
 - `has_value` is the base's (a `running` sample), so this fetcher always reads as having no value. It can't be in
   `cooldown_checks` (`fetcher_schedule.py:59`).
@@ -758,7 +762,7 @@ HOSTS: dict[str, Host] = {
 | A service missing from `DescribeServices`, or not `ACTIVE` there | `RuntimeError` naming the tier → `FetcherInvoker` logs it; the cool-down check counts it as not settled |
 | Container Insights log group missing | `ResourceNotFoundException` → `ERROR` in the run log, the columns stay empty, and the run carries on (D7) |
 | Container Insights off | no rows → empty columns, and the read's progress line shows 0 samples |
-| An unparseable scaling activity description | no sample, one entry in `ScalingInfo.errors`, which the harness logs as an error |
+| An unparseable scaling activity description, or a `Failed` activity | no sample, one entry in `ScalingInfo.errors`, which the harness logs as an error |
 | A `GetMetricData` `Forbidden` / `InternalError` | `RuntimeError` from `MetricData` (#914) |
 | `aws.ecs_api`'s starting read fails (before the load) | the harness keeps no starting value, so the check isn't met and the step ends at `max_cooldown_s` with `cooldown_max_reached = true` (`run/step_end_check.py:31-37`, unchanged). R9 looks for it |
 | ECS API throttling | a `ClientError` is raised and logged. The cool-down poll counts the failed read as not settled and polls again (R9 checks for it) |
@@ -785,7 +789,7 @@ All tests are cloud-free. Run them with `cd benchmark && uv run pytest -q`, and 
 |---|---|
 | `tests/fetchers/aws/scaling/test_aws_scaling_ecs_api.py` | both tiers in one `describe_services` call (`expected_params`: one cluster, both services sorted); `desired` / `running` samples per tier at `end`; `count_types`; a `failures` entry raises naming the service and tier; a `DRAINING` or `INACTIVE` service raises naming its status; a service not returned raises; two clusters → two calls; 11 services in one cluster → `ValueError`; empty `resources` → no call; `is_settled` true once every tier's latest running equals its start count, false while one differs; `fetch_and_store` writes `scaling-samples.aws.ecs_api.csv` |
 | `tests/fetchers/aws/resources/test_aws_resources_ecs_container_insights.py` | the query string and the log group from the cluster (`expected_params`); a row with `Timestamp` before `start` or at `end` skipped; the search ends at `end + 300 s`; `cpu_pct` = 128 / 256 × 100 = 50, `mem_pct` maths; `mem_mb` = 500 MiB → 524.288 MB; tier from `TaskDefinitionFamily`; a row of another family skipped; `worker` = `TaskId`; `ts` = `Timestamp` + 60 s; `CpuReserved` 0 → no `cpu_pct` sample; no rows → empty `ResourceUsage`; `ResourceNotFoundException` raises; `period_s == 60`; `fetch_and_store` writes `resource-usage.aws.ecs_container_insights.csv` |
-| `tests/fetchers/aws/scaling/test_aws_scaling_ecs_scaling_activities.py` | "Setting desired count to 3." → one `desired` sample of 3 at `StartTime`; two pages read through `NextToken`; an activity before `start` or at `end` left out; an unparseable description → no sample and one error naming the activity; the rest service's empty answer → no samples, no errors; `count_types == {"desired"}`; `ResourceId` = `service/<cluster>/<service>` |
+| `tests/fetchers/aws/scaling/test_aws_scaling_ecs_scaling_activities.py` | "Setting desired count to 3." → one `desired` sample of 3 at `StartTime`; two pages read through `NextToken`; an activity before `start` or at `end` left out; an unparseable description → no sample and one error naming the activity; a `Failed` activity → no sample and one error, an `Unfulfilled` one keeps its sample; the error time is in UTC; the rest service's empty answer → no samples, no errors; `count_types == {"desired"}`; `ResourceId` = `service/<cluster>/<service>` |
 | `tests/fetchers/aws/resources/test_aws_resources_cloudwatch_metric.py` | with the ECS setup: one `get_metric_data` call with 2 tiers × 2 metrics × 3 statistics; `Minimum` / `Average` / `Maximum` → `min` / `avg` / `max`; `CPUUtilization` → `cpu_pct`; `ts` = period start + 60 s; `worker` is `None`; minutes newer than `metric_delay_s` not requested (`EndTime` = `known_until`, clock patched with `_now`); a missing minute → no sample; `name == "aws.ecs_service_metrics"`; `metrics` holds the six pairs |
 | `tests/deploy/test_ecs_terraform_env.py` | sourcing `terraform_env.sh` (with `AK_BENCH_OUTPUT` = `tmp_path`, `AK_BENCH_DEPLOYMENT_ID = "20261127T101500Z-ecs-websocket"`, `HOME` and `TF_PLUGIN_CACHE_DIR` under `tmp_path`, run with `cwd` = the folder) prints `TF_VAR_prefix` = `"akb-" + sha256(id)[:12]`, 16 characters, matching `^akb-[0-9a-f]{12}$`; two ids → two prefixes; `TF_DATA_DIR` under `$AK_BENCH_OUTPUT/ecs/` |
 

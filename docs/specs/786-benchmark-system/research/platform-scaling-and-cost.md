@@ -305,7 +305,7 @@ Fetchers per host (✓ = available now, later = when the platform is added):
 | Host | Fetcher | Lists (AWS hosts) | Gives | Resolution |
 |------|---------|-------------------|-------|------------|
 | ECS ✓ | `aws.ecs_api`: `DescribeServices` (`desiredCount`, `runningCount`) + `DescribeTasks` (task `createdAt` / `pullStartedAt` / `startedAt` / `stoppedAt`) | `during_step`, `cooldown_checks` | desired, running, spans | poll interval; spans exact |
-| ECS ✓ | `aws.ecs_scaling_activities`: Application Auto Scaling `DescribeScalingActivities` (`StartTime`, "Setting desired count to N") none (written, not bound; decided 2026-12-13, #915) | desired | exact |
+| ECS ✓ | `aws.ecs_scaling_activities`: Application Auto Scaling `DescribeScalingActivities` (`StartTime`, "Setting desired count to N"; a `Failed` activity is skipped and logged) none (written, not bound; decided 2026-12-13, #915) | desired | exact |
 | Lambda ✓ | `aws.lambda_invocations`: invocations from their cold-start INIT (or `START`) to their `END` log line, per function (decided 2026-12-09, INIT added 2026-12-12) | `after_all_steps` (per step) | running | exact (one sample per change, ms) |
 | Lambda (written, not bound to the host since 2026-12-09) | `aws.cloudwatch_metric.ConcurrentExecutions`: CloudWatch `AWS/Lambda` metric per function (`FunctionName` dimension), `Maximum` statistic | none (added by hand if needed) | running | 1 min |
 | Lambda (written, not bound to the host) | `aws.lambda_log_streams`: number of execution environments (log streams) with a `REPORT` line in each period | none (added by hand if needed) | running | `period_s` (default 1 min) |
@@ -639,7 +639,9 @@ The billed cost is AWS Cost Explorer `GetCostAndUsage` filtered by the run tag, 
 - Not verified: the exact API name of the Azure Functions Flex instance count metric (the docs show both
   "Automatic Scaling Instance Count" and `InstanceCount`). Check with `az monitor metrics list-definitions`.
 - ~~Which one fetcher to keep for ECS~~: decided 2026-12-13, #915, `aws.ecs_api` alone. On the first run,
-  `aws.ecs_scaling_activities`' `fetch()` is called once by hand to check the wording above parses.
+  `aws.ecs_scaling_activities`' `fetch()` is called once by hand to check the wording above parses, and each
+  activity's `StatusCode` and `StatusMessage` are read to confirm that a `Successful` or `Unfulfilled` activity's N is
+  a desired count that was set and a `Failed` one's was not (AWS documents neither).
 - ~~Whether Lambda stays on `ConcurrentExecutions` or switches to `aws.lambda_log_streams`~~: decided 2026-12-09,
   `aws.lambda_invocations` is bound (see [Lambda: `ConcurrentExecutions` bound, log streams written but not bound](#lambda-concurrentexecutions-bound-log-streams-written-but-not-bound)). Checked on run `20261212T074712Z` (2026-12-12): the per-minute maximum of its count
   against `ConcurrentExecutions` (Maximum) is equal when warm and ~1% lower in the cold-start minute (see "What the

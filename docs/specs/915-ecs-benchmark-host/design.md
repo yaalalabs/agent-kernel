@@ -285,7 +285,8 @@ every tier in `deployment.resources`. Errors raise; `FetcherInvoker` logs them a
   - one `desired` sample per activity whose `StartTime` is in the step, at its `StartTime`, with N taken from the
     `Description` "Setting desired count to N." (AWS's ECS example,
     [scaling activities](https://docs.aws.amazon.com/autoscaling/application/userguide/application-auto-scaling-scaling-activities.html));
-  - an activity whose description doesn't match gives no sample and an entry in `ScalingInfo.errors`;
+  - an activity whose description doesn't match, or whose `StatusCode` is `Failed` (the count wasn't set), gives no
+    sample and an entry in `ScalingInfo.errors`;
   - `count_types = {"desired"}`, so it can't be in `cooldown_checks`.
 - **`CloudWatchMetricResourceFetcher`** (`fetchers/aws/resources/cloudwatch_metric.py`), generic, **written, not
   bound**; set up as `aws.ecs_service_metrics`:
@@ -338,7 +339,7 @@ every tier in `deployment.resources`. Errors raise; `FetcherInvoker` logs them a
     through the family base;
   - `aws.ecs_container_insights`: the maths, tier from `TaskDefinitionFamily`, other families skipped,
     worker = task id, no events → no samples, a missing log group raises;
-  - `aws.ecs_scaling_activities`: parsing, paging, an unparseable description → no sample + an error, activities
+  - `aws.ecs_scaling_activities`: parsing, paging, an unparseable description or a `Failed` activity → no sample + an error, activities
     outside the step left out, a tier without autoscaling;
   - `CloudWatchMetricResourceFetcher`: min / avg / max mapping, minute-end `ts`, late minutes left out.
 - Host: `HostRegistry.get("ecs")` passes `validate()`; the lists hold the names above, in order.
@@ -391,7 +392,9 @@ None. Decided on 2026-12-13 with the maintainer: one fetcher per family (DD1), t
 
 - **R1:** the "which fetcher" half is decided by DD1 (`aws.ecs_api` alone). The other half: call
   `aws.ecs_scaling_activities`' `fetch()` once by hand on the first run's deployment and check that "Setting desired
-  count to N" parses on every activity.
+  count to N" parses on every activity; also read each activity's `StatusCode` and `StatusMessage`, to confirm that a `Successful` or
+  `Unfulfilled` activity's N is a desired count that was set and a `Failed` one's was not (AWS documents
+  neither).
 - **R5:** `Type = "Task"` events exist for Fargate tasks (AWS's reference shows only an EC2 example), carry
   `TaskDefinitionFamily`, come once a minute, and whether `Timestamp` (epoch ms, on a whole minute) marks the minute's
   start or end. If the events are missing, swap in `aws.ecs_service_metrics`.

@@ -17,7 +17,7 @@ before 8. 8 needs 1-7. 9 runs about a day after 8's `finish`; 10 and 11 can go o
 - [x] Iteration 2: Harness changes (`TIER_ORDER`, `max_cooldown_s`)
 - [x] Iteration 3: `aws.ecs_api` fetcher
 - [x] Iteration 4: `aws.ecs_container_insights` fetcher
-- [ ] Iteration 5: Spare fetchers (written, not bound)
+- [x] Iteration 5: Spare fetchers (written, not bound)
 - [ ] Iteration 6: `ecs` host and registry
 - [ ] Iteration 7: Deployment folder `aws/ecs/websocket/`
 - [ ] Iteration 8: Acceptance run (by hand)
@@ -151,7 +151,8 @@ before 8. 8 needs 1-7. 9 runs about a day after 8's `finish`; 10 and 11 can go o
   4. The step's CSVs and the cool-down lines in the run log (Done map D5, D6).
   5. `ak-bench finish --deployment <id>`; then nothing is tagged with the deployment id, and the Container Insights
      log group is still gone a few minutes after `destroy.sh` (design: Check on the first runs).
-  6. R1 (in step 3, before `finish`): call `aws.ecs_scaling_activities`' `fetch()` once by hand on the deployment.
+  6. R1 (in step 3, before `finish`): call `aws.ecs_scaling_activities`' `fetch()` once by hand on the deployment,
+     and read each activity's `StatusCode` and `StatusMessage` (design: R1).
      R5, R6, R7, R9: read and note per the design's "Check on the first runs".
 - **Closes:** D1, D2, D3, D4, D5.
 - **Verify:** the results folder has the four ECS CSVs per step and the graphs; the R notes are written down for 10.
