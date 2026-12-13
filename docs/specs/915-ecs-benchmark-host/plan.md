@@ -16,7 +16,7 @@ before 8. 8 needs 1-7. 9 runs about a day after 8's `finish`; 10 and 11 can go o
 - [x] Iteration 1: Module `propagate_tags`
 - [x] Iteration 2: Harness changes (`TIER_ORDER`, `max_cooldown_s`)
 - [x] Iteration 3: `aws.ecs_api` fetcher
-- [ ] Iteration 4: `aws.ecs_container_insights` fetcher
+- [x] Iteration 4: `aws.ecs_container_insights` fetcher
 - [ ] Iteration 5: Spare fetchers (written, not bound)
 - [ ] Iteration 6: `ecs` host and registry
 - [ ] Iteration 7: Deployment folder `aws/ecs/websocket/`

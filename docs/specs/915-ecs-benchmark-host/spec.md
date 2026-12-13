@@ -516,8 +516,8 @@ class EcsContainerInsightsResourceFetcher(ResourceUsageFetcher):
 3. `LogsInsights(clients.get("logs", region)).query(groups, query, start, end + WRITE_DELAY_S)`, with no `align_s`.
    This is a query without `stats`, so a split cuts by second.
 4. For each row: `tier = families.get(row["TaskDefinitionFamily"])`. If there is no tier, the row is skipped.
-   `t = datetime.fromtimestamp(int(row["Timestamp"]) / 1000, UTC)`. A row with `t` outside `[start, end)` is skipped:
-   the step range is applied here, not in the query, because AWS doesn't say whether `Timestamp` is stored as a number
+   `t = datetime.fromtimestamp(float(row["Timestamp"]) / 1000, UTC)` (`float`, as Logs Insights may write a big
+   number in E notation). A row with `t` outside `[start, end)` is skipped: the step range is applied here, not in the query, because AWS doesn't say whether `Timestamp` is stored as a number
    or a string, and a Logs Insights comparison on a string field could match nothing. `ts = t +
    timedelta(seconds=TIMESTAMP_TO_END_S)`, `worker = row["TaskId"]`. The row gives these samples:
    - `cpu_pct = CpuUtilized / CpuReserved × 100`, only when `CpuReserved > 0`;
