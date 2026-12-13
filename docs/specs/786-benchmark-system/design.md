@@ -171,7 +171,10 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
      - `QueueDepthFetcher.is_settled`: both queues hold nothing, counting in-flight messages (0 waiting and 0 in
        flight); a queue of the starting read missing from this read counts as not settled (a queue depth fetcher
        returns a sample for every queue on every read).
-     - `ScalingInfoFetcher.is_settled`: every tier's running count is back at its starting count.
+     - `ScalingInfoFetcher.is_settled`: every tier's running count is back at its starting count. `aws.ecs_api`
+       overrides it to also require every tier's desired count to equal its running count (decided 2026-12-13, #915):
+       the runner's backlog alarm reads late CloudWatch data, so it can raise desired after the queues are empty, and
+       running stays at its starting count while the new tasks start.
      - **A read must have data from after the load ended** (decided 2026-12-01, run review 20261201T104947Z, H2): before
        `is_settled()`, the runner asks the fetcher's `has_data_after(result, t_load_down)`. `ScalingInfoFetcher.has_data_after`: every
        tier's newest `running` sample is at or after `t_load_down` (a per-minute sample is stamped at the minute's
@@ -280,7 +283,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
     [Hosts](#hosts)).
   - Extends `BaseFetcher[ScalingInfo]` (see [Hosts](#hosts)): `fetch(run, deployment, start, end) -> ScalingInfo` is
     the only method a subclass writes (reads, stores nothing). `store()` and `is_settled()` are written once in
-    `ScalingInfoFetcher`; `fetch_and_store()` (calls `fetch()`, then `store()`) once in `BaseFetcher`.
+    `ScalingInfoFetcher` (`aws.ecs_api` overrides `is_settled()`, see the cool-down check); `fetch_and_store()` (calls `fetch()`, then `store()`) once in `BaseFetcher`.
   - Where it runs is set by which of the host's lists it's in, not by the fetcher: `during_step` = a background task
     calls `fetch_and_store` every `poll_interval_s` with (last poll, now), from the start of `before` until the
     cool-down ends; `after_step` = `fetch_and_store` once per step for (step start, step end), after the cool-down

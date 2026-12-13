@@ -18,7 +18,7 @@ before 8. 8 needs 1-7. 9 runs about a day after 8's `finish`; 10 and 11 can go o
 - [x] Iteration 3: `aws.ecs_api` fetcher
 - [x] Iteration 4: `aws.ecs_container_insights` fetcher
 - [x] Iteration 5: Spare fetchers (written, not bound)
-- [ ] Iteration 6: `ecs` host and registry
+- [x] Iteration 6: `ecs` host and registry
 - [ ] Iteration 7: Deployment folder `aws/ecs/websocket/`
 - [ ] Iteration 8: Acceptance run (by hand)
 - [ ] Iteration 9: Billed cost (a day after 8)
@@ -101,15 +101,15 @@ before 8. 8 needs 1-7. 9 runs about a day after 8's `finish`; 10 and 11 can go o
 - **Goal:** `HostRegistry.get("ecs")` returns a host whose lists pass `validate()`.
 - **Files:** `benchmark/ak_bench/hosts/aws.py`, `benchmark/ak_bench/hosts/registry.py` (`:9`),
   `benchmark/README.md` (`:8`), `benchmark/ak-bench.example.yaml`, `tests/hosts/test_aws_hosts.py`,
-  `tests/test_registries.py`.
+  `tests/test_registries.py`, `tests/test_config.py`.
 - **Steps:**
   1. `ecs_api`, `container_insights`, the "written, not bound" comment and `HOSTS["ecs"]`, sharing `sqs`, `traces` and
      `cost` with `lambda` (spec: `ecs` host).
   2. The registry docstring and the `README.md:8` note lose "ecs comes with #915" (spec: `ecs` host).
   3. `ak-bench.example.yaml`: `fetchers.aws.ecs_api.poll_interval_s: 1` and `host_settings.ecs: {}` (spec: Consumer
      changes).
-  4. `test_aws_hosts.py` (`ECS_LISTS` and the four test changes) and `test_registries.py` (`:69-72`, `:75-78`, `:85`)
-     (spec: Testing, changed tests).
+  4. `test_aws_hosts.py` (`ECS_LISTS` and the four test changes), `test_registries.py` (the three tests that name the
+     built-ins) and `test_config.py` (the example's fetcher keys against every built-in host) (spec: Testing, changed tests).
 - **Closes:** D6.
 - **Verify:** `cd benchmark && uv run pytest -q tests/hosts tests/test_registries.py tests/test_config.py`
   (`test_config.py` loads the example file).
@@ -129,7 +129,8 @@ before 8. 8 needs 1-7. 9 runs about a day after 8's `finish`; 10 and 11 can go o
      `outputs.tf` (spec: Terraform, SD5).
   4. `deploy.sh` steps 1-8, with the `--build-ak-local` guard, and `destroy.sh` steps 1-6 (spec: `deploy.sh`,
      `destroy.sh`, SD2).
-  5. The folder `README.md` and the tree in `benchmark/app/deploy/README.md` (spec: Folder `README.md`).
+  5. The folder `README.md`, the tree in `benchmark/app/deploy/README.md`, and the `ecs` folder path in the status note
+     of `benchmark/README.md:8` turned into a link to that `README.md` (spec: Folder `README.md`).
   6. `.terraform.lock.hcl` for the three platforms (spec: Working files).
 - **Closes:** none (the folder is proved on the real run, iteration 8).
 - **Verify:** `cd benchmark && uv run pytest -q tests/deploy`; `bash -n deploy.sh && bash -n destroy.sh &&

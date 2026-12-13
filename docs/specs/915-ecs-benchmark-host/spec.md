@@ -478,7 +478,16 @@ class EcsApiScalingInfoFetcher(ScalingInfoFetcher):
    `CountSample(end, tier, "running", runningCount)`. The answer is matched to a tier by `serviceName`.
 
 - `ts = end`: the harness passes the time of the read as `end` (`run/step_end_check.py:34`), as for `sqs`.
-- `is_settled`, `has_value` and `has_data_after` come from `ScalingInfoFetcher` (`fetchers/core/scaling.py:34-48`).
+- `has_value` and `has_data_after` come from `ScalingInfoFetcher` (`fetchers/core/scaling.py:43-48`). `is_settled`
+  overrides it (SD9): the base's check (every tier's latest running equals its start count) and every tier's latest
+  `desired` equals its latest `running`:
+
+  ```python
+  def is_settled(self, now: ScalingInfo, start: ScalingInfo | None) -> bool:
+      """Back at the start count, and each tier's desired equals its running: a late scale-out raises desired while running still holds."""
+      desired = {s.tier: s.value for s in sorted(now.samples, key=lambda s: s.ts) if s.count_type == "desired"}
+      return super().is_settled(now, start) and all(desired.get(tier) == value for tier, value in self._latest_running(now).items())
+  ```
 
 #### `EcsContainerInsightsResourceFetcher` (`resources/ecs_container_insights.py`)
 
@@ -657,7 +666,7 @@ HOSTS: dict[str, Host] = {
     poll_interval_s: 1           # one DescribeServices call per read, far under ECS's 20 per second
   ```
 
-  Under `host_settings:`, add `ecs: {}` with the comment `# no ecs keys; max_cooldown_s as for lambda`.
+  Under `host_settings:`, add `ecs: {}` with the comment `# no ecs keys of its own; max_cooldown_s can be set here, as for lambda`.
 - `benchmark/README.md` also gets:
   - the `ecs` host;
   - the caller IAM additions `ecs:DescribeServices`, `ecs:DescribeTaskDefinition` (`deploy.sh`) and
@@ -749,6 +758,15 @@ HOSTS: dict[str, Host] = {
 - **SD8: `CloudWatchMetricResourceFetcher` takes the dimension → resource-key map, not the dimension values.**
   - Chosen: the values (cluster, service) are known only from `deployment.json`, and a host is built at import time.
 
+- **SD9: `aws.ecs_api` overrides `is_settled` to also require desired == running per tier.**
+  - Chosen: the runner scales on `BacklogPerTask`, published once a minute (`modules/agent-runner/main.tf:566`), and
+    the target-tracking alarm reads several late CloudWatch minutes. So it can raise desired 1-3 min after the queues
+    are empty, and while Fargate starts the tasks (about 30-60 s) running still equals the start count. The override
+    keeps the cool-down going until the late tasks start and scale back in. The same `DescribeServices` call gives
+    `desiredCount`, so it costs nothing.
+  - Rejected: the base check alone (the step could end early and the late tasks run into the next step). Changing
+    `ScalingInfoFetcher.is_settled` for every fetcher (Lambda fetchers give no `desired`).
+
 ## Error handling
 
 | Failure | Where it surfaces |
@@ -787,7 +805,7 @@ All tests are cloud-free. Run them with `cd benchmark && uv run pytest -q`, and 
 
 | File | Asserts |
 |---|---|
-| `tests/fetchers/aws/scaling/test_aws_scaling_ecs_api.py` | both tiers in one `describe_services` call (`expected_params`: one cluster, both services sorted); `desired` / `running` samples per tier at `end`; `count_types`; a `failures` entry raises naming the service and tier; a `DRAINING` or `INACTIVE` service raises naming its status; a service not returned raises; two clusters → two calls; 11 services in one cluster → `ValueError`; empty `resources` → no call; `is_settled` true once every tier's latest running equals its start count, false while one differs; `fetch_and_store` writes `scaling-samples.aws.ecs_api.csv` |
+| `tests/fetchers/aws/scaling/test_aws_scaling_ecs_api.py` | both tiers in one `describe_services` call (`expected_params`: one cluster, both services sorted); `desired` / `running` samples per tier at `end`; `count_types`; a `failures` entry raises naming the service and tier; a `DRAINING` or `INACTIVE` service raises naming its status; a service not returned raises; two clusters → two calls; 11 services in one cluster → `ValueError`; empty `resources` → no call; `is_settled` true once every tier's latest running equals its start count and its desired, false while one differs from its start count, while desired is above running (late scale-out: running at the start count too early) and while desired is below running (scaling in); `fetch_and_store` writes `scaling-samples.aws.ecs_api.csv` |
 | `tests/fetchers/aws/resources/test_aws_resources_ecs_container_insights.py` | the query string and the log group from the cluster (`expected_params`); a row with `Timestamp` before `start` or at `end` skipped; the search ends at `end + 300 s`; `cpu_pct` = 128 / 256 × 100 = 50, `mem_pct` maths; `mem_mb` = 500 MiB → 524.288 MB; tier from `TaskDefinitionFamily`; a row of another family skipped; `worker` = `TaskId`; `ts` = `Timestamp` + 60 s; `CpuReserved` 0 → no `cpu_pct` sample; no rows → empty `ResourceUsage`; `ResourceNotFoundException` raises; `period_s == 60`; `fetch_and_store` writes `resource-usage.aws.ecs_container_insights.csv` |
 | `tests/fetchers/aws/scaling/test_aws_scaling_ecs_scaling_activities.py` | "Setting desired count to 3." → one `desired` sample of 3 at `StartTime`; two pages read through `NextToken`; an activity before `start` or at `end` left out; an unparseable description → no sample and one error naming the activity; a `Failed` activity → no sample and one error, an `Unfulfilled` one keeps its sample; the error time is in UTC; the rest service's empty answer → no samples, no errors; `count_types == {"desired"}`; `ResourceId` = `service/<cluster>/<service>` |
 | `tests/fetchers/aws/resources/test_aws_resources_cloudwatch_metric.py` | with the ECS setup: one `get_metric_data` call with 2 tiers × 2 metrics × 3 statistics; `Minimum` / `Average` / `Maximum` → `min` / `avg` / `max`; `CPUUtilization` → `cpu_pct`; `ts` = period start + 60 s; `worker` is `None`; minutes newer than `metric_delay_s` not requested (`EndTime` = `known_until`, clock patched with `_now`); a missing minute → no sample; `name == "aws.ecs_service_metrics"`; `metrics` holds the six pairs |
@@ -804,9 +822,12 @@ Changed tests:
   - `test_no_two_fetcher_objects_share_a_name` is parametrized over `lambda` and `ecs`;
   - the import test also does `HostRegistry.get('ecs')`.
 - `tests/test_registries.py`:
-  - `:69-72`: looks up `'gke'` and expects `built-ins: lambda, ecs, mock`;
-  - `:75-78`: looks up `'gke'`;
-  - `:85`: `names() == ["lambda", "ecs", "mock"]`.
+  - `test_unknown_host_lists_builtins`: looks up `'gke'` and expects `built-ins: lambda, ecs, mock`;
+  - `test_unknown_host_with_no_builtins`: looks up `'gke'`;
+  - `test_get_returns_the_host`: `names() == ["lambda", "ecs", "mock"]`.
+- `tests/test_config.py`: `test_example_fetcher_keys_fit_the_lambda_host` becomes
+  `test_example_fetcher_keys_fit_the_builtin_hosts`, checking the example's `fetchers` keys against every built-in
+  host's fetchers, as `deploy` does (`run/commands.py:110`), since the example now names `aws.ecs_api`.
 - `tests/test_config.py:136-137`: `ecs` sets no `max_cooldown_s` there (`:133`), so `max_cooldown_for("ecs")` and
   `max_cooldown_for("unknown")` both expect `1800`.
 - `tests/results/test_plots.py:196-200`: add `rest_service` to the tiered deployment. The expected order becomes
@@ -830,7 +851,7 @@ The first real run (D9) covers the rest.
 | D3 | by hand: `aws ecs describe-task-definition` of both families has no `AK_BENCH_AUTH_SECRET` in `environment`; `aws ssm get-parameter --name /ak/<prefix>/ak_bench_auth_secret` exists; a step's requests complete (`per-request.csv` has no auth errors) |
 | D4 | `outputs.tf` `settings.tiers.runner.autoscaling` and `min_workers = 1`, recorded in `run-metadata.json`; by hand: `aws application-autoscaling describe-scalable-targets --service-namespace ecs` lists the runner with min 1 / max 10 |
 | D5 | by hand: `step` steady and burst, `after-all-steps`, `plot`; per step the CSVs `queue-depth.sqs.csv`, `stage-timestamps.aws.cloudwatch_logs.csv`, `scaling-samples.aws.ecs_api.csv` (desired and running per tier), `resource-usage.aws.ecs_container_insights.csv` exist and are non-empty; the cloud-free tests of each fetcher |
-| D6 | `test_ecs_lists_match_the_design` (`cooldown_checks == ["sqs", "aws.ecs_api"]`, `settle_window_s == 60`); `test_aws_scaling_ecs_api.py` `is_settled` cases; by hand: the run log's cool-down lines name both checks |
+| D6 | `test_ecs_lists_match_the_design` (`cooldown_checks == ["sqs", "aws.ecs_api"]`, `settle_window_s == 60`); `test_aws_scaling_ecs_api.py` `is_settled` cases (start count, and desired equals running); by hand: the run log's cool-down lines name both checks |
 | D7 | `test_aws_resources_ecs_container_insights.py` (no rows → empty; `ResourceNotFoundException` raises); `tests/run/test_step_runner.py:122` (a raising fetcher is logged as `fetcher <name> in <list> failed` and the step goes on) |
 | D8 | the five new test files and the changed `test_aws_hosts.py` / `test_registries.py` |
 | D9 | the first real run; the R1, R5, R6, R7 and R9 answers written in #786 `design.md`, "Check on the first runs" |

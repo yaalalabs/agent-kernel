@@ -310,7 +310,10 @@ every tier in `deployment.resources`. Errors raise; `FetcherInvoker` logs them a
   | `after_teardown` | `aws.cost_explorer` |
 
 - The step's cool-down ends once every request settled, both queues were empty in every poll of the last 60 s, and
-  every tier's running count is back at its starting count.
+  every tier's running count is back at its starting count and equals its desired count. Checking desired too stops a
+  late scale-out from ending the step early: the runner's backlog metric is published once a minute and CloudWatch
+  lags, so the alarm can raise desired after the queues are empty, and running stays at its starting count while the
+  new tasks start (Fargate takes about 30-60 s).
 - A comment in the bundle says how to swap in `aws.ecs_scaling_activities` or `aws.ecs_service_metrics` (DD1).
 - Importing `hosts/aws.py` still makes no cloud call.
 
@@ -336,7 +339,7 @@ every tier in `deployment.resources`. Errors raise; `FetcherInvoker` logs them a
 
 - Every fetcher, with `botocore.stub.Stubber` or a fake client:
   - `aws.ecs_api`: both tiers from one call, desired / running mapping, a missing service raises, `is_settled()`
-    through the family base;
+    (the family base's start-count check, plus desired equals running per tier);
   - `aws.ecs_container_insights`: the maths, tier from `TaskDefinitionFamily`, other families skipped,
     worker = task id, no events → no samples, a missing log group raises;
   - `aws.ecs_scaling_activities`: parsing, paging, an unparseable description or a `Failed` activity → no sample + an error, activities
@@ -361,7 +364,7 @@ The issue's checklist.
   column: queue depth for both queues, trace stages per request, `aws.ecs_api` desired and running counts per tier,
   and per-task CPU / memory from Container Insights.
 - [ ] **D6:** The cool-down check runs `sqs` (both queues empty in every poll of the last 60 s), then `aws.ecs_api`
-  (every tier back at its starting running count).
+  (every tier back at its starting running count, with desired equal to running).
 - [ ] **D7:** With Container Insights off or its log group missing, the `aws.ecs_container_insights` columns stay empty
   and the run carries on.
 - [ ] **D8:** Cloud-free tests (stubbed SDK) for every fetcher in this issue, including the unparseable scaling

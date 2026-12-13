@@ -56,9 +56,9 @@ def test_example_file_loads():
     assert config.mock_agent.delays() == (example["mock_agent"]["min_delay"], example["mock_agent"]["max_delay"])
 
 
-def test_example_fetcher_keys_fit_the_lambda_host():
-    # deploy refuses a fetchers.<name> key the host doesn't have, so the example must only name lambda fetchers
-    load(EXAMPLE).fetchers.check_names({f.name for f in HostRegistry.get("lambda").fetchers.all()})
+def test_example_fetcher_keys_fit_the_builtin_hosts():
+    # deploy refuses a fetchers.<name> key no built-in host has, so the example must only name their fetchers
+    load(EXAMPLE).fetchers.check_names({f.name for name in HostRegistry.names() for f in HostRegistry.get(name).fetchers.all()})
 
 
 @pytest.mark.parametrize(

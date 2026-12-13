@@ -42,3 +42,8 @@ class EcsApiScalingInfoFetcher(ScalingInfoFetcher):
                 samples.append(CountSample(end, tier, "desired", found["desiredCount"]))
                 samples.append(CountSample(end, tier, "running", found["runningCount"]))
         return ScalingInfo(samples)
+
+    def is_settled(self, now: ScalingInfo, start: ScalingInfo | None) -> bool:
+        """Back at the start count, and each tier's desired equals its running: a late scale-out raises desired while running still holds."""
+        desired = {s.tier: s.value for s in sorted(now.samples, key=lambda s: s.ts) if s.count_type == "desired"}
+        return super().is_settled(now, start) and all(desired.get(tier) == value for tier, value in self._latest_running(now).items())

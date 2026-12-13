@@ -66,7 +66,7 @@ platform's official docs):
 | Where do the app's `TRACE` lines go? | trace | `after_all_steps` |
 | What is the transport, and how is queue depth read? | queue_depth | `during_step` + `cooldown_checks` |
 | How is cost read, and when is it final? | cost | `after_teardown` (billed later) or `after_all_steps` (whole run: `per_step = False`) |
-| Which fetcher tells the cool-down the workers are back to their starting count? Skip it when workers are idle as soon as the queues are empty (Lambda: an SQS-fed invocation keeps its message in flight until it returns) | scaling with `"running"` | `cooldown_checks` (and `after_all_steps` to record the counts) |
+| Which fetcher tells the cool-down the workers are back to their starting count? If it also gives `desired`, override `is_settled` to require desired == running per tier, as `aws.ecs_api` does (a late scale-out raises desired while running still holds). Skip it when workers are idle as soon as the queues are empty (Lambda: an SQS-fed invocation keeps its message in flight until it returns) | scaling with `"running"` | `cooldown_checks` (and `after_all_steps` to record the counts) |
 
 Reuse before writing: fetchers are grouped by the system they call, so an EKS host reuses Kubernetes scaling
 fetchers, AWS cost and the SQS queue depth fetcher; a GKE host reuses the same Kubernetes fetchers with GCP cost. Write a new

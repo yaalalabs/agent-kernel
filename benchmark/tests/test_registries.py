@@ -12,21 +12,21 @@ from ak_bench.load.driver.ws_complete import WebSocketCompleteDriver
 
 def test_unknown_host_lists_builtins(monkeypatch):
     monkeypatch.setitem(HostRegistry._BUILTINS, "mock", mock_host())
-    with pytest.raises(BenchConfigError, match="unknown host 'ecs'; built-ins: lambda, mock"):
-        HostRegistry.get("ecs")
+    with pytest.raises(BenchConfigError, match="unknown host 'gke'; built-ins: lambda, ecs, mock"):
+        HostRegistry.get("gke")
 
 
 def test_unknown_host_with_no_builtins(monkeypatch):
     monkeypatch.setattr(HostRegistry, "_BUILTINS", {})
     with pytest.raises(BenchConfigError, match=r"built-ins: \(none\)"):
-        HostRegistry.get("ecs")
+        HostRegistry.get("gke")
 
 
 def test_get_returns_the_host(monkeypatch):
     host = mock_host()
     monkeypatch.setitem(HostRegistry._BUILTINS, "mock", host)
     assert HostRegistry.get("mock") is host
-    assert HostRegistry.names() == ["lambda", "mock"]
+    assert HostRegistry.names() == ["lambda", "ecs", "mock"]
 
 
 def test_get_does_not_validate(monkeypatch):

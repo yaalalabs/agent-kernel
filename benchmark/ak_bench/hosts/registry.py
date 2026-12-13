@@ -6,7 +6,7 @@ from ak_bench.hosts.host import Host
 
 
 class HostRegistry:
-    """Built-in hosts by name. ecs comes with #915."""
+    """Built-in hosts by name."""
 
     _BUILTINS: ClassVar[dict[str, Host]] = {**aws.HOSTS}
 
