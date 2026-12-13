@@ -106,7 +106,9 @@ All intentional.
    `"Stream request processing failed"`.
 2. **WebSocket Lambda, `body is required` and `session_id is required` → 400.** These checks
    (`ws_lambda.py:358`, `:385`, `:429`, `:435`) raise `ValueError`, so they get the branch too. REST
-   and ECS (`websocket_api.py:451`, `:456`) already answer them with 400.
+   and ECS (`websocket_api.py:451`, `:456`) already answer them with 400. Direct chat has no
+   `session_id` check of its own and discards `process_chat_request`'s status, so a missing
+   `session_id` there still returns 200 (pre-existing, see design.md Open questions).
 3. **WebSocket Lambda stream direct, a chat-service refusal → 400.** A `ValueError` from
    `process_stream_chat_sync` (missing `prompt`, no agent available) is 400, with the same error
    chunk pushed as before.
@@ -133,7 +135,7 @@ All intentional.
 | Not JSON | `JSONDecodeError` | 400 | 400 |
 | Internal field | `ValidationError` | 400 | 400 |
 | `user_id` | `ValueError` | 400 | 400 |
-| Missing `body` / `session_id` | `ValueError` | 400 | 400 (already) |
+| Missing `body` / `session_id` | `ValueError` | 400 (direct chat: `session_id` still 200) | 400 (already) |
 | JSON non-object | `TypeError` | 500 (unchanged) | 500 (unchanged) |
 | No stored principal | `ValueError` / `WSRouteError(401)` | 400 | 401 (unchanged) |
 | Agent, queue, store or broadcast fault | other | 500 (unchanged) | 500 (unchanged) |

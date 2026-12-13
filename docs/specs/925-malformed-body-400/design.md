@@ -17,7 +17,8 @@ with a top-level folder. `ws_lambda.py` is `deployment/aws/serverless/core/route
 | Body not JSON (`hello`) | 400 already | 500 → **400** | 500 → **400** |
 | Body fails `ChatRunRequest` (`"requests": []`) | 400 already | 500 → **400** | 500 → **400** |
 | Body carries `user_id` | 400 already | 500 → **400** | 500 → **400** |
-| `body` / `session_id` missing | 400 already | 500 → **400** | 400 already |
+| `body` missing | 400 already | 500 → **400** | 400 already |
+| `session_id` missing | 400 already | 500 → **400** (queue, stream direct); direct chat still 200 | 400 already |
 | Log for the cases above | WARNING | ERROR + traceback → **WARNING** | ERROR + traceback → **WARNING** |
 
 - No new classes, exceptions or config. No change to any reply shape.
@@ -99,3 +100,6 @@ with a top-level folder. `ws_lambda.py` is `deployment/aws/serverless/core/route
   `_connection_principal` raises `ValueError` (`ws_lambda.py:104`). ECS answers the same case with 401.
   Accept 400 here, or raise a different error there in a follow-up? Default: accept; the client cannot
   see the status either way (Non-goals).
+- **WebSocket Lambda direct chat discards the chat-service status** (`_handle_direct_chat`), so a
+  refusal such as a missing `session_id` is pushed as a body and the Lambda returns 200. Pre-existing,
+  not changed here. Default: a follow-up issue.
