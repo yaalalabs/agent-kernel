@@ -462,8 +462,13 @@ class TestStateMapping:
         assert "no media nonce" in caplog.text
         assert adapter._live == {}
 
-    def test_an_unknown_trigger_is_ignored(self):
-        assert _parse(_Request({**_state_change(), "trigger": "transcript.update"})) is None
+    def test_an_unknown_trigger_is_ignored_even_with_a_live_edge(self):
+        edge = _Edge()
+        edge._media_nonce = NONCE
+        StatefulEdgeRegistry.register(edge, SESSION)
+
+        assert _parse(_Request({**_state_change(), "trigger": "participant_events.screenshare_start_stop"})) is None
+        assert edge.events == []
 
 
 class _Edge(AttendeeEdgeAdapter):
@@ -1045,6 +1050,30 @@ class TestMediaSocket:
         assert self._closed_after_accept(client, url(), _mixed_audio(bot_id="bot_survivor")) == 1008
         assert StatefulEdgeRegistry.get(SESSION) is None
 
+    def test_a_join_recorded_while_attendee_was_asked_is_not_overwritten(self, served, monkeypatch):
+        """Another join's joined webhook lands during the bot lookup: it is newer than what this socket proved."""
+        adapter, client, _, url = served
+
+        async def get_bot(bot_id):
+            with adapter._live_lock:
+                adapter._live[SESSION] = ("bot_b", "nonce-b")
+            return {"id": bot_id, "metadata": {"ak_session_id": SESSION, "ak_media_nonce": NONCE}, "state": "joined_recording"}
+
+        monkeypatch.setattr(adapter._client, "get_bot", get_bot)
+
+        assert self._closed_after_accept(client, url(), _mixed_audio(bot_id="bot_survivor")) == 1008
+        assert adapter._live[SESSION] == ("bot_b", "nonce-b")
+        assert NONCE not in adapter._recovered
+
+    def test_should_start_declining_after_the_lookup_records_nothing(self, served, monkeypatch):
+        adapter, client, _, url = served
+        answers = iter([True, False])
+        monkeypatch.setattr(adapter, "should_start", lambda session_id: next(answers, False))
+
+        assert self._closed_after_accept(client, url(), _mixed_audio(bot_id="bot_survivor")) == 1008
+        assert SESSION not in adapter._live
+        assert NONCE not in adapter._recovered
+
     def test_a_socket_should_start_declines_is_refused_and_records_nothing(self, served, monkeypatch):
         adapter, client, _, url = served
         monkeypatch.setattr(adapter, "should_start", lambda session_id: False)
@@ -1387,6 +1416,15 @@ async def test_get_bot_reads_the_bot(attendee_api):
 
 
 @pytest.mark.asyncio
+async def test_a_blank_recipient_is_refused_and_nothing_is_sent(attendee_api):
+    """A message meant for one participant must never fall back to everyone."""
+    with pytest.raises(ValueError, match="blank"):
+        await _AttendeeClient("http://attendee:8000", "k").send_chat("bot_9", "private", to_user_uuid=" ")
+
+    assert attendee_api.requests == []
+
+
+@pytest.mark.asyncio
 async def test_a_bot_id_stays_one_path_segment(attendee_api):
     """A recovered edge's bot id comes from its media socket: a crafted one must not reach another Attendee path."""
     client = _AttendeeClient("http://attendee:8000", "k")
@@ -1530,10 +1568,13 @@ class TestSeveralMeetingsAtOnce:
         return {**body, "bot_id": bot, "bot_metadata": {"ak_session_id": session, "ak_media_nonce": nonce}}
 
     @pytest.fixture
-    def hosted(self):
+    def hosted(self, monkeypatch):
         from agentkernel.pipeline.thread_runner import ThreadRunner
         from agentkernel.pipeline.transport.in_memory import InMemoryTransport
 
+        # 100 ms batches, whatever the shell exports: each socket's sample below is more than one batch.
+        monkeypatch.setenv("AK_EXECUTION__REALTIME__INPUT_BATCH_MS", "100")
+        AKConfig._reset()
         InMemoryTransport.reset()
         ThreadRunner.shutdown_event.clear()
         adapter = AttendeeLifecycleAdapter(url="http://attendee:8000", public_url=PUBLIC_URL, api_key="k", webhook_secret=SECRET)

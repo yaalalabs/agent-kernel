@@ -313,7 +313,7 @@ log lines, so the later lift into a shared base is a move (design §3, the decla
 | Member | LiveKit source | Difference |
 |---|---|---|
 | `_stage_request(request, participant_identity=None)` | `livekit/adapter.py:391-404` | `namespace=self.session_id` where LiveKit has `self._api_key` (the one expression a lift turns into a property); one added keyword, `request_id: str \| None = None`, after LiveKit's parameters, which sets the staged `InboundRequest.request_id` when given |
-| `_drain_requests`, `_pending` (`MAX_PENDING_REQUESTS`), `_sender_task` | `:406-416`, `:182-183` | sends through `_send`, on the edge's one-thread `_send_executor`, not `asyncio.to_thread` (see End) |
+| `_drain_requests`, `_pending` (`MAX_PENDING_REQUESTS`), `_sender_task` | `:406-416`, `:182-183` | sends through `_send` (`asyncio.to_thread`, as LiveKit; see End) |
 | input batching (`_input_batch_ms`, `_input_batch_bytes`, tail flush) | `:105-107`, `:363-389` | fed by media messages, not an `rtc.AudioStream` |
 | `_send_session_end`, `_end_sent`, `_connected` | `:260-287` | the control goes through `_send`, behind any frame still being sent |
 | `_stop_event`, `ending`, `_release` | `:179`, `:228-258` | `_release` closes the media link instead of leaving rooms, and is one shared task (see End) |
@@ -381,7 +381,7 @@ because the check and the clear both run on the edge's loop; restarts the countd
 
 **Audio out.** `deliver_chunk` keeps LiveKit's turn shape (`livekit/adapter.py:420-467`):
 
-- `chunk.error` → clear transcript, carry and outbox; log `chunk.error` at WARNING; `deliver_error(self.ERROR_MESSAGE)`.
+- `chunk.error` → clear transcript, carry and outbox; log a WARNING with the session id, never the error text; `deliver_error(self.ERROR_MESSAGE)`.
   The raw text is never posted: `RealtimeConnection.fail_to_connect` (`realtime/connection.py`) puts the exception's text in
   the error chunk, and a meeting has guests from outside. (The LiveKit edge posts the raw text to its room chat.)
 - `audio_delta` → aligned to Attendee's pieces, then `link.send(json.dumps({"trigger": "realtime_audio.bot_output",
@@ -472,12 +472,12 @@ watchdog. The watchdog is one background task: while no link is attached for `ME
 own: its client tries 30 times, 10 s apart (`bot_websocket_client.py:39-40`, `:88-119`), then marks the socket
 `FAILED` and never reconnects (`:127`, `:130-133`). Leaving at that point takes a bot that can no longer hear or speak out of
 the meeting instead of leaving it there silent. `_release()` sends the end-of-session control once behind the staged
-input, cancels the sender and background tasks, closes the link, and shuts the send executor down without waiting.
+input, cancels the sender and background tasks, and closes the link.
 It is one task that `start()` and `stop()` both await (as `_notify_meeting_ended` is), so a second caller cannot cancel the
-sender while the first waits on it. Every queue send runs on the edge's one-thread `ThreadPoolExecutor` (`_send`), so the
-control cannot pass a frame still in the broker, and a send stuck there does not hold `asyncio.run`, which waits only for the
-default executor (review of #1077). The LiveKit edge still uses `asyncio.to_thread` and a release per caller; a lift into a
-shared base takes this with it.
+sender while the first waits on it. Every queue send goes through `asyncio.to_thread` (`_send`), as on the LiveKit edge. `asyncio.run` waits for that
+worker thread, so a send stuck in the broker holds the edge's thread until it finishes; that is what keeps a late
+end-of-session control from closing the connection a new join of the same session is using (review of #1077). The LiveKit
+edge still uses a release per caller; a lift into a shared base takes the shared release with it.
 
 ### 6. Consumer changes
 
@@ -624,7 +624,7 @@ edge or the wire format AK sends. `leave()` and `stop()` keep their signatures.
 | Webhook without `ak_session_id` (a bot `join()` did not create) | ignored, DEBUG |
 | Media socket with a wrong token, or a nonce from an earlier join | closed 1008 before accept; WARNING without the token |
 | Media socket with no running edge | accepted; the edge is started from the bot id in its first message (restart recovery). Closed 1008 when the first message is missing or names no bot, the join already ended, no host is bound, or no edge starts within `EARLY_SOCKET_WAIT_SECONDS`; INFO |
-| A realtime error chunk (`chunk.error`) | the generic `ERROR_MESSAGE` is posted to the meeting chat; the real error is logged at WARNING |
+| A realtime error chunk (`chunk.error`) | the generic `ERROR_MESSAGE` is posted to the meeting chat; a WARNING with the session id is logged, never the error text |
 | A second media socket for a live call | the older one is closed (1000) and replaced |
 | Attendee refuses `join` (bad URL, duplicate bot, auth) | `httpx.HTTPStatusError` to the caller with Attendee's body |
 | Reserved key in `join(**options)` | `ValueError` naming each key and its reason; nothing sent |
@@ -707,7 +707,7 @@ socket through FastAPI's `TestClient` over a router from
     link's loop with one warning per stall.
   - Audio alignment: 250 ms deltas are sent as messages that are each a multiple of 4800 bytes with nothing lost; a
     remainder is carried into the next delta in order; the last remainder is padded with silence at the end of the turn; an
-    interrupt and an error drop the carry. An error chunk posts only `ERROR_MESSAGE` and logs the real text at WARNING.
+    interrupt and an error drop the carry. An error chunk posts only `ERROR_MESSAGE` and logs a WARNING without the error text.
   - Outbound: an `audio_delta` of one piece becomes one `realtime_audio.bot_output` message; `interrupt` clears the outbox and
     suppresses the turn's chat post; `done` schedules the chat post on the edge's loop and returns without awaiting
     it (a client that blocks does not block `deliver_chunk`); an overridden `publish_transcript` posts nothing;

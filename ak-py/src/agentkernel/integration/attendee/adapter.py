@@ -19,9 +19,9 @@ import logging
 import re
 import threading
 import time
+import traceback
 from collections import deque
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
-from concurrent.futures import ThreadPoolExecutor
 from secrets import token_urlsafe
 from typing import Any, ClassVar
 from urllib.parse import quote, urlsplit
@@ -78,9 +78,14 @@ class _AttendeeClient:
         return await self._post("/api/v1/bots", body)
 
     async def send_chat(self, bot_id: str, text: str, to_user_uuid: str | None = None) -> None:
-        """Post ``text`` to the meeting chat, to everyone or (with ``to_user_uuid``) to one participant."""
+        """Post ``text`` to the meeting chat, to everyone (``to_user_uuid`` None) or to one participant.
+
+        :raises ValueError: If ``to_user_uuid`` is given but blank: a message meant for one person is never sent to everyone.
+        """
+        if to_user_uuid is not None and not to_user_uuid.strip():
+            raise ValueError("to_user_uuid is blank: pass None to post to everyone, or the participant's uuid")
         body: dict[str, Any] = {"message": text, "to": "everyone"}
-        if to_user_uuid:
+        if to_user_uuid is not None:
             body.update({"to": "specific_user", "to_user_uuid": to_user_uuid})
         await self._post(f"/api/v1/bots/{quote(bot_id, safe='')}/send_chat_message", body)
 
@@ -307,10 +312,6 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         self._connected = False
         self._pending: "asyncio.Queue | None" = None
         self._sender_task: asyncio.Task | None = None
-        # The one worker thread every queue send runs on, in order (spec #1035 §5, End). Its own executor, not ``asyncio.to_thread``:
-        # ``asyncio.run`` waits for the default executor, so a send stuck in a slow broker would keep the edge's thread, and a
-        # replacement edge for the session, waiting after the wait for it gave up.
-        self._send_executor: ThreadPoolExecutor | None = None
         # The one release ``start()`` and ``stop()`` both await, so only it decides whether the staged frames were sent.
         self._release_task: asyncio.Task | None = None
         self._background_tasks: set[asyncio.Task] = set()
@@ -334,6 +335,9 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         self._interrupted = False
         # Set once the end-of-session control is under way: no input is staged after it.
         self._end_sent = False
+        # Set the moment ``stop()`` begins, before it awaits the hook and the drain, so ``ending`` is true for the whole teardown: the
+        # host then holds a start for a later join of the meeting instead of dropping it, and a socket for that join is not attached here.
+        self._stopping = False
 
     @property
     def media_nonce(self) -> str | None:
@@ -360,7 +364,6 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         self._loop = asyncio.get_running_loop()
         self._init_producer()
         self._pending = asyncio.Queue(maxsize=MAX_PENDING_REQUESTS)
-        self._send_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"attendee-send-{self.session_id}")
         self._sender_task = asyncio.create_task(self._drain_requests())
         self._connected = True
         self._arm_watchdog()
@@ -372,11 +375,12 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
     @property
     def ending(self) -> bool:
         """Set once the edge has begun to stop: the bot left, the edge was told to stop, or ``leave()`` was called."""
-        return self._stop_event is not None and self._stop_event.is_set()
+        return self._stopping or (self._stop_event is not None and self._stop_event.is_set())
 
     async def stop(self) -> None:
         """Gracefully release resources and make ``start()`` return."""
         _log.info("AttendeeEdgeAdapter shutting down")
+        self._stopping = True
         await self._notify_meeting_ended()
         await self._release()
         if self._stop_event is not None:
@@ -411,15 +415,30 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         await asyncio.shield(self._ended_task)
 
     async def _run_meeting_ended_hook(self, reason: str) -> None:
-        try:
-            await asyncio.wait_for(self.on_meeting_ended(reason), timeout=self.MEETING_ENDED_HOOK_TIMEOUT_SECONDS)
-        except asyncio.TimeoutError:
+        # Waited for at most the bound: a hook that does more work as it is cancelled is cancelled and left to finish on its own,
+        # since ``asyncio.wait_for`` would wait for that work too and hold the release back.
+        hook = asyncio.ensure_future(self.on_meeting_ended(reason))
+        done, _ = await asyncio.wait({hook}, timeout=self.MEETING_ENDED_HOOK_TIMEOUT_SECONDS)
+        if not done:
+            hook.add_done_callback(self._consume_hook_result)
+            hook.cancel()
             _log.warning(f"on_meeting_ended took longer than {self.MEETING_ENDED_HOOK_TIMEOUT_SECONDS}s in session {self.session_id}; continuing")
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:
-            _log.error(f"The Attendee hook on_meeting_ended failed in session {self.session_id}: {type(e).__name__}")
-            _log.debug("on_meeting_ended traceback", exc_info=True)
+            return
+        self._consume_hook_result(hook)
+
+    def _consume_hook_result(self, hook: "asyncio.Future[Any]") -> None:
+        if hook.cancelled():
+            return
+        error = hook.exception()
+        if error is not None:
+            self._log_hook_failure("on_meeting_ended", error)
+
+    def _log_hook_failure(self, name: str, error: BaseException) -> None:
+        """Log a failed hook: its type, and its stack at DEBUG without the message, which may carry a secret."""
+        _log.error(f"The Attendee hook {name} failed in session {self.session_id}: {type(error).__name__}")
+        # File, line and function of each frame only: a frame's source line can hold a literal as well.
+        frames = "\n".join(f"  {frame.filename}:{frame.lineno} in {frame.name}" for frame in traceback.extract_tb(error.__traceback__))
+        _log.debug(f"{name} stack ({type(error).__name__}):\n{frames}")
 
     async def _release(self) -> None:
         """Send the end-of-session control, stop the background work, and close the media socket; once.
@@ -442,13 +461,15 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         link, self._link = self._link, None
         if link is not None:
             link.close()
-        if self._send_executor is not None:
-            # A send still in the broker finishes on its own; frames not yet handed to the thread are dropped with the session.
-            self._send_executor.shutdown(wait=False, cancel_futures=True)
 
     async def _send(self, message: Any) -> None:
-        """Hand one message to the queue on the edge's send thread, behind every earlier one."""
-        await asyncio.get_running_loop().run_in_executor(self._send_executor, self._producer.enqueue, self.name, message, self.source)
+        """Hand one message to the queue on a worker thread, as the LiveKit edge does.
+
+        ``asyncio.run`` waits for that thread when the edge's loop ends, so a send still in a slow broker keeps this edge's runner, and
+        with it a new edge for the same session, until it finishes: an end-of-session control that lands late can then never close the
+        connection a new join of the meeting is already using (the pool knows a connection only by its session id).
+        """
+        await asyncio.to_thread(self._producer.enqueue, self.name, message, self.source)
 
     async def _send_session_end(self) -> None:
         """Send the end-of-session control once, behind the frames already staged, so the pool closes the session now.
@@ -800,9 +821,7 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            name = getattr(hook, "__name__", "hook")
-            _log.error(f"The Attendee hook {name} failed in session {self.session_id}: {type(e).__name__}")
-            _log.debug(f"{name} traceback", exc_info=True)
+            self._log_hook_failure(getattr(hook, "__name__", "hook"), e)
 
     def _in_background(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task:
         """Run ``coro`` on the edge's loop; cancelled on release."""
@@ -892,8 +911,8 @@ class AttendeeEdgeAdapter(StatefulEdgeAdapter):
             self._own_chat.append(text)
         try:
             await self._client.send_chat(bot_id, text, to_user_uuid)
-        except httpx.HTTPStatusError:
-            # Attendee refused it, so no echo comes: a participant who types the same text must still be heard. A transport
+        except (httpx.HTTPStatusError, ValueError):
+            # Attendee refused it, or it was never sent (a blank recipient), so no echo comes: a participant who types the same text must still be heard. A transport
             # failure keeps the marker, since the post may have gone through.
             if not self._call_on_loop(self._forget_own_chat, text):
                 self._forget_own_chat(text)
@@ -1335,11 +1354,22 @@ class AttendeeLifecycleAdapter(EdgeLifecycleAdapter):
         if not bot_id:
             _log.info(f"Refused an Attendee media socket for session {session_id}: its first message names no bot")
             return None, None
+        with self._live_lock:
+            before = self._live.get(session_id)
         if not await self._bot_serves_join(bot_id, session_id, nonce):
+            return None, None
+        # Asked again here, where nothing awaits between it and the host's own check, so the two cannot disagree.
+        if not self.should_start(session_id):
+            _log.info(f"Refused an Attendee media socket for session {session_id}: should_start declined it")
             return None, None
         with self._live_lock:
             if nonce in self._ended:
                 _log.info(f"Refused an Attendee media socket for session {session_id}: that join has ended")
+                return None, None
+            current = self._live.get(session_id)
+            if current != before and current is not None and current[1] != nonce:
+                # Another join of the meeting was recorded while Attendee was asked: it is newer than what this socket proved.
+                _log.info(f"Refused an Attendee media socket for session {session_id}: another join started meanwhile")
                 return None, None
             # The socket just proved this join; a record of an earlier join whose stop was never seen must not win over it.
             self._live[session_id] = (bot_id, nonce)

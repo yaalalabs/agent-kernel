@@ -397,6 +397,21 @@ class TestChatIn:
 
         assert run.producer.text()[0].requests[0].prompt == "Yes"
 
+    def test_a_post_never_sent_for_a_blank_recipient_leaves_no_echo_marker(self, make_edge):
+        class _Blank(_Client):
+            async def send_chat(self, bot_id, text, to_user_uuid=None):
+                raise ValueError("to_user_uuid is blank")
+
+        run = make_edge(client=_Blank())
+        message = _chat(text="Yes")
+
+        with pytest.raises(ValueError):
+            asyncio.run(run.edge.send_chat("Yes", to_user_uuid=""))
+        run.edge.on_meeting_event(message["trigger"], message["data"], "d1")
+        _wait_until(lambda: len(run.producer.text()) == 1)
+
+        assert run.producer.text()[0].requests[0].prompt == "Yes"
+
     def test_empty_chat_is_skipped(self, make_edge):
         run = make_edge()
 
@@ -1040,8 +1055,9 @@ class TestEnd:
 
         assert [bool(r.end_session) for r in run.producer.inbound] == [False, True]
 
-    def test_a_send_stuck_in_the_broker_does_not_keep_the_edges_thread(self, monkeypatch):
-        """asyncio.run waits for the default executor; the edge's own send thread is not waited for, so the edge's thread ends."""
+    def test_a_send_stuck_in_the_broker_holds_the_edges_thread_until_it_finishes(self, monkeypatch):
+        """The edge's runner ends only once its last send has: a new edge for the session starts after it, so a late
+        end-of-session control from this join can never close the connection the next join of the meeting uses."""
         monkeypatch.setattr(AttendeeEdgeAdapter, "SESSION_END_TIMEOUT_SECONDS", 0.2)
         edge = AttendeeEdgeAdapter(SESSION, client=_Client(), bot_id="bot_1", media_nonce=NONCE)
         edge._input_batch_bytes = 0
@@ -1061,6 +1077,8 @@ class TestEnd:
             _wait_until(lambda: edge._pending.empty())
             edge._loop.call_soon_threadsafe(edge._stop_event.set)
 
+            assert not ended.wait(0.6)  # the drain gave up, but the send is still in the broker
+            producer.gate.set()
             assert ended.wait(3)
             assert producer.ends() == []  # the control would have passed the stuck frame
         finally:
@@ -1339,6 +1357,53 @@ class TestOnMeetingEnded:
         assert time.monotonic() - started < 3
         assert "on_meeting_ended took longer" in caplog.text
         assert len(run.producer.ends()) == 1
+
+    def test_a_hook_that_works_on_as_it_is_cancelled_does_not_hold_the_release(self, make_edge, monkeypatch):
+        """asyncio.wait_for would wait for the hook's own cleanup; the edge waits only for the bound."""
+        monkeypatch.setattr(AttendeeEdgeAdapter, "MEETING_ENDED_HOOK_TIMEOUT_SECONDS", 0.2)
+
+        class _Stubborn(AttendeeEdgeAdapter):
+            async def on_meeting_ended(self, reason):
+                try:
+                    await asyncio.sleep(30)
+                except asyncio.CancelledError:
+                    await asyncio.sleep(2)  # cleanup that outlasts the bound
+                    raise
+
+        run = make_edge(_Stubborn)
+        run.edge.mark_meeting_over("meeting_ended")
+        started = time.monotonic()
+        asyncio.run_coroutine_threadsafe(run.edge.stop(), run.loop).result(5)
+
+        assert time.monotonic() - started < 1.5
+        assert len(run.producer.ends()) == 1
+
+    def test_the_edge_is_ending_from_the_moment_stop_begins(self, make_edge):
+        """While the hook runs the edge reports ending, so the host holds a later join's start instead of dropping it."""
+        run = make_edge(_Ending)
+        run.edge.sleep = 0.5
+        run.edge.mark_meeting_over("meeting_ended")
+        _wait_until(lambda: run.edge._meeting_over_reason == "meeting_ended")
+        assert not run.edge.ending
+
+        stopping = asyncio.run_coroutine_threadsafe(run.edge.stop(), run.loop)
+        _wait_until(lambda: run.edge.ended)  # the hook is running
+
+        assert run.edge.ending and not run.edge._end_sent
+        stopping.result(5)
+
+    def test_a_raising_hook_logs_its_stack_but_never_its_message_even_at_debug(self, make_edge, caplog):
+        run = make_edge(_Ending)
+        run.edge.fail = True
+
+        with caplog.at_level("DEBUG", logger="ak.integration.attendee"):
+            run.edge.mark_meeting_over("meeting_ended")
+            asyncio.run_coroutine_threadsafe(run.edge.stop(), run.loop).result(5)
+            _wait_until(run.finished.is_set)
+
+        assert "on_meeting_ended failed" in caplog.text and "ValueError" in caplog.text
+        assert "in on_meeting_ended" in caplog.text  # the stack is there for debugging
+        assert "user code failed" not in caplog.text
 
     def test_stop_and_start_reaching_it_together_run_it_once_and_the_release_waits(self, make_edge):
         run = make_edge(_Ending)
