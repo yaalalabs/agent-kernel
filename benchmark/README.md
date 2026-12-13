@@ -17,10 +17,6 @@ uv run ak-bench --help
 
 Copy [ak-bench.example.yaml](ak-bench.example.yaml) to `ak-bench.yaml` and edit it.
 
-Billed cost on AWS (`post-run`): the caller needs `ce:GetCostAndUsage`, and `ak-bench-run-id` must be activated once as
-a cost allocation tag in the billing / management account (Billing console → Cost allocation tags); without it Cost
-Explorer returns no cost and `post-run` writes no `cost.aws.cost_explorer.csv`.
-
 ## Commands
 
 A benchmark run is split into commands you can run one at a time (deploy once, run single steps when you choose,
@@ -83,7 +79,7 @@ The stages of a benchmark run, and the command that runs each (`run` chains 0–
    ├─ 4.1 each step: per-request.csv and per-time-window.csv built from client-requests.csv, step-metadata.json
    │      and the raw fetcher files in its folder (replaced on every plot, so late data fills in), then its graphs
    │      (a step folder from before plot built them is drawn from its CSVs; one without its files is skipped)
-   └─ 4.2 cost graph (only if cost.aws.cost_explorer.csv exists); no built-in graph reads the stage 3.3 data yet
+   └─ 4.2 cost graph (only if a cost.<fetcher>.csv exists); no built-in graph reads the stage 3.3 data yet
 
 5. Finish
    ▶ ak-bench finish --deployment D      (warns about steps after-all-steps hasn't read yet, then tears down anyway)
@@ -97,7 +93,7 @@ The stages of a benchmark run, and the command that runs each (`run` chains 0–
 
 6. Post-run  (about a day after finish; refused if not torn down)
    ▶ ak-bench post-run --deployment D | --run-id R      (by hand only, never run by run)
-   ├─ 6.1 after_teardown fetchers over [deploy_started, teardown_at]   (lambda: cost)
+   ├─ 6.1 after_teardown fetchers over [deploy_started, teardown_at]   (AWS: cost)
    └─ 6.2 draws only those fetchers' graphs (cost → cost-by-service); a fetcher with no graph is logged, not drawn
 
 Extra:

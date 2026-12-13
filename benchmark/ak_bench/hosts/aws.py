@@ -1,5 +1,4 @@
 from ak_bench.fetchers.aws.common.session import AwsClients
-from ak_bench.fetchers.aws.cost.cost_explorer import CostExplorerCostFetcher
 from ak_bench.fetchers.aws.queue_depth.sqs import SqsQueueDepthFetcher
 from ak_bench.fetchers.aws.resources.lambda_insights import LambdaInsightsResourceFetcher
 from ak_bench.fetchers.aws.scaling.lambda_invocations import LambdaInvocationsScalingInfoFetcher
@@ -13,7 +12,6 @@ sqs = SqsQueueDepthFetcher(clients, settle_window_s=60)  # SQS approximate count
 traces = CloudWatchLogsTraceFetcher(clients)
 invocations = LambdaInvocationsScalingInfoFetcher(clients)
 lambda_insights = LambdaInsightsResourceFetcher(clients)
-cost = CostExplorerCostFetcher(clients)
 # Written, not bound (one fetcher per family): LambdaLogStreamsScalingInfoFetcher(clients) or
 # CloudWatchMetricScalingInfoFetcher(clients, "AWS/Lambda", "ConcurrentExecutions", "FunctionName") can replace
 # `invocations`, and LambdaReportMemoryResourceFetcher(clients) can replace `lambda_insights`, in after_all_steps.
@@ -28,7 +26,7 @@ HOSTS: dict[str, Host] = {
             after_step=[],
             # read per step at the end of the run, once after_all_steps_wait_s
             after_all_steps=[traces, invocations, lambda_insights],
-            after_teardown=[cost],  # run by `ak-bench post-run`, about a day after finish
+            after_teardown=[],  # billed cost: #916
         ),
     ),
 }
