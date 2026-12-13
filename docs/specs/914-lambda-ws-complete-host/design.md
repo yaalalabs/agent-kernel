@@ -21,7 +21,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   (`benchmark/app/deploy/README.md:5`), so `ak-bench deploy` has nothing to deploy. #786 builds `lambda` first
   (#786 Scope, build order).
 - The serverless Terraform module already has what the folder needs, so no `ak-deployment/` change:
-  - queue mode + `execution_mode = "async"` + `message_type` (`ak-deployment/ak-aws/serverless/variables.tf:34,56,70`);
+  - queue mode + `execution_mode = "websocket"` (`ak-deployment/ak-aws/serverless/variables.tf`);
   - per-function `timeout`, `memory_size`, `layers`, `environment_variables` (`:329-456`), `function_name` is
     configurable on all four functions (`:332,352,389,425`);
   - `queue_config`: visibility timeouts (`:466,476`), retention (`:468,478`), `batch_size` 10 and batching window 0

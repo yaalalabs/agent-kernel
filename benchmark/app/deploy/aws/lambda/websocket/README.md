@@ -99,9 +99,7 @@ From `benchmark/`, with an `ak-bench.yaml` there (`hosts: [lambda]`; `ecs` isn't
 below assume `load_steps: [1, 10]`. Stage by stage:
 
 ```bash
-uv run ak-bench deploy --host lambda --mode websocket   # last line printed: the deployment id
-# or, to deploy ak-py's working tree instead of the pinned PyPI release:
-# uv run ak-bench deploy --host lambda --mode websocket --build-ak-local
+uv run ak-bench deploy --host lambda --mode websocket --build-ak-local   # last line printed: the deployment id
 export DEP=<deployment id>                    # <run-id>-lambda-websocket, e.g. 20261130T101500Z-lambda-websocket
 cat results/${DEP%%-*}/aws/lambda/websocket/deployment.json            # ${DEP%%-*} = the run id
 
@@ -139,8 +137,7 @@ aws resourcegroupstaggingapi get-resources --region us-east-2 \
   --tag-filters Key=ak-bench-run-id,Values=$DEP --query 'ResourceTagMappingList[].ResourceARN'
 ```
 
-All at once: `uv run ak-bench run --host lambda` (`--steps 1` for a single step, `--build-ak-local` for ak-py's
-working tree) does deploy, every step (steady then burst), after-all-steps, plot and finish; `post-run` stays a
+All at once: `uv run ak-bench run --host lambda --build-ak-local` (`--steps 1` for a single step) does deploy, every step (steady then burst), after-all-steps, plot and finish; `post-run` stays a
 separate command. After the last step it waits `after_all_steps_wait_s` once, then reads every step's cloud data. A failed
 step, after-all-steps or plot stops `run` and **leaves the deployment up** (and billing) so it can be looked at: the
 error prints `ak-bench finish --deployment $DEP`, which tears it down. So does a Ctrl-C, or a stage that stopped part
