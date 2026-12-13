@@ -89,6 +89,7 @@ from ak_bench.hosts.host import Host
 clients = AwsClients()                                        # no client is made until a fetcher runs
 sqs = SqsQueueDepthFetcher(clients, settle_window_s=60)       # approximate counts -> must hold 60 s
 traces = CloudWatchLogsTraceFetcher(clients)
+cost = CostExplorerCostFetcher(clients)
 ecs_api = EcsApiScalingInfoFetcher(clients)
 container_insights = EcsContainerInsightsResourceFetcher(clients)
 
@@ -100,7 +101,7 @@ HOSTS: dict[str, Host] = {
             cooldown_checks=[sqs, ecs_api],     # run in this order, after the built-in "all requests settled"
             after_step=[],                      # only data deleted too soon to read at the end of the run
             after_all_steps=[traces, container_insights],  # each step's range, one wait
-            after_teardown=[],                  # run by `ak-bench post-run`; the billed cost comes with #916
+            after_teardown=[cost],              # run by `ak-bench post-run`
         ),
     ),
 }
