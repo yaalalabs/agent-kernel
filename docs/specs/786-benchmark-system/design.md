@@ -61,8 +61,10 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   `research/platform-scaling-and-cost.md` and `research/resource-usage.md`.
 - The benchmarked deployments need non-default settings:
   - ECS agent-runner autoscaling is off by default with `min_count = 0`
-    (`ak-deployment/ak-aws/containerized/variables.tf:404-420`); the REST/IO service (`rest_service`) runs a fixed
-    `desired_count = 1` (`:158`).
+    (`ak-deployment/ak-aws/containerized/variables.tf:404-420`); the REST/IO service (`rest_service`) starts at
+    `desired_count = 1` (`:158`) and autoscales 1 to 10 tasks on CPU and on memory (75%, scale-in cooldown 300 s,
+    scale-out 60 s): `terraform-aws-modules/ecs`'s service module (6.10.0) has it on by default and AK's module has no
+    input for it. The benchmark keeps it and tracks it like the runner (decided 2026-12-13, #915).
   - The Lambda agent runner gets SQS batches of 10 (`ak-aws/serverless/variables.tf:503`), handles the records one
     after another (`deployment/aws/serverless/core/sqs_consumer.py:42`), under a 45 s timeout (`variables.tf:391`).
 
@@ -1405,7 +1407,9 @@ Answered by looking at real data, not by a decision. Each has a fallback already
 - **R5.** ECS: Container Insights `Type = "Task"` events exist for Fargate tasks (only non-AWS examples so far). If
   not, `aws.ecs_service_metrics` replaces `aws.ecs_container_insights` (decided 2026-12-13, #915).
 - **R6.** ECS: whether target tracking on a custom metric still uses the 3 / 15 one-minute datapoint rule after AWS's
-  June 2026 faster-scaling change (check the CloudWatch alarms the policy creates).
+  June 2026 faster-scaling change (check the CloudWatch alarms the policy creates). The same for the rest service's
+  CPU / memory policies (added 2026-12-13, #915): whether a step scales it out, and whether its scale-in (300 s
+  cooldown) ends within `max_cooldown_s`; if not, `host_settings.ecs.max_cooldown_s` is raised.
 - **R7.** Cost: the run tag reaches every billed resource (ECS: the Fargate tasks through `propagate_tags`, NLB /
   ALB, VPC Link, the backlog Lambda; the Container Insights log group is untagged); anything untagged or shared is listed as a
   fixed allocation. Also confirm that Cost Explorer returns the tagged cost of torn-down resources (`post-run` reads it

@@ -215,8 +215,13 @@ Added to the per-time-window CSV, next to Tx/Rx/errors:
 Worker counts are recorded **per tier** and **per scaling info fetcher** (below). Which tiers scale depends on the host
 (checked against our Terraform):
 
-- **ECS:** only the agent runner autoscales (target tracking on `BacklogPerTask`). The REST/IO service runs a fixed
-  `desired_count` (default 1) with no autoscaling, so its count is recorded but stays flat.
+- **ECS:** both tiers autoscale. The agent runner on `BacklogPerTask` (target tracking, 1 to 10 tasks). The REST/IO
+  service starts at `desired_count` 1 and scales 1 to 10 tasks on `ECSServiceAverageCPUUtilization` and on
+  `ECSServiceAverageMemoryUtilization` (75%, scale-in cooldown 300 s, scale-out 60 s): `terraform-aws-modules/ecs`'s
+  service module (6.10.0) has `enable_autoscaling = true` by default, and AK's module has no input to change it.
+  The benchmark keeps it, as AK deploys it, and tracks it like the runner: `aws.ecs_api` reads its desired and
+  running counts, the cool-down waits for it to scale back in, and `deployment.json` records its autoscaling
+  (decided 2026-12-13, #915).
 - **Lambda:** every function scales on its own: request handler, agent runner, response handler. Each is recorded as
   its own tier. The WebSocket connection handler is not tracked (decided 2026-11-27, #914): every client connects just
   before `before`, so its starting count can be the connect burst, which never comes back in the cool-down.
@@ -278,8 +283,8 @@ class, `ScalingInfoFetcher`, so a new way can be added for any host without touc
     runner, response handler; the WebSocket connection handler isn't a tier, #914).
   - Adding or removing a tier is a change to the deployment folder's `resources` only. Fetchers, CSV columns, the end-of-step
     check and the graphs pick it up as is.
-  - Turning on autoscaling for a tier that's already listed (e.g. the ECS IO service, which our Terraform doesn't
-    autoscale today) needs no benchmark change: its line just stops being flat.
+  - Autoscaling on a tier that's already listed needs no benchmark change: its line just stops being flat (the ECS
+    IO service, found autoscaling on 2026-12-13, needed none).
 - **All fetchers are recorded side by side:** the per-time-window CSV has one column per tier × count type × fetcher
   (e.g. `runner.running.aws.ecs_api`), and the derived numbers below (later) are computed for every fetcher. Fetchers can
   disagree (different resolution and lag); that's shown, not reconciled.

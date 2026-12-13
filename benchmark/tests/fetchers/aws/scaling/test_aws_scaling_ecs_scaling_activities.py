@@ -102,14 +102,21 @@ def test_the_error_time_is_in_utc(stub, run_info):
     assert "at 2026-11-29T10:02:00+00:00:" in info.errors[0]
 
 
-def test_the_rest_service_without_a_scalable_target_gives_nothing(stub, run_info):
+def test_both_tiers_activities_are_read(stub, run_info):
+    # the rest service scales too: the upstream ECS service module's default CPU / memory target tracking
     resources = {"rest_service": {"cluster": "akb", "service": "akb-rest"}, **RUNNER}
-    expect(stub, "akb-rest", [])
+    expect(stub, "akb-rest", [activity("r1", at(1), "Setting desired count to 3.")])
     expect(stub, "akb-runner", [activity("a1", at(2), "Setting desired count to 2.")])
     clients = FakeClients(stub.client)
     info = EcsScalingActivitiesScalingInfoFetcher(clients).fetch(run_info, deployment(resources), T0, END)
-    assert info == ScalingInfo([CountSample(at(2), "runner", "desired", 2)])
+    assert info == ScalingInfo([CountSample(at(1), "rest_service", "desired", 3), CountSample(at(2), "runner", "desired", 2)])
     assert clients.calls == [("application-autoscaling", "eu-west-1")]
+
+
+def test_a_tier_with_no_activity_gives_nothing(stub, run_info):
+    expect(stub, "akb-runner", [])
+    info = EcsScalingActivitiesScalingInfoFetcher(FakeClients(stub.client)).fetch(run_info, deployment(RUNNER), T0, END)
+    assert info == ScalingInfo()
 
 
 def test_empty_resources_make_no_call_and_need_no_region(run_info):

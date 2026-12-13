@@ -173,6 +173,12 @@ The issue gives the goal. These are the facts found in the code while designing;
     bench scales in faster than a default AK deployment; scale-out is unchanged.
   - No `host_settings.ecs` keys in phase 1 (the harness's `max_cooldown_s` aside). Unknown keys are ignored, as on
     Lambda.
+  - The rest service autoscales too (found 2026-12-13, kept and tracked): the module leaves `terraform-aws-modules/ecs`'s
+    service autoscaling on (`enable_autoscaling = true` in 6.10.0) and has no input for it. So it runs 1 to 10 tasks,
+    with target tracking on `ECSServiceAverageCPUUtilization` and on `ECSServiceAverageMemoryUtilization` (75%,
+    scale-in cooldown 300 s, scale-out 60 s). The bench keeps it, as AK deploys it, and tracks it like the runner:
+    `aws.ecs_api` reads its desired and running counts, the cool-down waits for it to scale back in, Container
+    Insights reads its tasks, and `deployment.json` records its autoscaling.
 
 - **DD10: Two tiers, `rest_service` and `runner`, and `rest_service` is drawn first.**
   - Chosen: add `rest_service` to the front of `TIER_ORDER` (`benchmark/ak_bench/results/graphs/step_graphs.py:19`).
@@ -236,7 +242,9 @@ The issue gives the goal. These are the facts found in the code while designing;
     - `region`, `name_prefix`;
     - `tiers.<tier>`: `cpu_units`, `memory_mib`, `min_workers`, `max_workers`, and for `runner`
       `autoscaling: {"metric": "BacklogPerTask", "backlog_target", "scale_in_cooldown_s", "scale_out_cooldown_s"}`
-      (`rest_service`: fixed, min = max = 1, `autoscaling: null`);
+      (`rest_service`: min 1, max 10, `autoscaling: {"metric": "ECSServiceAverageCPUUtilization and
+      ECSServiceAverageMemoryUtilization", "target_pct": 75, "scale_in_cooldown_s": 300, "scale_out_cooldown_s": 60}`,
+      the upstream module's defaults, DD9);
     - `transport`: `{"type": "sqs", "fifo": true, "batch_size": 10, "visibility_timeout_s": {"input": 360,
       "output": 300}, "retention_s": 300}`;
     - `session_store`: `{"type": "in_memory"}`; `connection_store`: `{"type": "dynamodb"}` (the module's WebSocket
@@ -384,7 +392,7 @@ The issue's checklist.
   service metrics aren't enough).
 - AK trace points (#911) and the harness (#912), apart from `TIER_ORDER` (DD10).
 - Any `ak-deployment/` change other than `propagate_tags` (DD4).
-- Autoscaling the rest service. Its count is recorded and stays flat.
+- Changing the rest service's autoscaling. It keeps the upstream module's default (DD9), and its count is recorded.
 
 ## Open questions
 
@@ -403,7 +411,9 @@ None. Decided on 2026-12-13 with the maintainer: one fetcher per family (DD1), t
   start or end. If the events are missing, swap in `aws.ecs_service_metrics`.
 - **R6:** the CloudWatch alarms the target tracking policy creates still use 3 datapoints to scale out and 15 to scale
   in (after AWS's June 2026 faster-scaling change), and every step scales back in within the 30 min maximum
-  (no `cooldown_max_reached = true`); if not, `host_settings.ecs.max_cooldown_s` is raised.
+  (no `cooldown_max_reached = true`); if not, `host_settings.ecs.max_cooldown_s` is raised. The same for the rest
+  service: whether a step scales it out, what its CPU / memory alarms use, and whether its scale-in (300 s cooldown)
+  also ends within the 30 min.
 - **R7:** the run tag reaches every billed ECS resource (Fargate tasks, NLB / ALB, VPC Link, the backlog Lambda).
   The Container Insights log group is untagged (DD6). Anything untagged is listed as a fixed allocation.
 - **R9:** no ECS API throttling errors in the run log (`DescribeServices` back to back during the step with

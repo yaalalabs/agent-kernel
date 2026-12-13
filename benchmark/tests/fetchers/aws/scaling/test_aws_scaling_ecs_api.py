@@ -97,14 +97,30 @@ def test_empty_resources_make_no_call_and_need_no_region(run_info):
 
 
 @pytest.mark.parametrize(
-    ("runner_now", "settled"),
-    [((2, 2), True), ((3, 3), False), ((4, 2), False), ((2, 3), False)],
-    ids=["back-to-start", "one-differs", "late-scale-out", "scaling-in"],
+    ("rest_now", "runner_now", "settled"),
+    [
+        ((1, 1), (2, 2), True),
+        ((1, 1), (3, 3), False),
+        ((1, 1), (4, 2), False),
+        ((1, 1), (2, 3), False),
+        ((3, 3), (2, 2), False),
+        ((2, 1), (2, 2), False),
+        ((1, 2), (2, 2), False),
+    ],
+    ids=[
+        "back-to-start",
+        "runner-differs",
+        "runner-late-scale-out",
+        "runner-scaling-in",
+        "rest-differs",
+        "rest-late-scale-out",
+        "rest-scaling-in",
+    ],
 )
-def test_is_settled_once_every_tier_is_back_at_its_start_count_and_desired_equals_running(stub, run_info, runner_now, settled):
+def test_is_settled_once_every_tier_is_back_at_its_start_count_and_desired_equals_running(stub, run_info, rest_now, runner_now, settled):
     # late-scale-out: desired went up while the new tasks still start, so running equals the start count too early
     expect(stub, "akb", {"akb-rest": (1, 1), "akb-runner": (2, 2)})
-    expect(stub, "akb", {"akb-rest": (1, 1), "akb-runner": runner_now})
+    expect(stub, "akb", {"akb-rest": rest_now, "akb-runner": runner_now})
     fetcher = EcsApiScalingInfoFetcher(FakeClients(stub.client))
     at_start = fetcher.fetch(run_info, DEPLOYMENT, T0, T0)
     assert fetcher.is_settled(fetcher.fetch(run_info, DEPLOYMENT, T0, END), at_start) is settled

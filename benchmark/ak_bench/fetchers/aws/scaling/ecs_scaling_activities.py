@@ -24,7 +24,7 @@ class EcsScalingActivitiesScalingInfoFetcher(ScalingInfoFetcher):
         pages = self.clients.get("application-autoscaling", deployment.settings["region"]).get_paginator("describe_scaling_activities")
         info = ScalingInfo()
         for tier, resource in deployment.resources.items():
-            # a tier without a scalable target (the rest service) gets an empty list, so no samples and no error
+            # a tier with no activity in the range (or no scalable target) gets an empty list: no samples and no error
             for page in pages.paginate(
                 ServiceNamespace="ecs",
                 ResourceId=f"service/{resource['cluster']}/{resource['service']}",
