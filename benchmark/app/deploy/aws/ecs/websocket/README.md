@@ -13,7 +13,10 @@ ecs` runs `deploy.sh`; `ak-bench finish` (or a failed deploy) runs `destroy.sh`.
 - AWS credentials (default chain) allowed to deploy the module (ECS, ECR, IAM, SQS, API Gateway, ELB, DynamoDB, VPC,
   SSM, CloudWatch Logs, Application Auto Scaling) and to read and write the state bucket
   `agent-kernel-terraform-state-bucket-dev` (ap-southeast-2); also `ecs:DescribeServices` and
-  `ecs:DescribeTaskDefinition` (`deploy.sh`) and `logs:DeleteLogGroup` (`destroy.sh`).
+  `ecs:DescribeTaskDefinition` (`deploy.sh`), `logs:DeleteLogGroup` (`destroy.sh`), and `logs:StartQuery` and
+  `logs:GetQueryResults` (Logs Insights, `after-all-steps`) on both services' log groups and
+  `/aws/ecs/containerinsights/<prefix>/performance`, and `sqs:GetQueueAttributes` (queue depth, `step`) on the input
+  and output queues.
 - `OPENAI_API_KEY` in the shell for a real-agent run (no `mock_agent` in `ak-bench.yaml`).
 - For the billed cost (`post-run`): `ak-bench-run-id` activated once as a cost allocation tag in the billing /
   management account (Billing console → Cost allocation tags), and `ce:GetCostAndUsage` for the caller. Without the

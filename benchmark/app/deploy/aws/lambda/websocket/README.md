@@ -12,7 +12,9 @@ runs `deploy.sh`; `ak-bench finish` (or a failed deploy) runs `destroy.sh`. The 
   Docker daemon (Terraform builds the agent runner's image for `linux/amd64`, at deploy and destroy).
 - AWS credentials (default chain) allowed to deploy the module (Lambda, IAM, SQS, API Gateway, DynamoDB, VPC, SSM,
   CloudWatch Logs, ECR) and to read and write the state bucket `agent-kernel-terraform-state-bucket-dev`
-  (ap-southeast-2).
+  (ap-southeast-2); also `logs:StartQuery` and `logs:GetQueryResults` (Logs Insights, `after-all-steps`) on the
+  functions' log groups and `/aws/lambda-insights`, and `sqs:GetQueueAttributes` (queue depth, `step`) on the input
+  and output queues.
 - `OPENAI_API_KEY` in the shell for a real-agent run (no `mock_agent` in `ak-bench.yaml`).
 - For the billed cost (`post-run`): `ak-bench-run-id` activated once as a cost allocation tag in the billing /
   management account (Billing console → Cost allocation tags), and `ce:GetCostAndUsage` for the caller. Without the

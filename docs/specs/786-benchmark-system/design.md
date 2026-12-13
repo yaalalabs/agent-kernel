@@ -693,11 +693,12 @@ graph LR
 2. Steps  (in run: once per load step × test type, in test_types order: steady N, burst N, steady M, …)
    ▶ ak-bench step --deployment D --test-type steady|burst --step N [--replace]   → one step, all of 2.1–2.7
    ├─ 2.1 Connect          open N client connections
-   ├─ 2.2 Before window    before_window_s (60 s), no load; during_step fetchers start polling (lambda: sqs)
+   ├─ 2.2 Before window    before_window_s (60 s), no load; during_step fetchers start polling (lambda: sqs; ecs: aws.ecs_api, sqs)
    │                       cool-down checks read their starting value at the end
    ├─ 2.3 Load             burst or steady (load_time_s 300 s); t_load_up → t_load_down
    ├─ 2.4 Cool-down        every 10 s: all requests answered, then each cooldown_checks fetcher settled
-   │                       for its settle_window_s (lambda: sqs, 60 s; each read covers the last cooldown_lookback_s, 180 s),
+   │                       for its settle_window_s (lambda: sqs, 60 s; ecs: sqs, 60 s, then aws.ecs_api, 0 s: every tier
+   │                       back at its starting task count with desired = running; each read covers the last cooldown_lookback_s, 180 s),
    │                       capped by max_cooldown_s (1800 s); then last during_step read, polling stops,
    │                       connections close → `ended`
    ├─ 2.5 After-step wait  after_step_wait_s (60 s); only when the host has after_step fetchers (lambda, ecs: none, skipped)
@@ -742,7 +743,7 @@ graph LR
 
 6. Post-run  (about a day after finish; refused if not torn down)
    ▶ ak-bench post-run --deployment D | --run-id R      (by hand only, never run by run)
-   ├─ 6.1 after_teardown fetchers over [deploy_started, teardown_at]   (lambda: cost)
+   ├─ 6.1 after_teardown fetchers over [deploy_started, teardown_at]   (lambda, ecs: cost)
    └─ 6.2 draws only those fetchers' graphs (cost → cost-by-service); a fetcher with no graph is logged, not drawn
 
 Extra:
@@ -1040,7 +1041,14 @@ flowchart TD
       `destroy.sh` deletes it after `terraform destroy`, waiting first and checking again, as ECS can recreate it;
     - the folder uses the in-repo module by local path and requires `--build-ak-local`, as the Lambda folder does
       (0.10.2 refuses `TRACE`, and module 0.10.2 knows only `execution_mode = "async"`); both folders move to the next
-      registry releases by hand later.
+      registry releases by hand later;
+    - the person running ak-bench also needs `ecs:DescribeServices` (`deploy.sh`, and `aws.ecs_api` in `step`),
+      `ecs:DescribeTaskDefinition` (`deploy.sh`), `logs:StartQuery` and `logs:GetQueryResults` (Logs Insights,
+      `after-all-steps`) on both services' log groups and `/aws/ecs/containerinsights/<prefix>/performance`,
+      `sqs:GetQueueAttributes` (queue depth, `step`) on the two queues, and
+      `application-autoscaling:DescribeScalingActivities` only for the unbound `aws.ecs_scaling_activities`. Without
+      `sqs:GetQueueAttributes` or `ecs:DescribeServices` every step runs to the maximum cool-down (both feed
+      cool-down checks).
   - `lambda`: the agent runner is a container image (`package_type = "Image"`, built from the deployment folder's
     Dockerfile and pushed to ECR, with the Lambda Insights extension installed in it); the request handler,
     response handler and connection handler are zips (`LocalZip`, Lambda Insights layer) (decided 2026-11-30,
@@ -1069,7 +1077,10 @@ flowchart TD
       URL plus its stage. The Lambda Insights layer comes from a region → ARN map for one pinned version; an unlisted
       region fails the deploy (decided 2026-11-27, #914). No pre-Terraform input check (decided 2026-11-29, #914): a
       longer id fails when AWS refuses the role name, other `host_settings.lambda` keys are ignored, and the
-      `batch_size × max agent delay` rule is a Terraform variable validation.
+      `batch_size × max agent delay` rule is a Terraform variable validation. The person running `after-all-steps`
+      needs `logs:StartQuery` and `logs:GetQueryResults` (Logs Insights) on the functions' log groups and
+      `/aws/lambda-insights`, and `step` needs `sqs:GetQueueAttributes` (queue depth) on the two queues; `sqs` is a
+      cool-down check, so without it every step runs to the maximum cool-down.
   - every host: queue mode, WebSocket delivery, `logging.ak.level: TRACE`, the mock agent (or the real agent when `mock_agent` isn't set), session store
     `in_memory` (`session.type`, AK's default; the Terraform `create_redis_cluster`, `create_valkey_cluster` and
     `create_dynamodb_memory_table` stay `false`, their default).
@@ -1301,8 +1312,9 @@ flowchart TD
      so the line joins the readings on either side; the failure is in the run log); a span value flat from its period
      start to its period end (clipped to the step), without dots, labelled "one value per <period_s> s", with a dotted
      line at each exact period edge (2026-12-07, run 20261207T054836Z). Tx / Rx and latency are drawn from the window
-     rows. Tier panels here and in `05-resource-usage.png` follow the request's path, hard-coded: request_handler,
-     runner, response_handler, then any other tier (deployment.json lists them A to Z; decided 2026-12-10).
+     rows. Tier panels here and in `05-resource-usage.png` follow the request's path, hard-coded: rest_service (ECS;
+     decided 2026-12-13, #915), request_handler, runner, response_handler, then any other tier (deployment.json lists
+     them A to Z; decided 2026-12-10).
   4. `04-every-request.png` (steady only): every request's latency vs send time, per-window percentiles, timeouts on
      the timeout line.
   5. `05-resource-usage.png`: CPU % and memory percentiles of each reading (or period), one row of panels per tier (Lambda:

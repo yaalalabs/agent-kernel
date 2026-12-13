@@ -150,6 +150,7 @@ ak_bench/
 app/                        the benchmarked AK app (mock agent, token identity), its own uv project
   deploy/<platform>/<host>/<mode>/                  deploy.sh, destroy.sh, Terraform, entry files
 tests/                      mirrors ak_bench/, plus mocks/ (mock fetchers, mock host, MockWsServer, mock deploy folder)
+                            and deploy/ (deployment-folder scripts run cloud-free, e.g. ecs terraform_env.sh)
 ```
 
 Folder rules: a folder is created only when it holds a file (no empty `core/` or `common/`); file names name the

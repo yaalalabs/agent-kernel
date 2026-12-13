@@ -20,8 +20,10 @@ A fetcher reads one kind of data from one platform source and returns its family
 `ak-dev-bench-architecture` first if you haven't.
 
 Before writing a new class, check whether an existing **generic** fetcher covers it with new constructor
-parameters (the design's `CloudWatchMetricScalingInfoFetcher(namespace, metric, dimension)` serves any CloudWatch
-metric). A new parameterisation is a host-file line, not a new file.
+parameters: `CloudWatchMetricScalingInfoFetcher(namespace, metric, dimension)` serves any CloudWatch metric that counts
+workers, and `CloudWatchMetricResourceFetcher(name, namespace, metrics, dimensions)` any CloudWatch CPU / memory metric
+(e.g. `aws.ecs_service_metrics` on `AWS/ECS`, written in the `hosts/aws.py` comment). A new parameterisation is a
+host-file line, not a new file.
 
 ## Step 0: Research the source (before any code)
 
@@ -151,7 +153,8 @@ Contract (`fetchers/core/base.py`):
   `deploy.sh` never finished passes `Deployment("", {}, {}, {}, {})`. A fetcher meant for `after_all_steps` / `after_teardown` (cost) should work from
   `run.deployment_id` alone, and every fetcher must cope with empty `resources` / `queues` / `logs` (return an empty
   result). See the
-  `CloudWatchMetricScalingInfoFetcher` sketch in `docs/specs/786-benchmark-system/design.md`.
+  `CloudWatchMetricScalingInfoFetcher` sketch in `docs/specs/786-benchmark-system/design.md` and
+  `CloudWatchMetricResourceFetcher` (`fetchers/aws/resources/cloudwatch_metric.py`).
 - **Tiers:** loop over `deployment.resources` (scaling, resources), `deployment.queues` (queue depth) or
   `deployment.logs` (trace / log-based). Read the ids from there, never build names from tier names. If you need a
   new id, it is a new key in the host's `deployment.json` (see `ak-dev-bench-new-host`).

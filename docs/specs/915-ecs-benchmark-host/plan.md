@@ -23,8 +23,8 @@ before 8. 8 needs 1-7. 9 runs about a day after 8's `finish`; 10 and 11 can go o
 - [ ] Iteration 8: Acceptance run (by hand)
 - [ ] Iteration 9: Billed cost (a day after 8)
 - [ ] Iteration 10: Record the first-run answers
-- [ ] Iteration 11: Tests
-- [ ] Iteration 12: Sync docs, skills and changelog
+- [x] Iteration 11: Tests
+- [x] Iteration 12: Sync docs, skills and changelog
 
 ## Iteration 1: Module `propagate_tags`
 

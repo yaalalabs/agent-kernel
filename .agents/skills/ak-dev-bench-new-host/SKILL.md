@@ -25,6 +25,10 @@ A host is three things:
 2. its bundle in `benchmark/ak_bench/hosts/<platform>.py`, registered in `HostRegistry`;
 3. one deployment folder per mode in `benchmark/app/deploy/<platform>/<host>/<mode>/`.
 
+Two built-in hosts to copy from: `lambda` (serverless, folder `aws/lambda/websocket/`) and `ecs` (containers on
+Fargate, folder `aws/ecs/websocket/`), both in `benchmark/ak_bench/hosts/aws.py`. Pick the one closer to the new
+platform.
+
 ## Step 0: Research the platform (before any code)
 
 Follow the workflow in `ak-dev-bench-architecture` (baseline, research rules, recording, when to ask). For a host,
@@ -77,14 +81,17 @@ fetcher only for a source nothing reads yet.
 One file per platform holds every host of that platform, so shared fetcher objects are built once:
 
 ```python
+from ak_bench.fetchers.aws.common.session import AwsClients
 from ak_bench.fetchers.core.fetcher_schedule import FetcherSchedule
 from ak_bench.hosts.host import Host
 
 # One object per fetcher, shared by lists and hosts (fetchers are stateless)
-sqs = SqsQueueDepthFetcher(session, settle_window_s=60)       # approximate counts -> must hold 60 s
-traces = CloudWatchLogsTraceFetcher(cloudwatch_logs)
-cost = CostExplorerCostFetcher(session)
-ecs_api = EcsApiScalingInfoFetcher(session)
+clients = AwsClients()                                        # no client is made until a fetcher runs
+sqs = SqsQueueDepthFetcher(clients, settle_window_s=60)       # approximate counts -> must hold 60 s
+traces = CloudWatchLogsTraceFetcher(clients)
+cost = CostExplorerCostFetcher(clients)
+ecs_api = EcsApiScalingInfoFetcher(clients)
+container_insights = EcsContainerInsightsResourceFetcher(clients)
 
 HOSTS: dict[str, Host] = {
     "ecs": Host(
@@ -93,7 +100,7 @@ HOSTS: dict[str, Host] = {
             during_step=[ecs_api, sqs],
             cooldown_checks=[sqs, ecs_api],     # run in this order, after the built-in "all requests settled"
             after_step=[],                      # only data deleted too soon to read at the end of the run
-            after_all_steps=[traces, EcsScalingActivitiesScalingInfoFetcher(session), ...],  # each step's range, one wait
+            after_all_steps=[traces, container_insights],  # each step's range, one wait
             after_teardown=[cost],              # run by `ak-bench post-run`
         ),
     ),
@@ -177,16 +184,17 @@ Inputs (environment variables; any `AK_BENCH_*` from the caller's shell is remov
 ```json
 {
   "endpoint": "wss://...",
-  "resources": {"runner": {"cluster": "...", "service": "..."}, "io": {"cluster": "...", "service": "..."}},
+  "resources": {"rest_service": {"cluster": "...", "service": "...", "task_family": "..."}, "runner": {...}},
   "queues": {"input": {"url": "..."}, "output": {"url": "..."}},
-  "logs": {"runner": "/ecs/<id>/agent-runner", "io": "/ecs/<id>/io-handler"},
-  "settings": {"region": "...", "tiers": {...}, "transport": "sqs", "session_store": "in_memory", "resource_usage": ..., "front_door": ...}
+  "logs": {"rest_service": "<log group>", "runner": "<log group>"},
+  "settings": {"region": "...", "tiers": {...}, "transport": {"type": "sqs", ...}, "session_store": {"type": "in_memory"}, "resource_usage": {...}, "front_door": {"type": "api_gateway_websocket"}}
 }
 ```
 
 - `resources` keys are the **tiers**: every component that does work is its own tier. Values hold whatever ids the
   host's fetchers read; agree the keys with those fetchers.
-- `logs` comes from the deployed resources (Terraform outputs), not built from tier names.
+- `logs` comes from the deployed resources (Terraform outputs, or the deployed task definitions as the `ecs`
+  folder's `deploy.sh` reads them), not built from tier names.
 - `settings`: the #786 run-metadata fields (`region`, `tiers`, `transport`, `session_store`, `resource_usage`,
   `front_door`); a missing one is recorded as `null`.
 - Scripts run as `bash <script>` from the folder, no timeout; exit 0 = done. If `deploy.sh` fails the harness runs
