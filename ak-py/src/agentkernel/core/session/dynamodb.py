@@ -57,16 +57,18 @@ class DynamoDBSessionStore(SessionStore):
         if not keys:
             if strict:
                 raise KeyError(f"Session {session_id} not found")
-            self._log.warning("Session %s not found, creating new session", session_id)
+            self._log.debug("Session %s not found, creating new session", session_id)
             return self.new(session_id)
 
-        session = Session(session_id)
+        # Rebuilt in one step: `from_stored` takes the keys `set` refuses, and reads the entries as a whole.
+        stored = {}
         for k in keys:
             item = self._driver.get(session_id, k)
             payload = self._unwrap(item)
             if payload is None:
                 continue
-            session.set(k, self._serde.loads(payload))
+            stored[k] = self._serde.loads(payload)
+        session = Session.from_stored(session_id, stored)
         if self._cache:
             self._cache.set(session)
         return session

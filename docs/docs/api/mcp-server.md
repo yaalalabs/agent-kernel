@@ -116,7 +116,7 @@ back from the response store. The tool's `session_id` argument is the Open Agent
 
 ### On AWS Lambda
 
-The request-handler Lambda serves MCP through `LambdaProtocolHost`, in `rest_sync` or `rest_async` with
+The request-handler Lambda serves MCP through `LambdaProtocolHost`, in `rest` or `rest_polling` with
 `queue_mode = true` (set up in [A2A and MCP on Lambda](../deployment/aws-serverless.md#a2a-and-mcp-on-lambda)). On Lambda:
 
 - **Stateless only.** Set `mcp.stateless_http: true`: the next call may reach another Lambda instance. The host refuses to start without it.

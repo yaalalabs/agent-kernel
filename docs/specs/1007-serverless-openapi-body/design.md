@@ -82,7 +82,7 @@ Full comparison in `research/aws-claims-to-verify.md` and the issue. In short:
 - The module renders **one list of routes** into an OpenAPI 3.0.1 document and passes it as the
   `body` of the existing `aws_api_gateway_rest_api.rest_api`.
 - The list is built in the root (`state.tf`), as `complete_gateway_endpoints` is today, from:
-  - the chat route: `POST /<agent_endpoint>`, plus `GET /<agent_endpoint>` in `rest_async`
+  - the chat route: `POST /<agent_endpoint>`, plus `GET /<agent_endpoint>` in `rest_polling`
     (`state.tf:75-78`, unchanged condition);
   - every `gateway_endpoints` entry;
   - with #989: `/a2a` and `/a2a/{proxy+}` when `enable_a2a_server`, `/mcp` and `/mcp/{proxy+}` when

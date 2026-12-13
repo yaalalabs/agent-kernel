@@ -6,10 +6,9 @@ session:
   dynamodb:
     table_name: "ak-oai-ws-dev-examples-session_store"
 execution:
-  # "async": replies are pushed back over the WebSocket. With the default message_type
-  # (complete) the full agent reply is one CHAT_RESPONSE message; message_type: delta
-  # pushes each token as a separate STREAM_CHUNK message.
-  mode: async
+  # "websocket": the whole agent reply is pushed back as one CHAT_RESPONSE message.
+  # Use "websocket_streaming" to push each token as its own STREAM_CHUNK message instead.
+  mode: websocket
 
 secret:
   provider:

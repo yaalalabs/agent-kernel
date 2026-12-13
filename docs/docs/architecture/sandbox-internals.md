@@ -130,12 +130,14 @@ classDiagram
     class E2BSandbox
     class DaytonaSandbox
     class EC2SSMEnvironment
+    class BoxdSandbox
     class LocalSubprocessSandboxProvider
     class DockerSandboxProvider
     class KubernetesSandboxProvider
     class E2BSandboxProvider
     class DaytonaSandboxProvider
     class EC2SSMSandboxProvider
+    class BoxdSandboxProvider
     class SandboxProviderFactory {
         -_cache dict$
         +get(profile_name)$ SandboxProvider
@@ -150,6 +152,7 @@ classDiagram
     Sandbox <|-- DaytonaSandbox
     Sandbox <|-- AttachedEnvironment
     AttachedEnvironment <|-- EC2SSMEnvironment
+    Sandbox <|-- BoxdSandbox
     SandboxProvider <|-- LocalSubprocessSandboxProvider
     SandboxProvider <|-- DockerSandboxProvider
     SandboxProvider <|-- KubernetesSandboxProvider
@@ -157,6 +160,7 @@ classDiagram
     SandboxProvider <|-- DaytonaSandboxProvider
     SandboxProvider <|-- AttachedEnvironmentProvider
     AttachedEnvironmentProvider <|-- EC2SSMSandboxProvider
+    SandboxProvider <|-- BoxdSandboxProvider
     SandboxProvider --> SandboxCapabilities : declares honestly
     SandboxCapabilities --> IsolationTier
     SandboxProvider ..> Sandbox : create / attach
@@ -521,5 +525,5 @@ All paths are under `ak-py/src/agentkernel/`.
 | `sandbox/broker/queue.py` | `QueueExecutionBroker`, the agent-side client for the `queue` flavor |
 | `sandbox/broker/queue_worker.py` | `QueueBrokerWorker`, the out-of-process worker that runs `BrokerWorkerCore` against the input/output queues |
 | `sandbox/broker/wire.py` | `BrokerWireCodec`, the wire (de)serialization contract shared by the client and worker |
-| `sandbox/providers/` | The built-in providers (`local_subprocess.py`, `docker.py`, `kubernetes.py`, `e2b.py`, `daytona.py`, `ec2_ssm.py`) and `process.py`, the `ProcessKiller` that docker and kubernetes use to kill a timed-out or cancelled exec by its environment marker |
+| `sandbox/providers/` | The built-in providers (`local_subprocess.py`, `docker.py`, `kubernetes.py`, `e2b.py`, `daytona.py`, `ec2_ssm.py`, `boxd.py`) and `process.py`, the `ProcessKiller` that docker and kubernetes use to kill a timed-out or cancelled exec by its environment marker |
 | `sandbox/testing.py` | Public `SandboxProviderContract` test suite for new providers |

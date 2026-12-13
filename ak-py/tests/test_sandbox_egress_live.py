@@ -1,6 +1,6 @@
 """The network-egress allowlist against REAL sandbox providers (spec #692 Testing: the live gate).
 
-``network_egress: allowlist`` joins the documented hardening recipe for ``e2b`` and ``daytona``
+``network_egress: allowlist`` joins the documented hardening recipe for ``e2b``, ``daytona`` and ``boxd``
 only once this passes against each provider: with the PyPI hosts listed, a sandbox must reach
 them, must not reach an unlisted host, and a permitted install must succeed. The research behind
 #692 found e2b sending ``allow_out`` without ``deny_out`` (now paired with a deny-all ``deny_out``)
@@ -11,7 +11,7 @@ Each live class is skipped unless the gate and that provider's API key are set, 
 unit run is unaffected; ``TestFakeEgressAllowlist`` runs the same contract against a local fake
 so the probe and teardown logic is exercised on every run:
 
-    AK_TEST_SANDBOX_EGRESS=1 E2B_API_KEY=... DAYTONA_API_KEY=... \
+    AK_TEST_SANDBOX_EGRESS=1 E2B_API_KEY=... DAYTONA_API_KEY=... BOXD_API_KEY=... \
         uv run pytest tests/test_sandbox_egress_live.py -v
 
 Every test creates its own sandbox and destroys it, so runs never share state.
@@ -149,6 +149,21 @@ class TestDaytonaEgressAllowlistLive(EgressAllowlistContract):
         from agentkernel.sandbox.providers.daytona import DaytonaSandboxProvider
 
         return DaytonaSandboxProvider(_SandboxDaytonaConfig())
+
+
+@pytest.mark.skipif(
+    not (LIVE and os.getenv("BOXD_API_KEY")),
+    reason="AK_TEST_SANDBOX_EGRESS=1 and BOXD_API_KEY not set: the live egress gate runs against a real boxd account",
+)
+class TestBoxdEgressAllowlistLive(EgressAllowlistContract):
+    """The allowlist contract against a real boxd machine (default image). ``BOXD_REGION`` picks the region."""
+
+    def make_provider(self) -> SandboxProvider:
+        from agentkernel.core.config import _SandboxBoxdConfig
+        from agentkernel.sandbox.providers.boxd import BoxdSandboxProvider
+
+        # idle_timeout sets the machine's destroy timer too, so a machine of a killed run does not stay behind.
+        return BoxdSandboxProvider(_SandboxBoxdConfig(region=os.getenv("BOXD_REGION") or None, name_prefix="ak-egress-"), idle_timeout=600)
 
 
 # --------------------------------------------------------------------------- #

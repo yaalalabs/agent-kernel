@@ -5,16 +5,16 @@ from threading import RLock
 from typing import TYPE_CHECKING, ClassVar
 
 from ...core.config import AKConfig
-from ...core.util.factory import AKConfigError, resolve_dotted
+from ...core.util.factory import AKConfigError, require_extra, resolve_dotted
 from .base import Authorizer
 
 if TYPE_CHECKING:
     from ...core.config import _AuthorizationConfig
 
-_BUILTIN_AUTHORIZERS = ["static"]
+_BUILTIN_AUTHORIZERS = ["static", "casbin", "openfga", "authzen"]
 # Engines the design names. Each gets its branch when its adapter lands; until then the name is refused
 # with where to go, instead of being read as a misspelt type.
-_RESERVED_ENGINES = ("casbin", "openfga", "cedar", "authzen")
+_RESERVED_ENGINES = ("cedar",)
 
 
 class AuthorizerFactory:
@@ -44,6 +44,21 @@ class AuthorizerFactory:
             from .static import StaticAuthorizer
 
             return StaticAuthorizer.from_config(authorization_config)
+        if key == "casbin":
+            with require_extra("casbin", "authorization.type: casbin"):
+                from .casbin import CasbinAuthorizer
+
+            return CasbinAuthorizer.from_config(authorization_config)
+        if key == "openfga":
+            with require_extra("openfga", "authorization.type: openfga"):
+                from .openfga import OpenFGAAuthorizer
+
+            return OpenFGAAuthorizer.from_config(authorization_config)
+        if key == "authzen":
+            with require_extra("auth", "authorization.type: authzen"):
+                from .authzen import AuthZENAuthorizer
+
+            return AuthZENAuthorizer.from_config(authorization_config)
         if key in _RESERVED_ENGINES:
             raise AKConfigError(f"authorization.type: {key} is not shipped yet; use a dotted path")
         if "." in authorizer_type:

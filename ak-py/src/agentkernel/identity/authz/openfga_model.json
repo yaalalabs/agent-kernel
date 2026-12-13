@@ -1,0 +1,365 @@
+{
+  "schema_version": "1.1",
+  "type_definitions": [
+    {
+      "type": "user"
+    },
+    {
+      "metadata": {
+        "relations": {
+          "member": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          }
+        }
+      },
+      "relations": {
+        "member": {
+          "this": {}
+        }
+      },
+      "type": "group"
+    },
+    {
+      "metadata": {
+        "relations": {
+          "member": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          }
+        }
+      },
+      "relations": {
+        "member": {
+          "this": {}
+        }
+      },
+      "type": "role"
+    },
+    {
+      "metadata": {
+        "relations": {
+          "member": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          }
+        }
+      },
+      "relations": {
+        "member": {
+          "this": {}
+        }
+      },
+      "type": "provider"
+    },
+    {
+      "metadata": {
+        "relations": {
+          "member": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          }
+        }
+      },
+      "relations": {
+        "member": {
+          "this": {}
+        }
+      },
+      "type": "access"
+    },
+    {
+      "metadata": {
+        "relations": {
+          "admin": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              },
+              {
+                "type": "user",
+                "wildcard": {}
+              },
+              {
+                "relation": "member",
+                "type": "group"
+              },
+              {
+                "relation": "member",
+                "type": "role"
+              },
+              {
+                "relation": "member",
+                "type": "provider"
+              },
+              {
+                "relation": "member",
+                "type": "access"
+              }
+            ]
+          },
+          "read": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              },
+              {
+                "type": "user",
+                "wildcard": {}
+              },
+              {
+                "relation": "member",
+                "type": "group"
+              },
+              {
+                "relation": "member",
+                "type": "role"
+              },
+              {
+                "relation": "member",
+                "type": "provider"
+              },
+              {
+                "relation": "member",
+                "type": "access"
+              }
+            ]
+          },
+          "write": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              },
+              {
+                "type": "user",
+                "wildcard": {}
+              },
+              {
+                "relation": "member",
+                "type": "group"
+              },
+              {
+                "relation": "member",
+                "type": "role"
+              },
+              {
+                "relation": "member",
+                "type": "provider"
+              },
+              {
+                "relation": "member",
+                "type": "access"
+              }
+            ]
+          }
+        }
+      },
+      "relations": {
+        "admin": {
+          "this": {}
+        },
+        "read": {
+          "union": {
+            "child": [
+              {
+                "this": {}
+              },
+              {
+                "computedUserset": {
+                  "relation": "write"
+                }
+              }
+            ]
+          }
+        },
+        "write": {
+          "union": {
+            "child": [
+              {
+                "this": {}
+              },
+              {
+                "computedUserset": {
+                  "relation": "admin"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "type": "tag"
+    },
+    {
+      "metadata": {
+        "relations": {
+          "admin": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              },
+              {
+                "type": "user",
+                "wildcard": {}
+              },
+              {
+                "relation": "member",
+                "type": "group"
+              },
+              {
+                "relation": "member",
+                "type": "role"
+              },
+              {
+                "relation": "member",
+                "type": "provider"
+              },
+              {
+                "relation": "member",
+                "type": "access"
+              }
+            ]
+          },
+          "read": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              },
+              {
+                "type": "user",
+                "wildcard": {}
+              },
+              {
+                "relation": "member",
+                "type": "group"
+              },
+              {
+                "relation": "member",
+                "type": "role"
+              },
+              {
+                "relation": "member",
+                "type": "provider"
+              },
+              {
+                "relation": "member",
+                "type": "access"
+              }
+            ]
+          },
+          "write": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              },
+              {
+                "type": "user",
+                "wildcard": {}
+              },
+              {
+                "relation": "member",
+                "type": "group"
+              },
+              {
+                "relation": "member",
+                "type": "role"
+              },
+              {
+                "relation": "member",
+                "type": "provider"
+              },
+              {
+                "relation": "member",
+                "type": "access"
+              }
+            ]
+          }
+        }
+      },
+      "relations": {
+        "admin": {
+          "this": {}
+        },
+        "read": {
+          "union": {
+            "child": [
+              {
+                "this": {}
+              },
+              {
+                "computedUserset": {
+                  "relation": "write"
+                }
+              }
+            ]
+          }
+        },
+        "write": {
+          "union": {
+            "child": [
+              {
+                "this": {}
+              },
+              {
+                "computedUserset": {
+                  "relation": "admin"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "type": "agent"
+    },
+    {
+      "metadata": {
+        "relations": {
+          "call": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              },
+              {
+                "type": "user",
+                "wildcard": {}
+              },
+              {
+                "relation": "member",
+                "type": "group"
+              },
+              {
+                "relation": "member",
+                "type": "role"
+              },
+              {
+                "relation": "member",
+                "type": "provider"
+              },
+              {
+                "relation": "member",
+                "type": "access"
+              }
+            ]
+          }
+        }
+      },
+      "relations": {
+        "call": {
+          "this": {}
+        }
+      },
+      "type": "tool"
+    }
+  ]
+}

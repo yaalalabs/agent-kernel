@@ -3,6 +3,7 @@ import logging
 from typing import Any
 
 from ....core.config import AKConfig
+from ....core.logger import TRACE, TraceStage
 from ....core.model import StreamChunk
 from ....pipeline.envelope import ATTR_STATUS_CODE
 from ....pipeline.integration_delivery import IntegrationDelivery
@@ -130,22 +131,28 @@ class ResponseHandler(LambdaSQSConsumer):
         Process a single SQS record: deliver it to its messaging platform, or per the execution mode.
 
         - Integration traffic (an ``integration`` attribute): deliver to the platform, in every mode
-        - async mode: Broadcast via WebSocket (STREAM_CHUNK for delta replies, CHAT_RESPONSE otherwise)
+        - websocket modes: Broadcast via WebSocket (STREAM_CHUNK when streaming, CHAT_RESPONSE otherwise)
         - Other modes: Store in response store
 
         :param record: SQS record containing the response payload
         :return: None
         :raises Exception: When a platform delivery fails, so the record is retried
         """
-        cls._log.info(f"Processing message: {record}")
-
         message_attributes = SQSHandler.get_message_custom_attributes(record)
+        request_id = message_attributes.get("request_id")
+        # Delta sends one output message per chunk; only the last (done) chunk is traced (#911 L2).
+        body = cls._decode_body(record.get("body"))
+        traced = not (isinstance(body, dict) and body.get("done") is False)
+        if traced:
+            cls._log.log(TRACE, "[%s] request_id=%s", TraceStage.OUTPUT_RECEIVED, request_id)
+        cls._log.info(f"Processing message: {record}")
         integration = IntegrationDelivery.integration_of(message_attributes)
         if integration:
+            # IntegrationDelivery traces RESPONSE_DELIVERED itself.
             cls._get_integration_delivery().deliver(
                 integration,
                 message_attributes,
-                cls._decode_body(record.get("body")),
+                body,
                 status_code=cls._resolve_status_code(message_attributes),
                 session_id=SQSHandler.get_message_system_attributes(record).get("MessageGroupId"),
             )
@@ -154,9 +161,13 @@ class ResponseHandler(LambdaSQSConsumer):
         execution = AKConfig.get().execution
         if execution.is_websocket:
             message_type = LambdaWSHandler.MessageType.STREAM_CHUNK if execution.is_delta else LambdaWSHandler.MessageType.CHAT_RESPONSE
+            if traced:
+                cls._log.log(TRACE, "[%s] request_id=%s", TraceStage.RESPONSE_DELIVERED, request_id)
             cls._broadcast_via_websocket(record, message_type=message_type)
         else:
             message = cls._construct_message_for_store(record)
+            if traced:
+                cls._log.log(TRACE, "[%s] request_id=%s", TraceStage.RESPONSE_DELIVERED, request_id)
             cls._get_response_store().add_message(message)
             cls._log.info(f"Stored message for session_id: {message['session_id']}, request_id: {message['request_id']}")
 
@@ -166,7 +177,7 @@ class ResponseHandler(LambdaSQSConsumer):
         Handle messages that have reached their maximum retry count based on execution mode.
 
         - Integration traffic: send the platform's generic error message
-        - async mode: Broadcast error via WebSocket (an error chunk for delta replies)
+        - websocket modes: Broadcast error via WebSocket (an error chunk when streaming)
         - Other modes: Store error message in response store
 
         :param record: SQS record that failed processing after all retries
@@ -210,7 +221,7 @@ class ResponseHandler(LambdaSQSConsumer):
                 else:
                     cls._log.warning("Cannot broadcast permanent failure error: endpoint_url or user_id missing in message attributes")
             elif execution.is_websocket:
-                # Broadcast error chunk via WebSocket for async + delta
+                # Broadcast error chunk via WebSocket for websocket_streaming
                 endpoint_url = message_attributes.get("endpoint_url")
                 user_id = message_attributes.get("user_id")
 

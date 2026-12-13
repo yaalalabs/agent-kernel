@@ -212,6 +212,21 @@ class TestMappingRoleMapperContract(RoleMapperContract):
         ]
 
 
+class TestDottedRoleMapperContract(RoleMapperContract):
+    """A bring-your-own mapper, built by the factory from its dotted path as a configuration would build it."""
+
+    @pytest.fixture
+    def mapper(self):
+        return RoleMapperFactory.create(_RoleMapperConfig(type="test_identity_providers.EverybodyIsReader"))
+
+    @pytest.fixture
+    def cases(self):
+        return [
+            (_principal(), ["reader", "subject:alice"]),
+            (_principal(subject="bob", groups=["ops"]), ["reader", "subject:bob"]),
+        ]
+
+
 class TestUserControlledClaimsGrantNothing:
     """Regression cases from the #603 phase B review: claims a user can set must not reach ``mapping``."""
 
@@ -512,7 +527,7 @@ class TestRequestAuthenticator:
 
     @pytest.mark.parametrize("method", ["GET", "HEAD", "OPTIONS"])
     def test_a_request_that_only_reads_keeps_nothing(self, provider, credentials, method):
-        # A catalog listing or a REST_ASYNC poll starts no run, so nothing would release what it kept.
+        # A catalog listing or a rest_polling poll starts no run, so nothing would release what it kept.
         manager = credentials()
 
         principal = self._seen_principal(RequestAuthenticator(provider, manager), {"Authorization": "Bearer alice-secret"}, method)

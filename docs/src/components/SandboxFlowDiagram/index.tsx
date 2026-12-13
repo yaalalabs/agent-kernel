@@ -89,6 +89,21 @@ const PROVIDERS: ProviderNode[] = [
     link: "/docs/advanced/sandbox#ec2_ssm-setup",
   },
   {
+    key: "boxd",
+    name: "boxd Provider",
+    icon: (
+      <img
+        src="/img/integrations/boxd.png"
+        alt=""
+        className={`${styles.providerLogoImg} ${styles.providerLogoImgMono}`}
+      />
+    ),
+    sub: "boxd cloud · isolated machines",
+    sandboxName: "boxd Machine",
+    tier: "micro-VM",
+    link: "/docs/advanced/sandbox#boxd-setup",
+  },
+  {
     key: "byo",
     name: "Bring Your Own",
     icon: <TbPuzzle />,

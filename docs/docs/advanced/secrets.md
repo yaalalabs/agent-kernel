@@ -247,6 +247,7 @@ needs it:
 | Starburst knowledge base (no `password` argument) | `STARBURST_PASSWORD` | `/ak/<prefix>/starburst_password` |
 | E2B sandbox provider | the key named by `api_key_env` (default `E2B_API_KEY`) | `/ak/<prefix>/e2b_api_key` |
 | Daytona sandbox provider | the key named by `api_key_env` (default `DAYTONA_API_KEY`) | `/ak/<prefix>/daytona_api_key` |
+| boxd sandbox provider | the key named by `api_key_env` (default `BOXD_API_KEY`) | `/ak/<prefix>/boxd_api_key` by default; a custom `api_key_env` is lowercased (`MY_BOXD_KEY` → `/ak/<prefix>/my_boxd_key`) |
 | CLI (`--token` omitted) | `AK_CLI_TOKEN` | `/ak/<prefix>/ak_cli_token` |
 | OpenAI realtime runner (`execution.mode: realtime`) | `OPENAI_API_KEY` | `/ak/<prefix>/openai_api_key` |
 | Logfire span fetching ([evaluation](traceability.md)) | `LOGFIRE_READ_TOKEN` | `/ak/<prefix>/logfire_read_token` |

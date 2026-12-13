@@ -3,7 +3,7 @@
 # for the response store and the session store, from a Container Apps secret).
 
 execution:
-  mode: rest_sync              # the REST call waits for the agent's reply
+  mode: rest
 
   queues:
     type: servicebus
@@ -16,7 +16,7 @@ execution:
 
   response_store:
     type: redis
-    retry_count: 60            # rest_sync waits up to retry_count * delay seconds for the reply
+    retry_count: 60            # rest waits up to retry_count * delay seconds for the reply
     delay: 1
 
 session:

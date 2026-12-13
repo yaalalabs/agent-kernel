@@ -1,11 +1,9 @@
 ---
 name: ak-dev-new-tracing-provider
 description: >
-  Step-by-step guide for adding a new observability/tracing provider to Open Agent Kernel (OAK).
-  Use this skill when you need to integrate a new tracing backend (beyond Langfuse,
-  OpenLLMetry/Traceloop, Pydantic Logfire, and AWS CloudWatch). Covers implementing the BaseTrace interface, creating
-  framework-specific traced runners, tracing realtime voice calls (traced realtime runners and the optional
-  openai_realtime/adk_realtime methods), configuration, and testing.
+  Step-by-step guide for adding a new observability/tracing provider to Open Agent Kernel (OAK). Use
+  this skill when you need to integrate a new tracing backend (beyond Langfuse,
+  OpenLLMetry/Traceloop, Pydantic Logfire, and AWS CloudWatch).
 license: Apache-2.0
 metadata:
   author: yaalalabs
@@ -391,4 +389,4 @@ This means tracing is **transparent** — users don't change their agent code, t
 - [ ] Tests for factory creation and span wrapping
 - [ ] Documentation in `docs/docs/advanced/tracing-<provider>.md`
 - [ ] Landing page inventories: integration item (`HomeSections/integrations.data.tsx`), the Observe stage's tracing point (`HomeSections/index.tsx`); the Tracing capability's provider list on the features page
-- [ ] Changelog fragment `changelog.d/<issue>.added.md` (`+<short-slug>.added.md` when the PR has no issue; `.breaking.md` only when existing code, config or deployments stop working), written for users with `ak-dev-sync-changelog-from-branch`
+- [ ] Changelog fragment `changelog.d/<issue>.added.md` (`.breaking.md` only when existing code, config or deployments stop working), written for users with `ak-dev-sync-changelog-from-branch`

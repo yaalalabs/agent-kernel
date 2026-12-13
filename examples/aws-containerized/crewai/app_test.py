@@ -52,5 +52,6 @@ async def http_client():
 @pytest.mark.asyncio
 @pytest.mark.order(1)
 async def test_math_agent(http_client):
-    response = await http_client.send("What is 23 multiplied by 17?")
-    Test.compare(response, ["391"])
+    prompt = "What is 23 multiplied by 17?"
+    response = await http_client.send(prompt)
+    Test.compare(response, ["391"], user_input=prompt)

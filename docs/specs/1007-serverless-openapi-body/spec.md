@@ -22,7 +22,7 @@ third part and one field.
 # Chat route: unchanged condition (state.tf:75-78).
 chat_endpoint = concat(
   [{ path = var.agent_endpoint, method = "POST", authorize = true }],
-  var.execution_mode == "rest_async" ? [{ path = var.agent_endpoint, method = "GET", authorize = true }] : []
+  var.execution_mode == "rest_polling" ? [{ path = var.agent_endpoint, method = "GET", authorize = true }] : []
 )
 
 # User routes: same entries, made explicit so every element has the same type.
@@ -209,7 +209,7 @@ resource "aws_api_gateway_rest_api" "rest_api" {
   lifecycle {
     precondition {
       condition     = length(local.duplicate_keys) == 0
-      error_message = "Two routes share a method and path: ${join(", ", local.duplicate_keys)}. Routes come from agent_endpoint (POST, and GET in rest_async), gateway_endpoints, and /a2a or /mcp when enable_a2a_server or enable_mcp_server is set. Remove or rename one of them."
+      error_message = "Two routes share a method and path: ${join(", ", local.duplicate_keys)}. Routes come from agent_endpoint (POST, and GET in rest_polling), gateway_endpoints, and /a2a or /mcp when enable_a2a_server or enable_mcp_server is set. Remove or rename one of them."
     }
   }
 }
@@ -279,13 +279,13 @@ validation {
 
 # agent_endpoint (variables.tf:219)
 validation {
-  condition     = var.execution_mode == "async" || var.agent_endpoint == null || !contains(split("/", trim(trimspace(var.agent_endpoint), "/")), "")
+  condition     = contains(["websocket", "websocket_streaming"], var.execution_mode) || var.agent_endpoint == null || !contains(split("/", trim(trimspace(var.agent_endpoint), "/")), "")
   error_message = "agent_endpoint must not be empty or contain an empty segment (\"a//b\")."
 }
 
 # agent_endpoint under a protocol prefix (extends #989's gateway_endpoints check, variables.tf on #989)
 validation {
-  condition = var.execution_mode == "async" || var.agent_endpoint == null || alltrue([
+  condition = contains(["websocket", "websocket_streaming"], var.execution_mode) || var.agent_endpoint == null || alltrue([
     for p in concat(var.enable_a2a_server ? ["a2a"] : [], var.enable_mcp_server ? ["mcp"] : []) :
     split("/", trim(trimspace(var.agent_endpoint), "/"))[0] != p
   ])

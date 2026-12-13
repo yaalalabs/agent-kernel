@@ -44,7 +44,7 @@ variable "api_base_path" {
 }
 
 variable "gateway_endpoints" {
-  description = "List of HTTP API endpoints to expose. If empty, a default POST /api/{api_version}/{agent_endpoint} endpoint is created."
+  description = "List of REST API endpoints to expose. If empty, a default POST /api/{api_version}/{agent_endpoint} endpoint is created."
   type = list(object({
     path           = string # The URL path segment that clients will access (e.g., "chat", "users", "webhook"). This becomes part of the full URL: https://your-domain.com/{api_base_path}/{api_version}/{path}
     method         = string # HTTP method for this endpoint (e.g., "GET", "POST", "PUT", "DELETE", "ANY"). "ANY" accepts all HTTP methods. "$default" is a special catch-all route.
@@ -63,8 +63,28 @@ variable "gateway_endpoints" {
     error_message = "Each gateway_endpoints object must have non-empty 'path', 'method', and 'overwrite_path' fields, and 'method' must be one of: GET, POST, PUT, DELETE, PATCH, ANY, $default."
   }
   validation {
-    condition     = var.execution_mode != "async" || length(var.gateway_endpoints) == 0
-    error_message = "'gateway_endpoints' cannot be defined in the 'async' (websocket) execution mode."
+    # Allowlist, not blocklist: strip every supported reference, then require nothing is left. The
+    # REST API gateway resolves a reference by mapping it onto an integration path parameter, which
+    # only works for a name the external path already declares.
+    condition = alltrue([
+      for ep in var.gateway_endpoints :
+      length(regexall("\\$\\{?request", replace(ep.overwrite_path, "/\\$\\{?request\\.path\\.[A-Za-z0-9_-]+\\}?/", ""))) == 0
+    ])
+    error_message = "gateway_endpoints overwrite_path supports a literal path and $request.path.<name> only. Header and query-string sources, and the bare $request.path form, worked on the previous HTTP API gateway but have no equivalent on the REST API gateway."
+  }
+  validation {
+    condition = alltrue([
+      for ep in var.gateway_endpoints :
+      alltrue([
+        for m in regexall("\\$\\{?request\\.path\\.([A-Za-z0-9_-]+)\\}?", ep.overwrite_path) :
+        contains([for t in regexall("\\{([A-Za-z0-9_-]+)\\+?\\}", ep.path) : t[0]], m[0])
+      ])
+    ])
+    error_message = "Each $request.path.<name> in a gateway_endpoints overwrite_path must name a parameter the endpoint's own path declares, e.g. path = \"schedules/{task_id}\" with overwrite_path = \"/api/v1/schedules/$request.path.task_id\"."
+  }
+  validation {
+    condition     = !contains(["websocket", "websocket_streaming"], var.execution_mode) || length(var.gateway_endpoints) == 0
+    error_message = "'gateway_endpoints' cannot be defined in the websocket execution mode."
   }
 }
 
@@ -178,10 +198,11 @@ variable "container_type" {
   }
 }
 
-# CORS configuration for HTTP API (API Gateway v2)
+# CORS configuration. The REST API proxies preflight to the container, which answers it from its own
+# CORSMiddleware policy, so these values no longer reach the gateway.
 variable "enable_cors" {
   type        = bool
-  description = "Enable CORS on the HTTP API"
+  description = "When true, emits a CORS pre-flight (OPTIONS) operation on every REST API path that has no ANY method. The cors_allow_* values below are not applied: the container answers preflight itself."
   default     = true
 }
 
@@ -235,9 +256,21 @@ variable "throttling_burst_limit" {
   default     = null
 }
 
+variable "alb_idle_timeout" {
+  type        = number
+  description = "Seconds the ALB holds a connection open with no bytes in either direction, before closing it. Raise it when an agent can stay silent mid-stream for longer than the default, such as a long tool call under SSE. Two API Gateway limits cap this from above and neither is configurable here: a Regional REST API cuts a streamed response after 5 minutes of silence, and gateway_integration_timeout caps the total. Values above 300 therefore only affect callers that reach the ALB directly inside the VPC."
+  default     = 300
+}
+
+variable "gateway_integration_timeout" {
+  type        = number
+  description = "Seconds API Gateway allows one integration request to run in total, including a streamed response. Caps the length of an SSE stream. Distinct from alb_idle_timeout, which bounds a silent gap rather than the total: a stream emitting steadily for longer than this is cut even though the ALB never sees an idle period."
+  default     = 900
+}
+
 variable "enable_api_gateway_logs" {
   type        = bool
-  description = "When true, creates the API Gateway CloudWatch log group and enables access logging on the HTTP API stage (or the WebSocket API stage, in WebSocket modes). Off by default."
+  description = "When true, creates the API Gateway CloudWatch log group and enables access logging on the REST API stage (or the WebSocket API stage, in WebSocket modes). Off by default."
   default     = false
 }
 
@@ -261,44 +294,30 @@ variable "queue_mode" {
 
 variable "execution_mode" {
   type        = string
-  description = "Execution mode: 'rest_sync' (client waits on same HTTP connection), 'rest_async' (client polls a separate GET endpoint), 'async' (WebSocket only; message_type picks one message per reply or one per chunk), or 'realtime' (persistent model sockets behind a stateful edge such as the LiveKit gateway). Every mode supports queue_mode = true; all but 'rest_async' also support queue_mode = false, running the agent inline in the ingress service. 'rest_async' requires queue_mode = true (it needs the response store) and is rejected when queue_mode = false."
-  default     = "rest_sync"
+  description = "Execution mode, one name per reply mode: 'rest' (one JSON reply, client waits on the same HTTP connection), 'rest_streaming' (SSE), 'rest_polling' (client polls a separate GET endpoint), 'websocket' (one WebSocket message per reply), 'websocket_streaming' (one per chunk), or 'realtime' (persistent model sockets behind a stateful edge such as the LiveKit gateway). Every mode supports queue_mode = true; all but 'rest_polling' also support queue_mode = false, running the agent inline in the ingress service. 'rest_polling' requires queue_mode = true (it needs the response store) and is rejected when queue_mode = false."
+  default     = "rest"
   validation {
-    condition     = contains(["rest_sync", "rest_async", "async", "realtime"], var.execution_mode)
-    error_message = "execution_mode must be one of: rest_sync, rest_async, async, realtime. 'stream' was removed: use async with message_type = \"delta\"."
+    condition     = contains(["rest", "rest_streaming", "rest_polling", "websocket", "websocket_streaming", "realtime"], var.execution_mode)
+    error_message = "execution_mode must be one of: rest, rest_streaming, rest_polling, websocket, websocket_streaming, realtime. rest_sync -> rest or rest_streaming; rest_async -> rest_polling; async -> websocket or websocket_streaming; stream was removed."
   }
   validation {
-    condition     = var.queue_mode || contains(["rest_sync", "async", "realtime"], var.execution_mode)
-    error_message = "execution_mode must be rest_sync, async, or realtime when queue_mode is false. (rest_async requires queue_mode = true.)"
-  }
-}
-
-variable "message_type" {
-  type        = string
-  description = "Reply delivery: 'complete' (whole reply) or 'delta' (chunks: SSE under rest_sync, WebSocket under async). SSE is rejected with queue_mode = true. null leaves it to Agent Kernel's default (delta for realtime, complete otherwise). Injected as AK_EXECUTION__MESSAGE_TYPE."
-  default     = null
-  validation {
-    condition     = contains(["complete", "delta"], coalesce(var.message_type, "complete")) # null passes
-    error_message = "message_type must be null, 'complete' or 'delta'."
-  }
-  validation {
-    condition     = !(var.queue_mode && var.execution_mode == "rest_sync" && var.message_type == "delta")
-    error_message = "rest_sync with message_type = \"delta\" (SSE) is not supported with queue_mode = true: the HTTP API buffers streamed responses. Use execution_mode = \"async\" with message_type = \"delta\" (WebSocket)."
+    condition     = var.queue_mode || var.execution_mode != "rest_polling"
+    error_message = "execution_mode rest_polling requires queue_mode = true: it answers from the response store."
   }
 }
 
-# WebSocket configuration (async execution mode)
+# WebSocket configuration (the websocket execution modes)
 
 variable "ws_chat_route" {
   type        = string
-  description = "WebSocket default chat route name. Only used in 'async' mode."
+  description = "WebSocket default chat route name. Only used in the websocket modes."
   default     = "chat"
   validation {
-    condition     = var.execution_mode != "async" || (var.ws_chat_route != null && length(trimspace(var.ws_chat_route)) > 0)
+    condition     = !contains(["websocket", "websocket_streaming"], var.execution_mode) || (var.ws_chat_route != null && length(trimspace(var.ws_chat_route)) > 0)
     error_message = "ws_chat_route must not be null, empty, or whitespace-only."
   }
   validation {
-    condition     = var.execution_mode != "async" || (var.ws_chat_route != null && can(regex("^[a-zA-Z0-9_-]+$", var.ws_chat_route)))
+    condition     = !contains(["websocket", "websocket_streaming"], var.execution_mode) || (var.ws_chat_route != null && can(regex("^[a-zA-Z0-9_-]+$", var.ws_chat_route)))
     error_message = "ws_chat_route must contain only alphanumeric characters, hyphens (-), and underscores (_). Note: '$' prefix is reserved for predefined routes."
   }
 }
@@ -307,18 +326,18 @@ variable "ws_routes" {
   type = list(object({
     route = string
   }))
-  description = "List of custom WebSocket routes beyond the default chat route. Only allowed in 'async' mode."
+  description = "List of custom WebSocket routes beyond the default chat route. Only allowed in the websocket modes."
   default     = []
   validation {
-    condition     = var.execution_mode == "async" || length(var.ws_routes) == 0
-    error_message = "'ws_routes' can only be defined in the 'async' (websocket) execution mode."
+    condition     = contains(["websocket", "websocket_streaming"], var.execution_mode) || length(var.ws_routes) == 0
+    error_message = "'ws_routes' can only be defined in the websocket execution mode."
   }
   validation {
-    condition     = var.execution_mode != "async" || alltrue([for r in var.ws_routes : r.route != null && length(trimspace(r.route)) > 0])
+    condition     = !contains(["websocket", "websocket_streaming"], var.execution_mode) || alltrue([for r in var.ws_routes : r.route != null && length(trimspace(r.route)) > 0])
     error_message = "Routes in 'ws_routes' must not be null, empty, or whitespace-only."
   }
   validation {
-    condition     = var.execution_mode != "async" || alltrue([for r in var.ws_routes : r.route != null && can(regex("^[a-zA-Z0-9_-]+$", r.route))])
+    condition     = !contains(["websocket", "websocket_streaming"], var.execution_mode) || alltrue([for r in var.ws_routes : r.route != null && can(regex("^[a-zA-Z0-9_-]+$", r.route))])
     error_message = "Routes in 'ws_routes' must contain only alphanumeric characters, hyphens (-), and underscores (_)."
   }
 }

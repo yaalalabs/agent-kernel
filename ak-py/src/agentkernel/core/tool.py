@@ -135,11 +135,13 @@ class ToolContext:
         The broker of this run, over the inbound credential the run was started with. Reading it never raises, so a
         tool that does not ask for a token pays nothing; ``token_for`` raises ``CredentialError`` when
         ``identity.credentials`` is not configured, the run has no credential, or no exchanger serves the audience.
+        An exchange is made for the agent the tool runs in, as the client its descriptor's ``identity`` declares.
         :return: The run's CredentialBroker.
         """
         from ..identity.credential.broker import CredentialBroker
 
-        return CredentialBroker.for_run(self.principal, self._agent.descriptor.id)
+        descriptor = self._agent.descriptor
+        return CredentialBroker.for_run(self.principal, descriptor.id, descriptor.identity)
 
     @classmethod
     def get(cls) -> Self:

@@ -51,7 +51,7 @@ Paths are under `ak-py/src/agentkernel/` unless they say otherwise.
 
 - A new class, `LambdaProtocolHost`, serves `/a2a/*` and `/mcp/*` events in the request Lambda
   - the application registers its routes with `Lambda.register`, like `LambdaWebhookHost`; the router resolves the `{proxy+}`
-    resource template with the change cherry-picked from #935's first commit (see Dependencies)
+    resource template with the lookup #935 added (see Dependencies)
   - a standalone class beside `LambdaWebhookHost` (`core/webhook_host.py`), following its pattern, and exported lazily from
     `agentkernel.aws`
   - builds `RESTAPI.build_app()` once per cold start
@@ -87,7 +87,7 @@ Paths are under `ak-py/src/agentkernel/` unless they say otherwise.
   - protocol routes use `authorization = "NONE"`; no new auth code in front of the app
   - no token runs as the anonymous principal (`identity/provider/request.py`), a bad token is a 401; MCP's FastMCP refuses a missing token itself
   - the request handler's `config.yaml` must carry the `identity` block, or every caller is anonymous
-  - authenticated-only A2A access is a generic feature for ECS and Lambda alike, a follow-up
+  - to refuse anonymous callers, an `authorization` block grants `authenticated` rather than `*`; the request handler refuses an anonymous call before it is queued
 
 ### Guards at cold start
 
@@ -95,8 +95,9 @@ Paths are under `ak-py/src/agentkernel/` unless they say otherwise.
   - the queue transport is not `sqs` (no `execution.queues` block resolves to `in_memory`, and every call would time out)
   - `execution.mode` is `async`: there is no REST API to reach the routes (#985)
   - no shared response store is configured (the ECS check, `IOHandler.check_deployment`)
-  - `execution.response_store.retry_count × delay` is longer than the API Gateway limit (29 s) or the Lambda timeout
-    (the first read is immediate, so the real wait is `(retry_count - 1) × delay`; cold start also counts against the 29 s)
+  - `(execution.response_store.retry_count - 1) × delay` is over 27 s: API Gateway stops at 29 s, and 2 s are kept for the
+    enqueue and the last store read (the first read is immediate; a wait longer than the Lambda timeout is a warning per call,
+    since the timeout is not in the environment)
   - `mcp.stateless_http` is false and MCP is on (any call may reach another instance; ECS keeps one replica's session)
   - not checked (ECS does not either, shared follow-up): a `localhost` `a2a.url` / `mcp.url` (the card advertises `a2a.url/<agent>`)
 - Limit to document: an agent run plus queue time over about 29 s fails in v1; `tasks/{id}` is out of scope
@@ -139,9 +140,7 @@ Paths are under `ak-py/src/agentkernel/` unless they say otherwise.
 
 ## Dependencies
 
-- #935 will be closed, not merged; its `LambdaHost` base is being refactored, so #932 does not use it
-  - only its first commit (`4a8af37e3`, the router's resource-template lookup) is needed; #932 cherry-picks that change,
-    agreed with its author
+- #935 (merged 2026-11-20): the router's resource-template lookup, which #932 uses as it landed
 - #959 (open): removes direct mode and adds the missing-queue cold-start check
 
 ## Research

@@ -1,0 +1,51 @@
+# Cerbos's own test of policies/agent.yaml: `cerbos compile policies` runs it.
+name: AgentPolicyTest
+description: The example's table, decided by Cerbos alone.
+principals:
+  alice:
+    id: alice
+    roles: [user]
+    attr:
+      subjects: ["*", authenticated, "user:alice", "group:support", "provider:static"]
+  bob:
+    id: bob
+    roles: [user]
+    attr:
+      subjects: ["*", authenticated, "user:bob", "group:finance", "provider:static"]
+  nobody:
+    id: "%no-user"
+    roles: [user]
+    attr:
+      subjects: ["*", "provider:anonymous"]
+resources:
+  triage:
+    kind: agent
+    id: triage
+  billing:
+    kind: agent
+    id: billing
+tests:
+  - name: the example's table
+    input:
+      principals: [alice, bob, nobody]
+      resources: [triage, billing]
+      actions: [read, write, admin]
+    expected:
+      - principal: alice
+        resource: triage
+        actions: {read: EFFECT_ALLOW, write: EFFECT_ALLOW, admin: EFFECT_DENY}
+      - principal: alice
+        resource: billing
+        actions: {read: EFFECT_ALLOW, write: EFFECT_DENY, admin: EFFECT_DENY}
+      - principal: bob
+        resource: triage
+        actions: {read: EFFECT_ALLOW, write: EFFECT_DENY, admin: EFFECT_DENY}
+      - principal: bob
+        resource: billing
+        actions: {read: EFFECT_DENY, write: EFFECT_DENY, admin: EFFECT_DENY}
+      - principal: nobody
+        resource: triage
+        actions: {read: EFFECT_DENY, write: EFFECT_DENY, admin: EFFECT_DENY}
+      - principal: nobody
+        resource: billing
+        actions: {read: EFFECT_DENY, write: EFFECT_DENY, admin: EFFECT_DENY}

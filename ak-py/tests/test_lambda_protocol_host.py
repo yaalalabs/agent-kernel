@@ -260,7 +260,7 @@ PUBLIC_URLS = {
 }
 DEPLOYMENT = {
     "AK_CONFIG_PATH_OVERRIDE": "/nonexistent/config.yaml",
-    "AK_EXECUTION__MODE": "rest_sync",
+    "AK_EXECUTION__MODE": "rest",
     "AK_EXECUTION__QUEUES__TYPE": "sqs",
     "AK_EXECUTION__RESPONSE_STORE__TYPE": "dynamodb",
     "AK_A2A__ENABLED": "true",
@@ -595,11 +595,11 @@ class TestBuildingTheHost:
         assert handlers_seen == [[]]
 
     def test_a_deployment_the_guard_refuses_fails_before_the_app_is_built(self, deployment, monkeypatch):
-        monkeypatch.setenv("AK_EXECUTION__MODE", "async")
+        monkeypatch.setenv("AK_EXECUTION__MODE", "websocket")
         AKConfig._reset()
         monkeypatch.setattr(RESTAPI, "build_app", classmethod(lambda cls, handlers=None: pytest.fail("the app was built")))
 
-        with pytest.raises(AKConfigError, match="got async"):
+        with pytest.raises(AKConfigError, match="got websocket"):
             LambdaProtocolHost()
 
 
@@ -622,6 +622,31 @@ class TestThePathTheAppSees:
     )
     def test_the_base_path_is_removed_and_the_exact_mcp_path_gains_its_slash(self, host, event_path, app_path):
         assert host._app_path({"path": event_path}) == app_path
+
+    @pytest.mark.parametrize(
+        "resource, proxy, app_path",
+        [
+            ("/api/v1/a2a/{proxy+}", "triage/message:send", "/a2a/triage/message:send"),
+            ("/api/v1/a2a", None, "/a2a"),
+            ("/api/v1/mcp", None, "/mcp/"),
+            ("/api/v1/mcp/{proxy+}", "anything", "/mcp/anything"),
+        ],
+    )
+    def test_a_custom_domain_mapped_under_a_base_path_is_served_from_the_resource_template(self, host, resource, proxy, app_path):
+        """The mapping comes first in the event's path (``/prod/api/v1/...``), never in its resource."""
+        event = {
+            "path": f"/prod{resource.replace('{proxy+}', proxy or '')}",
+            "resource": resource,
+            "pathParameters": {"proxy": proxy} if proxy else None,
+        }
+
+        assert host._app_path(event) == app_path
+
+    def test_a_resource_outside_the_base_path_is_a_404(self, host):
+        with pytest.raises(HTTPException) as refused:
+            host._app_path({"path": "/prod/api/v1/agent", "resource": "/api/v1/agent"})
+
+        assert refused.value.status_code == 404
 
     @pytest.mark.parametrize("event_path", ["/api/v1/health", "/api/v1/chat", "/api/v1", "/api/v10/a2a/x", "/other/a2a/x", "/"])
     def test_anything_that_is_not_a2a_or_mcp_is_a_404(self, host, event_path):

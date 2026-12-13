@@ -1,6 +1,6 @@
 """Gateway-tier WebSocket delivery (#495 §9): the local socket registry, the shared connection
 store, the /ws route, the push endpoint, store-lookup delivery, the gateway entry point, and the
-end-to-end gates: single-process async (complete and delta replies) over in_memory plus cross-"pod" delivery between
+end-to-end gates: single-process websocket and websocket_streaming over in_memory plus cross-"pod" delivery between
 two gateway apps."""
 
 import asyncio
@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from agentkernel.core.config import _ExecutionConfig, _QueuesConfig
+from agentkernel.core.logger import TRACE, TraceStage
 from agentkernel.core.model import ExecutionMode, Principal
 from agentkernel.core.session.in_memory import InMemoryWSConnectionStore
 from agentkernel.core.util.factory import AKConfigError
@@ -58,7 +59,6 @@ def _use_config(
     push_port=None,
     api_port=8000,
     transport_type="in_memory",
-    message_type=None,
     identity=None,
 ):
     class _WebSocketAPI:
@@ -77,7 +77,7 @@ def _use_config(
         websocket_api = _WebSocketAPI
         api = _Api
 
-        execution = _ExecutionConfig(mode=mode, message_type=message_type, queues=_QueuesConfig(type=transport_type))
+        execution = _ExecutionConfig(mode=mode, queues=_QueuesConfig(type=transport_type))
 
     _Cfg.identity = identity
     _Cfg.registry = None
@@ -341,8 +341,8 @@ class TestPushEndpoint:
         assert socket_.frames == [{"result": "ok", "type": "CHAT_RESPONSE"}]
 
 
-def _ws_app(monkeypatch, mode=None, chat_route=None, message_type=None):
-    _use_config(monkeypatch, mode=mode, chat_route=chat_route, message_type=message_type)
+def _ws_app(monkeypatch, mode=None, chat_route=None):
+    _use_config(monkeypatch, mode=mode, chat_route=chat_route)
     registry = LocalConnectionRegistry()
     transport = InMemoryTransport()
     store = _store()
@@ -460,7 +460,7 @@ class TestTheConnectionsCredential:
 
 
 class TestCoHostedThroughRESTAPI:
-    """Single-process async mode mounts ``/ws`` and the push endpoint through ``RESTAPI.build_app``,
+    """A single-process websocket mode mounts ``/ws`` and the push endpoint through ``RESTAPI.build_app``,
     whose routers get the identity dependency unless they authenticate their own callers (#603)."""
 
     @pytest.fixture
@@ -547,6 +547,16 @@ class TestCoHostedThroughRESTAPI:
 
 
 class TestWebSocketChat:
+    def test_chat_frame_traces_received_then_enqueued(self, monkeypatch, caplog):
+        app, _, _, _ = _ws_app(monkeypatch)
+        with caplog.at_level(TRACE, logger="ak"):
+            with TestClient(app).websocket_connect(f"{WS_PATH}?token=good") as websocket:
+                websocket.send_json({"route": "chat", "request_id": "r-1", "body": {"prompt": "hi", "session_id": "s1"}})
+                websocket.receive_json()
+
+        traces = [record.args for record in caplog.records if record.levelno == TRACE]
+        assert traces == [(TraceStage.REQUEST_HANDLER_START, "r-1"), (TraceStage.INPUT_ENQUEUED, "r-1")]
+
     def test_chat_frame_is_enqueued_with_the_pipeline_attributes(self, monkeypatch):
         app, _, transport, _ = _ws_app(monkeypatch)
         client = TestClient(app)
@@ -745,47 +755,45 @@ class TestCustomRoutes:
 
 class TestWebSocketGateway:
     def test_an_identity_block_is_mandatory(self, monkeypatch):
-        config = _use_config(monkeypatch, mode=ExecutionMode.ASYNC, push_auth_token="s3cret")
+        config = _use_config(monkeypatch, mode=ExecutionMode.WEBSOCKET, push_auth_token="s3cret")
         with pytest.raises(AKConfigError, match="identity block"):
             WebSocketGateway._validate("nats", config)
 
     def test_in_memory_transport_is_rejected(self, monkeypatch):
         """The standalone gateway is broker-only (an in_memory queue cannot reach a separate
         gateway process); the error points at the co-hosted single-process topology."""
-        config = _use_config(monkeypatch, mode=ExecutionMode.ASYNC, push_auth_token="s3cret", identity=True)
+        config = _use_config(monkeypatch, mode=ExecutionMode.WEBSOCKET, push_auth_token="s3cret", identity=True)
         with pytest.raises(AKConfigError, match="in_memory.*IOHandler"):
             WebSocketGateway._validate("in_memory", config)
 
     def test_rest_modes_are_rejected(self, monkeypatch):
-        config = _use_config(monkeypatch, mode=ExecutionMode.REST_SYNC, push_auth_token="s3cret", identity=True)
-        with pytest.raises(AKConfigError, match="serves execution.mode async"):
+        config = _use_config(monkeypatch, mode=ExecutionMode.REST, push_auth_token="s3cret", identity=True)
+        with pytest.raises(AKConfigError, match="serves execution.mode websocket"):
             WebSocketGateway._validate("nats", config)
 
     def test_missing_push_token_is_rejected(self, monkeypatch):
-        config = _use_config(monkeypatch, mode=ExecutionMode.ASYNC, identity=True)
+        config = _use_config(monkeypatch, mode=ExecutionMode.WEBSOCKET, identity=True)
         with pytest.raises(AKConfigError, match="push_auth_token"):
             WebSocketGateway._validate("nats", config)
 
     def test_valid_config_passes_validation(self, monkeypatch):
-        WebSocketGateway._validate("nats", _use_config(monkeypatch, mode=ExecutionMode.ASYNC, push_auth_token="s3cret", identity=True))
-        WebSocketGateway._validate(
-            "nats", _use_config(monkeypatch, mode=ExecutionMode.ASYNC, message_type="delta", push_auth_token="s3cret", identity=True)
-        )
+        WebSocketGateway._validate("nats", _use_config(monkeypatch, mode=ExecutionMode.WEBSOCKET, push_auth_token="s3cret", identity=True))
+        WebSocketGateway._validate("nats", _use_config(monkeypatch, mode=ExecutionMode.WEBSOCKET_STREAMING, push_auth_token="s3cret", identity=True))
 
     def test_push_port_differing_from_api_port_is_rejected(self, monkeypatch):
         """The built-in gateway serves /ws and /internal/push on one server bound to api.port:
         a different advertised push port would record endpoints nothing answers, so it fails
         fast (push_port exists for custom gateways with their own separate push listener)."""
-        config = _use_config(monkeypatch, mode=ExecutionMode.ASYNC, push_auth_token="s3cret", push_port=9001, api_port=8000, identity=True)
+        config = _use_config(monkeypatch, mode=ExecutionMode.WEBSOCKET, push_auth_token="s3cret", push_port=9001, api_port=8000, identity=True)
         with pytest.raises(AKConfigError, match="push_port"):
             WebSocketGateway._validate("nats", config)
 
     def test_push_port_matching_api_port_passes(self, monkeypatch):
-        config = _use_config(monkeypatch, mode=ExecutionMode.ASYNC, push_auth_token="s3cret", push_port=8000, api_port=8000, identity=True)
+        config = _use_config(monkeypatch, mode=ExecutionMode.WEBSOCKET, push_auth_token="s3cret", push_port=8000, api_port=8000, identity=True)
         WebSocketGateway._validate("nats", config)
 
     def test_app_serves_health_ws_and_push(self, monkeypatch):
-        _use_config(monkeypatch, mode=ExecutionMode.ASYNC, push_auth_token="s3cret")
+        _use_config(monkeypatch, mode=ExecutionMode.WEBSOCKET, push_auth_token="s3cret")
         app = WebSocketGateway._build_app(
             PipelineWebSocketHandler(authenticator=_authenticator(), registry=LocalConnectionRegistry(), connection_store=_store()),
             PushEndpointHandler(registry=LocalConnectionRegistry()),
@@ -811,10 +819,10 @@ def _drain(transport, queue, process, expect, timeout=5.0):
 
 
 class TestEndToEndOverInMemory:
-    """The iteration's first verify gate: single-process async (complete and delta) over in_memory."""
+    """The iteration's first verify gate: single-process websocket and websocket_streaming over in_memory."""
 
     def test_async_chat_reply_reaches_the_websocket(self, monkeypatch):
-        app, registry, transport, store = _ws_app(monkeypatch, mode=ExecutionMode.ASYNC)
+        app, registry, transport, store = _ws_app(monkeypatch, mode=ExecutionMode.WEBSOCKET)
 
         chat_service = MagicMock()
         chat_service.process_chat_request.return_value = (200, {"result": "hello from agent", "session_id": "s1"})
@@ -834,7 +842,7 @@ class TestEndToEndOverInMemory:
         assert reply == {"result": "hello from agent", "session_id": "s1", "type": "CHAT_RESPONSE"}
 
     def test_stream_chunks_reach_the_websocket_in_order(self, monkeypatch):
-        app, registry, transport, store = _ws_app(monkeypatch, mode=ExecutionMode.ASYNC, message_type="delta")
+        app, registry, transport, store = _ws_app(monkeypatch, mode=ExecutionMode.WEBSOCKET_STREAMING)
 
         chunks = [{"delta": "he", "session_id": "s1"}, {"delta": "llo", "session_id": "s1"}, {"done": True, "session_id": "s1"}]
         chat_service = MagicMock()
@@ -882,7 +890,7 @@ class TestEndToEndAcrossGatewayPods:
         return TestClient(app)
 
     def test_reply_lands_on_whichever_pod_holds_the_user(self, monkeypatch):
-        _use_config(monkeypatch, mode=ExecutionMode.ASYNC, push_auth_token="s3cret")
+        _use_config(monkeypatch, mode=ExecutionMode.WEBSOCKET, push_auth_token="s3cret")
         # A broker-shaped topology: endpoints are real addresses, not the local sentinel.
         monkeypatch.setattr(QueueTransportFactory, "resolve_type", staticmethod(lambda: "nats"))
 

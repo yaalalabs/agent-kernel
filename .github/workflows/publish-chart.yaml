@@ -21,7 +21,7 @@ on:
 
 env:
   CHART_DIR: ak-deployment/ak-k8s/chart
-  OCI_REGISTRY: oci://ghcr.io/yaalalabs/charts
+  OCI_REGISTRY: oci://ghcr.io/${{ github.repository_owner }}/charts
 
 jobs:
   publish-chart:

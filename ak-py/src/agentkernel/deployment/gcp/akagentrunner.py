@@ -45,7 +45,7 @@ class CloudRunAgentRunner:
     def run(cls) -> None:
         """Serve push deliveries on ``api.host``:``api.port`` until the process is stopped.
 
-        :raises AKConfigError: If the transport is not ``pubsub``, for ``async`` or ``realtime``
+        :raises AKConfigError: If the transport is not ``pubsub``, for the websocket modes or ``realtime``
             mode, or for ``in_memory`` sessions, before anything starts.
         """
         import uvicorn
@@ -71,6 +71,10 @@ class CloudRunAgentRunner:
                 "CloudRunAgentRunner needs a shared session store: Cloud Run runs several runner instances and scales to "
                 "zero, so in_memory sessions would split across instances and be lost. Set session.type (redis, valkey or firestore)"
             )
+        # What AgentRunner.run() checks of identity.credentials before it takes a message: a store the accepting
+        # service shares, and a capability that can be built at all.
+        AgentRunner._validate_credential_store(transport_type, config)
+        AgentRunner._build_credentials()
         transport = QueueTransportFactory.create()
         # The same choice AgentRunner.run() makes; realtime is refused above.
         runner = StreamAgentRunner(transport=transport) if config.execution.is_delta else AgentRunner(transport=transport)

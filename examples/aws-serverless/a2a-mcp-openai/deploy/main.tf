@@ -12,7 +12,7 @@ module "serverless_agents" {
 
   # A2A and MCP need the queue pipeline (every call is enqueued) and a REST execution mode.
   queue_mode                     = true
-  execution_mode                 = "rest_sync"
+  execution_mode                 = "rest"
   create_dynamodb_memory_table   = true
   create_dynamodb_response_store = true
 

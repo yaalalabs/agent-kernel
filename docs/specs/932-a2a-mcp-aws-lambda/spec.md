@@ -20,8 +20,8 @@ review; the rest of this spec is written as proposed here.
    - **Decided: ECS parity.** ECS has no API Gateway authorizer (`ak-deployment/ak-aws/containerized/*.tf`): the app authenticates
      the bearer token through the `identity` block, so a call with no token is the anonymous principal and a bad token is a 401.
      The Lambda protocol routes work the same way: `authorization = "NONE"`, no authorizer and no bypass. A token-less A2A call
-     therefore runs as anonymous (it was a 401 at API Gateway under the earlier design). Requiring a token on every A2A call is
-     a generic feature for ECS and Lambda alike, a follow-up. The request handler's `config.yaml` must carry the `identity`
+     therefore runs as anonymous (it was a 401 at API Gateway under the earlier design). To refuse anonymous callers, an
+     `authorization` block grants `authenticated` rather than `*`: the request handler refuses an anonymous call before it is queued. The request handler's `config.yaml` must carry the `identity`
      block, or every caller is anonymous.
 2. **`return_immediately` cannot stall our executor (spiked).** a2a-sdk 1.2.3 binds `DefaultRequestHandler` to
    `DefaultRequestHandlerV2` (`a2a/server/request_handlers/__init__.py:46`), not the file `research/findings.md` cites. In V2,
@@ -45,15 +45,13 @@ review; the rest of this spec is written as proposed here.
    Both `<host>/.well-known/oauth-protected-resource/mcp/` (403 `Forbidden`) and `<host>/<stage>/.well-known/...` (403
    `Missing Authentication Token`) are refused on a default URL.
    Bearer-only providers (`static`) are unaffected.
-   - Decided: document the limit. A custom domain mapped at the root removes the stage prefix but still creates no `/.well-known/oauth-protected-resource/mcp/` route, and neither does ECS (`ak-deployment/ak-aws/containerized/state.tf` routes only `/api/v1/mcp`), so OIDC MCP login discovery is unsupported on both. A root metadata route for ECS and Lambda is a follow-up. Bearer-only providers need nothing.
+   - Decided: document the limit. A custom domain mapped at the root removes the stage prefix but still creates no `/.well-known/oauth-protected-resource/mcp/` route, and neither does ECS (`ak-deployment/ak-aws/containerized/state.tf` routes only `/api/v1/mcp`), so OIDC MCP login discovery is unsupported on both. A root metadata route for ECS, Lambda and GCP is #1075. Bearer-only providers need nothing.
 7. **The Lambda timeout cannot be checked at cold start.** Lambda sets no environment variable holding its timeout, and the
-   context object exists only per invocation. The cold-start guard checks the 29 s API Gateway limit; the host checks
+   context object exists only per invocation. The cold-start guard checks the wait against 27 s (API Gateway's 29 s less a 2 s margin); the host checks
    `context.get_remaining_time_in_millis()` against the wait budget per invocation and logs a warning.
-8. **#935 will be closed, not merged.** Its author is refactoring `LambdaHost`, `LambdaHostGuard` and `core/integration/`, so
-   #932 does not depend on them. Only #935's first commit, `4a8af37e3` ("path parameter support for lambda"), survives: the
-   router's resource-template lookup (`_resolve_route_path` in `core/router/rest_lambda.py`, about 15 lines).
-   - Decided: #932 is based on `develop`. It cherry-picks only the router change of `4a8af37e3` (`rest_lambda.py` and its
-     `tests/test_lambda_router.py` cases), agreed with that commit's author so it lands once.
+8. **#935 merged first (2026-11-20).** It brought the router's resource-template lookup (`_resolve_route_path` in
+   `core/router/rest_lambda.py`) that #932 needs, so #932 does not touch `rest_lambda.py`.
+   - Decided: #932 is based on `develop` and uses that lookup as it landed.
    - The host and guard follow `develop`'s own pattern, `LambdaWebhookHost` and `LambdaWebhookGuard`
      (`deployment/aws/serverless/core/webhook_host.py`), with no shared base class. When the refactor adds one, moving onto it
      is a small follow-up.
@@ -126,10 +124,22 @@ The application registers the routes (Deviation 10), in its request-handler file
 
 ```python
 protocol = LambdaProtocolHost()
-for path, method in ProtocolPaths.ROUTES:
-    Lambda.register(path, method=method)(protocol.handle)
+
+@Lambda.register("/a2a", method="GET")
+@Lambda.register("/a2a", method="POST")
+@Lambda.register("/a2a", method="DELETE")
+@Lambda.register("/a2a/{proxy+}", method="GET")
+@Lambda.register("/a2a/{proxy+}", method="POST")
+@Lambda.register("/a2a/{proxy+}", method="DELETE")
+def a2a(event, context):
+    return protocol.handle(event, context)
+
+# an mcp function registered the same way for /mcp and /mcp/{proxy+}
+
 handler = Lambda.handler
 ```
+
+One stacked decorator per `(path, method)` in `ProtocolPaths.ROUTES`, as the other `Lambda.register` routes are written.
 
 - `RESTAPI.build_app(handlers=[])`: an empty list, not `None`, so the direct chat routes (`AgentRESTRequestHandler`, which runs
   agents in the process) are not built in the request Lambda. `build_app` still mounts A2A and MCP (`api/http.py:194-204`).
@@ -151,7 +161,7 @@ handler = Lambda.handler
 ### `LambdaProtocolGuard` (new class, same module)
 
 Modelled on `develop`'s `LambdaWebhookGuard` (`core/webhook_host.py:91-170`): same method names and message style, no shared
-base class (Deviation 8). Runs in the host's constructor. Order: `_check_mode` (`rest_sync` or `rest_async`; the message names #985 for `async`; a `delta` reply is already refused by the REST router at init), `_check_base_path_env` (`API_BASE_PATH`, `API_VERSION`, `AGENT_ENDPOINT`, as the webhook guard),
+base class (Deviation 8). Runs in the host's constructor. Order: `_check_mode` (`rest_sync` or `rest_async`; the message names no issue for `async`; a `delta` reply is already refused by the REST router at init), `_check_base_path_env` (`API_BASE_PATH`, `API_VERSION`, `AGENT_ENDPOINT`, as the webhook guard),
 then, only when A2A or agent MCP runs agents (`RESTAPI.agent_protocol_surfaces()`; an MCP serving only the application's own tools enqueues nothing and waits for nothing), the checks below.
 `_check_stateless_mcp` runs whenever `mcp.enabled` (tool-only MCP included): `mcp.stateless_http` defaults to false and a call can land on any Lambda instance, whereas ECS keeps one replica's session. Not checked, because ECS does not check them either: that A2A or MCP is enabled, and the public `a2a.url` / `mcp.url` (documented requirements; shared checks are a follow-up). Each raises `AKConfigError` naming the setting and the fix.
 
@@ -235,8 +245,8 @@ New optional inputs, both off by default; with both off the plan is empty for an
 
 - Root `variables.tf`: `enable_a2a_server` and `enable_mcp_server` (bool, default `false`; the MCP name matches ECS's
   `enable_mcp_server`, `containerized/variables.tf:244`, Deviation 11). Validation: both need `queue_mode = true`, and
-  neither may share a first segment with a `gateway_endpoints` entry. No `execution_mode` rule: the guard refuses `async` when the
-  request handler starts, so the rule is written once.
+  neither may share a first segment with a `gateway_endpoints` entry. And `execution_mode` is not `async`,
+  so a plan fails before any deploy; the guard refuses `async` again when the request handler starts.
 - `state.tf:249` passes `proxy_routes = concat(var.enable_a2a_server ? ["a2a"] : [], var.enable_mcp_server ? ["mcp"] : [])` to the
   `api_gateway` module.
 - The resource templates it creates (`/a2a`, `/a2a/{proxy+}`, `/mcp`, `/mcp/{proxy+}`, under the base path) are exactly the keys
@@ -307,7 +317,7 @@ New files:
   pin), `/mcp` and `/mcp/` both served with no redirect (Deviation 9), base-path stripping, lifespan started once and reused across three calls, a lifespan start
   failure raising at construction, error mapping to proxy responses (the riskiest consumer: the whole app behind a translator).
 - `tests/test_lambda_protocol_guard.py`: each check passing and failing, with the message naming the setting;
-  `async` mode refused naming #985.
+  `async` mode refused with a message that names no issue.
 - `tests/test_lambda_protocol_roundtrip.py`: proves the **unchanged** workers serve A2A and MCP in `rest_sync` and `rest_async`
   (Deviation 3): an input record with `protocol` through `ServerlessAgentRunner.process_message` then
   `ResponseHandler.process_message` into an `InMemoryResponseStore`, read by `RestHandler.request`; success, permanent failure

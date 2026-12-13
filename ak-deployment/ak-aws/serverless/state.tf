@@ -36,7 +36,7 @@ locals {
   request_handler_lambda_invoke_arn    = local.request_handler_enabled ? module.request_handler[0].lambda_function_invoke_arn : null
   request_handler_lambda_role_arn      = local.request_handler_enabled ? module.request_handler[0].lambda_role_arn : null
 
-  is_websocket_mode     = var.execution_mode == "async" # message_type picks full-response (complete) or chunk-per-message (delta) WS
+  is_websocket_mode     = contains(["websocket", "websocket_streaming"], var.execution_mode) # websocket: one message per reply; websocket_streaming: one per chunk
   websocket_api_enabled = var.enable_api_gateway && local.is_websocket_mode
   rest_api_enabled      = var.enable_api_gateway && !local.is_websocket_mode
 
@@ -74,7 +74,7 @@ locals {
 
   chat_endpoint = concat(
     [{ path = var.agent_endpoint, method = "POST", authorize = true }],
-    var.execution_mode == "rest_async" ? [{ path = var.agent_endpoint, method = "GET", authorize = true }] : []
+    var.execution_mode == "rest_polling" ? [{ path = var.agent_endpoint, method = "GET", authorize = true }] : []
   )
   user_endpoints = [for ep in var.gateway_endpoints : { path = ep.path, method = ep.method, authorize = true }]
   # A2A and MCP: /<name> and /<name>/{proxy+}, for the verbs ProtocolPaths.ROUTES registers in the request-handler Lambda.
@@ -646,7 +646,6 @@ module "request_handler" {
   environment_variables = merge(
     try(var.request_handler.environment_variables, {}),
     var.execution_mode != null ? { AK_EXECUTION__MODE = var.execution_mode } : {},
-    var.message_type != null ? { AK_EXECUTION__MESSAGE_TYPE = var.message_type } : {},
     local.websocket_api_enabled ? { AK_WEBSOCKET_API__CHAT_ROUTE = var.ws_chat_route } : {}
   )
 
@@ -665,7 +664,6 @@ module "agent_runner" {
     environment_variables = merge(
       var.agent_runner.environment_variables,
       var.execution_mode != null ? { AK_EXECUTION__MODE = var.execution_mode } : {},
-      var.message_type != null ? { AK_EXECUTION__MESSAGE_TYPE = var.message_type } : {}
     )
   })
 
@@ -758,7 +756,6 @@ module "response_handler" {
     environment_variables = merge(
       var.response_handler.environment_variables,
       var.execution_mode != null ? { AK_EXECUTION__MODE = var.execution_mode } : {},
-      var.message_type != null ? { AK_EXECUTION__MESSAGE_TYPE = var.message_type } : {}
     )
   })
 

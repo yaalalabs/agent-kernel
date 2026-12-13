@@ -103,7 +103,7 @@ That switches the agent onto that model and asks for a reasoning *summary* — t
 adapter maps, so a reasoning model alone still renders nothing. With it set, ask for something worth
 planning and the dimmed thinking block fills in above the answer, on its own message id.
 
-There is no `execution: message_type: delta` in `config.yaml`, and that is deliberate: AG-UI delivers
+There is no streaming `execution.mode` in `config.yaml`, and that is deliberate: AG-UI delivers
 every run as a stream by definition, so this surface does not consult the execution mode or message
 type.
 
@@ -385,7 +385,7 @@ marker, the inbound envelope and the store round trip are all exercised — just
 The suite cannot cover the two-process topology, so these four are worth a manual pass. Each is
 something mode A structurally cannot show you:
 
-1. **The run leaves the API process.** Ask the agent anything and watch `[AGUI AGENT START]` appear
+1. **The run leaves the API process.** Ask the agent anything and watch `AG-UI agent start` appear
    in **terminal 2** while terminal 1 holds the browser's connection. The `request_id` on both lines
    is the same run.
 2. **The conversation survives the hop.** Add a task, then ask how many are left. Terminal 2 reads

@@ -146,7 +146,7 @@ module "containerized_agents" {
 
   # Enable queue mode
   queue_mode     = true
-  execution_mode = "rest_async"  # rest_sync | rest_async | async | realtime
+  execution_mode = "rest_polling"  # rest | rest_streaming | rest_polling | websocket | websocket_streaming | realtime
 
   # Queue configuration
   queue_config = {
@@ -280,17 +280,17 @@ scaling_config = {
 
 | Variable | Description | Type | Default | Required |
 |---|---|---|---|---|
-| `enable_api_gateway_logs` | Create the CloudWatch log group and enable access logging on the HTTP API stage (or the WebSocket API stage, in WebSocket modes) | `bool` | `false` | no |
+| `enable_api_gateway_logs` | Create the CloudWatch log group and enable access logging on the REST API stage (or the WebSocket API stage, in WebSocket modes) | `bool` | `false` | no |
 
 ```hcl
 enable_api_gateway_logs = true
 ```
 
 - Off by default, matching the AWS serverless deployment. When `false`:
-  - **REST/queue modes:** no `/aws/apigateway/{prefix}-http-api` log group is created and the HTTP API stage carries no `access_log_settings`; the `api_gateway_cloudwatch_log_group_arn` / `api_gateway_cloudwatch_log_group_name` outputs return `null`.
+  - **REST/queue modes:** no `/aws/apigateway/{prefix}-http-api` log group is created and the REST API stage carries no `access_log_settings`; the `api_gateway_cloudwatch_log_group_arn` / `api_gateway_cloudwatch_log_group_name` outputs return `null`.
   - **WebSocket modes:** no `/aws/apigateway/{prefix}-ws-api` log group is created, the WebSocket API stage carries no `access_log_settings`, and the account-level CloudWatch role (`aws_iam_role.apigw_cloudwatch` / `aws_api_gateway_account.this`) is not created; the `websocket_api_cloudwatch_log_group_arn` / `websocket_api_cloudwatch_log_group_name` outputs return `null`.
 - When `true`, the relevant log group is created with 90-day retention (tagged with `var.tags`). REST/queue modes log request ID, source IP, request time, protocol, HTTP method, route key, status, response length, and integration error message; WebSocket modes log the same fields plus `connectionId` in place of HTTP method.
-- Unlike the serverless REST API, the HTTP API (`aws_apigatewayv2_*` with `protocol_type = "HTTP"`) does **not** require the account-level `aws_api_gateway_account` CloudWatch role for access logging, so enabling it there does not contend with other deployments in the same account/region. The WebSocket API (`protocol_type = "WEBSOCKET"`) **does** require that account-level role; it is created only when `enable_api_gateway_logs = true` in a WebSocket mode, and it is a region-wide singleton shared with any other API Gateway in the account that also enables access logging.
+- **Both** the REST API and the WebSocket API require the account-level `aws_api_gateway_account` CloudWatch role for access logging. It is created whenever `enable_api_gateway_logs = true`, in any mode, and it is a region-wide singleton shared with every other API Gateway in the account that enables access logging: concurrent deployments contend over it, and setting the toggle back to `false` **destroys** it, which can stop access logging for other APIs in the same account and region. Earlier releases served these modes through an HTTP API, which needed no such role, so REST/queue deployments did not meet this hazard; they do now.
 - **Upgrade note:** deployments created before this toggle existed always had logging on. Applying with the new default (`false`) removes the stage's access log settings and destroys the log group (and, in WebSocket modes, the account-level CloudWatch role resources). Set `enable_api_gateway_logs = true` to keep the existing behaviour.
 - **Upgrade note (keeping logging on):** the log groups (and, in WebSocket modes, the IAM role/policy attachment/account resources) are now gated by `count`, so their state addresses gained a `[0]` index. Before the first apply with `enable_api_gateway_logs = true`, move each affected resource, e.g.:
 
@@ -314,7 +314,40 @@ enable_api_gateway_logs = true
     'module.<module_name>.aws_api_gateway_account.this[0]'
   ```
 
+  The first command uses the log group's **old** name on both sides. It is renamed `http_api` →
+  `rest_api` in this release, but `state mv` runs against the pre-upgrade state, and the module's
+  `moved` block carries the rename across on the apply that follows.
+
   Skipping this makes Terraform destroy and recreate these resources, discarding any retained logs.
+
+### Request-Path Timeouts
+
+Three separate caps bound a request, and raising one does not extend what the other two are
+cutting. The common mistake is to raise the ALB timeout and expect a longer stream.
+
+| Variable | Description | Type | Default | Required |
+|---|---|---|---|---|
+| `alb_idle_timeout` | Seconds the ALB holds a connection open with **no bytes in either direction**. Bounds a silent gap, such as a long tool call mid-stream | `number` | `300` | no |
+| `gateway_integration_timeout` | Seconds API Gateway allows one integration request to run **in total**, streamed response included. Bounds the overall length of an SSE stream | `number` | `900` | no |
+
+The third cap is API Gateway's own, and it is **not configurable**: a streamed response on a
+Regional (or private) endpoint is cut after **5 minutes** with no bytes sent, and after 30 seconds
+on an edge-optimized one. This is separate from `gateway_integration_timeout`, which bounds the
+total rather than a gap.
+
+So `alb_idle_timeout` above 300 buys nothing for traffic arriving through the gateway: the gateway
+cuts a silent stream at 5 minutes whatever the ALB allows. It still matters for callers inside the
+VPC that reach the ALB directly on `alb_dns_name`.
+
+A stream emitting a chunk every two seconds for twenty minutes never trips either idle cap, because it
+is never idle, and is cut by `gateway_integration_timeout`. A request whose agent thinks silently
+for six minutes and then replies is cut by the gateway's 5-minute idle cap while well inside the
+total.
+
+`gateway_integration_timeout`'s default is provisional. AWS documents the integration timeout as
+configurable "up to 15 minutes" and its own example sets 900000 ms, but the same page says that
+switching an integration to `STREAM` *removes* a customised timeout. Which of those holds is
+unmeasured; 900 follows the example.
 
 ### Security Groups
 
@@ -407,8 +440,7 @@ create_dynamodb_schedule_table = true
 
 | Name | Description | Type | Default | Required |
 |------|-------------|------|---------|:--------:|
-| `execution_mode` | Execution mode: `rest_sync` (client waits on the same HTTP connection), `rest_async` (client polls a separate GET endpoint; requires `queue_mode = true`), `async` (WebSocket only; `message_type` picks one message per reply or one per chunk), or `realtime` (persistent model sockets behind a stateful edge such as the LiveKit gateway). `stream` was removed and fails at `terraform plan`: use `async` with `message_type = "delta"`. | `string` | `"rest_sync"` | no |
-| `message_type` | Reply delivery: `complete` (whole reply) or `delta` (one message per chunk). `null` leaves OAK's default (`delta` for `realtime`, `complete` otherwise). Injected as `AK_EXECUTION__MESSAGE_TYPE` into both the REST service and the agent runner whenever non-null, in every mode, so the two containers always agree. For chunked replies use `delta` with `async` (WebSocket chunks): in queue mode `terraform plan` rejects `rest_sync` + `delta` (SSE), because the HTTP API buffers streamed responses, and OAK rejects `rest_async` + `delta` and `realtime` + `complete` at config load. | `string` | `null` | no |
+| `execution_mode` | Execution mode: `rest` (client waits on the same HTTP connection), `rest_streaming` (SSE on the same connection; needs a Redis or Valkey response store), `rest_polling` (client polls a separate GET endpoint; requires `queue_mode = true`), `websocket` (one WebSocket message per reply), `websocket_streaming` (one per chunk), or `realtime` (persistent model sockets behind a stateful edge such as the LiveKit gateway). `stream` was removed and fails at `terraform plan`: use `websocket_streaming`. | `string` | `"rest"` | no |
 
 ### Non-Queue Mode (Default)
 
@@ -426,7 +458,7 @@ Direct synchronous execution. The REST service contains both request handling an
 queue_mode = false  # This is the default
 ```
 
-### Queue Mode - REST Sync (`rest_sync`)
+### Queue Mode - `rest`
 
 Requests use queues but the client HTTP connection stays open until the response is ready.
 
@@ -440,10 +472,10 @@ Requests use queues but the client HTTP connection stays open until the response
 
 ```hcl
 queue_mode     = true
-execution_mode = "rest_sync"
+execution_mode = "rest"
 ```
 
-### Queue Mode - REST Async (`rest_async`)
+### Queue Mode - `rest_polling`
 
 Requests return immediately with a request ID. Client polls a separate GET endpoint for results.
 
@@ -457,7 +489,7 @@ Requests return immediately with a request ID. Client polls a separate GET endpo
 
 ```hcl
 queue_mode     = true
-execution_mode = "rest_async"
+execution_mode = "rest_polling"
 ```
 
 **Client flow:**
@@ -480,14 +512,14 @@ is added once ECS moves onto the shared queue pipeline (#870). From then on, que
 `multimodal.enabled: true` with a shared store (`storage_type: redis`, which `create_redis_cluster` can
 provide, or `dynamodb`, which holds files up to about 300 KB), with identical settings in both containers.
 
-API Gateway HTTP APIs cap a request body at 10 MB, multipart overhead included, so a file just under the
+API Gateway caps a request body at 10 MB, multipart overhead included, so a file just under the
 default 10 MB `api.max_file_size` is refused at the gateway with a 413.
 
-### WebSocket Mode (`async`)
+### WebSocket Modes (`websocket`, `websocket_streaming`)
 
 Creates a **WebSocket API Gateway** that proxies frames to the ECS ingress service over a
 dedicated VPC Link (V1) and an internal NLB that fronts the same internal ALB; WebSocket
-private integrations require a V1, NLB-backed link, so the HTTP API's V2 link is not created
+private integrations require a V1, NLB-backed link, so the REST API's V2 link is not created
 in these modes. The ingress service handles the connection lifecycle
 (`$connect`/`$disconnect`) and pushes replies back to the client via `PostToConnection`.
 
@@ -498,11 +530,11 @@ Both `queue_mode` settings are supported:
 - `queue_mode = false`: the ingress service runs the agent inline and pushes the reply
   itself. No queues and no agent-runner service.
 
-Message types (`message_type`):
+Reply delivery is part of the mode name:
 
-- `complete` (or `null`): the full response is delivered in one `CHAT_RESPONSE` WebSocket
+- `websocket`: the full response is delivered in one `CHAT_RESPONSE` WebSocket
   message once the agent finishes.
-- `delta`: the agent's stream events are pushed as they're generated, each as its own
+- `websocket_streaming`: the agent's stream events are pushed as they're generated, each as its own
   `STREAM_CHUNK` WebSocket message, ending with a chunk carrying `done: true`. Every chunk
   carries `event`; the `delta` key appears only on a `text_delta`, so a client must test for
   the key rather than assume it. With `queue_mode = false`, the ingress service streams
@@ -530,8 +562,7 @@ authorizer. Pass the static provider's credential to the REST service through
 
 ```hcl
 queue_mode     = true          # or false to run the agent inline in the ingress service
-execution_mode = "async"
-message_type   = "delta"       # one STREAM_CHUNK per chunk; omit for one CHAT_RESPONSE per reply
+execution_mode = "websocket"
 
 # Optional route customization
 ws_chat_route = "conversation"
@@ -549,7 +580,7 @@ the app as `x-ws-*` request headers.
 ### Realtime Mode (`realtime`)
 
 Used for external persistent WebRTC/WebSocket integrations like the LiveKit Voice Gateway.
-Unlike `async`, this mode **does not create an AWS API Gateway WebSocket**.
+Unlike the websocket modes, this mode **does not create an AWS API Gateway WebSocket**.
 Instead, the ingress service serves the realtime provider's lifecycle webhook (LiveKit's room
 events) and holds one connection per live room, started and ended by those webhooks.
 
@@ -574,7 +605,7 @@ execution_mode = "realtime"
 ```
 
 > **App contract**: WebSocket mode assumes the container image supports the same
-> `AK_EXECUTION__MODE = async` behavior (with either `AK_EXECUTION__MESSAGE_TYPE`) as the
+> `AK_EXECUTION__MODE = websocket` or `websocket_streaming` behavior as the
 > serverless deployment, exposes an HTTP ingress route for forwarded frames, reads the `x-ws-*`
 > headers, and reads `AK_WEBSOCKET_API__ENDPOINT_URL` for `PostToConnection`. Verify these before use.
 
@@ -675,10 +706,10 @@ See [examples/aws-containerized/](../../../examples/aws-containerized/) for comp
   service enqueues chat frames and pushes responses, while a separately-scalable Agent Runner
   service processes them from SQS
 - **openai-stream** - OpenAI agent over a WebSocket API in direct (non-queue) mode with
-  `execution_mode = "async"` and `message_type = "delta"`: the reply is delivered token-by-token as
+  `execution_mode = "websocket_streaming"`: the reply is delivered token-by-token as
   `STREAM_CHUNK` messages instead of one final `CHAT_RESPONSE`
 - **openai-stream-queue-mode** - OpenAI agent over a WebSocket API in queue mode with
-  `execution_mode = "async"` and `message_type = "delta"`: the Agent Runner streams
+  `execution_mode = "websocket_streaming"`: the Agent Runner streams
   token-by-token chunks onto the Output Queue so it can scale independently of ingress
 
 ## Migration
@@ -717,10 +748,13 @@ output "alb_security_group_id"          # ALB security group ID (created or prov
 output "ecs_service_security_group_id"  # ECS service security group ID (created or provided)
 output "agent_runner_security_group_id" # Agent Runner security group ID (queue mode only; created or provided)
 
+output "redis_url"                  # Module-created Redis URL (null unless create_redis_cluster)
+output "valkey_url"                 # Module-created Valkey URL (null unless create_valkey_cluster)
+
 output "api_gateway_cloudwatch_log_group_arn"   # API Gateway log group ARN (null when logging disabled)
 output "api_gateway_cloudwatch_log_group_name"  # API Gateway log group name (null when logging disabled)
 
-# WebSocket mode only (`execution_mode = "async"`); null otherwise
+# WebSocket mode only (`execution_mode = "websocket"`); null otherwise
 output "websocket_api_endpoint_url"       # WebSocket API Gateway connect URL (wss://...)
 output "websocket_api_id"                 # WebSocket API Gateway ID
 output "websocket_api_execution_arn"      # WebSocket API Gateway execution ARN

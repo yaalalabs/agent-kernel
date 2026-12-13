@@ -157,7 +157,9 @@ uv add "agentkernel[langfuse]"    # Langfuse tracing
 uv add "agentkernel[openllmetry]" # OpenLLMetry tracing
 uv add "agentkernel[logfire]"     # Pydantic Logfire tracing
 uv add "agentkernel[cloudwatch]"  # AWS CloudWatch (X-Ray) tracing
-uv add "agentkernel[auth]"        # JWT auth helpers
+uv add "agentkernel[auth]"        # Identity providers that validate JWTs (oidc, cognito, entra, firebase), the authzen authorizer, rfc8693 token exchange
+uv add "agentkernel[casbin]"      # Authorization from a Casbin policy file
+uv add "agentkernel[openfga]"     # Authorization from an OpenFGA store
 ```
 
 Messaging integrations each have their own extra: `slack`, `whatsapp`, `messenger`, `instagram`, `telegram`, `teams`, `gmail`. Knowledge base backends: `chromadb`, `neo4j`, `trino`. Open Knowledge Format bundles need no extra - `pyyaml` is a core dependency - unless the bundle is served from S3, which uses the `aws` extra.

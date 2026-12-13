@@ -3,6 +3,7 @@ import logging
 
 from ....core.chat_service import ChatService
 from ....core.config import AKConfig
+from ....core.logger import TRACE, TraceStage
 from ....core.model import BaseRunRequest, Principal, StreamChunk
 from ....pipeline.envelope import ATTR_STATUS_CODE
 from ....pipeline.integration_delivery import IntegrationDelivery
@@ -30,7 +31,7 @@ class _ServerlessCredentials:
 
 class ServerlessAgentRunner(LambdaSQSConsumer):
     """
-    handle() dispatches to ServerlessStreamAgentRunner when execution.message_type is delta.
+    handle() dispatches to ServerlessStreamAgentRunner when execution.mode streams.
     """
 
     _log = logging.getLogger("ak.aws.agentrunner")
@@ -44,7 +45,7 @@ class ServerlessAgentRunner(LambdaSQSConsumer):
 
     @classmethod
     def handle(cls, event: dict, context) -> dict:
-        """Dispatch to ServerlessStreamAgentRunner when execution.message_type is delta."""
+        """Dispatch to ServerlessStreamAgentRunner when execution.mode streams."""
         if AKConfig.get().execution.is_delta:
             return ServerlessStreamAgentRunner.handle(event, context)
         return super().handle(event, context)
@@ -188,15 +189,20 @@ class ServerlessAgentRunner(LambdaSQSConsumer):
         :param record: SQS record (``dict``) containing the chat request payload
         :return: None
         """
-        cls._log.info(f"Processing message: {record}")
         body = cls._parse_body(record)
         try:
+            record_attributes = cls._get_record_attributes(raw_queue_message=record, body=body)
+            request_id = record_attributes["request_id"]
+            cls._log.log(TRACE, "[%s] request_id=%s", TraceStage.AGENT_RECEIVED, request_id)
+            cls._log.info(f"Processing message: {record}")
             # ChatService(rest_api_mode=False) returns (status_code, response_dict). The status travels
             # to the output message as an attribute so the deferred-schedule 202 and the validation 4xx
             # survive the queue round trip instead of collapsing to 200 at the REST surface.
+            cls._log.log(TRACE, "[%s] request_id=%s", TraceStage.AGENT_START, request_id)
             status_code, agent_response = cls._get_chat_service().process_chat_request(req=body, requests=body.requests)
+            cls._log.log(TRACE, "[%s] request_id=%s", TraceStage.AGENT_DONE, request_id)
             cls._log.info(f"Chat service response: '{agent_response}' with status_code: {status_code}")
-            record_attributes = cls._get_record_attributes(raw_queue_message=record, body=body)
+            cls._log.log(TRACE, "[%s] request_id=%s", TraceStage.OUTPUT_ENQUEUED, request_id)
             cls._send_to_output_queue(message_body=agent_response, record_attributes=record_attributes, status_code=status_code)
             cls._log.info(f"Sent Response message to Output Queue: '{SQSHandler.get_output_queue_url()}'")
         finally:
@@ -229,7 +235,7 @@ class ServerlessAgentRunner(LambdaSQSConsumer):
 
 class ServerlessStreamAgentRunner(LambdaSQSConsumer):
     """
-    Lambda SQS consumer that processes chat requests for async + delta (message_type delta).
+    Lambda SQS consumer that processes chat requests for websocket_streaming.
 
     Each streaming chunk from the agent is sent as a separate message to the output SQS queue.
     The ResponseHandler then broadcasts each chunk via WebSocket to the connected client.
@@ -294,7 +300,7 @@ class ServerlessStreamAgentRunner(LambdaSQSConsumer):
         if not request_id:
             raise ValueError("request_id is required")
         if not endpoint_url:
-            raise ValueError("endpoint_url is required for async + delta")
+            raise ValueError("endpoint_url is required for websocket_streaming")
 
         record_attributes = {
             "message_group_id": attributes["MessageGroupId"],
@@ -350,7 +356,7 @@ class ServerlessStreamAgentRunner(LambdaSQSConsumer):
     @classmethod
     def process_message(cls, record: dict) -> None:
         """
-        Process a single SQS record for async + delta: invoke the chat service and send
+        Process a single SQS record for websocket_streaming: invoke the chat service and send
         each yielded chunk as a separate message to the output queue.
 
         :param record: SQS record (``dict``) containing the chat request payload
@@ -359,15 +365,20 @@ class ServerlessStreamAgentRunner(LambdaSQSConsumer):
         if IntegrationDelivery.integration_of(SQSHandler.get_message_custom_attributes(record)):
             # A platform has no streaming consumer: one reply (pipeline parity, pipeline/agent_runner.py).
             return ServerlessAgentRunner.process_message(record)
-        cls._log.info(f"Processing stream message: {record}")
         body = cls._parse_body(record)
         try:
             record_attributes = cls._get_record_attributes(raw_queue_message=record, body=body)
+            request_id = record_attributes["request_id"]
+            cls._log.log(TRACE, "[%s] request_id=%s", TraceStage.AGENT_RECEIVED, request_id)
+            cls._log.info(f"Processing stream message: {record}")
             # Included in the dedup suffix below so a retry's chunks never collide with a prior attempt's.
             receive_count = record.get("attributes", {}).get("ApproximateReceiveCount", "1")
 
             chunk_count = 0
+            cls._log.log(TRACE, "[%s] request_id=%s", TraceStage.AGENT_START, request_id)
             for raw_chunk in cls._get_chat_service().process_stream_chat_sync(req=body, requests=body.requests):
+                if chunk_count == 0:
+                    cls._log.log(TRACE, "[%s] request_id=%s", TraceStage.AGENT_FIRST_CHUNK, request_id)
                 chunk_dict = json.loads(raw_chunk)
                 cls._send_chunk_to_output_queue(
                     chunk_body=chunk_dict,
@@ -375,6 +386,9 @@ class ServerlessStreamAgentRunner(LambdaSQSConsumer):
                     chunk_dedup_suffix=f"{receive_count}-{chunk_count}",
                 )
                 chunk_count += 1
+            # Each chunk is sent inside the loop, so the last send is already done here (#911 Q2).
+            cls._log.log(TRACE, "[%s] request_id=%s", TraceStage.AGENT_DONE, request_id)
+            cls._log.log(TRACE, "[%s] request_id=%s", TraceStage.OUTPUT_ENQUEUED, request_id)
             cls._log.info(f"Streamed {chunk_count} chunks to output queue for request_id: {record_attributes['request_id']}")
         finally:
             _ServerlessCredentials.release(body)

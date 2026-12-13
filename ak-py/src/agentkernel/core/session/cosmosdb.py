@@ -66,16 +66,18 @@ class CosmosDBSessionStore(SessionStore):
         if not keys:
             if strict:
                 raise KeyError(f"Session {session_id} not found")
-            self._log.warning("Session %s not found, creating new session", session_id)
+            self._log.debug("Session %s not found, creating new session", session_id)
             return self.new(session_id)
 
         # Reconstruct session from stored data
-        session = Session(session_id)
+        stored = {}
         for k in keys:
             payload = self._driver.get(session_id, k)
             if payload is None:
                 continue
-            session.set(k, self._serde.loads(payload))
+            stored[k] = self._serde.loads(payload)
+        # Rebuilt in one step: `from_stored` takes the keys `set` refuses, and reads the entries as a whole.
+        session = Session.from_stored(session_id, stored)
 
         # Update cache
         if self._cache:

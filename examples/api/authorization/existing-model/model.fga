@@ -1,0 +1,30 @@
+model
+  schema 1.1
+
+# Acme's authorization model, as its IAM team wrote it before any agent was hosted. Nothing in it is
+# named after Open Agent Kernel: config.yaml's `mapping` says which of these names OAK asks about.
+#
+# A grant is a tuple on an AI agent, to an employee or to the members of a job role:
+#   job_role:FIN_APPROVER#member   operator            ai_agent:billing
+#   job_role:FIN_APPROVER#member   can_refund          ai_agent:billing
+#   employee:dave                  viewer              ai_agent:billing
+#
+# Who holds a job role can be written here too (employee:alice member job_role:FIN_APPROVER), and an HR sync
+# usually does. OAK also sends the caller's roles with each question as contextual tuples, taken from the
+# request, so a role the identity provider asserts counts without being written.
+#
+# model.json is this model as the OpenFGA API takes it (`fga model transform --file model.fga`).
+
+type employee
+
+type job_role
+  relations
+    define member: [employee]
+
+type ai_agent
+  relations
+    define owner: [employee, job_role#member]
+    define operator: [employee, job_role#member] or owner
+    define viewer: [employee, job_role#member] or operator
+    define can_view_invoices: [employee, job_role#member]
+    define can_refund: [employee, job_role#member]

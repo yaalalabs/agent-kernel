@@ -199,12 +199,10 @@ class AccessGate:
             level = await self._authorizer.agent_level(principal, agent_id)
         if level is None:
             raise self._no_level(principal, agent_id)
-        names = agent.get_tool_names()
-        allowed = frozenset(await self._authorizer.filter_tools(principal, agent_id, names))
-        reasons: dict[str, str] = {}
-        for name in names:
-            if name not in allowed and name not in reasons:
-                reasons[name] = (await self._authorizer.check_tool(principal, agent_id, name)).reason
+        # The level goes with the tools: an authorizer that decides them from it asks for nothing more.
+        decisions = await self._authorizer.check_tools(principal, agent_id, agent.get_tool_names(), level)
+        allowed = frozenset(name for name, decision in decisions.items() if decision.allowed)
+        reasons = {name: decision.reason for name, decision in decisions.items() if not decision.allowed}
         return ToolFilter(level=level, allowed=allowed, reasons=reasons)
 
     def tool_filter(self, principal: Principal, agent: Agent, level: AccessLevel | None = None) -> ToolFilter:
@@ -227,10 +225,13 @@ class AccessGate:
         :param principal: Who the run acts as.
         :param session: The session the run would use.
         :raises PermissionError: If the session belongs to another principal; the anonymous principal is
-            refused like any other that is not the owner.
+            refused like any other that is not the owner. Also for a session whose owner record exists and
+            cannot be read: read as no owner, it would admit anyone, and it is never recorded again.
         """
         owner = session.get_owner()
         if owner is None:
+            if session.has_owner_record():
+                raise PermissionError(f"Session '{session.id}' has an owner record that cannot be read")
             return
         if owner.provider.startswith(Principal.SHARED_CHANNEL_PREFIXES):
             admitted = (owner.provider, owner.namespace) == (principal.provider, principal.namespace)

@@ -108,7 +108,7 @@ resource "aws_api_gateway_rest_api" "rest_api" {
   lifecycle {
     precondition {
       condition     = length(local.duplicate_keys) == 0
-      error_message = "Two routes share a method and path: ${join(", ", local.duplicate_keys)}. Routes come from agent_endpoint (POST, and GET in rest_async), gateway_endpoints, and /a2a or /mcp when enable_a2a_server or enable_mcp_server is set. Remove or rename one of them."
+      error_message = "Two routes share a method and path: ${join(", ", local.duplicate_keys)}. Routes come from agent_endpoint (POST, and GET in rest_polling), gateway_endpoints, and /a2a or /mcp when enable_a2a_server or enable_mcp_server is set. Remove or rename one of them."
     }
   }
 }

@@ -30,6 +30,12 @@ variable "alb_security_group_id" {
   default     = null
 }
 
+variable "alb_idle_timeout" {
+  type        = number
+  description = "Seconds the ALB holds a connection open with no bytes in either direction, before closing it. Raise it when an agent can stay silent mid-stream for longer than the default, such as a long tool call under SSE. The gateway's integration timeout caps the total stream length separately, so raising this alone does not extend a stream past what API Gateway allows."
+  default     = 300
+}
+
 variable "ecs_service_security_group_id" {
   type        = string
   description = "ECS service security group ID. If not provided, a new one will be created"
@@ -192,23 +198,17 @@ variable "queue_config" {
   })
 }
 
-# WebSocket mode (async)
+# Execution mode, and the extra settings the WebSocket modes need
 
 variable "execution_mode" {
   type        = string
-  description = "Execution mode (rest_sync, rest_async, async, realtime)"
-  default     = "rest_sync"
-}
-
-variable "message_type" {
-  type        = string
-  description = "Reply message type ('complete' or 'delta'); injected as AK_EXECUTION__MESSAGE_TYPE when non-null"
-  default     = null
+  description = "Execution mode (rest, rest_streaming, rest_polling, websocket, websocket_streaming, realtime). Always injected as AK_EXECUTION__MODE."
+  default     = "rest"
 }
 
 variable "websocket_mode" {
   type        = bool
-  description = "Whether the WebSocket execution mode (async) is enabled"
+  description = "Whether a websocket execution mode is enabled"
   default     = false
 }
 

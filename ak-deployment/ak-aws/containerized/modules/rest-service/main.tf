@@ -34,19 +34,32 @@ locals {
       AK_EXECUTION__QUEUES__OUTPUT__URL = var.output_queue_url
       AK_EXECUTION__QUEUES__BATCH_SIZE  = tostring(var.queue_config.batch_size)
     } : {},
-    # Response store is only used in REST queue modes (not WebSocket)
-    (var.queue_mode && !var.websocket_mode) ? {
-      AK_EXECUTION__RESPONSE_STORE__DYNAMODB__TABLE_NAME = var.response_store_table_name
-    } : {},
-    # WebSocket mode (async) — push responses over the connection
+    # Response store is only used in REST queue modes (not WebSocket). Connection detail only:
+    # AK_EXECUTION__RESPONSE_STORE__TYPE is never injected, so config.yaml picks the backend, exactly
+    # like thread.type and schedule.store.type above.
+    (var.queue_mode && !var.websocket_mode) ? merge(
+      {
+        AK_EXECUTION__RESPONSE_STORE__DYNAMODB__TABLE_NAME = var.response_store_table_name
+      },
+      # Skipped when the caller set the URL itself: rest_service.environment_variables is merged
+      # first, so injecting here would silently redirect responses away from the store it chose.
+      var.redis_url != null && !contains(keys(var.rest_service.environment_variables), "AK_EXECUTION__RESPONSE_STORE__REDIS__URL") ? {
+        AK_EXECUTION__RESPONSE_STORE__REDIS__URL = var.redis_url
+      } : {},
+      var.valkey_url != null && !contains(keys(var.rest_service.environment_variables), "AK_EXECUTION__RESPONSE_STORE__VALKEY__URL") ? {
+        AK_EXECUTION__RESPONSE_STORE__VALKEY__URL = var.valkey_url
+      } : {},
+    ) : {},
+    # The mode is injected in every mode: it is the whole reply contract since #1045, so a
+    # REST mode that only lived in the image's config.yaml would ignore execution_mode here.
+    {
+      AK_EXECUTION__MODE = var.execution_mode
+    },
+    # WebSocket modes additionally need the connection table and the management endpoint.
     var.websocket_mode ? {
-      AK_EXECUTION__MODE                             = var.execution_mode
       AK_WEBSOCKET_API__CONNECTION_TABLE__TABLE_NAME = var.websocket_connections_table_name
       AK_WEBSOCKET_API__ENDPOINT_URL                 = var.websocket_endpoint_url
     } : {},
-    var.message_type != null ? {
-      AK_EXECUTION__MESSAGE_TYPE = var.message_type
-    } : {}
   )
 
   alb_security_group_id         = var.alb_security_group_id != null ? var.alb_security_group_id : aws_security_group.ecs_alb[0].id
@@ -222,6 +235,7 @@ resource "aws_lb" "app" {
   load_balancer_type = "application"
   subnets            = var.subnet_ids
   security_groups    = [local.alb_security_group_id]
+  idle_timeout       = var.alb_idle_timeout
 
   tags = var.tags
 }

@@ -1,0 +1,35 @@
+# Who may call. The static provider maps one credential to one principal. The credential VALUES are not
+# written here: each key names a secret resolved when the app starts (an environment variable by default),
+# so export ALICE_TOKEN and BOB_TOKEN before `python app.py` and send that value as the bearer token.
+identity:
+  provider:
+    type: static
+    static:
+      principals:
+        ALICE_TOKEN:
+          subject: alice
+          groups: [support]
+        BOB_TOKEN:
+          subject: bob
+          groups: [finance]
+
+# What each caller may do: the grants live in this block. Any level runs an agent; the level decides
+# which of its tools the caller is offered.
+authorization:
+  type: static
+  static:
+    grants:
+      - subjects: [group:support]
+        agents: [triage]
+        level: write
+      - subjects: [group:finance]
+        agents: [triage]
+        level: read
+      - subjects: [user:alice]
+        agents: [billing]
+        level: read
+    # The tool policy is Open Agent Kernel's, the same under every authorizer: `refund` is offered at the
+    # admin level only, and any other tool at read.
+    tools:
+      - agent: triage
+        tiers: {refund: admin}

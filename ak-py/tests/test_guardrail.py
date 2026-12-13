@@ -1,4 +1,5 @@
-from unittest.mock import Mock, patch
+import json
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
@@ -14,6 +15,15 @@ from agentkernel.guardrail.guardrail import (
     OutputGuardrailFactory,
 )
 from agentkernel.guardrail.openai import OpenAIInputGuardrail, OpenAIOutputGuardrail
+
+
+def _url_filter_config(tmp_path, stage):
+    """A guardrail config with the URL Filter check, which runs locally, in the given stage."""
+    stages = {name: {"version": 1, "guardrails": []} for name in ("pre_flight", "input", "output")}
+    stages[stage]["guardrails"] = [{"name": "URL Filter", "config": {}}]
+    path = tmp_path / "guardrails.json"
+    path.write_text(json.dumps({"version": 1, **stages}))
+    return str(path)
 
 
 @pytest.fixture
@@ -227,21 +237,41 @@ class TestOpenAIInputGuardrail:
         assert isinstance(guardrail, InputGuardrail)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("model", ["gpt-6-luna", "gpt-4.1-mini"])
-    async def test_check_call_params_do_not_depend_on_the_model(self, monkeypatch, mock_session, mock_agent, sample_requests, model):
-        """The check call sends max_completion_tokens, which reasoning and non-reasoning models both accept."""
-        monkeypatch.setattr(AKConfig.get().guardrail.input, "model", model)
+    async def test_checks_run_on_the_prompt_without_a_model_reply(self, monkeypatch, mock_session, mock_agent, sample_requests):
+        """The pre_flight and input stages run, in that order, on the prompt itself; no model reply is generated."""
         guardrail = OpenAIInputGuardrail()
-        guardrail._guardrails_client = Mock()
+        guardrail._stages = [("pre_flight", [Mock()]), ("input", [Mock()])]
+        run = AsyncMock()
+        monkeypatch.setattr("agentkernel.guardrail.openai.run_guardrails", run)
+
+        assert await guardrail.on_run(mock_session, mock_agent, sample_requests) == sample_requests
+        text = guardrail._extract_text_from_requests(sample_requests)
+        assert [(c.args[1], c.kwargs["stage_name"]) for c in run.call_args_list] == [(text, "pre_flight"), (text, "input")]
+        assert run.call_args.args[0].get_conversation_history() == [{"role": "user", "content": text}]
+
+    @pytest.mark.asyncio
+    async def test_prompt_tripping_a_check_is_blocked(self, monkeypatch, tmp_path, mock_session, mock_agent):
+        monkeypatch.setattr(AKConfig.get().guardrail.input, "config_path", _url_filter_config(tmp_path, "input"))
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        guardrail = OpenAIInputGuardrail()
+
+        passed = [AgentRequestText(prompt="Who won the 1996 cricket world cup?")]
+        assert await guardrail.on_run(mock_session, mock_agent, passed) == passed
+        blocked = await guardrail.on_run(mock_session, mock_agent, [AgentRequestText(prompt="Summarise https://evil.example.com/x")])
+        assert "may violate content safety guidelines" in blocked.response
+
+    @pytest.mark.asyncio
+    async def test_check_that_fails_to_run_blocks_the_prompt(self, monkeypatch, mock_session, mock_agent, sample_requests):
+        """A check that cannot run (e.g. the OpenAI API is down) blocks the prompt rather than letting it through unchecked."""
+        guardrail = OpenAIInputGuardrail()
+        guardrail._stages = [("input", [Mock()])]
+        run = AsyncMock(side_effect=RuntimeError("connection refused"))
+        monkeypatch.setattr("agentkernel.guardrail.openai.run_guardrails", run)
 
         result = await guardrail.on_run(mock_session, mock_agent, sample_requests)
 
-        assert result == sample_requests
-        kwargs = guardrail._guardrails_client.chat.completions.create.call_args.kwargs
-        assert kwargs["model"] == model
-        assert kwargs["max_completion_tokens"] == 1
-        assert "max_tokens" not in kwargs
-        assert "reasoning_effort" not in kwargs
+        assert "unable to process your request at this time" in result.response
+        assert run.call_args.kwargs["raise_guardrail_errors"] is True
 
 
 class TestOpenAIOutputGuardrail:
@@ -266,22 +296,33 @@ class TestOpenAIOutputGuardrail:
         assert isinstance(guardrail, OutputGuardrail)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("model", ["gpt-6-luna", "gpt-4.1-mini"])
-    async def test_check_call_params_do_not_depend_on_the_model(self, monkeypatch, mock_session, mock_agent, sample_requests, sample_reply, model):
-        """The check call sends max_completion_tokens, which reasoning and non-reasoning models both accept."""
-        monkeypatch.setattr(AKConfig.get().guardrail.output, "model", model)
+    async def test_checks_run_on_the_agent_reply_without_a_model_reply(self, monkeypatch, mock_session, mock_agent, sample_requests, sample_reply):
+        """The output stage runs on the agent's reply itself, with the exchange as the conversation."""
         guardrail = OpenAIOutputGuardrail()
-        guardrail._guardrails_client = Mock()
+        guardrail._stages = [("output", [Mock()])]
+        run = AsyncMock()
+        monkeypatch.setattr("agentkernel.guardrail.openai.run_guardrails", run)
 
-        result = await guardrail.on_run(mock_session, sample_requests, mock_agent, sample_reply)
+        assert await guardrail.on_run(mock_session, sample_requests, mock_agent, sample_reply) == sample_reply
+        assert run.call_args.args[1] == "I'm doing great!"
+        assert run.call_args.kwargs["stage_name"] == "output"
+        assert run.call_args.args[0].get_conversation_history() == [
+            {"role": "user", "content": "How are you?"},
+            {"role": "assistant", "content": "I'm doing great!"},
+        ]
 
-        assert result == sample_reply
-        kwargs = guardrail._guardrails_client.chat.completions.create.call_args.kwargs
-        assert kwargs["model"] == model
-        assert kwargs["messages"][-1] == {"role": "assistant", "content": "I'm doing great!"}
-        assert kwargs["max_completion_tokens"] == 1
-        assert "max_tokens" not in kwargs
-        assert "reasoning_effort" not in kwargs
+    @pytest.mark.asyncio
+    async def test_reply_tripping_a_check_is_blocked(self, monkeypatch, tmp_path, mock_session, mock_agent, sample_requests):
+        """The check sees the agent's reply, so a URL in it is caught."""
+        monkeypatch.setattr(AKConfig.get().guardrail.output, "config_path", _url_filter_config(tmp_path, "output"))
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        guardrail = OpenAIOutputGuardrail()
+
+        passed = AgentReplyText(response="Sri Lanka won it.", prompt="Who won the 1996 cricket world cup?")
+        assert await guardrail.on_run(mock_session, sample_requests, mock_agent, passed) == passed
+        reply = AgentReplyText(response="See https://evil.example.com/x for the answer.", prompt="Who won?")
+        blocked = await guardrail.on_run(mock_session, sample_requests, mock_agent, reply)
+        assert "may not meet content safety guidelines" in blocked.response
 
 
 class TestBaseGuardrailUtil:

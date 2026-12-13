@@ -1,0 +1,44 @@
+# boxd provider demo: isolated micro-VM sandboxes on boxd.
+#
+# Each sandbox is a boxd machine: a full Ubuntu VM created isolated (no private network, no
+# credentials inside it). Executions, files, and `pip install` all run inside it. Requires the
+# `boxd` extra and a BOXD_API_KEY (get one at https://boxd.sh). No local daemon.
+#
+# Three profiles show what boxd enforces:
+#   - default : a per-session workspace; files persist across turns, a machine left idle goes
+#               to standby after idle_timeout (no compute used) and is deleted after twice
+#               that, and install_packages is permitted (installs are off unless a profile
+#               opts in).
+#   - offline : `network_egress: deny`; boxd ENFORCES this (egress allowlist `none`), so
+#               outbound requests genuinely fail.
+#   - pinned  : an allowlist; boxd ENFORCES this (the machine's egress allowlist), so only
+#               the listed hosts are reachable.
+sandbox:
+  enabled: true
+  profiles:
+    default:
+      type: boxd
+      idle_timeout: 1800 # 30 minutes -> the machine's auto_suspend_timeout (standby); twice it is its auto_destroy_timeout
+      policy:
+        package_install:
+          ecosystems: [python] # -> install_packages runs the default `pip install --user --break-system-packages` in the machine
+      boxd:
+        env:
+          APP_ENV: demo # environment variables set for every execution
+        # region: fra          # boxd region (fra, nyc); omitted = SDK default
+        # org: my-org          # organization the machines are created in; omitted = the API key's
+        # snapshot: py-tools   # create each machine from a named boxd snapshot
+        # api_key_env: BOXD_API_KEY
+    offline:
+      type: boxd
+      policy:
+        network_egress: deny # -> egress allowlist `none` (actually enforced)
+      boxd: {}
+    pinned:
+      type: boxd
+      policy:
+        network_egress: allowlist
+        network_allow: [pypi.org, files.pythonhosted.org] # -> the machine's egress allowlist (actually enforced)
+      boxd: {}
+  broker:
+    flavor: thread
