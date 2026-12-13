@@ -1031,7 +1031,7 @@ flowchart TD
   - `ecs`: `scaling_config.enabled = true`, `min_count >= 1`. Also (decided 2026-12-13, #915):
     - `scale_in_cooldown = 60` (AK's default is 120 s), so even a one-task-at-a-time scale-in fits the 30 min maximum
       cool-down;
-    - the Fargate tasks carry the run tag: the `ak-aws/containerized` module sets `propagate_tags = "SERVICE"` on both
+    - the Fargate tasks carry the run tag (#916, moved there from #915): the `ak-aws/containerized` module sets `propagate_tags = "SERVICE"` on both
       ECS services (the folder uses it at once through the local module path). Without it the Fargate compute is
       missing from the billed cost;
     - resource names use the prefix `akb-` + the first 12 hex characters of the SHA-256 of the deployment id (ALB and
