@@ -158,6 +158,7 @@ events, it replaces Container Insights.
   definition family, recorded in `deployment.json`): a `Type = "Task"` event has no `ServiceName` (AWS's reference
   example, checked 2026-12-13, #915).
   `cpu_pct = CpuUtilized / CpuReserved × 100`, `mem_pct = MemoryUtilized / MemoryReserved × 100`.
+  `mem_mb = MemoryUtilized × 1024² / 10⁶`: MiB converted to MB, the unit Lambda's `mem_mb` uses (decided 2026-12-13, #915).
 - Read with one Logs Insights query per step, over (step start, step end), by `after-all-steps` (shared
   `cloudwatch_logs.py` helper), e.g.
   `filter Type = "Task" | fields Timestamp, TaskId, CpuUtilized, CpuReserved, MemoryUtilized, MemoryReserved`.

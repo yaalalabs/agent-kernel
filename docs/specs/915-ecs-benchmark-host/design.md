@@ -77,8 +77,11 @@ The issue gives the goal. These are the facts found in the code while designing;
     `rest_service.tf:72-79` doesn't override it (default checked in the module's 6.10.0 copy,
     `modules/cluster/variables.tf:66-77`);
   - the queues are always FIFO (`modules/queues/main.tf:13,45`);
-  - there is no output for the cluster name or the log groups. The cluster name is `prefix` (`rest_service.tf:76`), and
-    the log groups are set in the task definitions (`/ecs/<prefix>`, `/ecs/<prefix>-agent-runner`).
+  - there is no output for the cluster name or the log groups. The cluster name is `prefix` (`rest_service.tf:76`). The
+    runner logs to `/ecs/<prefix>-agent-runner` (`modules/agent-runner/main.tf:327`). The rest service's
+    `log_configuration` (`modules/rest-service/main.tf:422-429`) is ignored, because the `terraform-aws-modules/ecs`
+    6.10.0 container definition reads `logConfiguration` (`modules/service/variables.tf:548`). So the rest service logs
+    to the module default `/aws/ecs/<prefix>-service/<prefix>-app`, not `/ecs/<prefix>`.
 - **The ECS trace points exist** (#911): `REQUEST_HANDLER_START` and `INPUT_ENQUEUED` in the containerized WebSocket
   API (`ak-py/src/agentkernel/deployment/aws/containerized/core/api/websocket_api.py:354,379`), the agent runner stages
   in `pipeline/agent_runner.py:133-142`, and `OUTPUT_RECEIVED` / `RESPONSE_DELIVERED` in
@@ -267,7 +270,8 @@ every tier in `deployment.resources`. Errors raise; `FetcherInvoker` logs them a
     ([performance log events](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Container-Insights-reference-performance-logs-ECS.html));
     an event of another family is skipped; `worker` = `TaskId`;
   - records `cpu_pct = CpuUtilized / CpuReserved × 100`, `mem_pct = MemoryUtilized / MemoryReserved × 100` and
-    `mem_mb = MemoryUtilized`, each with `stat = "value"`;
+    `mem_mb = MemoryUtilized × 1024² / 10⁶` (AWS gives MiB; converted to MB, the unit Lambda's `mem_mb` uses, so the
+    two hosts compare side by side), each with `stat = "value"`;
   - `period_s = 60`; `ts` = the end of the minute the event covers (R5 confirms whether `Timestamp` is its start or its
     end);
   - no events (Container Insights off) gives empty columns, and the read's progress line shows 0 samples. A missing log
