@@ -11,6 +11,7 @@ on:
         options:
           - lint
           - lint-examples
+          - lint-benchmark
           - lint-all
       branch:
         description: 'Branch to lint and commit the formatting changes to'
@@ -45,9 +46,25 @@ jobs:
         with:
           app-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
-          owner: yaalalabs
+          owner: ${{ github.repository_owner }}
           repositories: |
             agent-kernel
+
+      # The bot identity action comes from this workflow's own commit, because the branch being linted
+      # may predate it. It sets the identity globally, so it holds in the checkout below.
+      - name: Check out the CI actions
+        uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/actions
+          path: ci-actions
+          persist-credentials: false
+
+      - name: Configure git
+        uses: ./ci-actions/.github/actions/bot-identity
+        with:
+          app-slug: ${{ steps.app-token.outputs.app-slug }}
+          token: ${{ steps.app-token.outputs.token }}
+          git-config: global
 
       - name: Checkout code
         uses: actions/checkout@v5
@@ -72,8 +89,6 @@ jobs:
         env:
           TARGET_BRANCH: ${{ inputs.branch }}
         run: |
-          git config user.name "agent-kernel-ci[bot]"
-          git config user.email "agent-kernel-ci[bot]@users.noreply.github.com"
           git add -- '*.py'
           if git diff --cached --quiet; then
             echo "No formatting changes to commit."

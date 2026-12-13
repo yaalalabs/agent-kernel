@@ -32,9 +32,9 @@ OUTPUT_URL = "https://sqs.test/output.fifo"
 ENDPOINT_URL = "https://abc123.execute-api.us-east-1.amazonaws.com/prod"
 
 
-def _cfg(mode, message_type):
+def _cfg(mode):
     class _Cfg:
-        execution = _ExecutionConfig(mode=mode, message_type=message_type)
+        execution = _ExecutionConfig(mode=mode)
 
     return _Cfg
 
@@ -91,7 +91,7 @@ class TestRollingDeploy:
         )
         client = MagicMock()
         message = _fetch(monkeypatch, client, _as_received(sent), INPUT_URL)
-        monkeypatch.setattr(AKConfig, "get", classmethod(lambda cls: _cfg("async", "delta")))
+        monkeypatch.setattr(AKConfig, "get", classmethod(lambda cls: _cfg("websocket_streaming")))
         chat_service = MagicMock()
         chat_service.process_stream_chat_sync.return_value = iter(
             [json.dumps({"delta": "he", "session_id": "s1"}), json.dumps({"done": True, "session_id": "s1"})]
@@ -128,7 +128,7 @@ class TestRollingDeploy:
     def test_old_runner_to_new_io_over_websocket(self, monkeypatch):
         """The reply reaches the user's connection through the API Gateway endpoint it names."""
         message = _fetch(monkeypatch, MagicMock(), self._old_runner_reply(monkeypatch, 200), OUTPUT_URL)
-        monkeypatch.setattr(AKConfig, "get", classmethod(lambda cls: _cfg("async", "delta")))
+        monkeypatch.setattr(AKConfig, "get", classmethod(lambda cls: _cfg("websocket_streaming")))
         gateway = MagicMock()
         built_for = []
         monkeypatch.setattr(
@@ -149,7 +149,7 @@ class TestRollingDeploy:
     def test_old_runner_to_new_io_over_rest(self, monkeypatch):
         """In REST mode the same record is stored with the status code it carried."""
         message = _fetch(monkeypatch, MagicMock(), self._old_runner_reply(monkeypatch, 202), OUTPUT_URL)
-        monkeypatch.setattr(AKConfig, "get", classmethod(lambda cls: _cfg("rest_sync", "complete")))
+        monkeypatch.setattr(AKConfig, "get", classmethod(lambda cls: _cfg("rest")))
         store = MagicMock()
 
         ResponseHandler(transport=MagicMock(), response_store=store).process(message)
@@ -188,7 +188,7 @@ class TestMount:
         monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
         monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
         monkeypatch.setenv("AK_SESSION__TYPE", "dynamodb")
-        monkeypatch.setenv("AK_EXECUTION__MODE", "rest_sync")
+        monkeypatch.setenv("AK_EXECUTION__MODE", "rest")
         monkeypatch.setenv("AK_EXECUTION__QUEUES__TYPE", "sqs")
         monkeypatch.setenv("AK_EXECUTION__QUEUES__INPUT__URL", INPUT_URL)
         monkeypatch.setenv("AK_EXECUTION__QUEUES__OUTPUT__URL", OUTPUT_URL)

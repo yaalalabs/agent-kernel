@@ -397,7 +397,7 @@ class TestDeduplicationScope:
         """The pipeline gives a reply the same dedup id as its request (AgentRunner forwards it),
         so deduplication must be scoped per topic the way SQS scopes it per queue. With one global
         namespace the input queue's claim swallowed every reply on the output queue, and every
-        rest_sync caller timed out waiting for an answer that had been silently dropped."""
+        rest caller timed out waiting for an answer that had been silently dropped."""
         bookkeeping = InMemoryBookkeepingStore()
         transport = _transport(bookkeeping=bookkeeping)
         request_id = "req-1"

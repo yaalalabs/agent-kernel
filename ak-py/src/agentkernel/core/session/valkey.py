@@ -52,7 +52,7 @@ class ValkeySessionStore(SessionStore):
         else:
             if strict:
                 raise KeyError(f"Session {session_id} not found")
-            self._log.warning(f"Session {session_id} not found, creating new session")
+            self._log.debug(f"Session {session_id} not found, creating new session")
             return self.new(session_id)
 
     def new(self, session_id: str) -> Session:

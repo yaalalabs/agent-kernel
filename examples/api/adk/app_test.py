@@ -47,11 +47,13 @@ async def http_client():
 @pytest.mark.asyncio
 async def test_history_agent(http_client):
     print("test_history_agent")
-    response = await http_client.send("when did the battle of Waterloo happen?")
+    prompt = "when did the battle of Waterloo happen?"
+    response = await http_client.send(prompt)
     Test.compare(
         response,
         ["The Battle of Waterloo happened on June 18, 1815."],
         threshold=0.1,
+        user_input=prompt,
     )
 
 
@@ -73,6 +75,7 @@ async def test_image_support(http_client):
     Test.compare(
         response,
         ["Yes, the image contains representations of people"],
+        user_input=body["prompt"],
     )
 
 
@@ -97,4 +100,5 @@ async def test_pdf_support(http_client):
             "The new deadline for submitting Grade 06 applications following the re-survey of the Grade 05 Scholarship Examination results is 12 December 2025.",
             "The new deadline for submitting Grade 06 applications is **12 December 2025**. This extension was announced by the Education Ministry due to the current disaster situation, and it follows the initial deadline of **5 December 2025**. Applications from students whose scholarship results had changed started being accepted from **26 November 2025**",
         ],
+        user_input=body["prompt"],
     )

@@ -1,0 +1,8 @@
+.venv
+dist
+__pycache__
+.terraform
+*.tfstate
+*.tfstate.backup
+*.tfstate.*.backup
+requirements.txt

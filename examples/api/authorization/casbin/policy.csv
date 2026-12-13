@@ -1,0 +1,3 @@
+p, group:support, agent:triage, write
+p, group:finance, agent:triage, read
+p, user:alice, agent:billing, read

@@ -966,7 +966,7 @@ class TestA2UICapabilityEndToEnd:
                     enabled = False
 
             class execution:
-                mode = "rest_sync"
+                mode = "rest"
 
             class a2ui:
                 pass

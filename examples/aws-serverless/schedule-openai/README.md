@@ -35,7 +35,7 @@ POST /api/v1/chat  {"schedule": {...}}       POST /api/v1/chat  (no schedule)
         |             EventBridge Scheduler                                    v
         |             (fires each occurrence)                          Response Store
         |                                                                     |
-        +-- polls the response store for the reply (rest_sync) ---------------+
+        +-- polls the response store for the reply (rest) ---------------+
         |
   GET /schedules, GET|PUT|DELETE /schedules/{task_id}
         (custom Lambda.register routes -> ScheduleManager, direct, no queue round trip)

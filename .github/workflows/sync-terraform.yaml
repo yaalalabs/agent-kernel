@@ -20,41 +20,32 @@ jobs:
       matrix:
         include:
           - module: 'ak-deployment/ak-aws/common'
-            repo: 'yaalalabs/terraform-aws-ak-common'
+            repo: 'terraform-aws-ak-common'
             branch: 'develop'
-            link: 'https://registry.terraform.io/modules/yaalalabs/ak-common/aws/latest'
           - module: 'ak-deployment/ak-aws/serverless'
-            repo: 'yaalalabs/terraform-aws-ak-serverless'
+            repo: 'terraform-aws-ak-serverless'
             branch: 'develop'
-            link: 'https://registry.terraform.io/modules/yaalalabs/ak-serverless/aws/latest'
           - module: 'ak-deployment/ak-aws/containerized'
-            repo: 'yaalalabs/terraform-aws-ak-containerized'
+            repo: 'terraform-aws-ak-containerized'
             branch: 'develop'
-            link: 'https://registry.terraform.io/modules/yaalalabs/ak-containerized/aws/latest'
           - module: 'ak-deployment/ak-azure/common'
-            repo: 'yaalalabs/terraform-azurerm-ak-common'
+            repo: 'terraform-azurerm-ak-common'
             branch: 'develop'
-            link: 'https://registry.terraform.io/modules/yaalalabs/ak-common/azurerm/latest'
           - module: 'ak-deployment/ak-azure/serverless'
-            repo: 'yaalalabs/terraform-azurerm-ak-serverless'
+            repo: 'terraform-azurerm-ak-serverless'
             branch: 'develop'
-            link: 'https://registry.terraform.io/modules/yaalalabs/ak-serverless/azurerm/latest'
           - module: 'ak-deployment/ak-azure/containerized'
-            repo: 'yaalalabs/terraform-azurerm-ak-containerized'
+            repo: 'terraform-azurerm-ak-containerized'
             branch: 'develop'
-            link: 'https://registry.terraform.io/modules/yaalalabs/ak-containerized/azurerm/latest'
           - module: 'ak-deployment/ak-gcp/common'
-            repo: 'yaalalabs/terraform-google-ak-common'
+            repo: 'terraform-google-ak-common'
             branch: 'develop'
-            link: 'https://registry.terraform.io/modules/yaalalabs/ak-common/google/latest'
           - module: 'ak-deployment/ak-gcp/serverless'
-            repo: 'yaalalabs/terraform-google-ak-serverless'
+            repo: 'terraform-google-ak-serverless'
             branch: 'develop'
-            link: 'https://registry.terraform.io/modules/yaalalabs/ak-serverless/google/latest'
           - module: 'ak-deployment/ak-gcp/containerized'
-            repo: 'yaalalabs/terraform-google-ak-containerized'
+            repo: 'terraform-google-ak-containerized'
             branch: 'develop'
-            link: 'https://registry.terraform.io/modules/yaalalabs/ak-containerized/google/latest'
 
     steps:
       - name: Generate GitHub App Token
@@ -63,7 +54,7 @@ jobs:
         with:
           app-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
-          owner: yaalalabs
+          owner: ${{ github.repository_owner }}
           repositories: |
             agent-kernel
             terraform-aws-ak-common
@@ -80,26 +71,38 @@ jobs:
         id: tag
         run: echo "TAG_NAME=${{ inputs.tag_name }}" >> $GITHUB_OUTPUT
       
-      - name: Checkout yaalalabs/agent-kernel
+      # The bot identity action comes from this workflow's own commit, because the tag being synced may
+      # predate it. It sets the identity globally, as the module clones below need it.
+      - name: Check out the CI actions
+        uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/actions
+          path: ci-actions
+          persist-credentials: false
+
+      - name: Setup Git
+        uses: ./ci-actions/.github/actions/bot-identity
+        with:
+          app-slug: ${{ steps.app-token.outputs.app-slug }}
+          token: ${{ steps.app-token.outputs.token }}
+          git-config: global
+
+      - name: Checkout ${{ github.repository }}
         uses: actions/checkout@v5
         with:
           ref: ${{ steps.tag.outputs.TAG_NAME }}
           fetch-depth: 0 # Fetch all history for all branches and tags
       
-      - name: Setup Git
-        run: |
-          git config --global user.name "agent-kernel-ci[bot]"
-          git config --global user.email "agent-kernel-ci[bot]@users.noreply.github.com"
-      
       - name: Extract and push module
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          OWNER: ${{ github.repository_owner }}
+          SOURCE_REPOSITORY: ${{ github.repository }}
         run: |
           TAG_NAME="${{ steps.tag.outputs.TAG_NAME }}"
           MODULE="${{ matrix.module }}"
-          TARGET_REPO="${{ matrix.repo }}"
+          TARGET_REPO="${OWNER}/${{ matrix.repo }}"
           TARGET_BRANCH="${{ matrix.branch }}"
-          REGISTRY_LINK="${{ matrix.link }}"
           
           echo "Syncing $MODULE to $TARGET_REPO (branch: $TARGET_BRANCH) with tag $TAG_NAME"
           
@@ -129,7 +132,7 @@ jobs:
           # Commit changes (if any)
           if [[ -n $(git status -s) ]]; then
             git add .
-            git commit -m "Sync from yaalalabs/agent-kernel tag $TAG_NAME"
+            git commit -m "Sync from ${SOURCE_REPOSITORY} tag $TAG_NAME"
             git push origin $TARGET_BRANCH
             echo "✅ Changes committed and pushed to $TARGET_BRANCH"
           else
@@ -138,7 +141,7 @@ jobs:
           
           # Always create the tag and release
           # Create the same tag in the target repo
-          git tag -a $TAG_NAME -m "Release $TAG_NAME from yaalalabs/agent-kernel" || true
+          git tag -a $TAG_NAME -m "Release $TAG_NAME from ${SOURCE_REPOSITORY}" || true
           git push origin $TAG_NAME
           
           # Create GitHub Release
@@ -153,6 +156,9 @@ jobs:
           else
             PROVIDER="aws"
           fi
+          
+          # The registry names each module ak-<module> under the owner's namespace
+          REGISTRY_LINK="https://registry.terraform.io/modules/${OWNER}/ak-${MODULE_NAME}/${PROVIDER}/latest"
           
           # Determine if this is a prerelease based on tag format
           if [[ "$TAG_NAME" =~ -[ab][0-9]+$ ]]; then
@@ -174,7 +180,7 @@ jobs:
           ### Usage
           \`\`\`hcl
           module "${MODULE_NAME}" {
-            source  = "yaalalabs/${MODULE_NAME}/${PROVIDER}"
+            source  = "${OWNER}/ak-${MODULE_NAME}/${PROVIDER}"
             version = "${TAG_NAME#v}"
             
             # Add your configuration here
@@ -183,7 +189,7 @@ jobs:
           
           ---
           
-          Synced from [yaalalabs/agent-kernel](https://github.com/yaalalabs/agent-kernel) ${TAG_NAME}
+          Synced from [${SOURCE_REPOSITORY}](https://github.com/${SOURCE_REPOSITORY}) ${TAG_NAME}
           EOF
           
           # Create release using gh CLI

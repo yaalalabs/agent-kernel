@@ -9,7 +9,7 @@
 # libraries read themselves.
 
 execution:
-  mode: rest_sync              # rest_sync (wait for the reply) | rest_async (accept, then poll)
+  mode: rest
 
   queues:
     type: pubsub
@@ -36,7 +36,7 @@ execution:
     valkey:
       url: "valkey://localhost:6379"
       prefix: "ak:responses:"
-    retry_count: 60              # with delay: how long a rest_sync caller waits (60 x 1s)
+    retry_count: 60              # with delay: how long a rest caller waits (60 x 1s)
     delay: 1
 
 # Pub/Sub has no exact delivery count and no publish-side deduplication, so the transport keeps

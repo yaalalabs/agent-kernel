@@ -1,10 +1,10 @@
-"""Minimal WebSocket client for the README's async + delta walkthrough.
+"""Minimal WebSocket client for the README's websocket_streaming walkthrough.
 
 Connects to the gateway, authenticates with the demo credential the static identity provider in
 config.yaml accepts (the DEMO_AUTH_TOKEN value the demo-credentials Secret holds; export the same
 value here), sends one chat frame, and prints every frame until the reply completes: CHAT_QUEUED
 acknowledges the enqueue, then STREAM_CHUNK frames arrive (the one carrying ``done: true`` is the
-last) with message_type delta, or a single CHAT_RESPONSE frame with the default (complete).
+last) in websocket_streaming mode, or a single CHAT_RESPONSE frame in websocket mode.
 
     DEMO_AUTH_TOKEN=... uv run python ws_client.py [ws://localhost:18001/ws] [prompt]
 """

@@ -6,14 +6,32 @@ labels: documentation
 assignees: amithad
 ---
 
-## Documentation Issue
-Describe the issue with the current documentation.
+## Summary
+<!-- What and why, three sentences at most. -->
 
-## Location
-Where is the documentation issue located? (URL, file path, etc.)
+## Problem
+<!-- Point form. Evidence: path:line, error text, links. -->
 
-## Suggested Improvement
-What would you like to see changed or added?
+### Location
 
-## Additional Context
-Add any other context or examples here.
+## Requirements
+<!-- What must be true for the user or caller. One testable point each. -->
+- **R1:**
+
+## Design and technical requirements
+<!-- Constraints on the solution: areas touched, config, compatibility, performance, security, a known design direction. -->
+Spec set: not required (documentation only)
+Review stops: none | each step
+- **T1:**
+
+## Definition of done
+<!-- Each item is checkable by a command, a test or an observable result. Every requirement has at least one. -->
+- [ ] **D1:**
+- [ ] **Standard items:** tests; `make lint-check-all`; docs; dev skills; bundled skills; changelog; example; migration note
+
+## Out of scope
+
+## Open questions
+
+## References
+<!-- Related issues. The spec folder and pull requests are added as they appear. -->

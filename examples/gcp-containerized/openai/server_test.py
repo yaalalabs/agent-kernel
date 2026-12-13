@@ -52,22 +52,16 @@ async def http_client():
 @pytest.mark.asyncio
 @pytest.mark.order(1)
 async def test_history_agent(http_client):
-    response = await http_client.send("Who won the 1996 cricket world cup?")
+    response = await http_client.send("Who won the 1996 cricket world cup?, answer with only the country name")
     response = response.lower()
 
     assert "sri lanka" in response
-    assert "1996" in response
-    assert "world cup" in response
-    assert "won" in response
 
 
 @pytest.mark.asyncio
 @pytest.mark.order(2)
 async def test_history_agent_followup(http_client):
-    response = await http_client.send("Which countries hosted the tournament?")
+    response = await http_client.send("Who captained that team? Answer with only the captain's name.")
     response = response.lower()
 
-    assert "sri lanka" in response
-    assert "india" in response
-    assert "pakistan" in response
-    assert "host" in response
+    assert "ranatunga" in response

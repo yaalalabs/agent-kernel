@@ -3,13 +3,9 @@ name: ak-dev-new-authorizer
 description: >
   Step-by-step guide for adding a new built-in authorizer to Open Agent Kernel's authorization layer
   (beyond static, casbin, openfga and authzen). Use this skill when a policy engine (Cedar, say)
-  needs a short `authorization.type` name of its own; `cedar` is the one name still reserved. It
-  starts with the check that a policy held somewhere else is a dotted-path Authorizer first, and
-  that a decision point speaking the Authorization API is already reached by `authzen`. Covers the
-  Authorizer contract (agent levels, tool decisions, the list forms, validate), the EngineAuthorizer
-  base an engine adapter extends (one question, asked in the names a mapping gives), what the access
-  gate does with the answers, the config section, replacing a reserved name with a factory branch,
-  the AuthorizerContract and EngineToolContract test suites, and docs.
+  needs a short `authorization.type` name of its own. It starts with the check that a policy held
+  somewhere else is a dotted-path Authorizer first, and that a decision point speaking the
+  Authorization API is already reached by `authzen`.
 license: Apache-2.0
 metadata:
   author: yaalalabs
@@ -30,7 +26,7 @@ as attributes under names the section gives, and a batch endpoint the service ma
 `StaticAuthorizer` (`identity/authz/static.py`) is the
 reference for a backend that holds its policy itself: it reads it from the `authorization.static`
 section, resolves `tag:` entries against the agent registry, and checks its policy when agents load. The
-`ak-dev-architecture` skill's *Identity and Access* section covers the principal, the access gate and
+`ak-dev-architecture` skill's *Identity and Access* file (`references/identity.md`) covers the principal, the access gate and
 the surfaces this guide builds on; `ak-dev-new-identity-provider` covers who the principal is, which an
 authorizer never decides.
 
@@ -351,7 +347,7 @@ dependency with.
   *Authorization* row of its supported-backends table.
 - `docs/docs/whats-new.md` (and the tip in `docs/docs/intro.md`) when the engine is worth announcing, and
   a `changelog.d/<issue>.added.md` fragment (`ak-dev-sync-changelog-from-branch`).
-- `ak-dev-architecture/SKILL.md`, *Identity and Access*: the backend in the authorizers list and the
+- `ak-dev-architecture/references/identity.md` (*Identity and Access*): the backend in the authorizers list and the
   factory mapping.
 - The bundled skills: `ak-add-capabilities` (*Policy engines* under *Granting access* in its *Identity*
   section) and `ak-cloud-deploy` (what each process needs to reach the engine, in *Deploying the
@@ -362,6 +358,13 @@ dependency with.
   joins the engines point of the **Authorization** capability under Guard in
   `docs/src/pages/features.tsx` and `AUTHORIZERS` in `docs/src/components/AccessFlowDiagram`. Logo
   sourcing and the build check are in `ak-dev-sync-docs-from-branch`.
+- An example, `examples/api/authorization/<name>`: the policy `static`, `casbin`, `openfga` and `authzen`
+  share (the agents `triage` and `billing`, the users `alice` and `bob`) in the engine's own form, and
+  the same test table. An engine that runs as a service starts its compose stack in a fixture and skips
+  when docker is unavailable, as `openfga` and `authzen` do. Register it in `.github/test-config.yaml`
+  and link it from the *Authorization* introduction and the *Examples* section of
+  `identity-and-access.md`, `docs/docs/examples/overview.md`, and the examples line under *Granting
+  access* in `ak-add-capabilities`.
 
 ## Gotchas
 
@@ -395,5 +398,6 @@ dependency with.
 - [ ] `AuthorizerContract` twice on a fake engine loaded through `policy_rows` (OAK's names, and every name remapped), `EngineToolContract`, backend-specific tests (each `AuthorizerError`), factory and config tests
 - [ ] For an engine that is a service: the fake refuses what the service refuses, and `...Live` classes run the contracts against a real one behind an `AK_TEST_<ENGINE>_URL` variable
 - [ ] Docs: `identity-and-access.md`, `configuration.md`, `ak-py/README.md`, architecture skill, bundled skills and evals, landing inventories
+- [ ] `examples/api/authorization/<name>` over the shared table, registered in `.github/test-config.yaml` and linked from the docs and `ak-add-capabilities`
 - [ ] `cd ak-py && uv run pytest tests/test_authorizer_*.py tests/test_access_gate.py tests/test_config.py` and `make lint-check-all` clean
-- [ ] Changelog fragment `changelog.d/<issue>.added.md` (`+<short-slug>.added.md` when the PR has no issue), written for users with `ak-dev-sync-changelog-from-branch`
+- [ ] Changelog fragment `changelog.d/<issue>.added.md`, written for users with `ak-dev-sync-changelog-from-branch`

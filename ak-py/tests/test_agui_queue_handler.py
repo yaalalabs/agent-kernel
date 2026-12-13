@@ -26,7 +26,6 @@ from agentkernel.core.model import (
     AgentRequestImage,
     ExecutionMode,
     Principal,
-    ReplyMessageType,
     StreamChunk,
 )
 from agentkernel.core.runtime import Runtime
@@ -44,10 +43,9 @@ from agentkernel.pipeline.response_store.in_memory import InMemoryResponseStore
 from agentkernel.pipeline.transport.in_memory import InMemoryTransport
 
 
-def _use_mode(monkeypatch, mode, message_type=None):
+def _use_mode(monkeypatch, mode):
     """Override the mode pair on the real config, so everything else the code reads stays real."""
     monkeypatch.setattr(AKConfig.get().execution, "mode", mode)
-    monkeypatch.setattr(AKConfig.get().execution, "message_type", message_type)
 
 
 def _use_session_type(monkeypatch, session_type):
@@ -282,9 +280,9 @@ class TestTheMarkerSurvivesTheRunnerHop:
         assert outputs, "the runner produced no output messages"
         assert all(ATTR_AGUI in out.attributes for out in outputs)
 
-    def test_the_marker_routes_the_runner_to_the_streaming_path_under_rest_sync(self, monkeypatch):
+    def test_the_marker_routes_the_runner_to_the_streaming_path_under_rest(self, monkeypatch):
         """IOHandler picks the runner class from execution.mode; the marker has to beat it."""
-        _use_mode(monkeypatch, ExecutionMode.REST_SYNC)
+        _use_mode(monkeypatch, ExecutionMode.REST)
         outputs, _ = _run_through_runner(Session("t-1"), _text_run())
 
         # One message per event rather than a single assembled reply.
@@ -368,18 +366,18 @@ class TestResponseHandlerDispatch:
     """The marker branch runs ahead of the execution.mode branch, so AG-UI never depends on it."""
 
     @pytest.mark.parametrize(
-        "mode, message_type",
+        "mode",
         [
-            (ExecutionMode.REST_SYNC, None),
-            (ExecutionMode.REST_SYNC, ReplyMessageType.DELTA),
-            (ExecutionMode.REST_ASYNC, None),
-            (ExecutionMode.ASYNC, None),
-            (ExecutionMode.ASYNC, ReplyMessageType.DELTA),
+            ExecutionMode.REST,
+            ExecutionMode.REST_STREAMING,
+            ExecutionMode.REST_POLLING,
+            ExecutionMode.WEBSOCKET,
+            ExecutionMode.WEBSOCKET_STREAMING,
         ],
     )
     @pytest.mark.parametrize("user_id_present", [False, True])
-    def test_chunks_reach_the_store_whatever_the_mode_or_user_id(self, monkeypatch, mode, message_type, user_id_present):
-        _use_mode(monkeypatch, mode, message_type)
+    def test_chunks_reach_the_store_whatever_the_mode_or_user_id(self, monkeypatch, mode, user_id_present):
+        _use_mode(monkeypatch, mode)
 
         attributes = {ATTR_AGUI: "1", ATTR_REQUEST_ID: "r1"}
         if user_id_present:
@@ -394,7 +392,7 @@ class TestResponseHandlerDispatch:
         assert [chunk for chunk in store.stream("r1", chunk_timeout=2)] == [{"delta": "Hi", "done": True}]
 
     def test_permanent_failure_writes_one_terminal_chunk(self, monkeypatch):
-        _use_mode(monkeypatch, ExecutionMode.REST_SYNC)
+        _use_mode(monkeypatch, ExecutionMode.REST)
         store = InMemoryResponseStore()
         handler = ResponseHandler(transport=InMemoryTransport(), response_store=store)
 
@@ -404,7 +402,7 @@ class TestResponseHandlerDispatch:
         assert len(chunks) == 1 and chunks[0]["done"] is True and chunks[0]["error"]
 
     def test_an_unmarked_message_is_untouched(self, monkeypatch):
-        _use_mode(monkeypatch, ExecutionMode.REST_SYNC)
+        _use_mode(monkeypatch, ExecutionMode.REST)
         store = InMemoryResponseStore()
         handler = ResponseHandler(transport=InMemoryTransport(), response_store=store)
 

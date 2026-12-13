@@ -1,11 +1,9 @@
 ---
 name: ak-dev-new-sandbox-provider
 description: >
-  Step-by-step guide for adding a new sandbox provider to Open Agent Kernel (OAK).
-  Use this skill when you need to integrate a new code-execution backend for the sandbox
-  capability (beyond local_subprocess, docker, kubernetes, e2b, daytona, ec2_ssm, and boxd). Covers implementing
-  the Sandbox / SandboxProvider ABCs, declaring capabilities honestly, factory registration,
-  configuration, the contract test suite, and examples.
+  Step-by-step guide for adding a new sandbox provider to Open Agent Kernel (OAK). Use this skill
+  when you need to integrate a new code-execution backend for the sandbox capability (beyond
+  local_subprocess, docker, kubernetes, e2b, daytona, ec2_ssm, and boxd).
 license: Apache-2.0
 metadata:
   author: yaalalabs
@@ -339,4 +337,4 @@ including a profile that demonstrates enforced policy and sentinel-based determi
 - [ ] Documentation: provider table row in `docs/docs/advanced/sandbox.md` + extra in `ak-py/README.md`
 - [ ] Landing page inventories: integration item (`HomeSections/integrations.data.tsx`)
 - [ ] Provider inventories on `docs/src/pages/features.tsx` (the Sandboxed code execution capability's count and names) and `SandboxFlowDiagram`
-- [ ] Changelog fragment `changelog.d/<issue>.added.md` (`+<short-slug>.added.md` when the PR has no issue; `.breaking.md` only when existing code, config or deployments stop working), written for users with `ak-dev-sync-changelog-from-branch`
+- [ ] Changelog fragment `changelog.d/<issue>.added.md` (`.breaking.md` only when existing code, config or deployments stop working), written for users with `ak-dev-sync-changelog-from-branch`

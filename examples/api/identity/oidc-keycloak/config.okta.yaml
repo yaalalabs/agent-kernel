@@ -1,0 +1,15 @@
+# The same app on Okta. Run it with:
+#   AK_CONFIG_PATH_OVERRIDE=config.okta.yaml python app.py
+# Replace the placeholders with your org's values (see the README).
+identity:
+  provider:
+    type: oidc
+    issuer: https://YOUR_ORG.okta.com/oauth2/default   # the issuer of the authorization server that issues the tokens
+    audience: api://ak-api                             # that authorization server's Audience setting
+    claims:
+      groups: groups                                   # a Groups claim you add to the access token of that authorization server
+  role_mapper:
+    type: mapping
+    mapping:
+      ops: [admin]
+      finance: [reader]

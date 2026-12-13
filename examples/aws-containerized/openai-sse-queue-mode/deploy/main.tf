@@ -38,10 +38,9 @@ module "containerized_agents" {
     command                       = ["python", "app_rest_service.py"]
   }
 
-  # Queue mode + SSE: rest_sync holds the request open, delta makes the reply chunked.
+  # Queue mode + SSE: rest_streaming holds the request open and sends the reply in chunks.
   queue_mode     = true
-  execution_mode = "rest_sync"
-  message_type   = "delta"
+  execution_mode = "rest_streaming"
 
   # A stream is bounded by two independent caps, so both are raised here for the measurement runs.
   # alb_idle_timeout bounds a silent gap between chunks; gateway_integration_timeout bounds the

@@ -1,10 +1,9 @@
 ---
 name: ak-dev-new-guardrail-provider
 description: >
-  Step-by-step guide for adding a new guardrail provider to Open Agent Kernel (OAK).
-  Use this skill when you need to integrate a new content safety or guardrail
-  service (beyond OpenAI Guardrails, AWS Bedrock Guardrails, and Walled AI). Covers implementing
-  input/output guardrails, factory registration, configuration, and testing.
+  Step-by-step guide for adding a new guardrail provider to Open Agent Kernel (OAK). Use this skill
+  when you need to integrate a new content safety or guardrail service (beyond OpenAI Guardrails,
+  AWS Bedrock Guardrails, and Walled AI).
 license: Apache-2.0
 metadata:
   author: yaalalabs
@@ -32,7 +31,7 @@ OAK's guardrail system uses the hook mechanism:
 - **`BaseGuardrailUtil`** (also in `guardrail/guardrail.py`) provides shared text-extraction helpers and is mixed into concrete guardrail classes
 - **Factories** in `guardrail.py` select the appropriate provider based on `AKConfig.guardrail` configuration; unknown types raise an exception, and the no-op classes are returned only when guardrails are disabled
 - Guardrails are registered as **system hooks** in `Runtime`, meaning they apply to all agents automatically
-- Both classes implement `on_run` only, so they run where a whole message goes through `on_run`. A streamed reply (SSE, WebSocket `delta`, realtime) goes through `on_stream_event` instead, which they do not override, so the **output guardrail does not run on a streamed reply**; on a realtime call the **input guardrail checks typed text only**, never caller audio (#927). A new provider inherits both limits
+- Both classes implement `on_run` only, so they run where a whole message goes through `on_run`. A streamed reply (SSE, `websocket_streaming`, realtime) goes through `on_stream_event` instead, which they do not override, so the **output guardrail does not run on a streamed reply**; on a realtime call the **input guardrail checks typed text only**, never caller audio (#927). A new provider inherits both limits
 
 ## Step-by-Step
 
@@ -305,4 +304,4 @@ Then check the docs-site features page (`docs/src/pages/features.tsx`): the **Gu
 - [ ] Example in `examples/cli/guardrail/<provider>/`
 - [ ] Documentation in `docs/docs/advanced/guardrails*.md`
 - [ ] Landing page inventories: integration item (`HomeSections/integrations.data.tsx`), the Guard stage's guardrails point (`HomeSections/index.tsx`); the Guardrails capability's `more` links on the features page
-- [ ] Changelog fragment `changelog.d/<issue>.added.md` (`+<short-slug>.added.md` when the PR has no issue; `.breaking.md` only when existing code, config or deployments stop working), written for users with `ak-dev-sync-changelog-from-branch`
+- [ ] Changelog fragment `changelog.d/<issue>.added.md` (`.breaking.md` only when existing code, config or deployments stop working), written for users with `ak-dev-sync-changelog-from-branch`

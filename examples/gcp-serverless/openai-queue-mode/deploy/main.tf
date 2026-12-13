@@ -19,7 +19,7 @@ module "serverless_agents" {
   product_display_name = "AK OpenAI Queue Mode Example"
 
   queue_mode     = true # the default, shown for clarity
-  execution_mode = "rest_sync"
+  execution_mode = "rest"
 
   # A request waits for its reply, which includes a cold start of the runner after a quiet spell.
   # config.yaml's response store waits up to 100 s, inside this 110 s gateway deadline.

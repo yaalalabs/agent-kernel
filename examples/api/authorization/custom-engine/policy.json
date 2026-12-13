@@ -1,0 +1,14 @@
+{
+  "bindings": [
+    {
+      "members": ["roles/FIN_APPROVER", "roles/SUPPORT"],
+      "resource": "agents/billing",
+      "permissions": ["agents.view", "agents.operate", "invoices.read"]
+    },
+    {
+      "members": ["roles/FIN_APPROVER"],
+      "resource": "agents/billing",
+      "permissions": ["refunds.create"]
+    }
+  ]
+}

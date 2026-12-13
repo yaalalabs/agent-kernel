@@ -140,36 +140,44 @@ async def test_the_gated_tool_pauses_instead_of_running(http_client):
 @pytest.mark.order(2)
 async def test_approving_it_runs_the_tool(http_client):
     """The second turn carries only the decision, and the refund actually happens."""
-    paused = await http_client.ask("Please refund order ORD-1002.")
+    prompt = "Please refund order ORD-1002."
+    paused = await http_client.ask(prompt)
     interruption_id = paused["interruptions"][0]["id"]
 
     body = await http_client.decide(interruption_id, "approved")
 
     assert body.get("status") != "PAUSED", body
-    Test.compare(body["result"], ["the refund of $980.00 for ORD-1002 was issued"], threshold=0.3)
+    Test.compare(body["result"], ["the refund of $980.00 for ORD-1002 was issued"], threshold=0.3, user_input=prompt)
 
 
 @pytest.mark.asyncio
 @pytest.mark.order(3)
 async def test_denying_it_does_not_run_the_tool(http_client):
     """A denial must not come back as a success: the human's reason reaches the model."""
-    paused = await http_client.ask("Please refund order ORD-1001.")
+    prompt = "Please refund order ORD-1001."
+    paused = await http_client.ask(prompt)
     interruption_id = paused["interruptions"][0]["id"]
 
     body = await http_client.decide(interruption_id, "denied", message="Outside the 30-day refund window.")
 
     assert body.get("status") != "PAUSED", body
-    Test.compare(body["result"], ["the refund was not issued because it is outside the refund window"], threshold=0.3)
+    Test.compare(
+        body["result"],
+        ["the refund was not issued because it is outside the refund window"],
+        threshold=0.3,
+        user_input=prompt,
+    )
 
 
 @pytest.mark.asyncio
 @pytest.mark.order(4)
 async def test_an_ungated_tool_still_answers_in_one_turn(http_client):
     """`lookup_order` needs no approval, so nothing pauses."""
-    body = await http_client.ask("How much is order ORD-1001 refundable for?")
+    prompt = "How much is order ORD-1001 refundable for?"
+    body = await http_client.ask(prompt)
 
     assert body.get("status") != "PAUSED", body
-    Test.compare(body["result"], ["ORD-1001 is refundable for $42.50"], threshold=0.3)
+    Test.compare(body["result"], ["ORD-1001 is refundable for $42.50"], threshold=0.3, user_input=prompt)
 
 
 # --- LangGraph: the questions OpenAI cannot ask ------------------------------------------------
@@ -214,7 +222,8 @@ async def test_answering_only_one_question_re_asks_the_other(http_client):
 @pytest.mark.order(7)
 async def test_both_answers_reach_the_model(http_client):
     """Both questions answered in one resume, and both land in the confirmation the model writes."""
-    paused = await http_client.ask("Plan the refund for ORD-1001.", agent="planner")
+    prompt = "Plan the refund for ORD-1001."
+    paused = await http_client.ask(prompt, agent="planner")
     choice = next(i for i in paused["interruptions"] if "options" in i["payload"])
     free_text = next(i for i in paused["interruptions"] if "options" not in i["payload"])
 
@@ -222,5 +231,8 @@ async def test_both_answers_reach_the_model(http_client):
 
     assert body.get("status") != "PAUSED", body
     Test.compare(
-        body["result"], ["the refund will be returned by bank transfer, with an apology for the delay"], threshold=0.3
+        body["result"],
+        ["the refund will be returned by bank transfer, with an apology for the delay"],
+        threshold=0.3,
+        user_input=prompt,
     )

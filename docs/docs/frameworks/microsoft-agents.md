@@ -62,7 +62,7 @@ from agent_framework import Agent
 from agent_framework.openai import OpenAIChatClient
 from agentkernel.maf import MAFModule
 
-client = OpenAIChatClient(model="gpt-4.1-mini")
+client = OpenAIChatClient(model="gpt-6-luna")
 
 math_agent = Agent(client, name="math", description="Specialist for math problems",
                    instructions="You solve math problems.")
@@ -142,7 +142,7 @@ def get_weather(city: str) -> str:
     return f"Weather in {city}: sunny, 25°C"
 
 agent = Agent(
-    OpenAIChatClient(model="gpt-4.1-mini"),
+    OpenAIChatClient(model="gpt-6-luna"),
     name="weather",
     description="Provides weather information.",
     instructions="You provide weather information.",
@@ -174,7 +174,7 @@ class CalendarEvent(BaseModel):
     date: str
 
 agent = Agent(
-    OpenAIChatClient(model="gpt-4.1-mini"),
+    OpenAIChatClient(model="gpt-6-luna"),
     name="extractor",
     description="Extracts calendar events from text.",
     instructions="Extract the calendar event from the text.",
@@ -189,8 +189,8 @@ content, so text-based consumers (chat integrations, logging) work unchanged. Se
 [Reply Types](../core-concepts/runner#structured-replies) for how structured replies are surfaced,
 and [Execution Hooks](../integrations/hooks#structured-replies-in-hooks) for how hooks receive them.
 
-Structured output applies to non-streaming runs (`execution.message_type: complete`, the default, and the CLI). With
-`message_type: delta` the answer is streamed as text.
+Structured output applies to non-streaming runs (`rest`, the default, and the CLI). In a streaming
+mode the answer is streamed as text.
 
 ## Streaming
 
