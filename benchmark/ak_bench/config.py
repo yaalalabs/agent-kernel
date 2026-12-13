@@ -23,7 +23,7 @@ class StepRunConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     before_window_s: float = 60
-    max_cooldown_s: float = 2700
+    max_cooldown_s: float = 1800
     after_step_wait_s: float = 60
     after_all_steps_wait_s: float = Field(default=900, ge=0)  # counted from the last step's end; at least the slowest fetcher's data delay
     client_timeout_s: float = 300

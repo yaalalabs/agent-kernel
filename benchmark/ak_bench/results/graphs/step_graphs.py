@@ -16,7 +16,7 @@ from ak_bench.results.csv.per_request import DURATION_STAGES
 from ak_bench.results.graphs.plots import AXIS, BOX_NOTE, DOT, INK2, MUTED, PCTS, SERIES, Plots
 
 # Tier panels top to bottom in the request's path; a tier not listed goes after these
-TIER_ORDER = ["request_handler", "runner", "response_handler"]
+TIER_ORDER = ["rest_service", "request_handler", "runner", "response_handler"]
 
 
 class Timeline:

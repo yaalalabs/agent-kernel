@@ -194,10 +194,10 @@ def test_a_held_count_and_queue_are_drawn_as_steps_without_dots(host, deployment
 
 def test_tiers_are_drawn_in_the_request_path_order():
     # deployment.json lists them alphabetically (Terraform sorts keys); a tier not in TIER_ORDER goes last
-    resources = {"api": {}, "request_handler": {}, "response_handler": {}, "runner": {}}
+    resources = {"api": {}, "request_handler": {}, "response_handler": {}, "rest_service": {}, "runner": {}}
     tiered = Deployment("ws://127.0.0.1:1", resources, {}, {}, {})
 
-    assert StepPlots._tiers(tiered) == ["request_handler", "runner", "response_handler", "api"]
+    assert StepPlots._tiers(tiered) == ["rest_service", "request_handler", "runner", "response_handler", "api"]
     assert StepPlots._tiers(Deployment("ws://127.0.0.1:1", {}, {}, {}, {})) == [""]
 
 

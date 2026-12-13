@@ -56,7 +56,7 @@ The stages of a benchmark run, and the command that runs each (`run` chains 0–
    ├─ 2.3 Load             burst or steady (load_time_s 300 s); t_load_up → t_load_down
    ├─ 2.4 Cool-down        every 10 s: all requests answered, then each cooldown_checks fetcher settled
    │                       for its settle_window_s (lambda: sqs, 60 s; each read covers the last cooldown_lookback_s, 180 s),
-   │                       capped by max_cooldown_s (2700 s); then last during_step read, polling stops,
+   │                       capped by max_cooldown_s (1800 s); then last during_step read, polling stops,
    │                       connections close → `ended`
    ├─ 2.5 After-step wait  after_step_wait_s (60 s), only when the host has after_step fetchers (lambda: none, skipped)
    ├─ 2.6 After-step fetch after_step fetchers once over [started, ended] (data deleted too soon to wait
@@ -165,7 +165,7 @@ key. Any key can also be set by an `AK_BENCH_`-prefixed environment variable, ne
 | `test_types` | `[steady, burst]` | Test types `run` runs per step |
 | `load_steps` | `[1, 10, 100, 1000]` | Client counts; saved by `deploy`, so changing them needs a new deploy |
 | `step_run.before_window_s` | `60` | Recording time before load starts |
-| `step_run.max_cooldown_s` | `2700` | Longest cool-down before the step ends anyway |
+| `step_run.max_cooldown_s` | `1800` | Longest cool-down before the step ends anyway |
 | `step_run.after_step_wait_s` | `60` | Wait before the after-step fetch; only when the host has after-step fetchers |
 | `step_run.after_all_steps_wait_s` | `900` | How long `after-all-steps` waits after the last step ended (it waits only what is left), in `run` and by hand; skipped when the host has no after-all-steps fetchers. Set it to at least the slowest fetcher's data delay |
 | `step_run.client_timeout_s` | `300` | A request with no reply by then is a timeout |

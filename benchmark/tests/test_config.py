@@ -133,8 +133,8 @@ def test_host_settings_accept_any_key_and_override_max_cooldown():
     config = BenchConfig.model_validate({**REQUIRED, "host_settings": {"lambda": {"anything": "x", "max_cooldown_s": 60}, "ecs": {"other": 1}}})
     assert config.host_settings["lambda"].model_extra == {"anything": "x"}
     assert config.max_cooldown_for("lambda") == 60
-    assert config.max_cooldown_for("ecs") == 2700
-    assert config.max_cooldown_for("unknown") == 2700
+    assert config.max_cooldown_for("ecs") == 1800
+    assert config.max_cooldown_for("unknown") == 1800
 
 
 def test_poll_interval_for():
