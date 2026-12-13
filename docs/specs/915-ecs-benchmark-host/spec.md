@@ -84,8 +84,10 @@ The design names every file in this tree except `tests/deploy/test_ecs_terraform
 - Both get the one-line comment `# copy the service's tags (and the provider's default_tags) onto each task, so its
   cost carries them`.
 - `README.md` of the module: one line under the ECS services saying tasks carry their service's tags.
-- `changelog.d/915.changed.md`: "The containerized AWS module's ECS services copy their tags onto their tasks
-  (`propagate_tags = "SERVICE"`), so tag-based cost reports include Fargate tasks."
+- `changelog.d/915.changed.md`: "Terraform (`ak-aws` containerized): both ECS services set `propagate_tags =
+  "SERVICE"`, so their tasks carry the service's tags and tag-based cost reports include Fargate tasks. On the next
+  `terraform apply` the REST service rolls its tasks; agent runner tasks get the tags as they are replaced." (The
+  upstream service module defaults `force_new_deployment = true`; the agent runner's own `aws_ecs_service` doesn't.)
 
 Nothing else in `ak-deployment/` changes.
 
