@@ -300,9 +300,10 @@ class SystemRoutesHandler(LambdaWSHandler):
         Check if queue mode is enabled (queues are configured).
 
         :param: None
-        :return: True if both input and output queues are configured
+        :return: True if an input queue URL is configured
         """
-        return self._config.execution.queues.input.url is not None
+        # An empty URL is no queue, as on the REST Lambda router: queue mode would refuse every frame with a 400.
+        return bool(self._config.execution.queues.input.url)
 
     def get_routes(self) -> dict[str, Callable[[dict[str, Any], Any], Any]]:
         """

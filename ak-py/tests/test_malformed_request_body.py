@@ -154,6 +154,12 @@ class TestWebSocketLambda:
         chunk = handler.broadcast.call_args.kwargs["message"]
         assert (chunk["error"], chunk["done"], chunk["session_id"]) == ("session_id is required", True, "s1")
 
+    @pytest.mark.parametrize("url", [None, ""])
+    def test_an_unset_input_queue_url_is_direct_mode_not_a_400(self, config, url):
+        config.execution.queues.input.url = url
+
+        assert _system_routes_handler()._get_chat_handler_by_mode().__name__ == "_handle_direct_chat"
+
     @pytest.mark.parametrize("method", WS_HANDLERS)
     def test_a_server_fault_is_still_a_500(self, method):
         handler = _system_routes_handler()
