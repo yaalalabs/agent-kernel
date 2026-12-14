@@ -116,7 +116,8 @@ description in `_CostGatewayConfig` (`core/config.py`).
 ### 3. Configuration
 
 Reuse `cost.gateway`: `base_url`, `admin_url` (when the admin API is on another address) and the admin key
-(`admin_key`, else the secret `admin_key_key` names). Add a field only when the gateway cannot work without it, and
+(`admin_key`, else the secret `admin_key_key` names). A gateway whose admin API takes no credential sets
+`takes_admin_key = False`, as `AgentgatewayGateway` does: no admin key is then read or sent. Add a field only when the gateway cannot work without it, and
 raise `AKConfigError` from `__init__` for an unusable combination (`AgentgatewayGateway` refuses an empty
 `admin_url`). A new secret goes through `SecretManager`, never `os.environ`.
 
@@ -125,7 +126,8 @@ raise `AKConfigError` from `__init__` for an unusable combination (`Agentgateway
 - **`tests/test_cost_gateway_<name>.py`**: the adapter over an `httpx.MockTransport` that replays the shapes you
   recorded (see `test_cost_gateway_agentgateway.py`'s fake). Subclass `LLMGatewayContract` (`cost/testing.py`)
   with the `gateway`, `refusal` (a recorded refusal as the SDK raises it), `usage_query`, `failing_gateway` and
-  `live_keys` fixtures, then add the adapter's own cases: re-sends, duplicates, rotated keys, row mapping, paging,
+  `live_keys` fixtures, and `usage_request_ids` (the request ids `usage_query`'s pages return, in order) where the
+  rows are known, then add the adapter's own cases: re-sends, duplicates, rotated keys, row mapping, paging,
   `startup_check`.
 - **`tests/test_cost_<name>_live.py`**: the same contract against the real gateway, skipped unless
   `AK_TEST_<NAME>_URL` (and what else it needs) is set, as `test_cost_litellm_live.py` does.

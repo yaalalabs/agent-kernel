@@ -86,7 +86,8 @@ With a `cost` block, every model call OAK can reach is charged to the run's user
 
 - A binding holds no key: each call takes the user of the run in progress, so one model instance serves every user.
 - **OAK's values always win.** The user's key, the gateway's route and API base replace whatever the framework
-  passes, and a caller's `Authorization`, `api-key` or `x-api-key` header is dropped.
+  passes. A caller's `custom_llm_provider` is dropped, as is a caller's `Authorization`, `api-key` or `x-api-key`
+  header, or one named like OAK's attribution headers, in any case.
 - `client`, `fallbacks` and `model_list` are refused with `ValueError`: each would send the call around the gateway.
   `GatewayLiteLLMModel(client=...)` is refused for the same reason.
 - **A call outside any run, with no explicit `user_id`, is not sent** (`GatewayAttributionError`): no call goes
@@ -155,8 +156,8 @@ llm:
   needs no header.
 - **The header mapping:** OAK sends `x-ak-agent-id`, `x-ak-session-id` and `x-ak-request-id`; the snippet stores them
   as the agent, the session and `ak.request_id`.
-- **A private admin port:** anyone who can reach it can create or delete keys. It takes no credential, so leave
-  `cost.gateway.admin_key` empty.
+- **A private admin port:** anyone who can reach it can create or delete keys. It takes no credential: OAK sends none, and
+  ignores `cost.gateway.admin_key` with a warning, so leave it empty.
 - **Prices:** a USD budget counts only priced calls. Agentgateway prices from its model catalog, so a model it has no
   price for never uses up a budget.
 - **A call over a key's budget is refused with `429`** and `budget exceeded`. The budget window is rolling and aligned
