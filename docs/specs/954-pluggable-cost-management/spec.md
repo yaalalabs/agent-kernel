@@ -529,7 +529,8 @@ class GatewayLiteLLM:
 
 1. A non-empty `client`, `fallbacks` or `model_list` raises `ValueError` before anything is resolved: each would send
    the call around the gateway (a provider SDK client of the caller's, another deployment's base and key, or a direct
-   fallback after a gateway refusal). `None` and empty values are ignored, so a framework forwarding defaults works.
+   fallback after a gateway refusal). `None` and empty values are left out of the call (LiteLLM dispatches even
+   `model_list=[]`), so a framework forwarding defaults works. No key is looked up or created for a refused call.
 2. `attribution = AttributionResolver.current(user_id=user_id, session_id=session_id)`
 3. `api_key = manager.keys.key_for(attribution.user_id)`; `acall_kwargs` uses `akey_for`
 4. `model_str, api_base = gateway.route(model)`

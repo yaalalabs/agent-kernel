@@ -1,6 +1,7 @@
 """Cost management's REST routes (#954, spec.md "REST routes"), through RESTAPI.build_app with the static provider."""
 
 from datetime import UTC, datetime, timedelta
+from typing import Any, NoReturn
 
 import pytest
 from fastapi.testclient import TestClient
@@ -168,8 +169,8 @@ class TestBudgets:
         response = _put(api)
         assert (response.status_code, response.json()) == (500, {"error": "Internal server error"})
 
-    def test_a_stored_key_that_does_not_decrypt_is_a_bare_500(self, api, monkeypatch):
-        async def unreadable(*args, **kwargs):
+    def test_a_stored_key_that_does_not_decrypt_is_a_bare_500(self, api: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        async def unreadable(*args: Any, **kwargs: Any) -> NoReturn:
             raise CredentialError("stored credential could not be decrypted")
 
         monkeypatch.setattr(CostManager.get().keys, "akey_for", unreadable)

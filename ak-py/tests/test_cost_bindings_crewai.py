@@ -10,6 +10,7 @@ import contextvars
 import copy
 import subprocess
 import sys
+from typing import Any
 
 import pytest
 
@@ -130,21 +131,23 @@ class Answer(BaseModel):
 class TestStructuredOutputIsRefused:
     """CrewAI sends structured output through instructor over litellm.completion itself, around the gateway (#954)."""
 
-    def test_a_response_model_call_is_refused_before_any_request(self, gateway_cost):
+    def test_a_response_model_call_is_refused_before_any_request(self, gateway_cost: Any) -> None:
         with pytest.raises(ValueError, match="structured output"):
             _as(ALICE, lambda: _llm().call(MESSAGES, response_model=Answer))
         assert gateway_cost.calls == [] and gateway_cost.key_of(ALICE_ID) is None
 
-    def test_the_async_call_too(self, gateway_cost):
+    def test_the_async_call_too(self, gateway_cost: Any) -> None:
         with pytest.raises(ValueError, match="structured output"):
             _as(ALICE, lambda: asyncio.run(_llm().acall(MESSAGES, response_model=Answer)))
         assert gateway_cost.calls == []
 
-    def test_a_plain_call_still_goes_through(self, gateway_cost):
+    def test_a_plain_call_still_goes_through(self, gateway_cost: Any) -> None:
         assert _as(ALICE, lambda: _llm().call(MESSAGES)) == "ok"
 
     @pytest.mark.parametrize("option", ["output_pydantic", "output_json"])
-    def test_a_module_asking_for_structured_output_with_cost_on_is_refused(self, gateway_cost, monkeypatch, option):
+    def test_a_module_asking_for_structured_output_with_cost_on_is_refused(
+        self, gateway_cost: Any, monkeypatch: pytest.MonkeyPatch, option: str
+    ) -> None:
         from agentkernel.core.config import AKConfig, _CostConfig
         from agentkernel.framework.crewai.crewai import CrewAIModule
 

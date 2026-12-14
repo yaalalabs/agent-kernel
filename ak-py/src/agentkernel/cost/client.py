@@ -66,19 +66,19 @@ class GatewayLiteLLM:
         The LiteLLM kwargs for one call, built from the run in progress (or the user and session named).
 
         :raises GatewayAttributionError: Outside a run, without an explicit ``user_id``.
+        :raises ValueError: If ``client``, ``fallbacks`` or ``model_list`` is given.
         """
+        kwargs = self._routable(kwargs)
         attribution = AttributionResolver.current(user_id=user_id, session_id=session_id)
         return self._build(attribution, self._manager.keys.key_for(attribution.user_id), model, kwargs)
 
     async def acall_kwargs(self, model: str, *, user_id: str | None = None, session_id: str | None = None, **kwargs: Any) -> dict[str, Any]:
         """``call_kwargs`` for async callers: a key not cached yet is provided on a worker thread."""
+        kwargs = self._routable(kwargs)
         attribution = AttributionResolver.current(user_id=user_id, session_id=session_id)
         return self._build(attribution, await self._manager.keys.akey_for(attribution.user_id), model, kwargs)
 
     def _build(self, attribution: Attribution, key: str, model: str, kwargs: dict[str, Any]) -> dict[str, Any]:
-        for name in self._ROUTING_KWARGS:
-            if kwargs.get(name):
-                raise ValueError(f"{name} can't be used with cost management: it would send the call around the LLM gateway")
         gateway = self._manager.gateway
         route, api_base = gateway.route(model)
         built = self._merged(dict(kwargs), gateway.attribution_body(attribution))
@@ -92,6 +92,19 @@ class GatewayLiteLLM:
         built.pop("base_url", None)
         built.update(model=route, api_key=key, api_base=api_base)
         return built
+
+    @classmethod
+    def _routable(cls, kwargs: dict[str, Any]) -> dict[str, Any]:
+        """
+        ``kwargs`` without an empty routing kwarg (LiteLLM dispatches even ``model_list=[]``); checked before any key is
+        looked up or created.
+
+        :raises ValueError: If ``client``, ``fallbacks`` or ``model_list`` is given.
+        """
+        for name in cls._ROUTING_KWARGS:
+            if kwargs.get(name):
+                raise ValueError(f"{name} can't be used with cost management: it would send the call around the LLM gateway")
+        return {name: value for name, value in kwargs.items() if name not in cls._ROUTING_KWARGS}
 
     @staticmethod
     def _without_credentials(headers: dict[str, Any]) -> dict[str, Any]:
@@ -114,7 +127,9 @@ class GatewayLiteLLM:
 
         :raises GatewayError: If the gateway refused the call: its status and its own message, the key redacted.
         :raises GatewayAttributionError: Outside a run, without an explicit ``user_id``.
+        :raises ValueError: If ``client``, ``fallbacks`` or ``model_list`` is given.
         """
+        kwargs = self._routable(kwargs)
         with require_extra("cost", "cost management"):
             import litellm
 
@@ -135,6 +150,7 @@ class GatewayLiteLLM:
 
     async def acompletion(self, model: str, messages: list, *, user_id: str | None = None, session_id: str | None = None, **kwargs: Any) -> Any:
         """``completion`` for async callers, through ``litellm.acompletion``."""
+        kwargs = self._routable(kwargs)
         with require_extra("cost", "cost management"):
             import litellm
 

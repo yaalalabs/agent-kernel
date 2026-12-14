@@ -44,7 +44,7 @@ class GatewayChatClient(FunctionInvocationLayer, ChatMiddlewareLayer, ChatTeleme
 
     OTEL_PROVIDER_NAME = "litellm"
 
-    def __init__(self, model: str, **kwargs: Any):
+    def __init__(self, model: str, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.model = model
 

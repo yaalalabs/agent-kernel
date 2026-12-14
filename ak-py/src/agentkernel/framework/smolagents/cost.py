@@ -20,7 +20,7 @@ class GatewayLiteLLMModel(LiteLLMModel):
     error whose text says 429 or rate limit is retried before it reaches the caller.
     """
 
-    def __init__(self, *args: Any, client: Any = None, **kwargs: Any):
+    def __init__(self, *args: Any, client: Any = None, **kwargs: Any) -> None:
         # smolagents uses a given client instead of create_client(), which would send calls around the gateway.
         if client is not None:
             raise ValueError("GatewayLiteLLMModel can't take a client: it would send the calls around the LLM gateway")

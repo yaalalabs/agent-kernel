@@ -78,9 +78,9 @@ class CostRESTRequestHandler(AuthorisedRESTRequestHandler):
                 raise HTTPException(status_code=400, detail=str(e))
             except GatewayAdminError:
                 return self._internal_error()
-            except CredentialError:
+            except CredentialError as e:
                 # A stored key that no longer decrypts (a wrong or rotated encryption key): logged, never shown.
-                self._log.exception(f"Budget change for user {change.user_id} failed: the stored key could not be read")
+                self._log.error(f"Budget change for user {change.user_id} failed: {type(e).__name__} reading the stored key")
                 return self._internal_error()
             return {"user_id": change.user_id, "max_budget": updated.max_budget, "duration": updated.duration}
 

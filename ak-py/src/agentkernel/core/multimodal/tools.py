@@ -88,7 +88,7 @@ def analyze_attachments(attachment_ids: list[str], prompt: str) -> str:
 
     except GatewayError as e:
         # The gateway's own reason (a budget refusal, say), already redacted, so the model can tell the user why.
-        _log.warning(f"The LLM gateway refused attachment analysis: {e.status_code} {e.message}")
+        _log.warning(f"The LLM gateway refused attachment analysis: {type(e).__name__} {e.status_code}")
         return f"Attachment analysis was refused by the LLM gateway ({e.status_code}): {e.message}"
     except Exception as e:
         _log.exception("Error analyzing attachments")

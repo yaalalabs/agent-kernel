@@ -95,7 +95,7 @@ class TestTheCallGoesThroughTheGateway:
     def test_the_client_is_the_stand_in(self):
         assert isinstance(_model().client, GatewayLiteLLMModule)
 
-    def test_a_client_of_its_own_is_refused(self):
+    def test_a_client_of_its_own_is_refused(self) -> None:
         with pytest.raises(ValueError, match="client"):
             GatewayLiteLLMModel(model_id="m", client=object())
 

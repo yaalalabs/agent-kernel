@@ -3,6 +3,7 @@ gateway refusals as GatewayError with the key redacted, and the first-call 401 r
 
 import asyncio
 import os
+from typing import Any
 
 import pytest
 
@@ -155,7 +156,7 @@ class TestCallKwargs:
         assert call["extra_headers"] == {"x-ak-session-id": "s1", "x-trace": "keep", "x-ak-request-id": "req-1"}
         assert call["metadata"] == {"ak": {"agent": "assistant", "extra": 1}, "tags": ["t"]}
 
-    def test_a_callers_credential_header_is_dropped_and_its_other_headers_kept(self, client, in_run):
+    def test_a_callers_credential_header_is_dropped_and_its_other_headers_kept(self, client: GatewayLiteLLM, in_run: None) -> None:
         call = client.call_kwargs(
             "m",
             headers={"Authorization": "Bearer other", "X-Api-Key": "other", "x-trace": "keep"},
@@ -168,14 +169,23 @@ class TestCallKwargs:
         "name, value",
         [("client", object()), ("fallbacks", [{"model": "openai/gpt-4o-mini", "api_key": "other"}]), ("model_list", [{"model_name": "m"}])],
     )
-    def test_a_kwarg_that_would_route_around_the_gateway_is_refused(self, client, recorder, in_run, name, value):
+    def test_a_kwarg_that_would_route_around_the_gateway_is_refused(
+        self, client: GatewayLiteLLM, manager: CostManager, recorder: _Recorder, in_run: None, name: str, value: Any
+    ) -> None:
         with pytest.raises(ValueError, match=name):
             client.completion("m", [], **{name: value})
-        assert recorder.calls == []
+        with pytest.raises(ValueError, match=name):
+            asyncio.run(client.acall_kwargs("m", **{name: value}))
+        # Refused before the key lookup: a new user gets no key for a call that was never going to be sent.
+        assert recorder.calls == [] and manager.keys.known_key(ALICE_ID) is None
 
     @pytest.mark.parametrize("name", ["client", "fallbacks", "model_list"])
-    def test_an_empty_routing_kwarg_is_ignored(self, client, in_run, name):
-        client.call_kwargs("m", **{name: None})
+    @pytest.mark.parametrize("empty", [None, []])
+    def test_an_empty_routing_kwarg_is_left_out_of_the_call(
+        self, client: GatewayLiteLLM, recorder: _Recorder, in_run: None, name: str, empty: list[Any] | None
+    ) -> None:
+        client.completion("m", [], **{name: empty})
+        assert name not in recorder.calls[0]
 
     def test_a_stream_asks_for_usage_and_keeps_the_callers_options(self, client, in_run):
         call = client.call_kwargs("m", stream=True, stream_options={"other": True})

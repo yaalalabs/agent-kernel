@@ -76,7 +76,7 @@ class TestTheCallGoesThroughTheGateway:
         assert second["messages"][-2]["content"] is None
 
     @pytest.mark.parametrize("mode", ["auto", "required"])
-    def test_allowed_tools_limits_the_tools_sent(self, mode):
+    def test_allowed_tools_limits_the_tools_sent(self, mode: str) -> None:
         @maf_tool
         def other(a: int) -> int:
             """Another tool."""
@@ -86,7 +86,7 @@ class TestTheCallGoesThroughTheGateway:
         assert [tool["function"]["name"] for tool in kwargs["tools"]] == ["add"]
         assert kwargs["tool_choice"] == mode and "allowed_tools" not in kwargs
 
-    def test_without_allowed_tools_every_tool_is_sent(self):
+    def test_without_allowed_tools_every_tool_is_sent(self) -> None:
         kwargs = GatewayChatClient._kwargs_of({"tools": [add, {"type": "function", "function": {"name": "raw"}}], "tool_choice": "auto"})
         assert [tool["function"]["name"] for tool in kwargs["tools"]] == ["add", "raw"]
 
