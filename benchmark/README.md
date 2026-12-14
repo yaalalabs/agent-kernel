@@ -78,7 +78,7 @@ The stages of a benchmark run, and the command that runs each (`run` chains 0–
 
 3. After all steps
    ▶ ak-bench after-all-steps --deployment D      (refused after teardown; can be run again: re-reads, replaces)
-   ├─ 3.1 Wait       what is left of after_all_steps_wait_s (900 s default; at least 300 s for Lambda and ECS) since the last step ended
+   ├─ 3.1 Wait       what is left of after_all_steps_wait_s (300 s default, the least Lambda and ECS need) since the last step ended
    │                 (since deploy_started if no step ran); in run and by hand; skipped without after_all_steps fetchers
    ├─ 3.2 Per step   each per-step fetcher over each step's [started, ended] → raw files in that step folder
    │                 (every fetcher writes its own <family>.<fetcher>.csv, e.g. resource-usage.aws.lambda_insights.csv; a re-run
@@ -180,7 +180,7 @@ key. Any key can also be set by an `AK_BENCH_`-prefixed environment variable, ne
 | `step_run.before_window_s` | `60` | Recording time before load starts |
 | `step_run.max_cooldown_s` | `1800` | Longest cool-down before the step ends anyway |
 | `step_run.after_step_wait_s` | `60` | Wait before the after-step fetch; only when the host has after-step fetchers |
-| `step_run.after_all_steps_wait_s` | `900` | How long `after-all-steps` waits after the last step ended (it waits only what is left), in `run` and by hand; skipped when the host has no after-all-steps fetchers. Set it to at least the slowest fetcher's data delay |
+| `step_run.after_all_steps_wait_s` | `300` | How long `after-all-steps` waits after the last step ended (it waits only what is left), in `run` and by hand; skipped when the host has no after-all-steps fetchers. Set it to at least the slowest fetcher's data delay |
 | `step_run.client_timeout_s` | `300` | A request with no reply by then is a timeout |
 | `step_run.throughput_latency_window_s` | **required** | Span of the throughput and latency columns in `per-time-window.csv` (Tx/s, Rx/s, errors, timeouts, latency percentiles); must be > 0. Fetcher readings don't use it. Renamed from `time_window_s`, which is now refused |
 | `step_run.cooldown_poll_interval_s` | `10` | Time between two cool-down polls |

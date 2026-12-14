@@ -412,7 +412,7 @@ later. On this host (fetchers moved to `after_all_steps` 2026-12-06, so a run wa
 
 - **Steps:** `sqs` during the step and in the cool-down check only. `after_step` is empty, so a step has no
   after-step wait: the next step starts right after the cool-down.
-- **After-all-steps:** waits what is left of `after_all_steps_wait_s` (default 900 s; Lambda runs use at least 300 s,
+- **After-all-steps:** waits what is left of `after_all_steps_wait_s` (default 300 s, the least Lambda runs need,
   set by the Logs Insights ingestion lag of the trace, `REPORT` and Lambda Insights lines the three fetchers read; no
   CloudWatch metric fetcher is bound) since the last step ended, then reads the
   trace, `aws.lambda_invocations` and `aws.lambda_insights` once per step, over that step's
