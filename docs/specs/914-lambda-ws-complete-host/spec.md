@@ -46,7 +46,7 @@ benchmark/
 │       ├── trace/cloudwatch_logs.py       # CloudWatchLogsTraceFetcher
 │       ├── scaling/
 │       │   ├── cloudwatch_metric.py       # CloudWatchMetricScalingInfoFetcher (not bound since 2026-12-09)
-│       │   ├── lambda_invocations.py      # LambdaInvocationsScalingInfoFetcher (START / END / REPORT / INIT_REPORT / INIT_START lines, bound 2026-12-09)
+│       │   ├── lambda_invocations.py      # LambdaInvocationsScalingInfoFetcher + LambdaLogStream (approximate worker counts from START / END / REPORT / INIT_REPORT / INIT_START lines per log stream, step only; bound 2026-12-09, rewritten 2026-12-14)
 │       │   └── lambda_log_streams.py      # LambdaLogStreamsScalingInfoFetcher (not bound)
 │       └── resources/
 │           ├── memory_bins.py             # MemoryBinsResourceFetcher (shared base of the two below)
@@ -673,7 +673,7 @@ filter `_aws.Timestamp` >= <start ms> and `_aws.Timestamp` < <end ms>
 clients = AwsClients()
 sqs = SqsQueueDepthFetcher(clients, settle_window_s=60)
 traces = CloudWatchLogsTraceFetcher(clients)
-invocations = LambdaInvocationsScalingInfoFetcher(clients)
+invocations = LambdaInvocationsScalingInfoFetcher(clients)  # approximate worker counts
 lambda_insights = LambdaInsightsResourceFetcher(clients)
 # Written, not bound (one fetcher per family): LambdaLogStreamsScalingInfoFetcher(clients) or
 # CloudWatchMetricScalingInfoFetcher(clients, "AWS/Lambda", "ConcurrentExecutions", "FunctionName") can replace
@@ -773,8 +773,8 @@ A `during_step` poll of `sqs` and the cool-down's `sqs` read can run at once; ev
 per-call state in locals only. `LogsInsights` / `MetricData` objects are created per `fetch()` call.
 
 **Per-operation cost:** `sqs` makes 2 `GetQueueAttributes` per poll (each `poll_interval_s`, default 5 s) and per
-cool-down poll. after-all-steps runs, per step, one Logs Insights query for traces, 3 for the START / END / REPORT lines (one per tier, read
-from `timeout_s` before the step; three lines per invocation, so a big step splits into many) and 1 for Lambda Insights
+cool-down poll. after-all-steps runs, per step, one Logs Insights query for traces, 3 for the START / END / REPORT lines (one per tier, over
+the step only; three lines per invocation, so a big step splits into many) and 1 for Lambda Insights
 (more when split), billed per GB scanned; the Lambda Insights one searches from the step's start to the time of the
 read, so an early step read at the end of the run scans the later steps' events too. Accepted: record and
 report only; the first-run check measures the trace split for the 1000 step.
@@ -798,7 +798,7 @@ returns them; `LogsInsights(poll_s=0)` in tests; the metric fetcher's clock thro
 | `tests/fetchers/aws/trace/test_aws_trace_cloudwatch_logs.py` | parsing via `TraceLine`, non-trace lines skipped, all log groups in one query, earliest stage kept for a repeated stage, line timestamp used (not `@timestamp`) |
 | `tests/fetchers/aws/scaling/test_aws_scaling_cloudwatch_metric.py` | period-end `ts`; missing minute → 0 once older than `metric_delay_s`; newer minutes left out; short read moved back; idle lookback → zeros; one query per tier with `FunctionName`; a datapoint off the grid raises; empty `resources` → no samples and no call; `name == "aws.cloudwatch_metric.ConcurrentExecutions"`; `is_settled` through the base; an old step read at the end of the run has every minute known |
 | `tests/fetchers/aws/scaling/test_aws_scaling_lambda_log_streams.py` | rows per bin = running count; the same missing-period cases with `log_delay_s`; `period_s=120` queries `bin(2m)`; a bin off the grid raises; `period_s` 30, 90 and 3660 refused |
-| `tests/fetchers/aws/scaling/test_aws_scaling_lambda_invocations.py` | query over `[start − timeout_s, min(end + timeout_s, now))` per tier; a line without its pair → one error per request id, not for an END before the step, a START at or after its end, or a START whose END may still come; START / END paired by id; a START before the step counts from its start; a cold start opens at END − Duration − Init Duration, an init timeout also minus its INIT_REPORT on the same log stream (`Phase: invoke` skipped); END without REPORT → error, counted from START; INIT_REPORT without a later REPORT → error; with no END read, a START opens at its INIT_START when that is at most 12 s before it (an init across the step end), else at START (a worker started ahead); an INIT_START with no START counted only within 12 s of the read end, never an error; an INIT_START between a START and its END (or its REPORT, when the END is lost) on the same log stream skipped (an init run again inside the request); a START with no END open to the end; non-matching rows skipped; no tiers → no call; `holds_value` set |
+| `tests/fetchers/aws/scaling/test_aws_scaling_lambda_invocations.py` | query over exactly `[start, end)` per tier, lines paired by request id inside each log stream; warm START to END; an END first on its stream from the step start, no error; a START with no END open to the step end, no error; an INIT_START with no START counted only within 12 s of the step end (older: a spare, no error); a lost END closed by its REPORT; zip and image cold starts from END − Duration − Init Duration; an init timeout adds its `Phase: init` INIT_REPORT to the stream's first REPORT; a failed init with no START from its init start when within `timeout_s` of the step end, else an error; `Phase: invoke` skipped; a spare used later from its START; with no REPORT read the first request opens at its INIT_START (≤ 12 s before it) or failed init start, else START; an init line after the stream's first request is not a new worker; END with no START mid-stream → error, counted only from its REPORT; START then another START → error, closed at the next; non-matching rows skipped, repeated lines widen; no tiers → no call; `holds_value` set |
 | `tests/fetchers/common/test_fetchers_common_open_spans.py` | no spans → 0 at start and end; overlapping spans; open before start or unseen; never closed; spans outside left out; close and open in the same millisecond → one sample, no dip |
 | `tests/fetchers/aws/resources/test_aws_resources_lambda_report_memory.py` | `mem_mb` = value ÷ 10⁶, `mem_pct` maths for max and avg, bin-end `ts`, worker = log stream, `fetch_and_store` writes `resource-usage.<fetcher>.csv` |
 | `tests/fetchers/aws/resources/test_aws_resources_lambda_insights.py` | per-stream grouping; `per_log_stream=False` drops `@logStream` from the query and gives `worker=None`; `function_name` → tier; no rows → empty; `ResourceNotFoundException` → empty; another `ClientError` raises |
