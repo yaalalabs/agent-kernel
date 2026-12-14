@@ -10,7 +10,6 @@ Order of work for [spec.md](spec.md) (requirements: [design.md](design.md)). Ite
 - [x] Iteration 2: `CostExplorerCostFetcher`, bound to `lambda` and `ecs`
 - [x] Iteration 3: Docs and changelog
 - [ ] Iteration 4: `post-run` on real deployments, R7
-- [ ] Iteration 5: Custom cost (scope to be agreed)
 
 ## Iteration 1: Module `propagate_tags`
 
@@ -67,7 +66,3 @@ Order of work for [spec.md](spec.md) (requirements: [design.md](design.md)). Ite
   1. `ak-bench post-run --deployment <id>` about a day after `finish`.
   2. Check `cost.aws.cost_explorer.csv` has an `Amazon Elastic Container Service` row (Fargate tagged through DD4).
 - **Verify:** the CSV and `graphs/cost-by-service.png` exist; the ECS row is non-zero.
-
-## Iteration 5: Custom cost
-
-- Scope to be agreed with the maintainer (issue #916), then designed here before it is built.

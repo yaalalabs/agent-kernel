@@ -2,7 +2,7 @@
 
 - **Issues:** #916 (sub-issue of #913)
 - **Status:** Draft. The billed cost sections below were written and approved under #914 (Lambda) and #915 (ECS),
-  then moved here unchanged; the custom cost part is still to be scoped.
+  then moved here unchanged.
 - **Readers:** the maintainer who approves it, then the agent that writes `spec.md` from it.
 
 Records what each benchmark run costs on AWS: the billed cost from Cost Explorer, read by `ak-bench post-run` about
@@ -101,16 +101,12 @@ resources are #914's and #915's.
 - [ ] `post-run` writes `cost.aws.cost_explorer.csv` for a torn-down `lambda` deployment and for a torn-down `ecs`
   deployment (with an `Amazon Elastic Container Service` row), and draws only the cost-by-service graph.
 - [ ] R7 answered: the tag reaches every billed resource, and Cost Explorer returns the cost of torn-down resources.
-- [ ] Custom cost scope agreed and implemented.
 - [ ] **Standard items:** tests; `make lint-check-all`; docs; dev skills; changelog.
 
 ## Non-goals
 
 - LLM token cost; cost per step (the AWS bill can't split steps).
-
-## Open questions
-
-- Custom cost implementation: scope to be defined (issue #916).
+- Any estimated cost (from prices × usage): the cost is only what Cost Explorer bills.
 
 ## Check on the first runs
 
