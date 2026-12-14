@@ -13,6 +13,8 @@ dependencies = ["agentkernel==0.10.2"]
 # request handler (Lambda) and the rest service (ECS) serve REST, so only they need FastAPI.
 rest_service = [
     "agentkernel[aws,api]",
+    # AK always registers the multipart chat route, whose Form/File params FastAPI checks for at startup
+    "python-multipart>=0.0.12,<0.1.0",
 ]
 request_handler = [
     "agentkernel[aws,api]",

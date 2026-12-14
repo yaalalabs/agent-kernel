@@ -21,7 +21,8 @@ under [deploy/](deploy/) packages and configures it.
 - **Dependencies:** one [pyproject.toml](pyproject.toml) extra per tier (`request_handler`, `agent_runner`,
   `response_handler`, `ws_connection_handler` for Lambda; `rest_service` and `agent_runner` for ECS), installed by the
   deployment folder with `uv export --extra <tier>`, like the examples. Only `agent_runner` has the `openai` extra,
-  and only `request_handler` and `rest_service` the `api` extra. Tests and
+  and only `request_handler` and `rest_service` the `api` extra; `rest_service` also adds `python-multipart`, which FastAPI
+  needs at startup for the multipart chat route AK always registers. Tests and
   local runs take `agentkernel` from this branch's `ak-py/`; a deployment takes the PyPI release pinned in `dependencies` (`agentkernel==<version>`; the path source ignores
   the pin), or with
   `--build-ak-local` from the `ak-py/` working tree.

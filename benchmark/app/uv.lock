@@ -172,6 +172,7 @@ response-handler = [
 ]
 rest-service = [
     { name = "agentkernel", extra = ["api", "aws"] },
+    { name = "python-multipart" },
 ]
 ws-connection-handler = [
     { name = "agentkernel", extra = ["aws"] },
@@ -192,6 +193,7 @@ requires-dist = [
     { name = "agentkernel", extras = ["aws", "api"], marker = "extra == 'request-handler'", editable = "../../ak-py" },
     { name = "agentkernel", extras = ["aws", "api"], marker = "extra == 'rest-service'", editable = "../../ak-py" },
     { name = "agentkernel", extras = ["aws", "openai"], marker = "extra == 'agent-runner'", editable = "../../ak-py" },
+    { name = "python-multipart", marker = "extra == 'rest-service'", specifier = ">=0.0.12,<0.1.0" },
 ]
 provides-extras = ["rest-service", "request-handler", "agent-runner", "response-handler", "ws-connection-handler"]
 
