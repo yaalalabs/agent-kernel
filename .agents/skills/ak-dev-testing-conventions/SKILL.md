@@ -32,7 +32,7 @@ addopts = "--cov=src --cov-report=term --cov-report=html --html=report.html"
 
 Tests live in `ak-py/tests/` and follow the naming convention `test_<module>.py`.
 
-Nine subsystems ship a **reusable contract suite** a new backend must be run against, rather than
+Ten subsystems ship a **reusable contract suite** a new backend must be run against, rather than
 per-backend assertions written from scratch: `QueueTransportContract` (`pipeline/testing.py`),
 `SandboxProviderContract` (`sandbox/testing.py`), `KnowledgeBaseContract` /
 `DocumentStoreContract` (`knowledgebase/testing.py`), `IdentityProviderContract` / `RoleMapperContract`
@@ -41,7 +41,9 @@ per-backend assertions written from scratch: `QueueTransportContract` (`pipeline
 (`identity/credential/testing.py`, #603), `TraceFetchContract` (`trace/testing.py`, for
 tracers that implement `BaseTrace.fetch_spans`), and `RealtimeRunnerContract` (`realtime/testing.py`: the
 `RealtimeRunner.connect` / `disconnect` rules over a fake native session; the OpenAI and ADK realtime test
-files subclass it).
+files subclass it), and cost management's `LLMGatewayContract` / `UserKeyStoreContract` /
+`BudgetChangeAuthorizerContract` (`cost/testing.py`, #954; the gateway suite also runs against the real gateways in
+`test_cost_litellm_live.py` and `test_cost_agentgateway_live.py`).
 Each ships next to the ABC it constrains, so a bring-your-own backend author can import and subclass
 it out of tree; the one exception is `AgentRegistryContract`, whose ABC lives in `core/registry.py`
 (a `Runtime` needs a registry with nothing configured) while the suite sits with the store-backed

@@ -99,6 +99,7 @@ Then take the file list from Step 1 and load every specialized skill whose paths
 | `identity/provider/` | `ak-dev-new-identity-provider` |
 | `identity/authz/` | `ak-dev-new-authorizer` |
 | `secret/` | `ak-dev-new-secret-provider` |
+| `cost/gateway/` | `ak-dev-new-llm-gateway` |
 | `test/core/evaluator/` | `ak-dev-new-evaluator-provider` |
 | `docs/` except `docs/specs/`, `README.md`, `ak-py/README.md`, deployment/example READMEs (repo root) | `ak-dev-sync-docs-from-branch`: use its docs-surface map, the React landing and features pages included |
 | `changelog.d/` (repo root) | `ak-dev-sync-changelog-from-branch` |

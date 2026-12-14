@@ -13,6 +13,9 @@ locals {
     var.dynamodb_thread_table_arn != null ? {
       AK_THREAD__DYNAMODB__TABLE_NAME = var.dynamodb_thread_table_name
     } : {},
+    var.dynamodb_cost_key_table_arn != null ? {
+      AK_COST__KEY_STORE__DYNAMODB__TABLE_NAME = var.dynamodb_cost_key_table_name
+    } : {},
     # Scheduling: the group/role/queue coordinates only. `schedule.provider.type` and
     # `schedule.store.type` are deliberately never injected — the application declares them in its
     # committed config.yaml, exactly like `thread.type`.
@@ -129,6 +132,25 @@ resource "aws_iam_policy" "dynamodb_thread_policy" {
         Resource = var.dynamodb_thread_table_arn
       }
     ]
+  })
+
+  tags = var.tags
+}
+
+# Cost management's user keys: the table check the driver makes on connect, a consistent read, a conditional put
+# and a delete, nothing else.
+resource "aws_iam_policy" "dynamodb_cost_key_policy" {
+  count       = var.create_dynamodb_cost_key_table == true ? 1 : 0
+  name        = "${var.prefix}-dynamodb-cost-key-policy"
+  description = "Policy for the DynamoDB table of cost management's user keys"
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["dynamodb:DescribeTable", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+      Resource = var.dynamodb_cost_key_table_arn
+    }]
   })
 
   tags = var.tags
@@ -376,6 +398,9 @@ module "ecs_service" {
     } : {},
     var.create_dynamodb_thread_table ? {
       DynamoDBThread = aws_iam_policy.dynamodb_thread_policy[0].arn
+    } : {},
+    var.create_dynamodb_cost_key_table ? {
+      DynamoDBCostKey = aws_iam_policy.dynamodb_cost_key_policy[0].arn
     } : {},
     var.create_dynamodb_schedule_table ? {
       DynamoDBSchedule = aws_iam_policy.dynamodb_schedule_policy[0].arn

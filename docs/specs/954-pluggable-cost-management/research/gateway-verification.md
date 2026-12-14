@@ -28,6 +28,7 @@ Every exchange was logged request and response in full. The excerpts below are t
 | 12 | Whether the admin API served with the UI sits behind its login | **Yes**, on the gateway port. The admin port itself has no authentication |
 | 13 | LiteLLM's 403 with `general_settings.disable_custom_api_keys` | **Not run.** The spec row rests on the source only (`key_management_endpoints.py:490-503`) |
 | 14 | What the SDK raises for a gateway refusal, which `error_from` reads | **Corrected**: the message is in `error.body["message"]`, not `error.response.json()` |
+| 15 | LiteLLM's refusal for a call over a **user's** budget, the budget Agent Kernel sets | **422** `ExceededBudget: User=<id> over budget. …`, not the 400 `Budget has been exceeded!` of a key's own budget (14) |
 
 ## LiteLLM
 
@@ -168,6 +169,7 @@ http://localhost:4000/ui`).
 Run on 2026-12-08 with the litellm 1.103.11 SDK in `ak-py/.venv`. `litellm.completion(model="litellm_proxy/gpt-4o-mini",
 api_base=<stub>, num_retries=0)` was sent to a local stub. The stub answered 400, 429 and 401, each time with LiteLLM's
 budget body `{"error":{"message":"Budget has been exceeded! …","type":"budget_exceeded","param":null,"code":"400"}}`.
+That body is a key's own budget. Agent Kernel puts the budget on the user, which the real proxy refuses with 422 (15).
 
 | Status | Raised | `status_code` | `.message` | `.response.json()` | `.body` |
 |---|---|---|---|---|---|
@@ -182,3 +184,25 @@ budget body `{"error":{"message":"Budget has been exceeded! …","type":"budget_
   `429 {"error":{"message":"budget exceeded","type":"rate_limit_error","code":"budget_exceeded"}}`, raised
   `litellm.RateLimitError` with `status_code` 429, `.message` `litellm.RateLimitError: RateLimitError: OpenAIException -
   budget exceeded` and `.body` the envelope's `error` object. Both gateways share the rule.
+
+## 15: LiteLLM's refusal for a user's budget
+
+Run on 2026-12-14 against the real proxy, `ghcr.io/berriai/litellm-database:v1.105.7` with Postgres 16 (the
+`examples/api/cost-litellm` stack), with no Agent Kernel in between. `/user/new {"user_id": "probe",
+"auto_create_key": false, "max_budget": 0.000001, "budget_duration": "30d"}`, then `/key/generate` for that user. The
+first call through the key was served; every later one answered:
+
+```
+422 application/json
+{"error":{"message":"ExceededBudget: User=probe over budget. Spend=1.3199999999999265e-05, Budget=1e-06","type":"budget_exceeded","param":null,"code":"422"}}
+```
+
+- This is the budget Agent Kernel sets (`create_user_key` and `update_budget` write `max_budget` on the user), so a
+  user over budget gets **422**. The 400 `Budget has been exceeded!` in 14 is a key's own budget, which Agent Kernel
+  never sets.
+- The message names the user id and the spend, never the key.
+- Through Agent Kernel the same refusal reached the caller as 422 with that message
+  (`examples/api/cost-litellm/app_test.py`, the exhausted-budget test). `error_from` reads it from the envelope as in
+  14, so nothing in the gateway depends on the status.
+- As on Agentgateway (10), the call that crosses the budget is served: the spend is checked before a call.
+

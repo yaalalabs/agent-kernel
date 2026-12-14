@@ -1,0 +1,51 @@
+# Agentgateway, the LLM gateway this example's agent calls through, and a mock upstream for its ak-mock model.
+# The app never holds the provider key: OPENAI_API_KEY goes to Agentgateway only, and Agentgateway calls OpenAI.
+# Not a production topology: a real deployment runs the gateway behind TLS, keeps the admin port on a private
+# network, and keeps the provider key in a secret store.
+
+services:
+  agentgateway:
+    # The version cost management's Agentgateway gateway was verified against.
+    image: ghcr.io/agentgateway/agentgateway:v1.8.1
+    container_name: ak-cost-agentgateway
+    command: ["-f", "/cfg/config.yaml"]
+    volumes:
+      - ./agentgateway.yaml:/cfg/config.yaml:ro
+      # Runtime keys, budget counters and the request log (SQLite: one gateway instance).
+      - agentgateway-data:/home/nonroot
+    environment:
+      # The provider key, for the gpt-4o-mini model. Empty is fine for the ak-mock model.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    # Every port is bound to loopback: the admin API (15000) has no authentication.
+    ports:
+      - "127.0.0.1:4000:4000"
+      - "127.0.0.1:15000:15000"
+      # Readiness probe (/healthz/ready). The image has no shell, so compose cannot health-check it;
+      # app_test.py polls this instead.
+      - "127.0.0.1:15021:15021"
+    # Agentgateway's own readiness says nothing about its upstream, so it starts once the mock answers.
+    depends_on:
+      mock-upstream:
+        condition: service_healthy
+
+  mock-upstream:
+    image: ghcr.io/berriai/litellm:v1.105.7
+    container_name: ak-cost-agentgateway-mock
+    command: ["--config", "/app/mock_upstream.yaml", "--port", "4000"]
+    volumes:
+      - ./mock_upstream.yaml:/app/mock_upstream.yaml:ro
+    environment:
+      # LiteLLM will not start without one; Agentgateway sends it as the ak-mock model's key (agentgateway.yaml).
+      LITELLM_MASTER_KEY: sk-ak-mock-upstream
+    # No published port: only Agentgateway calls it.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:4000/health/liveliness')"
+      interval: 3s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+volumes:
+  agentgateway-data:

@@ -102,6 +102,24 @@ variable "dynamodb_thread_table_name" {
   default     = null
 }
 
+variable "create_dynamodb_cost_key_table" {
+  type        = bool
+  description = "Grant access to the DynamoDB table for cost management's user keys"
+  default     = false
+}
+
+variable "dynamodb_cost_key_table_arn" {
+  type        = string
+  description = "ARN of the DynamoDB table for cost management's user keys"
+  default     = null
+}
+
+variable "dynamodb_cost_key_table_name" {
+  type        = string
+  description = "Name of the DynamoDB table for cost management's user keys"
+  default     = null
+}
+
 variable "enable_scheduling" {
   type        = bool
   description = "Whether the EventBridge Scheduler resources are provisioned"

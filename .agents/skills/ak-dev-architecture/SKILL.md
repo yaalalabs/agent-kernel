@@ -75,6 +75,7 @@ The rest of this skill is in `references/`, beside this file, one file per area.
 | `realtime.md` | *Realtime Voice* | `realtime/` or `integration/livekit/` |
 | `scheduling.md` | *Scheduling* | `schedule/` |
 | `secrets.md` | *Secret Resolution* | `secret/` |
+| `cost.md` | *Cost Management*: the LLM gateway seam, per-user keys and budgets, the gateway client and the framework bindings | `cost/`, a `framework/<fw>/cost.py` binding, or an LLM call OAK makes itself |
 | `identity.md` | *Identity and Access*: identity providers, the access gate, authorization, tool gates, credentials, the agent registry | `identity/`, or authentication or authorization on any surface |
 | `knowledge-bases.md` | *Knowledge Bases* | `knowledgebase/` |
 | `sandbox.md` | *Sandbox* | `sandbox/` |

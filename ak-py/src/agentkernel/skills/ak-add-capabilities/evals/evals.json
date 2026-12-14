@@ -755,6 +755,21 @@
       "must_not_contain": [
         "ttl:"
       ]
+    },
+    {
+      "id": "cap-cost-management",
+      "name": "Charge each user's model calls to their own key and budget through an LLM gateway",
+      "input": "I run OpenAI Agents SDK agents behind a LiteLLM proxy. How do I give every user their own budget and let my ops team change it?",
+      "expected_outputs": [
+        "cost:",
+        "type: litellm",
+        "GatewayLitellmModel",
+        "BudgetChangeAuthorizer",
+        "CostRESTRequestHandler"
+      ],
+      "must_not_contain": [
+        "fallbacks="
+      ]
     }
   ]
 }

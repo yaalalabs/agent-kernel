@@ -254,6 +254,35 @@ def _push_auth_token(monkeypatch) -> str | None:
     return push_auth_token(AKConfig.get())
 
 
+def _cost_gateway_admin_key(monkeypatch) -> str:
+    from agentkernel.cost.gateway.litellm import LiteLLMGateway
+
+    gateway = LiteLLMGateway(AKConfig.get().cost.gateway)
+    try:
+        return gateway._admin_key
+    finally:
+        gateway.close()
+
+
+def _cost_key_encryption_key(monkeypatch) -> str:
+    """The value the key store's cipher is built from. The test values are not 32-byte keys, so the decode is recorded
+    in place of run."""
+    from agentkernel.cost.keys.store import UserKeyStoreFactory
+    from agentkernel.identity.credential import store as credential_store
+
+    decoded: list[str] = []
+
+    class _Recorder:
+        @staticmethod
+        def b64decode(value, **kwargs):
+            decoded.append(value.rstrip("="))
+            return bytes(credential_store.CredentialCipher.KEY_BYTES)
+
+    monkeypatch.setattr(credential_store, "base64", _Recorder)
+    UserKeyStoreFactory.create(AKConfig.get().cost.key_store)
+    return decoded[0]
+
+
 @dataclass
 class Consumer:
     key: str
@@ -272,6 +301,8 @@ _WHATSAPP = {"AK_WHATSAPP__ACCESS_TOKEN": SIBLING_VALUE, "AK_WHATSAPP__VERIFY_TO
 _MESSENGER = {"AK_MESSENGER__ACCESS_TOKEN": SIBLING_VALUE, "AK_MESSENGER__VERIFY_TOKEN": SIBLING_VALUE, "AK_MESSENGER__APP_SECRET": SIBLING_VALUE}
 _INSTAGRAM = {"AK_INSTAGRAM__ACCESS_TOKEN": SIBLING_VALUE, "AK_INSTAGRAM__VERIFY_TOKEN": SIBLING_VALUE, "AK_INSTAGRAM__APP_SECRET": SIBLING_VALUE}
 _LIVEKIT = {"AK_LIVEKIT__API_KEY": SIBLING_VALUE, "AK_LIVEKIT__API_SECRET": SIBLING_VALUE}
+# The least `cost` block that loads: a gateway, with no admin key of its own set.
+_COST = {"AK_COST__GATEWAY__TYPE": "litellm", "AK_COST__GATEWAY__BASE_URL": "http://litellm.localhost:4000"}
 
 
 def _without(siblings: dict[str, str], key: str) -> dict[str, str]:
@@ -319,6 +350,13 @@ CONSUMERS = [
     Consumer("AK_LIVEKIT__API_SECRET", _livekit_lifecycle("_api_secret"), _without(_LIVEKIT, "AK_LIVEKIT__API_SECRET")),
     Consumer("AK_WEBSOCKET_API__PUSH_AUTH_TOKEN", _push_auth_token),
     Consumer("OPENAI_API_KEY", _openai_realtime),
+    Consumer("LLM_GATEWAY_ADMIN_KEY", _cost_gateway_admin_key, _COST, "AK_COST__GATEWAY__ADMIN_KEY_KEY"),
+    Consumer(
+        "COST_KEY_ENCRYPTION_KEY",
+        _cost_key_encryption_key,
+        {**_COST, "AK_COST__KEY_STORE__ENCRYPTION_KEY": "COST_KEY_ENCRYPTION_KEY"},
+        "AK_COST__KEY_STORE__ENCRYPTION_KEY",
+    ),
 ]
 
 

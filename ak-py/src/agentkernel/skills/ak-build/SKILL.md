@@ -564,6 +564,7 @@ curl -X POST http://localhost:8000/run \
 | **Env var nesting** | Use `__` (double underscore) as the nested delimiter: `AK_REDIS__URL`, `AK_WHATSAPP__ACCESS_TOKEN`. |
 | **Single Module** | Only one Module instance per framework. Add new agents to the existing Module's agent list. |
 | **Single `bind()`** | Add new tools to the existing `ToolBuilder.bind()` call for that agent. Don't create a second one. |
+| **Cost management (`cost` block)** | Build each new agent's model with its framework's binding (`GatewayLitellmModel`, `GatewayLiteLLMClient`, `GatewayChatClient`, `GatewayLiteLLMModel`, `GatewayCrewLLM`, `GatewayChatLiteLLM`) instead of the plain model shown above. A model built without it goes around the gateway: its calls are not metered or budgeted. See the `ak-add-capabilities` skill's Cost Management section. |
 
 ---
 
@@ -572,7 +573,7 @@ curl -X POST http://localhost:8000/run \
 Now that you've added new tools and agents to your project, here are natural next steps:
 
 - **Add more tools & agents** → Use this `ak-build` skill again (it's meant to be used repeatedly)
-- **Add guardrails, tracing, or sessions** → Use the `ak-add-capabilities` skill to add input/output guardrails (OpenAI, Bedrock, Walled AI), observability tracing (Langfuse, OpenLLMetry, Logfire, CloudWatch), session persistence (Redis, DynamoDB, Cosmos DB), MCP server, A2A protocol, custom hooks, or multimodal support
+- **Add guardrails, tracing, or sessions** → Use the `ak-add-capabilities` skill to add input/output guardrails (OpenAI, Bedrock, Walled AI), observability tracing (Langfuse, OpenLLMetry, Logfire, CloudWatch), session persistence (Redis, DynamoDB, Cosmos DB), MCP server, A2A protocol, custom hooks, multimodal support, or cost management
 - **Connect a messaging platform** → Use the `ak-add-integration` skill to add Slack, WhatsApp, Messenger, Instagram, Telegram, or Gmail
 - **Deploy to cloud** → Use the `ak-cloud-deploy` skill to deploy to AWS Lambda, AWS ECS/Fargate, Azure Functions, or Azure Container Apps with Terraform
 - **Set up testing** → Use the `ak-test` skill to configure test modes (score, llm, fallback), write agent tests, and debug common issues

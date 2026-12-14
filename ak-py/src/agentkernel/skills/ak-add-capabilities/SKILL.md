@@ -57,6 +57,7 @@ Which capability would you like to add?
 15. **A2UI** — Let an agent answer with an interface instead of prose: its JSON reply is labelled so the client receives a document, not a string
 16. **Identity** - Authenticate callers through a configured identity provider (static credentials, any OIDC issuer such as Auth0, Keycloak or Okta, Amazon Cognito, Microsoft Entra ID, Firebase, or your own) and read the caller as a `Principal` in tools and hooks; an optional `authorization` block then grants principals a level on agents, so each caller runs and is listed only the agents it may, with the grants written in configuration or held by a policy engine (Casbin, OpenFGA, or an AuthZEN decision point such as Cerbos); and a tool can call another service as the caller, with a token exchanged for it at the authorization server (OAuth 2.0 Token Exchange)
 17. **Agent Registry** - Describe each agent for the catalog (`GET /api/v1/agents`), A2A cards and MCP tools, choose the surfaces it is served on, and share the registry between processes (Redis, Valkey or DynamoDB)
+18. **Cost Management** - Send every model call through an LLM gateway (LiteLLM Proxy or Agentgateway) as the calling user, with a key and budget per user, budget changes through your own rule, and each user's usage read back over `/api/v1/cost`
 
 ### Step 3: Generate Changes
 
@@ -1421,6 +1422,99 @@ task's `last_error` says why (`Agent 'reports' not found`) until the next occurr
 Read it back with `GET /api/v1/schedules/{task_id}`.
 
 See `examples/api/schedule-openai`.
+
+---
+
+#### Cost Management
+
+**What it does:** Sends every model call through an LLM gateway as the user who asked for it. OAK creates
+each user's key at the gateway (on their first call or first budget change), keeps it encrypted, and sends
+it on their calls; nobody else ever holds it. The gateway enforces each user's budget, and a call over it
+reaches the caller with the gateway's own status and message. A `cost` block enables it; without one
+nothing changes.
+
+**Ask:** Which gateway — LiteLLM Proxy (`litellm`) or Agentgateway (`agentgateway`)? Which framework is the
+agent built on (it picks the binding)? Who may change budgets? Where are keys kept — in memory (one process,
+development) or Redis, Valkey or DynamoDB (shared, needs an encryption key)?
+
+1. Update `pyproject.toml`: add the `cost` extra, e.g. `"agentkernel[openai,api,cost]"`.
+
+2. Add to `config.yaml`:
+```yaml
+cost:
+  gateway:
+    type: litellm                 # or agentgateway (then also admin_url: http://agentgateway:15000)
+    base_url: http://localhost:4000
+    # LiteLLM's master key is read from the secret LLM_GATEWAY_ADMIN_KEY (cost.gateway.admin_key_key)
+  budget:
+    default:                      # every new user's budget
+      max_budget: 1
+      duration: 30d               # LiteLLM: 30d, 1mo; Agentgateway: 720h, 30d
+    authorizer: budget_rules.OpsCanSetBudgets   # without one, every budget change is refused
+  key_store:
+    type: in_memory               # redis | valkey | dynamodb need encryption_key: <secret name>
+identity:                         # the routes need an identity block; every user is charged as issuer|subject
+  provider:
+    type: static
+    static:
+      principals:
+        ALICE_TOKEN: {subject: alice, groups: [ops]}
+```
+
+3. Build the agent's model with the binding for its framework (each call then uses the run's user):
+
+| Framework | Binding |
+|---|---|
+| OpenAI Agents SDK | `from agentkernel.openai import GatewayLitellmModel` → `Agent(model=GatewayLitellmModel("gpt-4o-mini"))` |
+| Google ADK | `from agentkernel.adk import GatewayLiteLLMClient` → `LiteLlm(model="gpt-4o-mini", llm_client=GatewayLiteLLMClient())` |
+| Microsoft Agent Framework | `from agentkernel.maf import GatewayChatClient` → `Agent(GatewayChatClient("gpt-4o-mini"), ...)` |
+| smolagents | `from agentkernel.smolagents import GatewayLiteLLMModel` → `GatewayLiteLLMModel(model_id="gpt-4o-mini")` |
+| CrewAI | `from agentkernel.crewai import GatewayCrewLLM` → `CrewAgent(llm=GatewayCrewLLM(model="gpt-4o-mini"), ...)` |
+| LangGraph | `from agentkernel.langgraph import GatewayChatLiteLLM` → `GatewayChatLiteLLM(model="gpt-4o-mini")` |
+| Your own code | `from agentkernel.cost import GatewayLiteLLM` → `GatewayLiteLLM().completion(model, messages)` |
+
+4. Write the budget rule (`budget_rules.py`):
+```python
+from agentkernel.core.model import Principal
+from agentkernel.cost import BudgetChange, BudgetChangeAuthorizer
+from agentkernel.identity import Decision
+
+
+class OpsCanSetBudgets(BudgetChangeAuthorizer):
+    async def authorize(self, principal: Principal, change: BudgetChange) -> Decision:
+        if "ops" not in principal.groups:
+            return Decision(allowed=False, reason="Only the ops group may change budgets")
+        return Decision(allowed=True)
+```
+
+5. Mount the routes (nothing mounts them from config):
+```python
+from agentkernel.api import RESTAPI, AgentRESTRequestHandler
+from agentkernel.cost import CostRESTRequestHandler
+
+RESTAPI.run(handlers=[AgentRESTRequestHandler(), CostRESTRequestHandler()])
+```
+
+```bash
+# Change bob's budget (through the rule); creates his key if he has none
+curl -X PUT localhost:8000/api/v1/cost/budgets -H "Authorization: Bearer $ALICE_TOKEN" \
+  -H "Content-Type: application/json" -d '{"user_id": "static|bob", "max_budget": 5, "duration": "30d"}'
+# The caller's own usage (this month by default; session_id, request_id, start, end, limit, cursor)
+curl localhost:8000/api/v1/cost/usage -H "Authorization: Bearer $BOB_TOKEN"
+```
+
+**Gotchas:**
+- Only calls through `GatewayLiteLLM` or a binding are metered and budgeted. A model built without the
+  binding, or a direct `litellm`, `openai` or provider-SDK call, goes around the gateway: no user key, no budget.
+- Do not pass `client`, `fallbacks` or `model_list` to a gateway call: each is refused with `ValueError`,
+  since it would send the call around the gateway. A caller's `Authorization` header is dropped.
+- CrewAI structured output (`output_pydantic`, `output_json`) is refused with cost on: CrewAI sends it
+  around the gateway. Pydantic AI and the Claude Agent SDK have no binding.
+- A call outside any run, with no explicit `user_id`, is not sent (`GatewayAttributionError`).
+- LiteLLM refuses a user over budget with 422, Agentgateway with 429. Agentgateway only counts priced
+  models toward a USD budget, and its admin port takes no credential: keep it private.
+
+See the docs page "Cost Management", `examples/api/cost-litellm` and `examples/api/cost-agentgateway`.
 
 ---
 

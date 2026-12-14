@@ -1,0 +1,42 @@
+# Cost management: every model call goes through the LiteLLM proxy as the caller's own user, with that
+# user's own key and budget.
+cost:
+  gateway:
+    type: litellm
+    base_url: http://localhost:4000
+    # The proxy's master key is not written here: it is read from the secret LLM_GATEWAY_ADMIN_KEY (the
+    # default admin_key_key), an environment variable by default. Agent Kernel uses it to create each user's
+    # key and to read usage and budgets.
+  budget:
+    # Each new user's key is created with this budget. LiteLLM writes durations as 30d, 1mo, ...
+    default:
+      max_budget: 1
+      duration: 30d
+    # Who may change a budget: the rule in budget_rules.py. Without one, every change is refused.
+    authorizer: budget_rules.OpsCanSetBudgets
+  # Where each user's gateway key is kept. in_memory suits one process and runs without encryption (it warns);
+  # the shared stores (redis, valkey, dynamodb) require key_store.encryption_key.
+  key_store:
+    type: in_memory
+
+# Who may call. on_behalf.OnBehalfProvider is the static provider plus one thing: a caller in the `apps` group may
+# send `X-On-Behalf-Of: <user>` to run as one of its own end users, charged as `end-users|<user>` with the app kept
+# as the actor. Everyone else is charged as `static|<subject>`. The credential values are the secrets named below
+# (ALICE_TOKEN, ...), from the environment by default. Alice is the admin: she is in `ops`, so the sample rule lets
+# her create and change budgets, her end users' included. The support app is in `apps` only: it acts for its users.
+identity:
+  provider:
+    type: on_behalf.OnBehalfProvider
+    static:
+      principals:
+        ALICE_TOKEN:
+          subject: alice
+          groups: [ops]
+        BOB_TOKEN:
+          subject: bob
+        CAROL_TOKEN:
+          subject: carol
+        APP_TOKEN:
+          subject: support-app
+          kind: service
+          groups: [apps]

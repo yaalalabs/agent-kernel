@@ -1,0 +1,8 @@
+# The mock upstream behind Agentgateway's ak-mock model: a LiteLLM proxy without a database that answers
+# gpt-4o-mini with a fixed reply and the usage of a real call, which Agentgateway prices.
+model_list:
+  - model_name: gpt-4o-mini
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: not-used
+      mock_response: pong

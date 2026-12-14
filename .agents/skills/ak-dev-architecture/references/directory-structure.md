@@ -39,6 +39,8 @@ ak-py/src/agentkernel/
 │   ├── pydanticai/          # Pydantic AI adapter
 │   ├── maf/                 # Microsoft Agent Framework adapter
 │   └── claude/              # Claude Agent SDK adapter (drives the Claude Code CLI; transcript kept on the AK session via the SDK SessionStore)
+│                            #   openai/, adk/, maf/, smolagents/, crewai/, langgraph/ each hold cost.py: the
+│                            #   cost-management binding (#954), exported lazily from the package and agentkernel/<fw>.py
 ├── a2ui/                    # A2UI labelling capability: A2UIPostHook (labels a parsed JSON reply
 │   │                        #   `application/a2ui+json`), NoOpA2UIPostHook, A2UIPostHookFactory.
 │   │                        #   A capability, not an integration — it adds no surface of its own,
@@ -162,6 +164,18 @@ ak-py/src/agentkernel/
 │   ├── providers/           # local_subprocess, docker, kubernetes, e2b, daytona, ec2_ssm, boxd;
 │   │                        #   process.py: ProcessKiller (env-marker kill for docker/kubernetes)
 │   └── broker/              # embedded, thread, queue flavors + BrokerWorkerCore + QueueBrokerWorker
+├── cost/                    # Cost management (#954): every model call through an LLM gateway as the run's user
+│   ├── model.py             # Budget, BudgetChange, Attribution, UserKey, KeyRecord, UsageQuery/UsageReport/ModelUsage, UsageCursor
+│   ├── errors.py            # UnsupportedCapabilityError, UsageRetrievalError, GatewayAttributionError
+│   ├── attribution.py       # AttributionResolver (user_id_of: issuer|subject; current(): the run in progress)
+│   ├── manager.py           # CostManager (process singleton: gateway, key store, key manager, authorizer)
+│   ├── client.py            # GatewayLiteLLM (the only gateway call path) + GatewayLiteLLMModule (litellm stand-in, rebound)
+│   ├── budget.py            # BudgetChangeAuthorizer ABC + BudgetChangeAuthorizerFactory (no built-in rule)
+│   ├── handler.py           # CostRESTRequestHandler (/api/v1/cost/budgets, /api/v1/cost/usage; lazily exported)
+│   ├── testing.py           # LLMGatewayContract, UserKeyStoreContract, BudgetChangeAuthorizerContract (BYO test suites)
+│   ├── gateway/             # LLMGateway ABC + factory (base.py), litellm.py, agentgateway.py
+│   └── keys/                # UserKeyStore ABC + factory (store.py), in_memory, redis_like/redis/valkey, dynamodb;
+│                            #   manager.py: UserKeyManager (get-or-create, pending/active, forget)
 ├── schedule/                # Scheduling capability (deferred + recurring chat execution)
 │   ├── model.py             # ScheduledTask, ScheduledTaskPage, ScheduleStatus, occurrence tokens
 │   ├── errors.py            # ScheduleError

@@ -163,6 +163,7 @@ skips creating that SG. Independent of each other.
 - `AK_WEBSOCKET_API__CHAT_ROUTE`, `AK_WEBSOCKET_API__ENDPOINT_URL`, `AK_WEBSOCKET_API__CONNECTION_TABLE__TABLE_NAME` (WebSocket mode only)
 - `AK_SCHEDULE__PROVIDER__EVENTBRIDGE__GROUP_NAME`, `__ROLE_ARN`, `__QUEUE_ARN` (if `enable_scheduling`)
 - `AK_SCHEDULE__STORE__DYNAMODB__TABLE_NAME` (if `create_dynamodb_schedule_table`)
+- `AK_COST__KEY_STORE__DYNAMODB__TABLE_NAME` (if `create_dynamodb_cost_key_table`)
 
   > Terraform never injects `AK_SCHEDULE__PROVIDER__TYPE` or `AK_SCHEDULE__STORE__TYPE` — the
   > application declares `schedule.provider.type: eventbridge` and `schedule.store.type: dynamodb`
@@ -265,6 +266,7 @@ module uses the provided ID instead and skips creating one.
   makes the runner emit one Output Queue message per chunk instead of one full response)
 - `AK_SCHEDULE__PROVIDER__EVENTBRIDGE__GROUP_NAME`, `__ROLE_ARN`, `__QUEUE_ARN` (if `enable_scheduling`)
 - `AK_SCHEDULE__STORE__DYNAMODB__TABLE_NAME` (if `create_dynamodb_schedule_table`)
+- `AK_COST__KEY_STORE__DYNAMODB__TABLE_NAME` (if `create_dynamodb_cost_key_table`)
 
 **Auto Scaling Behavior**:
 When `scaling_config.enabled = true`:

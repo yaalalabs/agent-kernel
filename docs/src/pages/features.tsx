@@ -291,6 +291,14 @@ const STAGES: StageGroup[] = [
         guide: { label: 'Secret resolution', to: '/docs/advanced/secrets' },
       },
       {
+        title: 'Cost management',
+        summary:
+          'Every model call goes through an LLM gateway as the user who asked for it, with a key and a budget of their own. A call over budget is refused by the gateway, and each user reads their own usage back.',
+        points: ['LiteLLM Proxy or Agentgateway, or your own gateway', 'Budget changes through a rule you write'],
+        // Drop `next` once the page ships in a release.
+        guide: { label: 'Cost management', to: '/docs/next/advanced/cost' },
+      },
+      {
         title: 'Human in the loop',
         summary:
           "A run can pause for a person's decision and continue from the answer minutes or hours later, on whichever replica receives it.",

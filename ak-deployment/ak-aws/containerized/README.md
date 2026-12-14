@@ -436,6 +436,43 @@ create_dynamodb_schedule_table = true
 - See the [scheduling guide](https://kernel.yaala.ai/docs/advanced/scheduling) for the application
   side.
 
+### Cost management
+
+| Variable | Description | Type | Default | Required |
+|---|---|---|---|---|
+| `create_dynamodb_cost_key_table` | Create the DynamoDB table cost management keeps users' gateway keys in (partition `user_key`, no sort key, no TTL), grant the REST service and, when `queue_mode = true`, the agent runner access to it, and inject its generated name as `AK_COST__KEY_STORE__DYNAMODB__TABLE_NAME`. **Requires a `cost` block in `config.yaml`** (below). | `bool` | `false` | no |
+
+```hcl
+create_dynamodb_cost_key_table = true
+ssm_enabled                    = true # the gateway admin key and the encryption key resolve from SSM
+```
+
+- The application declares the rest in its committed `config.yaml`; Terraform never injects
+  `AK_COST__KEY_STORE__TYPE` or the gateway settings:
+
+  ```yaml
+  cost:
+    gateway:
+      type: litellm            # agentgateway also needs admin_url
+      base_url: https://gateway.internal:4000
+      # admin_key left empty: read from the secret named by admin_key_key (LLM_GATEWAY_ADMIN_KEY)
+    key_store:
+      type: dynamodb
+      encryption_key: COST_KEY_ENCRYPTION_KEY   # the name of the secret holding the key
+  ```
+
+- **Turn the flag on only with that block.** The injected table name alone makes config loading fail
+  at startup with `cost.gateway Field required`.
+- The gateway admin key (LiteLLM's master key; Agentgateway takes none) and the encryption key are
+  read as secrets. With `ssm_enabled = true` and `secret.provider.type: aws_ssm`, create them
+  yourself as `SecureString` parameters: `/ak/<prefix>/llm_gateway_admin_key` and
+  `/ak/<prefix>/cost_key_encryption_key`. The encryption key is 32 random bytes, base64url-encoded.
+- The table holds one encrypted record per user (partition `user_key`, no sort key, no TTL), kept
+  until it is replaced. The tiers get `dynamodb:DescribeTable`, `GetItem`, `PutItem` and
+  `DeleteItem` on it only.
+- Deleting the table loses every stored key: each user gets a new key, and with it a new budget
+  counter at the gateway, on their next call. Point-in-time recovery is on.
+
 ## Deployment Modes
 
 | Name | Description | Type | Default | Required |

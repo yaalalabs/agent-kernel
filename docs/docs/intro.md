@@ -8,7 +8,7 @@ slug: /
 **The Operating System for Scalable & Compliant Enterprise AI Agents.**
 
 :::tip What's new
-Policy engines for authorization (Casbin, OpenFGA, AuthZEN) and token exchange for downstream calls are the latest additions.
+Cost management through an LLM gateway (per-user keys, budgets and usage) and policy engines for authorization (Casbin, OpenFGA, AuthZEN) are the latest additions.
 [See everything that is new](./whats-new.md).
 :::
 

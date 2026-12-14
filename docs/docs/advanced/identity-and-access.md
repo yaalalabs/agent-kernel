@@ -1266,6 +1266,7 @@ listings, at the cost of deciding tool by tool.
 | REST chat (`/api/v1/chat`, `/api/v1/chat-multipart`; SSE under `rest_streaming`) | `Authorization: Bearer` | Runs anonymous | `401` |
 | Conversation threads (`/api/v1/threads`, the thread chat routes) | `Authorization: Bearer` | `401 Authentication required`: a thread belongs to its principal and listing is scoped to the caller | `401` |
 | Scheduled tasks (`/api/v1/schedules`, a `schedule` block on a chat request) | `Authorization: Bearer` | `401` on the management routes; a chat request with a `schedule` block is `403` (scheduling requires an authenticated principal) | `401` |
+| Cost management (`/api/v1/cost/budgets`, `/api/v1/cost/usage`; [guide](cost.md)) | `Authorization: Bearer` | `401 Authentication required`: usage is the caller's own, and a budget change is decided for the caller | `401` |
 | WebSocket gateway (`/ws`: the Kubernetes gateway tier, a single-process websocket mode) | `?token=<credential>` on the handshake | The socket is accepted, then closed with code `1008` and the reason `Authentication token is required` | Closed with `1008` and `Authentication failed` |
 | AWS ECS WebSocket and the Lambda `$connect` | `?token=<credential>` on the handshake | The handshake is refused: `401 Authentication token is required` | `401 Authentication failed` |
 | AG-UI | `Authorization: Bearer` | `401`: AG-UI runs an agent on a caller's behalf | `401` |
@@ -1278,8 +1279,8 @@ listings, at the cost of deciding tool by tool.
 Two consequences for request bodies: `user_id` is not a request field any more (a body carrying it is a
 `400` with `user_id is not a request field; the acting user comes from the credential`), and the thread
 and schedule listings take no `user_id` query parameter: they return the caller's own records. Thread
-and task objects still report their owner in a `user_id` field. The thread and schedule handlers
-(`AgentThreadRequestHandler`, `ThreadRequestHandler`, `ScheduleRESTRequestHandler`) and
+and task objects still report their owner in a `user_id` field. The thread, schedule and cost handlers
+(`AgentThreadRequestHandler`, `ThreadRequestHandler`, `ScheduleRESTRequestHandler`, `CostRESTRequestHandler`) and
 `AGUIRequestHandler` take no arguments and refuse to construct without an `identity` block, as do the
 WebSocket modes.
 
