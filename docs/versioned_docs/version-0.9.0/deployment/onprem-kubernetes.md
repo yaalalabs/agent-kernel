@@ -12,7 +12,7 @@ dependencies of their official charts, and deployment flavors (dev, baremetal, A
 values files over one set of templates.
 
 The chart lives at
-[`ak-deployment/ak-k8s`](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-k8s)
+[`ak-deployment/ak-k8s`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-k8s)
 and is published as an OCI artifact.
 
 ## Topology
@@ -43,7 +43,7 @@ configuration, not code.
 ## Quick Start
 
 Build your application images (the
-[`examples/k8s/openai-queue-mode`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/k8s/openai-queue-mode)
+[`examples/k8s/openai-queue-mode`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/k8s/openai-queue-mode)
 example walks this end to end on k3d, microk8s, and k3s), load them into your cluster, then:
 
 ```bash
@@ -110,7 +110,7 @@ user's connections on whichever gateway pod holds them, and io/runner pods roll 
 dropping a single connection. See the
 [WebSocket delivery section of the Queue Mode Guide](../advanced/queue-mode-guide#websocket-delivery-on-the-pipeline-asyncstream)
 for the mechanism and the
-[chart README](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-k8s)
+[chart README](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-k8s)
 for the values.
 
 ## Sandbox Worker Tier
@@ -127,7 +127,7 @@ The tier also installs **standalone**: when the rest of Agent Kernel runs outsid
 (Lambda mode, ECS), disable `ioHandler` and `agentRunner` and this chart deploys only the
 sandbox worker; the agent side and the worker then meet solely on the shared sandbox queues
 and response store. See the
-[chart README's sandbox worker section](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-k8s)
+[chart README's sandbox worker section](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-k8s)
 for the values and the agent-side mirror configuration.
 
 ## Autoscaling
@@ -144,11 +144,11 @@ Observability ships as documented recipes (kube-prometheus-stack, per-broker exp
 OpenTelemetry Collector funnel for the Langfuse/OpenLLMetry/Logfire tracing providers), not as
 chart dependencies. Air-gapped installs set one `global.imageRegistry` override and mirror the
 per-release `images.txt` manifest. Both are covered in the
-[chart README](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-k8s).
+[chart README](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-k8s).
 
 ## Next Steps
 
-- [The end-to-end example (k3d / microk8s / k3s)](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/k8s/openai-queue-mode)
-- [Chart README: values, prerequisites, flavors, publishing](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-k8s)
+- [The end-to-end example (k3d / microk8s / k3s)](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/k8s/openai-queue-mode)
+- [Chart README: values, prerequisites, flavors, publishing](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-k8s)
 - [Queue Mode Guide](../advanced/queue-mode-guide)
 - [Deployment Overview](./overview)

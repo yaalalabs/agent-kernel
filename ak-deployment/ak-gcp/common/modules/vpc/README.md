@@ -28,7 +28,7 @@ Perfect for serverless architectures, Cloud Functions requiring VPC access, Clou
 ```hcl
 module "vpc" {
   source = "../common/modules/vpc"
-  # source = "yaalalabs/ak-common/google//modules/vpc"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/vpc"  # uncomment for registry
 
   project_id          = "my-gcp-project"
   region              = "us-central1"
@@ -43,7 +43,7 @@ module "vpc" {
 ```hcl
 module "vpc" {
   source = "../common/modules/vpc"
-  # source = "yaalalabs/ak-common/google//modules/vpc"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/vpc"  # uncomment for registry
 
   project_id    = var.project_id
   region        = var.region
@@ -65,7 +65,7 @@ resource "google_vpc_access_connector" "connector" {
 ```hcl
 module "vpc" {
   source = "../common/modules/vpc"
-  # source = "yaalalabs/ak-common/google//modules/vpc"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/vpc"  # uncomment for registry
 
   project_id    = var.project_id
   region        = var.region
@@ -74,7 +74,7 @@ module "vpc" {
 
 module "redis" {
   source = "../common/modules/memorystore"
-  # source = "yaalalabs/ak-common/google//modules/memorystore"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/memorystore"  # uncomment for registry
 
   project_id    = var.project_id
   region        = var.region

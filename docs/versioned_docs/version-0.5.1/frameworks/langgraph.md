@@ -112,4 +112,4 @@ See [Tools](../core-concepts/tools) for the full guide on writing and binding to
 
 ## Example
 
-See [examples/cli/langgraph](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/langgraph) for complete examples.
+See [examples/cli/langgraph](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/langgraph) for complete examples.

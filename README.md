@@ -16,13 +16,13 @@
   <a href="https://pypi.org/project/agentkernel/"><img src="https://img.shields.io/pypi/v/agentkernel?style=flat-square&label=pypi&color=02284F" alt="PyPI version"></a>
   <a href="https://pypi.org/project/agentkernel/"><img src="https://img.shields.io/badge/python-3.12%20%7C%203.13-02284F?style=flat-square" alt="Python 3.12 and 3.13"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-02284F?style=flat-square" alt="License: Apache 2.0"></a>
-  <a href="https://github.com/yaalalabs/agent-kernel/actions/workflows/test.yaml"><img src="https://img.shields.io/github/actions/workflow/status/yaalalabs/agent-kernel/test.yaml?branch=develop&style=flat-square&label=tests" alt="Test workflow status"></a>
+  <a href="https://github.com/open-agent-kernel/agent-kernel/actions/workflows/test.yaml"><img src="https://img.shields.io/github/actions/workflow/status/open-agent-kernel/agent-kernel/test.yaml?branch=develop&style=flat-square&label=tests" alt="Test workflow status"></a>
   <a href="https://discord.gg/snrPzb46uu"><img src="https://img.shields.io/badge/discord-join-02284F?style=flat-square&logo=discord&logoColor=white" alt="Discord"></a>
-  <a href="https://kernel.yaala.ai/docs"><img src="https://img.shields.io/badge/docs-kernel.yaala.ai-02284F?style=flat-square" alt="Documentation"></a>
+  <a href="https://openagentkernel.ai/docs"><img src="https://img.shields.io/badge/docs-openagentkernel.ai-02284F?style=flat-square" alt="Documentation"></a>
 </p>
 
 <p align="center">
-  <a href="https://kernel.yaala.ai/docs">Documentation</a> ·
+  <a href="https://openagentkernel.ai/docs">Documentation</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#capabilities">Capabilities</a> ·
   <a href="#architecture">Architecture</a> ·
@@ -31,6 +31,9 @@
   <a href="#community-and-support">Community</a> ·
   <a href="#contributing">Contributing</a>
 </p>
+
+> OAK was previously called Agent Kernel. In December 2026 it moved to its own GitHub organization and to
+> `openagentkernel.ai`; old links and install coordinates keep working.
 
 ## Why OAK
 
@@ -47,7 +50,7 @@ OAK is not a replacement for your agent framework, and it is not another heavy a
 
 ## Quick start
 
-You need Python 3.12 or 3.13 and [uv](https://docs.astral.sh/uv/getting-started/installation/). This example uses the OpenAI Agents SDK. The [quick start guide](https://kernel.yaala.ai/docs/quick-start) has the same steps for every supported framework.
+You need Python 3.12 or 3.13 and [uv](https://docs.astral.sh/uv/getting-started/installation/). This example uses the OpenAI Agents SDK. The [quick start guide](https://openagentkernel.ai/docs/quick-start) has the same steps for every supported framework.
 
 ```bash
 uv init --python 3.12 my-agent
@@ -103,16 +106,16 @@ curl -X POST http://localhost:8000/api/v1/chat \
 
 ## Capabilities
 
-Every agent request passes through six stages, and each one is switched on with a few lines of configuration. The [features page](https://kernel.yaala.ai/features) covers them in depth.
+Every agent request passes through six stages, and each one is switched on with a few lines of configuration. The [features page](https://openagentkernel.ai/features) covers them in depth.
 
 | Stage | What OAK provides | Docs |
 |---|---|---|
-| **Build** | Adapters for OpenAI Agents SDK, LangGraph, CrewAI, Google ADK, Smolagents, Pydantic AI, Microsoft Agent Framework and Claude Agent SDK, including several in one runtime. Tools written once and bound to any framework, pre and post execution hooks, multi-agent patterns, and image and file input | [Frameworks](https://kernel.yaala.ai/docs/frameworks/overview), [Tools](https://kernel.yaala.ai/docs/core-concepts/tools), [Hooks](https://kernel.yaala.ai/docs/integrations/hooks), [Multi-agent](https://kernel.yaala.ai/docs/advanced/multi-agent), [Multimodal](https://kernel.yaala.ai/docs/advanced/multimodal) |
-| **Connect** | An interactive CLI, a REST API with SSE streaming and WebSocket delivery. An agent catalog, A2A cards and MCP tools built from one descriptor per agent. MCP and A2A servers, AG-UI event streaming and A2UI generative UI documents. Slack, WhatsApp, Microsoft Teams, Telegram, Gmail, Messenger and Instagram, plus LiveKit voice for OpenAI Agents SDK and Google ADK agents | [REST API](https://kernel.yaala.ai/docs/api/rest-api), [MCP](https://kernel.yaala.ai/docs/api/mcp-server), [A2A](https://kernel.yaala.ai/docs/api/a2a-server), [AG-UI](https://kernel.yaala.ai/docs/api/agui-server), [A2UI](https://kernel.yaala.ai/docs/advanced/a2ui), [Integrations](https://kernel.yaala.ai/docs/integrations/overview) |
-| **Remember** | Pluggable session stores, persistent conversation threads, and request-scoped and session-scoped caches. ChromaDB, Neo4j, Starburst Galaxy and Open Knowledge Format bundles behind one `KnowledgeBase` interface | [Sessions](https://kernel.yaala.ai/docs/core-concepts/session), [Memory backends](https://kernel.yaala.ai/docs/core-concepts/memory-backends), [Threads](https://kernel.yaala.ai/docs/advanced/threads), [Knowledge bases](https://kernel.yaala.ai/docs/advanced/knowledge-bases) |
-| **Guard** | Input and output guardrails, one identity provider for every surface, grants that decide which agents each caller may run and see and which of their tools, written in configuration or held by a policy engine you already run, the caller's token kept for the run and exchanged so a tool can call another service as them, secret resolution from a managed store, runs that pause for a person's approval or answer, and sandboxed code execution | [Guardrails](https://kernel.yaala.ai/docs/advanced/guardrails), [Identity](https://kernel.yaala.ai/docs/advanced/identity-and-access), [Secrets](https://kernel.yaala.ai/docs/advanced/secrets), [Human in the loop](https://kernel.yaala.ai/docs/advanced/human-in-the-loop), [Sandbox](https://kernel.yaala.ai/docs/advanced/sandbox) |
-| **Scale** | A queued pipeline for every chat request: in-process by default, and over SQS, Kafka, NATS JetStream, Google Cloud Pub/Sub or Azure Service Bus in distributed deployments. Serverless and containerized targets on AWS, Azure, GCP and Kubernetes, and deferred and recurring chats | [Queue mode](https://kernel.yaala.ai/docs/advanced/queue-mode-guide), [Deployment](https://kernel.yaala.ai/docs/deployment/overview), [Scheduling](https://kernel.yaala.ai/docs/advanced/scheduling) |
-| **Observe** | Tracing of agent runs, with LLM and tool calls where the framework supports it, in Langfuse, OpenLLMetry, Pydantic Logfire or AWS CloudWatch. A pytest-integrated test framework with score, LLM-judge and fallback comparison modes | [Traceability](https://kernel.yaala.ai/docs/advanced/traceability), [Testing](https://kernel.yaala.ai/docs/testing/overview) |
+| **Build** | Adapters for OpenAI Agents SDK, LangGraph, CrewAI, Google ADK, Smolagents, Pydantic AI, Microsoft Agent Framework and Claude Agent SDK, including several in one runtime. Tools written once and bound to any framework, pre and post execution hooks, multi-agent patterns, and image and file input | [Frameworks](https://openagentkernel.ai/docs/frameworks/overview), [Tools](https://openagentkernel.ai/docs/core-concepts/tools), [Hooks](https://openagentkernel.ai/docs/integrations/hooks), [Multi-agent](https://openagentkernel.ai/docs/advanced/multi-agent), [Multimodal](https://openagentkernel.ai/docs/advanced/multimodal) |
+| **Connect** | An interactive CLI, a REST API with SSE streaming and WebSocket delivery. An agent catalog, A2A cards and MCP tools built from one descriptor per agent. MCP and A2A servers, AG-UI event streaming and A2UI generative UI documents. Slack, WhatsApp, Microsoft Teams, Telegram, Gmail, Messenger and Instagram, plus LiveKit voice for OpenAI Agents SDK and Google ADK agents | [REST API](https://openagentkernel.ai/docs/api/rest-api), [MCP](https://openagentkernel.ai/docs/api/mcp-server), [A2A](https://openagentkernel.ai/docs/api/a2a-server), [AG-UI](https://openagentkernel.ai/docs/api/agui-server), [A2UI](https://openagentkernel.ai/docs/advanced/a2ui), [Integrations](https://openagentkernel.ai/docs/integrations/overview) |
+| **Remember** | Pluggable session stores, persistent conversation threads, and request-scoped and session-scoped caches. ChromaDB, Neo4j, Starburst Galaxy and Open Knowledge Format bundles behind one `KnowledgeBase` interface | [Sessions](https://openagentkernel.ai/docs/core-concepts/session), [Memory backends](https://openagentkernel.ai/docs/core-concepts/memory-backends), [Threads](https://openagentkernel.ai/docs/advanced/threads), [Knowledge bases](https://openagentkernel.ai/docs/advanced/knowledge-bases) |
+| **Guard** | Input and output guardrails, one identity provider for every surface, grants that decide which agents each caller may run and see and which of their tools, written in configuration or held by a policy engine you already run, the caller's token kept for the run and exchanged so a tool can call another service as them, secret resolution from a managed store, runs that pause for a person's approval or answer, and sandboxed code execution | [Guardrails](https://openagentkernel.ai/docs/advanced/guardrails), [Identity](https://openagentkernel.ai/docs/advanced/identity-and-access), [Secrets](https://openagentkernel.ai/docs/advanced/secrets), [Human in the loop](https://openagentkernel.ai/docs/advanced/human-in-the-loop), [Sandbox](https://openagentkernel.ai/docs/advanced/sandbox) |
+| **Scale** | A queued pipeline for every chat request: in-process by default, and over SQS, Kafka, NATS JetStream, Google Cloud Pub/Sub or Azure Service Bus in distributed deployments. Serverless and containerized targets on AWS, Azure, GCP and Kubernetes, and deferred and recurring chats | [Queue mode](https://openagentkernel.ai/docs/advanced/queue-mode-guide), [Deployment](https://openagentkernel.ai/docs/deployment/overview), [Scheduling](https://openagentkernel.ai/docs/advanced/scheduling) |
+| **Observe** | Tracing of agent runs, with LLM and tool calls where the framework supports it, in Langfuse, OpenLLMetry, Pydantic Logfire or AWS CloudWatch. A pytest-integrated test framework with score, LLM-judge and fallback comparison modes | [Traceability](https://openagentkernel.ai/docs/advanced/traceability), [Testing](https://openagentkernel.ai/docs/testing/overview) |
 
 <details>
 <summary><strong>Supported backends and providers</strong></summary>
@@ -185,7 +188,7 @@ flowchart TB
     style oak stroke:#FF5E32,stroke-width:2px
 ```
 
-Every adapter exposes the same five abstractions: `Agent`, `Runner`, `Session`, `Module` and `Runtime`. The [architecture overview](https://kernel.yaala.ai/docs/architecture/overview) describes each layer.
+Every adapter exposes the same five abstractions: `Agent`, `Runner`, `Session`, `Module` and `Runtime`. The [architecture overview](https://openagentkernel.ai/docs/architecture/overview) describes each layer.
 
 ## Deployment
 
@@ -193,20 +196,20 @@ The same agent code runs on every target. Terraform modules cover AWS, Azure and
 
 | Platform | Serverless | Containerized | Guides |
 |---|---|---|---|
-| **AWS** | [Lambda](ak-deployment/ak-aws/serverless) | [ECS Fargate](ak-deployment/ak-aws/containerized) | [Serverless](https://kernel.yaala.ai/docs/deployment/aws-serverless), [Containerized](https://kernel.yaala.ai/docs/deployment/aws-containerized) |
-| **Azure** | Not offered (Functions is retired, see #957) | [Container Apps](ak-deployment/ak-azure/containerized), in one container or split over Service Bus | [Containerized](https://kernel.yaala.ai/docs/deployment/azure-containerized) |
-| **GCP** | [Cloud Run, scale to zero](ak-deployment/ak-gcp/serverless) | [Cloud Run, always on](ak-deployment/ak-gcp/containerized) | [Serverless](https://kernel.yaala.ai/docs/deployment/gcp-serverless), [Containerized](https://kernel.yaala.ai/docs/deployment/gcp-containerized) |
-| **Kubernetes and on-prem** | Not applicable | [Helm chart](ak-deployment/ak-k8s) for bare metal and EKS, with Kafka or NATS queue mode and KEDA autoscaling | [Kubernetes](https://kernel.yaala.ai/docs/deployment/onprem-kubernetes) |
+| **AWS** | [Lambda](ak-deployment/ak-aws/serverless) | [ECS Fargate](ak-deployment/ak-aws/containerized) | [Serverless](https://openagentkernel.ai/docs/deployment/aws-serverless), [Containerized](https://openagentkernel.ai/docs/deployment/aws-containerized) |
+| **Azure** | Not offered (Functions is retired, see #957) | [Container Apps](ak-deployment/ak-azure/containerized), in one container or split over Service Bus | [Containerized](https://openagentkernel.ai/docs/deployment/azure-containerized) |
+| **GCP** | [Cloud Run, scale to zero](ak-deployment/ak-gcp/serverless) | [Cloud Run, always on](ak-deployment/ak-gcp/containerized) | [Serverless](https://openagentkernel.ai/docs/deployment/gcp-serverless), [Containerized](https://openagentkernel.ai/docs/deployment/gcp-containerized) |
+| **Kubernetes and on-prem** | Not applicable | [Helm chart](ak-deployment/ak-k8s) for bare metal and EKS, with Kafka or NATS queue mode and KEDA autoscaling | [Kubernetes](https://openagentkernel.ai/docs/deployment/onprem-kubernetes) |
 
-The Terraform modules are also published on the [Terraform Registry](https://registry.terraform.io/modules/yaalalabs). The [deployment overview](https://kernel.yaala.ai/docs/deployment/overview) compares execution modes and protocol support across targets.
+The Terraform modules are also published on the [Terraform Registry](https://registry.terraform.io/modules/open-agent-kernel). The [deployment overview](https://openagentkernel.ai/docs/deployment/overview) compares execution modes and protocol support across targets.
 
 ### Kubernetes with Helm
 
-The chart is published as an OCI artifact at [`ghcr.io/yaalalabs/charts/agent-kernel`](https://github.com/yaalalabs/agent-kernel/pkgs/container/charts%2Fagent-kernel). Install it with Helm (the `docker pull` command GitHub shows on the package page does not apply to charts):
+The chart is published as an OCI artifact at [`ghcr.io/open-agent-kernel/charts/agent-kernel`](https://github.com/open-agent-kernel/agent-kernel/pkgs/container/charts%2Fagent-kernel). Install it with Helm (the `docker pull` command GitHub shows on the package page does not apply to charts):
 
 ```bash
-helm pull oci://ghcr.io/yaalalabs/charts/agent-kernel --version 0.10.2 --untar   # unpacks the flavor values files
-helm install ak oci://ghcr.io/yaalalabs/charts/agent-kernel --version 0.10.2 \
+helm pull oci://ghcr.io/open-agent-kernel/charts/agent-kernel --version 0.10.2 --untar   # unpacks the flavor values files
+helm install ak oci://ghcr.io/open-agent-kernel/charts/agent-kernel --version 0.10.2 \
   -f agent-kernel/values-dev.yaml \
   --set ioHandler.image.repository=<io image> \
   --set agentRunner.image.repository=<runner image> --set image.tag=<tag>
@@ -223,25 +226,25 @@ ak skill install                       # GitHub Copilot by default
 ak skill install --assistant claude    # or cursor, windsurf, codex, aider
 ```
 
-Six skills cover the path from an empty directory to a deployed agent: `ak-init` scaffolds a project, `ak-build` adds tools, agents and handoffs, `ak-add-capabilities` wires in guardrails, tracing, sessions and the other platform features, `ak-add-integration` adds a messaging channel, `ak-cloud-deploy` generates the Terraform or Helm deployment, and `ak-test` sets up tests. The [agent skills guide](https://kernel.yaala.ai/docs/agent-skills) has the details, and [`use-cases/`](use-cases/) holds complete agents built this way, each starting from a `SPEC.md`.
+Six skills cover the path from an empty directory to a deployed agent: `ak-init` scaffolds a project, `ak-build` adds tools, agents and handoffs, `ak-add-capabilities` wires in guardrails, tracing, sessions and the other platform features, `ak-add-integration` adds a messaging channel, `ak-cloud-deploy` generates the Terraform or Helm deployment, and `ak-test` sets up tests. The [agent skills guide](https://openagentkernel.ai/docs/agent-skills) has the details, and [`use-cases/`](use-cases/) holds complete agents built this way, each starting from a `SPEC.md`.
 
 ## Documentation
 
-Full documentation lives at [kernel.yaala.ai/docs](https://kernel.yaala.ai/docs). Good starting points are [installation](https://kernel.yaala.ai/docs/installation), [core concepts](https://kernel.yaala.ai/docs/core-concepts/overview), [configuration](https://kernel.yaala.ai/docs/core-concepts/configuration), the [framework guides](https://kernel.yaala.ai/docs/frameworks/overview) and the [deployment guides](https://kernel.yaala.ai/docs/deployment/overview).
+Full documentation lives at [openagentkernel.ai/docs](https://openagentkernel.ai/docs). Good starting points are [installation](https://openagentkernel.ai/docs/installation), [core concepts](https://openagentkernel.ai/docs/core-concepts/overview), [configuration](https://openagentkernel.ai/docs/core-concepts/configuration), the [framework guides](https://openagentkernel.ai/docs/frameworks/overview) and the [deployment guides](https://openagentkernel.ai/docs/deployment/overview).
 
 The site also has a guided tour for each kind of reader:
 
 | If you are | Start with | What it covers |
 |---|---|---|
-| A business leader | [The outcome](https://kernel.yaala.ai/business-leader) | Where agents pay off, what OAK is in plain words, and what adopting it commits you to |
-| A developer | [The code](https://kernel.yaala.ai/developer) | The route from an empty folder to an agent that is deployed and tested |
-| An AI engineer | [The runtime](https://kernel.yaala.ai/ai-engineer) | How OAK compares, where it sits in a request, and the memory, hook and queue machinery |
+| A business leader | [The outcome](https://openagentkernel.ai/business-leader) | Where agents pay off, what OAK is in plain words, and what adopting it commits you to |
+| A developer | [The code](https://openagentkernel.ai/developer) | The route from an empty folder to an agent that is deployed and tested |
+| An AI engineer | [The runtime](https://openagentkernel.ai/ai-engineer) | How OAK compares, where it sits in a request, and the memory, hook and queue machinery |
 
-[Use cases](https://kernel.yaala.ai/use-cases) shows what teams build with OAK, [What's new](https://kernel.yaala.ai/docs/whats-new) lists the latest capabilities, the [changelog](CHANGELOG.md) lists every user-visible change by release, and the [blog](https://kernel.yaala.ai/blog) covers each release in depth.
+[Use cases](https://openagentkernel.ai/use-cases) shows what teams build with OAK, [What's new](https://openagentkernel.ai/docs/whats-new) lists the latest capabilities, the [changelog](CHANGELOG.md) lists every user-visible change by release, and the [blog](https://openagentkernel.ai/blog) covers each release in depth.
 
 ## Examples
 
-The [`examples/`](examples/) directory holds runnable projects, grouped by how they run. The [examples overview](https://kernel.yaala.ai/docs/examples/overview) describes each one.
+The [`examples/`](examples/) directory holds runnable projects, grouped by how they run. The [examples overview](https://openagentkernel.ai/docs/examples/overview) describes each one.
 
 - [`cli/`](examples/cli): one project per framework, plus guardrails, knowledge bases, tracing and test evaluators
 - [`api/`](examples/api): REST, MCP, A2A, AG-UI, human in the loop, scheduling and each messaging channel
@@ -250,7 +253,7 @@ The [`examples/`](examples/) directory holds runnable projects, grouped by how t
 
 ## Community and support
 
-Join the community on [Discord](https://discord.gg/snrPzb46uu) for questions and discussion, and report bugs or request features through [GitHub Issues](https://github.com/yaalalabs/agent-kernel/issues). If OAK is useful to you, a star on GitHub helps other people find it.
+Join the community on [Discord](https://discord.gg/snrPzb46uu) for questions and discussion, and report bugs or request features through [GitHub Issues](https://github.com/open-agent-kernel/agent-kernel/issues). If OAK is useful to you, a star on GitHub helps other people find it.
 
 OAK is a member of the [Linux Foundation](https://www.linuxfoundation.org) and the [Agentic AI Foundation](https://aaif.io).
 

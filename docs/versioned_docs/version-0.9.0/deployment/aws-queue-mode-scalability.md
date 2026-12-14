@@ -286,7 +286,7 @@ Instead, the Agent Runner scales on **backlog per task**:
    `backlog_target`.
 
 This is provisioned automatically by the `scaling_config` block in the
-`yaalalabs/ak-containerized/aws` Terraform module:
+`open-agent-kernel/ak-containerized/aws` Terraform module:
 
 ```hcl
 scaling_config = {

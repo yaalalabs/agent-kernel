@@ -37,7 +37,7 @@ locals {
 
 module "vnet" {
   count                = var.vnet_id == null ? 1 : 0
-  source               = "yaalalabs/ak-common/azurerm//modules/vnet"
+  source               = "open-agent-kernel/ak-common/azurerm//modules/vnet"
   version              = "0.10.2"
   resource_group_name  = var.vnet_resource_group_name == null ? var.resource_group_name : var.vnet_resource_group_name
   location             = var.region
@@ -49,7 +49,7 @@ module "vnet" {
 }
 
 module "redis" {
-  source                   = "yaalalabs/ak-common/azurerm//modules/redis"
+  source                   = "open-agent-kernel/ak-common/azurerm//modules/redis"
   region                         = var.region
   version                  = "0.10.2"
   count                    = var.create_redis_cluster == true ? 1 : 0
@@ -66,7 +66,7 @@ module "redis" {
 }
 
 module "cosmos" {
-  source                         = "yaalalabs/ak-common/azurerm//modules/cosmos"
+  source                         = "open-agent-kernel/ak-common/azurerm//modules/cosmos"
   region                         = var.region
   version                        = "0.10.2"
   count                          = var.create_cosmosdb_cluster == true ? 1 : 0

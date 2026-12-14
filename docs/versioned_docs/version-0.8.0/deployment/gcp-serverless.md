@@ -4,7 +4,7 @@ sidebar_position: 6
 
 # GCP Serverless (Cloud Run)
 
-Deploy Agent Kernel agents as serverless containers on **GCP Cloud Run** with scale-to-zero capability. Uses the [`yaalalabs/ak-serverless/google`](https://registry.terraform.io/modules/yaalalabs/ak-serverless/google) Terraform module.
+Deploy Agent Kernel agents as serverless containers on **GCP Cloud Run** with scale-to-zero capability. Uses the [`open-agent-kernel/ak-serverless/google`](https://registry.terraform.io/modules/open-agent-kernel/ak-serverless/google) Terraform module.
 
 :::note Supported execution modes
 Cloud Run runs Agent Kernel's built-in REST server, so it supports synchronous JSON REST **and SSE token streaming** (`execution.mode: stream`) with streaming-capable frameworks (OpenAI Agents SDK, LangGraph, Google ADK). Queue-based execution and WebSocket delivery are currently AWS-only; see the [Deployment Overview](./overview#execution-modes).
@@ -98,13 +98,13 @@ provider "docker" {
 }
 ```
 
-Pass them into every `module "serverless_agent"` block below via `providers = { google = google, google-beta = google-beta, docker = docker }`. See the [ak-gcp/serverless module docs](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-gcp/serverless#-providers) for details.
+Pass them into every `module "serverless_agent"` block below via `providers = { google = google, google-beta = google-beta, docker = docker }`. See the [ak-gcp/serverless module docs](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-gcp/serverless#-providers) for details.
 
 ### Basic Deployment (with Redis)
 
 ```hcl
 module "serverless_agent" {
-  source    = "yaalalabs/ak-serverless/google"
+  source    = "open-agent-kernel/ak-serverless/google"
   version   = "0.8.0"
   providers = { google = google, google-beta = google-beta, docker = docker }
 
@@ -134,7 +134,7 @@ module "serverless_agent" {
 
 ```hcl
 module "serverless_agent" {
-  source    = "yaalalabs/ak-serverless/google"
+  source    = "open-agent-kernel/ak-serverless/google"
   version   = "0.8.0"
   providers = { google = google, google-beta = google-beta, docker = docker }
 
@@ -163,7 +163,7 @@ When `create_firestore_db = true`, the module automatically injects:
 
 ```hcl
 module "serverless_agent" {
-  source    = "yaalalabs/ak-serverless/google"
+  source    = "open-agent-kernel/ak-serverless/google"
   version   = "0.8.0"
   providers = { google = google, google-beta = google-beta, docker = docker }
 
@@ -255,9 +255,9 @@ terraform apply
 
 See working examples in the repository:
 
-- [`examples/gcp-serverless/openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai): Basic deployment with Redis
-- [`examples/gcp-serverless/openai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-auth): With JWT authentication
-- [`examples/gcp-serverless/openai-firestore`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-serverless/openai-firestore): With Firestore sessions
+- [`examples/gcp-serverless/openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-serverless/openai): Basic deployment with Redis
+- [`examples/gcp-serverless/openai-auth`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-serverless/openai-auth): With JWT authentication
+- [`examples/gcp-serverless/openai-firestore`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-serverless/openai-firestore): With Firestore sessions
 
 ## Teardown
 

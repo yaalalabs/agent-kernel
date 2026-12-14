@@ -40,7 +40,7 @@ pip install agentkernel[azure,openai]
 
 ### 2. Configure
 
-Refer to [Terraform modules](https://registry.terraform.io/modules/yaalalabs/ak-serverless/azurerm) for configuration details.
+Refer to [Terraform modules](https://registry.terraform.io/modules/open-agent-kernel/ak-serverless/azurerm) for configuration details.
 
 The module is provider-agnostic — it does not configure the `azurerm` provider itself, so your root `main.tf` must configure it and pass it into the module explicitly:
 
@@ -51,7 +51,7 @@ provider "azurerm" {
 }
 
 module "FlexFunction" {
-  source    = "yaalalabs/ak-serverless/azurerm"
+  source    = "open-agent-kernel/ak-serverless/azurerm"
   version   = "0.8.0"
   providers = { azurerm = azurerm }
 
@@ -59,7 +59,7 @@ module "FlexFunction" {
 }
 ```
 
-See the [ak-azure/serverless module docs](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-azure/serverless#-providers) for details.
+See the [ak-azure/serverless module docs](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-azure/serverless#-providers) for details.
 
 ### 3. Deploy
 
@@ -140,7 +140,7 @@ def custom_app_info_handler(req):
 Memory: 512 MB
 Timeout: 30 seconds
 
-Refer to [Terraform modules](https://registry.terraform.io/modules/yaalalabs/ak-serverless/azurerm) to update the configurations.
+Refer to [Terraform modules](https://registry.terraform.io/modules/open-agent-kernel/ak-serverless/azurerm) to update the configurations.
 
 ### Cold Start Mitigation
 
@@ -338,4 +338,4 @@ Azure Monitor metrics automatically available:
 
 ## Example Deployment
 
-See [examples/azure-serverless](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/azure-serverless)  
+See [examples/azure-serverless](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/azure-serverless)  

@@ -291,7 +291,7 @@ When `scaling_config.enabled = true`:
 
 ```hcl
 module "containerized_agents" {
-  source = "yaalalabs/ak-containerized/aws"
+  source = "open-agent-kernel/ak-containerized/aws"
 
   prefix        = "my-agent-dev-chatbot"
   region        = "us-east-1"
@@ -314,7 +314,7 @@ module "containerized_agents" {
 
 ```hcl
 module "containerized_agents" {
-  source = "yaalalabs/ak-containerized/aws"
+  source = "open-agent-kernel/ak-containerized/aws"
 
   prefix        = "my-agent-prod-assistant"
   region        = "us-east-1"

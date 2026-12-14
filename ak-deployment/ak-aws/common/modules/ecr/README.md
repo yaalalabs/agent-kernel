@@ -28,7 +28,7 @@ Perfect for serverless applications, microservices, and containerized workloads 
 
 ```hcl
 module "api_container" {
-  source = "yaalalabs/ak-common/aws//modules/ecr"
+  source = "open-agent-kernel/ak-common/aws//modules/ecr"
 
   region        = "us-west-2"
   prefix        = "myapp-prod-api"
@@ -49,7 +49,7 @@ resource "aws_lambda_function" "api" {
 ```hcl
 # Development environment
 module "dev_container" {
-  source = "yaalalabs/ak-common/aws//modules/ecr"
+  source = "open-agent-kernel/ak-common/aws//modules/ecr"
 
   region              = "us-west-2"
   prefix              = "myapp-dev-worker"
@@ -59,7 +59,7 @@ module "dev_container" {
 
 # Production environment
 module "prod_container" {
-  source = "yaalalabs/ak-common/aws//modules/ecr"
+  source = "open-agent-kernel/ak-common/aws//modules/ecr"
 
   region              = "us-west-2"
   prefix              = "myapp-prod-worker"

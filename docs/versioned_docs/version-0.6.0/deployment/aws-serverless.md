@@ -118,7 +118,7 @@ uv pip install --force-reinstall --no-deps agentkernel[api,aws] --target=auth_di
 
 ### 2. Configure
 
-Refer to [Terraform modules](https://registry.terraform.io/modules/yaalalabs/ak-serverless/aws) for configuration details.
+Refer to [Terraform modules](https://registry.terraform.io/modules/open-agent-kernel/ak-serverless/aws) for configuration details.
 
 ### 3. Deploy
 
@@ -418,7 +418,7 @@ The AWS Lambda entrypoint accepts both of the following payload shapes.
 }
 ```
 
-See [examples/aws-serverless/scalable-openai/lambda_request_handler.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai/lambda_request_handler.py) for the reference implementation.
+See [examples/aws-serverless/scalable-openai/lambda_request_handler.py](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai/lambda_request_handler.py) for the reference implementation.
 
 #### 2. Agent Runner
 
@@ -452,7 +452,7 @@ OpenAIModule([triage_agent, math_agent, history_agent])
 handler = ServerlessAgentRunner.handle
 ```
 
-See [examples/aws-serverless/scalable-openai/lambda_agent_runner.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai/lambda_agent_runner.py) for the reference implementation.
+See [examples/aws-serverless/scalable-openai/lambda_agent_runner.py](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai/lambda_agent_runner.py) for the reference implementation.
 
 #### 3. Response Handler
 
@@ -465,7 +465,7 @@ from agentkernel.aws import ResponseHandler
 handler = ResponseHandler.handle
 ```
 
-See [examples/aws-serverless/scalable-openai/lambda_response_handler.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai/lambda_response_handler.py) for the reference implementation.
+See [examples/aws-serverless/scalable-openai/lambda_response_handler.py](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai/lambda_response_handler.py) for the reference implementation.
 
 #### 4. WebSocket Connection Handler (for async/WebSocket mode)
 
@@ -492,7 +492,7 @@ class CustomAuthTokenValidator(AuthValidator):
 handler = WebsocketConnectionHandler.set_auth_validator(CustomAuthTokenValidator()).handler
 ```
 
-See [examples/aws-serverless/websocket-openai-copy/lambda_ws_connection_handler.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/websocket-openai-copy/lambda_ws_connection_handler.py) for the reference implementation.
+See [examples/aws-serverless/websocket-openai-copy/lambda_ws_connection_handler.py](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/websocket-openai-copy/lambda_ws_connection_handler.py) for the reference implementation.
 
 ### Lambda Package Creation
 
@@ -643,7 +643,7 @@ response_handler = {
 }
 ```
 
-This pattern is recommended for production: build and upload artifacts in CI/CD, then run `terraform apply` without any local build step. See [examples/aws-serverless/scalable-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai) for a complete working example.
+This pattern is recommended for production: build and upload artifacts in CI/CD, then run `terraform apply` without any local build step. See [examples/aws-serverless/scalable-openai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai) for a complete working example.
 
 ### API Endpoints
 
@@ -923,7 +923,7 @@ In your Terraform configuration, you can customize WebSocket routes:
 
 ```hcl
 module "websocket_deployment" {
-  source = "yaalalabs/ak-serverless/aws"
+  source = "open-agent-kernel/ak-serverless/aws"
   
   execution_mode = "async"
   
@@ -969,7 +969,7 @@ The DynamoDB connection table is automatically created by the Terraform module a
 Memory: 512 MB
 Timeout: 30
 
-Refer to [Terraform modules](https://registry.terraform.io/modules/yaalalabs/ak-serverless/aws) to update the configurations.
+Refer to [Terraform modules](https://registry.terraform.io/modules/open-agent-kernel/ak-serverless/aws) to update the configurations.
 
 
 ### Cold Start Mitigation
@@ -1086,7 +1086,7 @@ export AK_SESSION__DYNAMODB__TABLE_NAME=agent-kernel-sessions
 - **Point-in-time recovery (PITR)** - Restore to any second in last 35 days
 
 :::tip
-For detailed DynamoDB session configuration and best practices, see the [Session Management](https://github.com/yaalalabs/agent-kernel/tree/develop/docs/docs/core-concepts/session.md) documentation.
+For detailed DynamoDB session configuration and best practices, see the [Session Management](https://github.com/open-agent-kernel/agent-kernel/tree/develop/docs/docs/core-concepts/session.md) documentation.
 :::
 - **Continuous backups** - Automatic and continuous
 - **99.999% availability SLA** - Five nines uptime
@@ -1120,7 +1120,7 @@ For detailed DynamoDB session configuration and best practices, see the [Session
 - ⚠️ Higher latency (cold starts)
 - ⚠️ 15-minute execution limit
 
-[Learn more about fault tolerance →](https://github.com/yaalalabs/agent-kernel/tree/develop/docs/docs/core-concepts/fault-tolerance.md)
+[Learn more about fault tolerance →](https://github.com/open-agent-kernel/agent-kernel/tree/develop/docs/docs/core-concepts/fault-tolerance.md)
 
 ## Session Storage
 
@@ -1181,4 +1181,4 @@ CloudWatch metrics automatically available:
 
 ## Example Deployment
 
-See [examples/aws-serverless](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless)
+See [examples/aws-serverless](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless)
