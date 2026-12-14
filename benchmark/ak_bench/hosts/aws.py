@@ -45,7 +45,7 @@ HOSTS: dict[str, Host] = {
             cooldown_checks=[sqs, ecs_api],  # requests -> queues -> workers
             after_step=[],
             after_all_steps=[traces, container_insights],  # read per step, at the end
-            after_teardown=[],  # billed cost: #916
+            after_teardown=[],
         ),
     ),
 }

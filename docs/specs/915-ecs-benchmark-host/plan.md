@@ -8,12 +8,11 @@ Everything is in one PR. The ECS folder uses the in-repo module by local path an
 Lambda folder does (DD3), so the real run is done before merge. Each code iteration leaves
 `cd benchmark && uv run pytest -q` passing. New tests land with the code they test; the Tests iteration fills the gaps.
 
-Order: 2 depends on nothing (1 and 9 moved to #916). Then 3 → 4 → 5 → 6, because the host binds the fetchers. 7 can be done at any point
+Order: 2 depends on nothing. Then 3 → 4 → 5 → 6, because the host binds the fetchers. 7 can be done at any point
 before 8. 8 needs 2-7; 10 and 11 can go on meanwhile, and 12 comes last.
 
 ## Progress
 
-- [x] Iteration 1: Module `propagate_tags` (moved to #916)
 - [x] Iteration 2: Harness changes (`TIER_ORDER`, `max_cooldown_s`)
 - [x] Iteration 3: `aws.ecs_api` fetcher
 - [x] Iteration 4: `aws.ecs_container_insights` fetcher
@@ -21,14 +20,9 @@ before 8. 8 needs 2-7; 10 and 11 can go on meanwhile, and 12 comes last.
 - [x] Iteration 6: `ecs` host and registry
 - [x] Iteration 7: Deployment folder `aws/ecs/websocket/`
 - [ ] Iteration 8: Acceptance run (by hand)
-- [x] Iteration 9: Billed cost (moved to #916)
 - [ ] Iteration 10: Record the first-run answers
 - [x] Iteration 11: Tests
 - [x] Iteration 12: Sync docs, skills and changelog
-
-## Iteration 1: Module `propagate_tags`
-
-Moved to #916 (`docs/specs/916-aws-benchmark-cost/`).
 
 ## Iteration 2: Harness changes (`TIER_ORDER`, `max_cooldown_s`)
 
@@ -146,10 +140,6 @@ Moved to #916 (`docs/specs/916-aws-benchmark-cost/`).
      R5, R6, R9: read and note per the design's "Check on the first runs".
 - **Closes:** D1, D2, D3, D4, D5.
 - **Verify:** the results folder has the four ECS CSVs per step and the graphs; the R notes are written down for 10.
-
-## Iteration 9: Billed cost
-
-Moved to #916 (`docs/specs/916-aws-benchmark-cost/`).
 
 ## Iteration 10: Record the first-run answers
 

@@ -170,7 +170,7 @@ events, it replaces Container Insights.
 - In the `ecs` host's `after_all_steps` list, per step (log ingestion delay; decided 2026-12-13, #915). ECS runs set
   `step_run.after_all_steps_wait_s` to at least 300 s.
 - ECS creates this log group itself when Container Insights first writes (decided 2026-12-13, #915: the folder
-  doesn't create it). It carries no run tag, so its ingestion cost is a fixed allocation under R7. `destroy.sh` deletes it
+  doesn't create it). It carries no run tag. `destroy.sh` deletes it
   after `terraform destroy`: wait 180 s, delete, wait 120 s, delete again if it came back (users report ECS recreates
   it from buffered metrics after the cluster is gone; not on any AWS page).
 - **Fargate:** AWS's reference shows only an EC2 example. A Fargate `Type = "Task"` event with
