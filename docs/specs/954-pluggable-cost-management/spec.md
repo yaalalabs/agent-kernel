@@ -537,10 +537,13 @@ class GatewayLiteLLM:
 5. `extra_headers = {**kwargs.pop("extra_headers", {}), **gateway.attribution_headers(attribution)}`. Agent Kernel's
    keys are written last. A caller's `Authorization`, `api-key` and `x-api-key` (any case) are dropped from
    `extra_headers` and `headers` first: LiteLLM's request headers override the SDK's, so they would win over `api_key`.
+   A caller's header named like one of `attribution_headers`, in any case, is dropped from both too: the SDK sends
+   differently cased entries side by side, so only Agent Kernel's value may reach the gateway.
 6. `kwargs` is deep-merged with `gateway.attribution_body(attribution)`, Agent Kernel's keys written last.
 7. `stream_options.include_usage = True` when `stream=True`.
-8. `model`, `api_key` and `api_base` are set last, over anything the caller passed, and `base_url` is dropped from
-   the caller's kwargs.
+8. `model`, `api_key` and `api_base` are set last, over anything the caller passed, and `base_url` and
+   `custom_llm_provider` are dropped from the caller's kwargs: the route names the provider, and an explicit one would
+   send the route's prefix as part of the model name.
 
 **Agent Kernel's values always win.** Bindings forward the framework's own kwargs. openai-agents 0.20.0, for example,
 passes `api_key=self.api_key, base_url=self.base_url` (`agents/extensions/models/litellm_model.py:671-672`). If the
