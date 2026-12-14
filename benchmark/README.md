@@ -21,7 +21,7 @@ Billed cost on AWS (`post-run`): the caller needs `ce:GetCostAndUsage`, and `ak-
 a cost allocation tag in the billing / management account (Billing console → Cost allocation tags); without it Cost
 Explorer returns no cost and `post-run` writes no `cost.aws.cost_explorer.csv`.
 
-Cloud data on AWS (`after-all-steps`): the trace lines and CPU / memory (and on `lambda` the worker counts) are read
+Cloud data on AWS (`after-all-steps`): the trace lines and CPU / memory (and on `lambda` the approximate worker counts) are read
 with CloudWatch Logs Insights, so the caller needs `logs:StartQuery` and `logs:GetQueryResults` on the deployment's log
 groups (`logs` in its `deployment.json`), plus `/aws/lambda-insights` (`lambda`) or
 `/aws/ecs/containerinsights/<prefix>/performance` (`ecs`, `<prefix>` being its cluster name). A missing permission
