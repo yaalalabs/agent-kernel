@@ -38,7 +38,8 @@ drivers. A framework binding lives in `framework/<fw>/cost.py` and is exported l
     idempotent by listing and converging (the collection `PUT` matches on nothing), one `ak-budget` per key (refused
     with **429** `budget exceeded`), usage over `/api/logs/search` (user, session and request filters), the `openai/`
     route at `base_url + /v1`. `admin_url` is required.
-  - A bring-your-own gateway is a dotted path in `cost.gateway.type`, checked with `LLMGatewayContract`.
+  - A bring-your-own gateway is a dotted path in `cost.gateway.type`, checked with `LLMGatewayContract`. To add a
+    built-in gateway, use the `ak-dev-new-llm-gateway` skill.
 - **User keys** (`keys/`): `UserKeyStore` keeps one `KeyRecord` per user under `sha256(user_id)`, encrypted with
   AES-GCM and bound to the user (a record copied to another user does not decrypt). Backends: `in_memory` (may run
   keyless, warns), `redis` / `valkey` (`SET NX`), `dynamodb` (partition key `user_key`, conditional puts, consistent
