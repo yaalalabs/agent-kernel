@@ -243,7 +243,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
      1 → 10 → 100 → 1000; for each, a steady step run, then a burst step run. Every step run is the four-part step
      above, with its own live tracking and its own after-step fetch (when the host has `after_step` fetchers), and writes its own raw files (the client's
      `client-requests.csv` and each fetcher's file) and `step-metadata.json`.
-  3. **`after-all-steps`:** wait what's left of `after_all_steps_wait_s` (default 900, 15 min) since the last step ended (the
+  3. **`after-all-steps`:** wait what's left of `after_all_steps_wait_s` (default 300, 5 min) since the last step ended (the
      deploy start if no step ran; skipped when the list is empty; the same from `run` and by hand), then run each
      per-step fetcher of the `after_all_steps` list over every step's own range into its step folder, and each
      whole-run fetcher once over (deploy start, now) into the deployment folder.
@@ -523,7 +523,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
     before_window_s: 60
     max_cooldown_s: 1800           # 30 min
     after_step_wait_s: 60          # wait before the after-step fetch
-    after_all_steps_wait_s: 900    # 15 min; after-all-steps waits this long after the last step ended; at least the slowest fetcher's data delay
+    after_all_steps_wait_s: 300    # 5 min; after-all-steps waits this long after the last step ended; at least the slowest fetcher's data delay
     client_timeout_s: 300
     throughput_latency_window_s: 1 # no default
     cooldown_poll_interval_s: 10   # time between two cool-down polls (step-end check)
@@ -710,7 +710,7 @@ graph LR
 
 3. After all steps
    ▶ ak-bench after-all-steps --deployment D      (refused after teardown; can be run again: re-reads, replaces)
-   ├─ 3.1 Wait       until after_all_steps_wait_s (900 s; Lambda, ECS: at least 300 s) since the latest step's `ended` (deploy start
+   ├─ 3.1 Wait       until after_all_steps_wait_s (300 s, the least Lambda and ECS need) since the latest step's `ended` (deploy start
    │                 if no step ran), only what's left (in run: the full wait; by hand: usually none);
    │                 skipped when the host has no after_all_steps fetchers
    ├─ 3.2 Per step   only with per-step after_all_steps fetchers; for each step in state.json: each per_step = True
@@ -779,7 +779,7 @@ flowchart TD
         end
 
         MORE{"More step runs?"}
-        WAIT["<b>3.1 · Wait</b> · until after_all_steps_wait_s (default 900) since the last step ended, only what's left<br/>skipped when the host has no after_all_steps fetchers"]
+        WAIT["<b>3.1 · Wait</b> · until after_all_steps_wait_s (default 300) since the last step ended, only what's left<br/>skipped when the host has no after_all_steps fetchers"]
         AAS["<b>3 · After all steps</b> · ak-bench after-all-steps<br/>per step: per-step fetchers over [step start, step end], into its step folder;<br/>(Lambda: traces, START / END worker count, Lambda Insights;<br/>ECS: traces, Container Insights)<br/>whole run: per_step = False fetchers over [deploy start, now] (empty on AWS)"]
         PLOT["<b>4 · Plot</b> · ak-bench plot: each step's CSVs<br/>from its raw files, then graphs (PNG)"]
         FIN["<b>5 · Finish</b> · ak-bench finish: tear down (destroy.sh)<br/>prints whether post-run is needed; reads no data, draws nothing"]

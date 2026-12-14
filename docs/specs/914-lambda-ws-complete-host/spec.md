@@ -741,7 +741,7 @@ HOSTS: dict[str, Host] = {
 3. **`finish` on a `lambda` deployment prints "post-run not needed"** (empty `after_teardown`). The `finish` /
    `post-run` code is #912's; `lambda`'s per-step fetchers are in `after_all_steps` (empty `after_step`), so a step
    has no after-step wait and
-   `after-all-steps` waits `after_all_steps_wait_s` (default 900 s) once, then reads each step.
+   `after-all-steps` waits `after_all_steps_wait_s` (default 300 s) once, then reads each step.
 4. **Every command prints its progress lines to the console** (stderr), the same lines as in `run.log` (intentional:
    without a handler only warnings reached the console, so the `INFO` lines were invisible). Nothing else in the run changes.
 
