@@ -94,18 +94,24 @@ No user-visible change.
      registry imports new tags on its own (§8).
 - **Verify:** for each module the two version lists match, and `terraform init` at `0.10.2` succeeds (§8).
 
-## Iteration 7: Cutover preparation (Wednesday 2026-12-16)
+## Iteration 7: Cutover preparation (from 2026-12-10, done by Wednesday 2026-12-16)
 
 - **Goal:** everything the window needs is ready and approved.
 - **Steps:**
   1. PR B: the rewrite, hand edits and changelog fragment (§13), the guard and its CI step (§14). Title
      `chore: move OAK to openagentkernel.ai and open-agent-kernel (#1031)`. Reviewed and approved, not merged.
+     Opened 2026-12-10 as #1074.
   2. Run `deploy-docs.yml` manually if nothing deployed today, download its `github-pages` artifact, run the
      generator, and commit the output to `yaalalabs/kernel-yaala-ai-redirect` with Pages from `main`, no custom
-     domain (§9).
-  3. Run the settings export against `yaalalabs/agent-kernel` once, to check the script (§10).
+     domain (§9). The generated `CNAME` is left out of the commit (§9). 2026-12-10: generated from run 48290902643
+     (`develop` at `3a1af05c3`) and checked locally. 2026-12-14: the repository, created by an organization owner,
+     has the site on `main` (`874f142`, no `CNAME`) and Pages built at `yaalalabs.github.io/kernel-yaala-ai-redirect`.
+  3. Run the settings export against `yaalalabs/agent-kernel` once, to check the script (§10). 2026-12-10: two runs
+     gave identical output.
   4. Rehearse the board item move into a second copy of the old board, then delete that copy; note the old
-     "Auto-add to project" filter (§4, spec Testing).
+     "Auto-add to project" filter (§4, spec Testing). 2026-12-10: the check passed, and "AK Sprint 19" was
+     added to `open-agent-kernel/projects/1` (§4). Any sprint or option added to the old board later is added the same
+     way before the window.
   5. Announce the window (time, expected length, what users see) on Discord.
 - **Verify:** PR B is green and approved; the generated site, served locally with `python3 -m http.server`, sends
   sample pages, a missing path and the feeds to the right targets; the rehearsal's board check shows no difference.
@@ -129,7 +135,9 @@ No user-visible change.
   7. If `deploy-docs.yml` deployed after the redirect site was built, rebuild it from that run (§9). Move the Pages
      domains back to back: `openagentkernel.ai` on `agent-kernel`, then `kernel.yaala.ai` on the redirect
      repository; wait for both certificates (§12, steps 1 to 3).
-  8. Merge PR B; wait for `deploy-docs.yml` and its DEV sync (§12, step 4).
+  8. Merge `develop` into PR B, rewrite the old references it brought in (18 lines in 8 files by 2026-12-14, in
+     docs, a README and changelog fragments), and check that `python scripts/legacy_references.py` exits 0 and CI
+     passes. Then merge PR B; wait for `deploy-docs.yml` and its DEV sync (§12, step 4).
   9. Move the board: the item script and its check, "Auto-add to project", the repository link, then close the old
      board (§4).
   10. Run the live checks (spec, Testing); dispatch `integration-test-weekly.yaml`.
