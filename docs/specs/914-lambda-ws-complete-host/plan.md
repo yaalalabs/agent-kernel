@@ -11,7 +11,6 @@ acceptance run, not in CI.
   host).
 - 7 (deployment folder) depends on nothing else and can be done at any point before 8.
 - Then 8 (tests) → 10 (acceptance run, needs 1-7) → 11 (docs, skills, changelog).
-- 9 (billed cost) moved to #916.
 - 1 (route fix) and 12 (load label, `TimeGrid`) were done here, then moved to #912 with the other shared harness
   changes (2026-12-05; design: "Harness changes moved to #912").
 
@@ -138,10 +137,6 @@ acceptance run, not in CI.
   1. Walk the spec's Testing table and changed-tests list; add what's missing.
   2. Check test file names are unique across `tests/` (no `__init__.py` in the test folders).
 - **Verify:** `cd benchmark && uv run pytest -q && uv run ruff check . && uv run ruff format --check .`
-
-## Iteration 9: Billed cost
-
-Moved to #916 (`docs/specs/916-aws-benchmark-cost/`).
 
 ## Iteration 10: Acceptance run (by hand, real AWS)
 

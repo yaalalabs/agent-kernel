@@ -733,7 +733,7 @@ graph LR
 
 6. Post-run  (about a day after finish; refused if not torn down)
    ▶ ak-bench post-run --deployment D | --run-id R      (by hand only, never run by run)
-   ├─ 6.1 after_teardown fetchers over [deploy_started, teardown_at]   (lambda: cost)
+   ├─ 6.1 after_teardown fetchers over [deploy_started, teardown_at]   (AWS: cost)
    └─ 6.2 draws only those fetchers' graphs (cost → cost-by-service); a fetcher with no graph is logged, not drawn
 
 Extra:
