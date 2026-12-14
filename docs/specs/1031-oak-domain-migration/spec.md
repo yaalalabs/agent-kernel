@@ -151,16 +151,27 @@ the issues, and the rollover needs no code change.
      run; an option or sprint added to the old board after the copy is added to the new one first.
   2. Read every item of the old board in board order, with its content id (issue) or title, body and assignee ids
      (draft issue), and its values of Status, Size, Estimate, Iteration, Priority and Backlog Section.
-  3. Add the items in that order, which reproduces the manual order of the 6 unsorted views: issues with
-     `addProjectV2ItemById` (it returns the existing item when the issue is already there), draft issues with
-     `addProjectV2DraftIssue` (skipped when a draft with the same title exists).
+  3. Add the items in that order: issues with `addProjectV2ItemById` (it returns the existing item when the issue is
+     already there), draft issues with `addProjectV2DraftIssue` (skipped when a draft with the same title exists).
+     Then archive each item that is only on the new board, with `archiveProjectV2Item`: the new board's "Auto-add
+     sub-issues to project" adds the sub-issues of moved items, and the old board has those archived. Then move each
+     item that is out of place with `updateProjectV2ItemPosition`, which reproduces the manual order of the 6
+     unsorted views: added items land at the top, so adding in order alone reverses it.
   4. Set each non-empty value with `updateProjectV2ItemFieldValue`, single-select options and sprints matched by
      name, only where the new item's value differs. Clear each value that is empty on the old item but set on the
      new one with `clearProjectV2ItemFieldValue`, so a value an automation set does not remain.
   5. Wait a minute for the new board's automations ("Item added to project" sets a Status), then run steps 3 and 4
-     again, which restores or clears any value an automation changed.
+     again, which restores or clears any value an automation changed or archives any item it added.
   6. Check: read both boards again and compare, per item (issue number or draft title), position and every value.
      Print each difference; exit 1 if there is any.
+- Rehearsed on 2026-12-10 into a second copy of the old board (`open-agent-kernel/projects/2`, deleted after), with
+  the script `move_board_items.py`:
+  - 159 items: 147 added, and the 12 draft issues, which this copy did include, matched by title; 145 moved into
+    place; 360 values set; 20 sub-issues added by the automation archived; 673 mutations over two runs, with no
+    rate limit hit. The check passed, and no issue was closed by "Auto-close issue".
+  - "AK Sprint 19" was added to the old board after the copy, so step 1 stopped on `projects/1`. It was added there
+    on 2026-12-10 by resending the 19 sprints with `updateProjectV2Field`, safe while the board has no items; step 1
+    then passed.
 - After the check passes, in the window:
   - "Auto-add to project" is re-created on the new board with the old one's filter (read from the old board's
     Workflows page), for `open-agent-kernel/agent-kernel`
@@ -289,6 +300,8 @@ Added in phase 1, in the AWS account that holds the zone.
 
 - Repository `yaalalabs/kernel-yaala-ai-redirect`, public. Pages: "Deploy from a branch", `main`, `/ (root)`. The
   custom domain is set only in the cutover window, because GitHub refuses a domain that another site still holds.
+  A site published from a branch takes its custom domain from a `CNAME` file in the branch, so the generated `CNAME`
+  is left out of the phase 1 commit and arrives in the window (section 12, step 2).
 - Generator `scripts/redirect_site.py` (PR A), class `RedirectSiteBuilder`:
   - constructor: `build_dir: Path`, `out_dir: Path`, `new_origin: str = "https://openagentkernel.ai"`,
     `old_host: str = "kernel.yaala.ai"`, `moved_at: datetime | None = None` (the date of the feed entry; the time
@@ -388,7 +401,9 @@ In this order, each step checked before the next:
 1. `gh api -X PUT repos/open-agent-kernel/agent-kernel/pages -f cname=openagentkernel.ai`. A Pages site holds one
    domain, so this also frees `kernel.yaala.ai`, which stops serving the site at once.
 2. Right after step 1, without waiting for its certificate:
-   `gh api -X PUT repos/yaalalabs/kernel-yaala-ai-redirect/pages -f cname=kernel.yaala.ai`.
+   `gh api -X PUT repos/yaalalabs/kernel-yaala-ai-redirect/pages -f cname=kernel.yaala.ai`. Then
+   `gh api repos/yaalalabs/kernel-yaala-ai-redirect/contents/CNAME` must show the file on `main`; if it does not,
+   the generated `CNAME` is committed and pushed.
 3. Wait for both certificates, then set `-F https_enforced=true` on each site. From step 1 until then,
    `kernel.yaala.ai` shows GitHub's "site not found" page or a certificate error, and the stubs may send HTTPS
    visitors to `openagentkernel.ai` before its certificate is issued. This outage is expected, and its minutes are
