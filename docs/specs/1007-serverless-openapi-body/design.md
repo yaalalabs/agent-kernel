@@ -266,8 +266,11 @@ Full comparison in `research/aws-claims-to-verify.md` and the issue. In short:
 
 ## Open questions
 
-- **Release type.** If research claim A holds (same API id), this is a `fixed` change with no user
-  action. If it fails, it is `breaking`, like #978. Settled by the first deployment.
+- **Release type: settled, `fixed` and `breaking`.** Research claim A held: the first deployment updated
+  the REST API in place, with the same id. The change still ships a `breaking` fragment next to the
+  `fixed` one, because `overwrite` deletes a route, authorizer or gateway response added to the REST API
+  outside the module, and `api_gateway_authorizer_id` is removed. To migrate, move anything added outside
+  the module into `gateway_endpoints` or the module's other inputs before applying.
 - **Order with #989.** This design assumes #989 merges first (decision 4). If the team prefers this
   change first, #989 rebases onto the document and adds its A2A/MCP routes as list entries instead.
   Reviewer's call.

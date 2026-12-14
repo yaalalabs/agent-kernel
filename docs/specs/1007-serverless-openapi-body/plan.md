@@ -86,7 +86,8 @@ Starts after #989 merges (design decision 4). Rebase this branch onto `develop` 
 - **The one Python touch, a comment only:** #989's `ak-py/src/agentkernel/deployment/aws/serverless/core/protocol_paths.py:16`
   says the templates are those "the Terraform `proxy_routes` create". Reword it to "the routes the
   Terraform renders for A2A and MCP". No code changes.
-- **Changelog:** `changelog.d/1007.fixed.md`, covering behavioural changes 1–4, 6 and 7 in spec.md, if
-  research claim A holds. If it fails, `changelog.d/1007.breaking.md` with the upgrade step as well.
+- **Changelog:** `changelog.d/1007.fixed.md`, covering behavioural changes 1–4, 6 and 7 in spec.md, and
+  `changelog.d/1007.breaking.md` with the upgrade step: the deletion of anything added outside the
+  module, and the removed `api_gateway_authorizer_id` output (design.md, open questions).
   Write it with `ak-dev-sync-changelog-from-branch`.
 - **Verify:** `ak-dev-sync-docs-from-branch` and `ak-dev-sync-skills-from-branch` report nothing left.
