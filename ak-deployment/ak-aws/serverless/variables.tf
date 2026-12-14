@@ -166,6 +166,12 @@ variable "create_dynamodb_multimodal_memory_table" {
   default     = false
 }
 
+variable "create_dynamodb_cost_key_table" {
+  type        = bool
+  description = "Create a DynamoDB table for cost management's user keys (partition key user_key, no TTL) and inject its name as AK_COST__KEY_STORE__DYNAMODB__TABLE_NAME. Turn it on only with a cost block in config.yaml that sets the gateway and key_store.type: dynamodb: without one, the injected setting alone fails config loading with \"cost.gateway Field required\""
+  default     = false
+}
+
 variable "create_dynamodb_thread_table" {
   type        = bool
   description = "Create a dynamodb table to store the conversation threads"

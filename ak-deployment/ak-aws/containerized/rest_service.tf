@@ -28,6 +28,9 @@ module "rest_service" {
   create_dynamodb_thread_table   = var.create_dynamodb_thread_table
   dynamodb_thread_table_arn      = local.dynamodb_thread_table_arn
   dynamodb_thread_table_name     = local.dynamodb_thread_table_name
+  create_dynamodb_cost_key_table = var.create_dynamodb_cost_key_table
+  dynamodb_cost_key_table_arn    = local.dynamodb_cost_key_table_arn
+  dynamodb_cost_key_table_name   = local.dynamodb_cost_key_table_name
   enable_scheduling              = var.enable_scheduling
   ssm_enabled                    = var.ssm_enabled # queue mode too: this service verifies integration webhooks and delivers their replies
   account_id                     = data.aws_caller_identity.current.account_id

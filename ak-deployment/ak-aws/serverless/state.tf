@@ -25,6 +25,8 @@ locals {
   dynamodb_multimodal_memory_table_name = var.create_dynamodb_multimodal_memory_table == true ? module.dynamodb_multimodal_memory[0].table_name : null
   dynamodb_thread_table_arn             = var.create_dynamodb_thread_table == true ? module.dynamodb_thread[0].table_arn : null
   dynamodb_thread_table_name            = var.create_dynamodb_thread_table == true ? module.dynamodb_thread[0].table_name : null
+  dynamodb_cost_key_table_arn           = var.create_dynamodb_cost_key_table == true ? module.dynamodb_cost_key[0].table_arn : null
+  dynamodb_cost_key_table_name          = var.create_dynamodb_cost_key_table == true ? module.dynamodb_cost_key[0].table_name : null
   dynamodb_schedule_table_arn           = var.create_dynamodb_schedule_table == true ? module.dynamodb_schedule[0].table_arn : null
   dynamodb_schedule_table_name          = var.create_dynamodb_schedule_table == true ? module.dynamodb_schedule[0].table_name : null
   schedule_group_name                   = var.enable_scheduling ? aws_scheduler_schedule_group.schedules[0].name : null
@@ -358,6 +360,19 @@ module "dynamodb_multimodal_memory" {
   table_name         = "mm-attachments"
 }
 
+# Cost management's user keys: one encrypted record per user, kept until it is replaced, so no TTL.
+module "dynamodb_cost_key" {
+  source  = "yaalalabs/ak-common/aws//modules/dynamodb"
+  version = "0.10.2"
+  count   = var.create_dynamodb_cost_key_table == true ? 1 : 0
+  attributes = [
+    { name = "user_key", type = "S" },
+  ]
+  hash_key   = "user_key"
+  prefix     = var.prefix
+  table_name = "cost_key_store"
+}
+
 module "dynamodb_thread" {
   source  = "yaalalabs/ak-common/aws//modules/dynamodb"
   version = "0.10.2"
@@ -612,6 +627,11 @@ module "request_handler" {
   create_dynamodb_thread_table            = var.queue_mode ? false : var.create_dynamodb_thread_table
   dynamodb_thread_table_arn               = var.queue_mode ? null : local.dynamodb_thread_table_arn
   dynamodb_thread_table_name              = var.queue_mode ? null : local.dynamodb_thread_table_name
+  # Not nulled under queue_mode either: this Lambda builds CostManager in RESTAPI.build_app, and an
+  # application that mounts CostRESTRequestHandler here creates a user's key on a budget change.
+  create_dynamodb_cost_key_table = var.create_dynamodb_cost_key_table
+  dynamodb_cost_key_table_arn    = local.dynamodb_cost_key_table_arn
+  dynamodb_cost_key_table_name   = local.dynamodb_cost_key_table_name
   # Not nulled under queue_mode the way the thread wiring above is: an application can mount
   # ScheduleRESTRequestHandler on this Lambda to serve the management routes, and scheduling
   # requires queue_mode anyway.
@@ -683,6 +703,9 @@ module "agent_runner" {
   create_dynamodb_thread_table            = var.create_dynamodb_thread_table
   dynamodb_thread_table_arn               = local.dynamodb_thread_table_arn
   dynamodb_thread_table_name              = local.dynamodb_thread_table_name
+  create_dynamodb_cost_key_table          = var.create_dynamodb_cost_key_table
+  dynamodb_cost_key_table_arn             = local.dynamodb_cost_key_table_arn
+  dynamodb_cost_key_table_name            = local.dynamodb_cost_key_table_name
   account_id                              = data.aws_caller_identity.current.account_id
   enable_scheduling                       = var.enable_scheduling
   ssm_enabled                             = var.ssm_enabled

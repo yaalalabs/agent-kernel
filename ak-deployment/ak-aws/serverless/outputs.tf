@@ -282,3 +282,8 @@ output "schedule_table_arn" {
   description = "DynamoDB schedule store table ARN"
   value       = local.dynamodb_schedule_table_arn
 }
+
+output "cost_key_table_name" {
+  description = "DynamoDB table for cost management's user keys (null unless create_dynamodb_cost_key_table)"
+  value       = local.dynamodb_cost_key_table_name
+}

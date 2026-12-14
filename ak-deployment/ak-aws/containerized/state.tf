@@ -13,6 +13,8 @@ locals {
   dynamodb_memory_table_name   = var.create_dynamodb_memory_table == true ? module.dynamodb_memory[0].table_name : null
   dynamodb_thread_table_arn    = var.create_dynamodb_thread_table == true ? module.dynamodb_thread[0].table_arn : null
   dynamodb_thread_table_name   = var.create_dynamodb_thread_table == true ? module.dynamodb_thread[0].table_name : null
+  dynamodb_cost_key_table_arn  = var.create_dynamodb_cost_key_table == true ? module.dynamodb_cost_key[0].table_arn : null
+  dynamodb_cost_key_table_name = var.create_dynamodb_cost_key_table == true ? module.dynamodb_cost_key[0].table_name : null
   dynamodb_schedule_table_arn  = var.create_dynamodb_schedule_table == true ? aws_dynamodb_table.schedule_store[0].arn : null
   dynamodb_schedule_table_name = var.create_dynamodb_schedule_table == true ? aws_dynamodb_table.schedule_store[0].name : null
   schedule_group_name          = var.enable_scheduling ? aws_scheduler_schedule_group.schedules[0].name : null
@@ -160,6 +162,19 @@ module "dynamodb_memory" {
   prefix             = var.prefix
   table_name         = "session_store"
   ttl_attribute_name = "expiry_time"
+}
+
+# Cost management's user keys: one encrypted record per user, kept until it is replaced, so no TTL.
+module "dynamodb_cost_key" {
+  source  = "yaalalabs/ak-common/aws//modules/dynamodb"
+  version = "0.10.2"
+  count   = var.create_dynamodb_cost_key_table == true ? 1 : 0
+  attributes = [
+    { name = "user_key", type = "S" },
+  ]
+  hash_key   = "user_key"
+  prefix     = var.prefix
+  table_name = "cost_key_store"
 }
 
 module "dynamodb_thread" {
