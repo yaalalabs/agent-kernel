@@ -151,19 +151,30 @@ the issues, and the rollover needs no code change.
      run; an option or sprint added to the old board after the copy is added to the new one first.
   2. Read every item of the old board in board order, with its content id (issue) or title, body and assignee ids
      (draft issue), and its values of Status, Size, Estimate, Iteration, Priority and Backlog Section.
-  3. Add the items in that order, which reproduces the manual order of the 6 unsorted views: issues with
-     `addProjectV2ItemById` (it returns the existing item when the issue is already there), draft issues with
-     `addProjectV2DraftIssue` (skipped when a draft with the same title exists).
+  3. Add the items in that order: issues with `addProjectV2ItemById` (it returns the existing item when the issue is
+     already there), draft issues with `addProjectV2DraftIssue` (skipped when a draft with the same title exists).
+     Then archive each item that is only on the new board, with `archiveProjectV2Item`: the new board's "Auto-add
+     sub-issues to project" adds the sub-issues of moved items, and the old board has those archived. Then move each
+     item that is out of place with `updateProjectV2ItemPosition`, which reproduces the manual order of the 6
+     unsorted views: added items land at the top, so adding in order alone reverses it.
   4. Set each non-empty value with `updateProjectV2ItemFieldValue`, single-select options and sprints matched by
      name, only where the new item's value differs. Clear each value that is empty on the old item but set on the
      new one with `clearProjectV2ItemFieldValue`, so a value an automation set does not remain.
   5. Wait a minute for the new board's automations ("Item added to project" sets a Status), then run steps 3 and 4
-     again, which restores or clears any value an automation changed.
+     again, which restores or clears any value an automation changed or archives any item it added.
   6. Check: read both boards again and compare, per item (issue number or draft title), position and every value.
      Print each difference; exit 1 if there is any.
+- Rehearsed on 2026-12-10 into a second copy of the old board (`open-agent-kernel/projects/2`, deleted after), with
+  the script `move_board_items.py`:
+  - 159 items: 147 added, and the 12 draft issues, which this copy did include, matched by title; 145 moved into
+    place; 360 values set; 20 sub-issues added by the automation archived; 673 mutations over two runs, with no
+    rate limit hit. The check passed, and no issue was closed by "Auto-close issue".
+  - "AK Sprint 19" was added to the old board after the copy, so step 1 stopped on `projects/1`. It was added there
+    on 2026-12-10 by resending the 19 sprints with `updateProjectV2Field`, safe while the board has no items; step 1
+    then passed.
 - After the check passes, in the window:
-  - "Auto-add to project" is re-created on the new board with the old one's filter (read from the old board's
-    Workflows page), for `open-agent-kernel/agent-kernel`
+  - "Auto-add to project" is re-created on the new board with the old one's filter, `is:issue is:open` (read from
+    the old board's Workflows page on 2026-12-14), for `open-agent-kernel/agent-kernel`
   - `linkProjectV2ToRepository` links the new board to `agent-kernel`; `unlinkProjectV2FromRepository` removes the
     old board's link
   - the new board's short description is cleared
@@ -224,17 +235,28 @@ Added in phase 1, in the AWS account that holds the zone.
 - The 9 published versions are copied with their digests unchanged:
 
   ```bash
-  echo "$CLASSIC_PAT" | oras login ghcr.io -u amithad --password-stdin   # write:packages, read:packages
+  gh auth refresh -h github.com -s write:packages                         # once; read:packages comes with it
+  gh auth token | oras login ghcr.io -u amithad --password-stdin
   for v in 0.9.0 0.9.1 0.9.2 0.9.3 0.9.4 0.9.5 0.10.0 0.10.1 0.10.2; do
     oras cp "ghcr.io/yaalalabs/charts/agent-kernel:$v" "ghcr.io/open-agent-kernel/charts/agent-kernel:$v"
   done
   ```
 
   The tag list came from `https://ghcr.io/v2/yaalalabs/charts/agent-kernel/tags/list` (anonymous token). It is
-  listed again just before the copy, in case a release has added one. The release freeze starts before the copy
-  (section 8), so no release publishes a chart only to `yaalalabs` after it.
+  listed again just before the copy, in case a release has added one. The copy runs on 2026-12-09, without a freeze,
+  and a top-up on 2026-12-11 copies any version released since. The release freeze starts before the top-up
+  (section 8), so no release publishes a chart only to `yaalalabs` after it. A release that finished before the
+  freeze starts `publish-chart.yaml` and `sync-terraform.yaml` with `gh workflow run` (`publish.yaml:223`, `:273`),
+  so the tags are listed only once none of the three is queued or running, which this prints nothing for:
+
+  ```bash
+  for w in publish.yaml publish-chart.yaml sync-terraform.yaml; do
+    gh run list --workflow "$w" --limit 10 --json status,url --jq '.[] | select(.status != "completed") | .url'
+  done
+  ```
 - Package settings on `open-agent-kernel` (`charts/agent-kernel`):
-  - visibility public (phase 1)
+  - visibility public (phase 1). The organization allowed only private packages, as it allows members only private
+    repositories, so Settings, Packages, Package creation got Public first (2026-12-09).
   - after the transfer: "Connect repository" to `agent-kernel`, and Manage Actions access gives `agent-kernel` the
     Write role, so `publish-chart.yaml` can push with `GITHUB_TOKEN`
 - A copied manifest still carries `org.opencontainers.image.source` = `https://github.com/yaalalabs/agent-kernel`, so
@@ -254,16 +276,23 @@ Added in phase 1, in the AWS account that holds the zone.
   ```
 
   `--all` and `--tags` are used, not `--mirror`: a mirror push would also send `refs/pull/*`, which GitHub rejects.
-  Each new repository gets the old one's description and default branch, `maintainers` as admin, and
-  `open-agent-kernel-ci`.
+  Each new repository gets the old one's description, homepage, topics, issues, projects and wiki settings, and
+  default branch, `maintainers` as admin, and `open-agent-kernel-ci`. The homepage stays `https://kernel.yaala.ai`,
+  which redirects after the cutover, and changes to `https://openagentkernel.ai` in the window, with the
+  repository's (section 10).
 - Each module is published on registry.terraform.io (sign in with GitHub, Publish, Module, choose the repository).
   The namespace is the organization name. The registry imports every version tag.
 - Check: for each of the 9 modules, the version list at
   `https://registry.terraform.io/v1/modules/open-agent-kernel/ak-<name>/<provider>/versions` equals the list for
   `yaalalabs/ak-<name>/<provider>`. Then `terraform init` runs in a scratch folder against
   `source = "open-agent-kernel/ak-serverless/aws"`, `version = "0.10.2"`, and the same for every module.
-- Release freeze: from the chart copy (section 7), before the mirror, until the cutover, no release runs. A release in between would sync only to the
-  old repositories (the owner is still `yaalalabs`), and the new namespace would miss that version.
+  - Exception, accepted on 2026-12-09: the three AWS modules lack 8 early beta versions (`0.1.2-b18`, `-b21` to
+    `-b25`, `0.2.0-b1`, `0.2.4-b2`) whose tags were deleted from the old repositories, so there was nothing to
+    mirror. The old namespace still serves them, since the commits it pins are on `develop`.
+- The push runs on 2026-12-09, before the release freeze, and again on 2026-12-11, once the freeze has started
+  (section 7), to send any tag released since; refs already there are unchanged. From then until the cutover no
+  release runs: a release would sync only to the old repositories (the owner is still `yaalalabs`), and the new
+  namespace would miss that version.
 - `sync-terraform.yaml` reaches the new repositories through `github.repository_owner` (section 3), from the first
   release after the transfer.
 
@@ -271,6 +300,8 @@ Added in phase 1, in the AWS account that holds the zone.
 
 - Repository `yaalalabs/kernel-yaala-ai-redirect`, public. Pages: "Deploy from a branch", `main`, `/ (root)`. The
   custom domain is set only in the cutover window, because GitHub refuses a domain that another site still holds.
+  A site published from a branch takes its custom domain from a `CNAME` file in the branch, so the generated `CNAME`
+  is left out of the phase 1 commit and arrives in the window (section 12, step 2).
 - Generator `scripts/redirect_site.py` (PR A), class `RedirectSiteBuilder`:
   - constructor: `build_dir: Path`, `out_dir: Path`, `new_origin: str = "https://openagentkernel.ai"`,
     `old_host: str = "kernel.yaala.ai"`, `moved_at: datetime | None = None` (the date of the feed entry; the time
@@ -323,7 +354,8 @@ Added in phase 1, in the AWS account that holds the zone.
   (the call grants a default role).
 - The same export is run against `open-agent-kernel/agent-kernel` and compared with `diff`. Anything missing is
   re-created from the export. Expected differences: team ids and the App bypass actor (section 2).
-- Repository settings: homepage `https://openagentkernel.ai`. Description and topics unchanged.
+- Repository settings: homepage `https://openagentkernel.ai`, for `agent-kernel` and the nine module repositories
+  (section 8). Description and topics unchanged.
 - Rollback: before the Pages domains move, the transfer can be reversed with a transfer back to `yaalalabs`. After
   that, failures are fixed forward.
 
@@ -369,7 +401,9 @@ In this order, each step checked before the next:
 1. `gh api -X PUT repos/open-agent-kernel/agent-kernel/pages -f cname=openagentkernel.ai`. A Pages site holds one
    domain, so this also frees `kernel.yaala.ai`, which stops serving the site at once.
 2. Right after step 1, without waiting for its certificate:
-   `gh api -X PUT repos/yaalalabs/kernel-yaala-ai-redirect/pages -f cname=kernel.yaala.ai`.
+   `gh api -X PUT repos/yaalalabs/kernel-yaala-ai-redirect/pages -f cname=kernel.yaala.ai`. Then
+   `gh api repos/yaalalabs/kernel-yaala-ai-redirect/contents/CNAME` must show the file on `main`; if it does not,
+   the generated `CNAME` is committed and pushed.
 3. Wait for both certificates, then set `-F https_enforced=true` on each site. From step 1 until then,
    `kernel.yaala.ai` shows GitHub's "site not found" page or a certificate error, and the stubs may send HTTPS
    visitors to `openagentkernel.ai` before its certificate is issued. This outage is expected, and its minutes are
