@@ -170,7 +170,8 @@ tf_init() {
 
    Then `rm -f "$W/terraform-output.json" "$W"/td_*.json`.
 
-The secrets are only ever in `TF_VAR_*` of the Terraform process.
+The secrets reach Terraform only as `TF_VAR_*`, are never set as an environment variable on a task, and are also kept
+in the Terraform state (encrypted S3 backend).
 
 #### `destroy.sh`
 
