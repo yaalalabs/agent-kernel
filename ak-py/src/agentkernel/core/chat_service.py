@@ -834,7 +834,7 @@ class ChatService:
             return ResponseBuilder.build_response(self.success_status(req, result), session_id, self.rest_api_mode, result=result)
         except GatewayError as ge:
             # The gateway refused the model call: its status and its own message reach the caller (#954).
-            self._log.warning(f"LLM gateway refused the request: {ge.status_code} {ge}")
+            self._log.warning(f"LLM gateway refused the request: {ge.status_code} {type(ge).__name__}")
             return ResponseBuilder.build_response(ge.http_status, req.session_id, self.rest_api_mode, error=ge)
         except ValueError as ve:
             self._log.error(f"ValueError processing request: {ve}")
@@ -864,7 +864,7 @@ class ChatService:
             return ResponseBuilder.build_response(self.success_status(req, result), session_id, self.rest_api_mode, result=result)
         except GatewayError as ge:
             # The gateway refused the model call: its status and its own message reach the caller (#954).
-            self._log.warning(f"LLM gateway refused the request: {ge.status_code} {ge}")
+            self._log.warning(f"LLM gateway refused the request: {ge.status_code} {type(ge).__name__}")
             return ResponseBuilder.build_response(ge.http_status, req.session_id, self.rest_api_mode, error=ge)
         except ValueError as ve:
             self._log.error(f"ValueError processing request: {ve}")
