@@ -151,7 +151,7 @@ class AgentRunner:
         """Run one AG-UI request, fanning each event out as its own output message.
 
         Streams because of the marker, not because of ``execution.mode``: IOHandler picks the
-        runner class once from the configured mode, so an app on the default ``rest_sync`` would
+        runner class once from the configured mode, so an app on the default ``rest`` would
         otherwise produce a single non-streamed reply for a surface that is always a stream.
 
         The ``user_id`` guard ``StreamAgentRunner._process_run`` applies does not belong here — that is
@@ -255,7 +255,7 @@ class AgentRunner:
 
     @classmethod
     def run(cls) -> None:
-        """Two-process container entry point. Dispatches to StreamAgentRunner for delta replies."""
+        """Two-process container entry point. Dispatches to StreamAgentRunner for the streaming modes."""
         transport_type = QueueTransportFactory.resolve_type()
         if transport_type == "in_memory":
             raise AKConfigError("the in_memory transport runs in-process: start IOHandler (single-process topology) instead of AgentRunner")
@@ -412,8 +412,8 @@ class AgentRunner:
 class StreamAgentRunner(AgentRunner):
     """Delta-reply sibling: fans out each streamed chunk as its own output message (spec #495 §8).
 
-    Under ``async + delta`` on a broker transport the chunks are pushed over WebSocket, so the
-    USER_ID attribute (the WS-entered marker, spec #495 §2) is required. Under ``rest_sync + delta``
+    Under ``websocket_streaming`` on a broker transport the chunks are pushed over WebSocket, so the
+    USER_ID attribute (the WS-entered marker, spec #495 §2) is required. Under ``rest_streaming``
     the chunks go to the response store and are served over SSE, where no user is needed.
 
     Integration and ``protocol`` traffic takes the single-reply path instead: a messaging platform
@@ -432,7 +432,7 @@ class StreamAgentRunner(AgentRunner):
         request_id = self._resolve_request_metadata(message, body)
         self._log.log(TRACE, "[%s] request_id=%s", TraceStage.AGENT_RECEIVED, request_id)
         if not message.attributes.get(ATTR_USER_ID) and AKConfig.get().execution.is_websocket and QueueTransportFactory.resolve_type() != "in_memory":
-            raise ValueError("user_id is required in queue message attributes for async + delta over a broker transport")
+            raise ValueError("user_id is required in queue message attributes for websocket_streaming over a broker transport")
 
         self._log.info(f"Stream agent start: request_id={request_id} (receive_count={message.receive_count})")
         self._log.log(TRACE, "[%s] request_id=%s", TraceStage.AGENT_START, request_id)

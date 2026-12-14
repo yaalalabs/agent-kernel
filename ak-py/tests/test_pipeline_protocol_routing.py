@@ -20,15 +20,15 @@ from agentkernel.pipeline.transport.in_memory import InMemoryTransport
 from agentkernel.pipeline.ws.base import WebSocketHandlerABC
 from agentkernel.realtime.pool import RealtimeConnectionPool
 
-# Every valid (mode, message_type) pair (#641), unset included.
+# Every execution mode (#641, one name per mode since #1045), unset included.
 ALL_MODES = [
-    pytest.param(None, None, id="unset"),
-    pytest.param(ExecutionMode.REST_SYNC, None, id="rest_sync"),
-    pytest.param(ExecutionMode.REST_SYNC, "delta", id="rest_sync-delta"),
-    pytest.param(ExecutionMode.REST_ASYNC, None, id="rest_async"),
-    pytest.param(ExecutionMode.ASYNC, None, id="async"),
-    pytest.param(ExecutionMode.ASYNC, "delta", id="async-delta"),
-    pytest.param(ExecutionMode.REALTIME, None, id="realtime"),
+    pytest.param(None, id="unset"),
+    pytest.param(ExecutionMode.REST, id="rest"),
+    pytest.param(ExecutionMode.REST_STREAMING, id="rest_streaming"),
+    pytest.param(ExecutionMode.REST_POLLING, id="rest_polling"),
+    pytest.param(ExecutionMode.WEBSOCKET, id="websocket"),
+    pytest.param(ExecutionMode.WEBSOCKET_STREAMING, id="websocket_streaming"),
+    pytest.param(ExecutionMode.REALTIME, id="realtime"),
 ]
 TAGGED = {"request_id": "r1", ATTR_PROTOCOL: "a2a"}
 
@@ -42,11 +42,11 @@ def _reset_state():
     InMemoryResponseStore.reset()
 
 
-def _use_mode(monkeypatch, mode, message_type=None):
+def _use_mode(monkeypatch, mode):
     """Stub AKConfig with the mode pair and the retry counts both pipeline sides read."""
 
     class _Cfg:
-        execution = _ExecutionConfig(mode=mode, message_type=message_type)
+        execution = _ExecutionConfig(mode=mode)
 
     _Cfg.execution.queues.input.max_receive_count = 3
     _Cfg.execution.queues.output.max_receive_count = 3
@@ -130,7 +130,7 @@ class TestStreamAgentRunner:
         chat_service.process_stream_chat_sync.assert_not_called()
 
     def test_a_tagged_permanent_failure_is_an_error_body_not_a_chunk(self, monkeypatch):
-        _use_mode(monkeypatch, ExecutionMode.ASYNC, "delta")
+        _use_mode(monkeypatch, ExecutionMode.WEBSOCKET_STREAMING)
         transport = InMemoryTransport()
 
         StreamAgentRunner(transport=transport, chat_service=MagicMock()).on_permanent_failure(_input_msg(TAGGED, receive_count=4))
@@ -178,9 +178,9 @@ class TestRealtimeAgentRunner:
 
 
 class TestResponseHandler:
-    @pytest.mark.parametrize("mode, message_type", ALL_MODES)
-    def test_a_tagged_reply_is_stored_in_every_mode(self, monkeypatch, mode, message_type):
-        _use_mode(monkeypatch, mode, message_type)
+    @pytest.mark.parametrize("mode", ALL_MODES)
+    def test_a_tagged_reply_is_stored_in_every_mode(self, monkeypatch, mode):
+        _use_mode(monkeypatch, mode)
         handler, store, ws = _handler()
 
         handler.process(_output_msg({"result": "hi", "session_id": "s1"}, {**TAGGED, "user_id": "u1", "status_code": "200"}))
@@ -188,9 +188,9 @@ class TestResponseHandler:
         assert store.get_record("r1") == {"session_id": "s1", "request_id": "r1", "status_code": 200, "body": {"result": "hi", "session_id": "s1"}}
         assert ws.broadcasts == []
 
-    @pytest.mark.parametrize("mode, message_type", ALL_MODES)
-    def test_a_tagged_permanent_failure_stores_a_500_record_in_every_mode(self, monkeypatch, mode, message_type):
-        _use_mode(monkeypatch, mode, message_type)
+    @pytest.mark.parametrize("mode", ALL_MODES)
+    def test_a_tagged_permanent_failure_stores_a_500_record_in_every_mode(self, monkeypatch, mode):
+        _use_mode(monkeypatch, mode)
         handler, store, ws = _handler()
 
         handler.on_permanent_failure(_output_msg({"result": "hi"}, {**TAGGED, "user_id": "u1"}))
@@ -201,14 +201,14 @@ class TestResponseHandler:
         assert ws.broadcasts == []
 
     def test_a_tagged_reply_without_a_request_id_raises_for_retry(self, monkeypatch):
-        _use_mode(monkeypatch, ExecutionMode.ASYNC)
+        _use_mode(monkeypatch, ExecutionMode.WEBSOCKET)
         handler, _, _ = _handler()
 
         with pytest.raises(ValueError, match="request_id"):
             handler.process(_output_msg({"result": "hi"}, {ATTR_PROTOCOL: "mcp"}))
 
     def test_a_tagged_permanent_failure_without_a_request_id_never_raises(self, monkeypatch, caplog):
-        _use_mode(monkeypatch, ExecutionMode.ASYNC)
+        _use_mode(monkeypatch, ExecutionMode.WEBSOCKET)
         handler, _, ws = _handler()
 
         handler.on_permanent_failure(_output_msg({"result": "hi"}, {ATTR_PROTOCOL: "mcp"}))
@@ -217,11 +217,14 @@ class TestResponseHandler:
         assert ws.broadcasts == []
 
     @pytest.mark.parametrize(
-        "reply_type, frame_type",
-        [("delta", WebSocketHandlerABC.MessageType.STREAM_CHUNK), ("complete", WebSocketHandlerABC.MessageType.CHAT_RESPONSE)],
+        "mode, frame_type",
+        [
+            (ExecutionMode.WEBSOCKET_STREAMING, WebSocketHandlerABC.MessageType.STREAM_CHUNK),
+            (ExecutionMode.WEBSOCKET, WebSocketHandlerABC.MessageType.CHAT_RESPONSE),
+        ],
     )
-    def test_an_untagged_websocket_reply_still_broadcasts(self, monkeypatch, reply_type, frame_type):
-        _use_mode(monkeypatch, ExecutionMode.ASYNC, reply_type)
+    def test_an_untagged_websocket_reply_still_broadcasts(self, monkeypatch, mode, frame_type):
+        _use_mode(monkeypatch, mode)
         handler, store, ws = _handler()
 
         handler.process(_output_msg({"delta": "hi"}, {"request_id": "r1", "user_id": "u1"}))
@@ -256,7 +259,7 @@ class TestIntegrationWins:
         IntegrationAdapterFactory.reset()
 
     def test_a_message_carrying_both_attributes_is_integration_traffic(self, monkeypatch, adapter):
-        _use_mode(monkeypatch, ExecutionMode.REST_SYNC)
+        _use_mode(monkeypatch, ExecutionMode.REST)
         handler, store, _ = _handler()
 
         handler.process(_output_msg({"result": "hi", "session_id": "s1"}, {**TAGGED, ATTR_INTEGRATION: self.NAME, "status_code": "200"}))

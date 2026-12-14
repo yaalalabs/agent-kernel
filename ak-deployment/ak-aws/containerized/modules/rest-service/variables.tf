@@ -198,23 +198,17 @@ variable "queue_config" {
   })
 }
 
-# WebSocket mode (async)
+# Execution mode, and the extra settings the WebSocket modes need
 
 variable "execution_mode" {
   type        = string
-  description = "Execution mode (rest_sync, rest_async, async, realtime)"
-  default     = "rest_sync"
-}
-
-variable "message_type" {
-  type        = string
-  description = "Reply message type ('complete' or 'delta'); injected as AK_EXECUTION__MESSAGE_TYPE when non-null"
-  default     = null
+  description = "Execution mode (rest, rest_streaming, rest_polling, websocket, websocket_streaming, realtime). Always injected as AK_EXECUTION__MODE."
+  default     = "rest"
 }
 
 variable "websocket_mode" {
   type        = bool
-  description = "Whether the WebSocket execution mode (async) is enabled"
+  description = "Whether a websocket execution mode is enabled"
   default     = false
 }
 

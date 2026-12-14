@@ -100,7 +100,7 @@ def client(pipeline):
 
 @pytest.mark.asyncio
 async def test_support_agent_over_kafka(client):
-    """A rest_sync request: enqueued on agent-input, answered from agent-output via Valkey."""
+    """A rest request: enqueued on agent-input, answered from agent-output via Valkey."""
     prompt = "I am Andy Dufresne. I did some deposits."
     response = await client.send(prompt)
     Test.compare(

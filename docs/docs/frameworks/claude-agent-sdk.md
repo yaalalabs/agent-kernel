@@ -273,7 +273,7 @@ options = ClaudeAgentOptions(output_format={"type": "json_schema", "schema": Wea
 
 ## Streaming
 
-Token streaming is supported (`execution.mode: rest_sync` with `execution.message_type: delta`). The runner enables the SDK's partial messages and maps
+Token streaming is supported (`execution.mode: rest_streaming`). The runner enables the SDK's partial messages and maps
 them onto OAK stream events: text and thinking are keyed by `<message id>:<block index>`, and tool calls
 keep their native `tool_use` id, which their results carry too. To receive reasoning text from current models,
 set `thinking={"type": "adaptive", "display": "summarized"}`. Subagent activity is not streamed; only the main

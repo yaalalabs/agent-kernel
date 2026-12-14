@@ -43,12 +43,12 @@ The `deploy.sh` script handles building and uploading all three artifacts before
 
 ## Execution Mode
 
-This example defaults to `rest_sync` execution mode with queue mode enabled (`queue_mode = true`).
+This example defaults to `rest` execution mode with queue mode enabled (`queue_mode = true`).
 
-You can switch to `rest_async` by updating `deploy/main.tf`:
+You can switch to `rest_polling` by updating `deploy/main.tf`:
 
 ```hcl
-execution_mode = "rest_async"
+execution_mode = "rest_polling"
 ```
 
 Both modes keep the scalable multi-Lambda architecture (`request_handler`, `agent_runner`, `response_handler`).
@@ -108,7 +108,7 @@ Both modes keep the scalable multi-Lambda architecture (`request_handler`, `agen
 
 After deployment, you can test the scalable agent:
 
-### REST_SYNC Mode (default):
+### rest Mode (default):
 1. **Submit the request**:
    ```bash
    curl -X POST https://your-api-gateway-url/api/v1/chat \
@@ -135,7 +135,7 @@ After deployment, you can test the scalable agent:
      -d '{"query": "status"}'
    ```
 
-### REST_ASYNC Mode (optional)
+### rest_polling Mode (optional)
 
 1. **Submit the request**:
    ```bash

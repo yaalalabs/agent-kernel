@@ -80,7 +80,7 @@ Platform --poll-----> PollerRunner ---------------> (same adapter surface) -----
   API Gateway v1 event into a real Starlette `Request` and the result or `HTTPException` back into the
   proxy response FastAPI would send. Both modules import FastAPI, so `agentkernel.aws` exports
   `LambdaWebhookHost` lazily and `Lambda` never imports them. The host's constructor runs
-  `LambdaWebhookGuard`, which fails the cold start on a non-webhook handler, a non-REST mode, `message_type: delta` (platform adapters deliver whole messages), a non-`sqs`
+  `LambdaWebhookGuard`, which fails the cold start on a non-webhook handler, a non-REST mode, a streaming mode (platform adapters deliver whole messages), a non-`sqs`
   transport, missing `API_BASE_PATH`/`API_VERSION`/`AGENT_ENDPOINT`, or an adapter whose
   `missing_verification_settings()` is non-empty (default `[]`; WhatsApp, Messenger, Instagram and
   Telegram override it — Slack and Teams refuse to construct without their secrets). The built-in

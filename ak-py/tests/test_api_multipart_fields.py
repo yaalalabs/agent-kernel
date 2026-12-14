@@ -22,13 +22,13 @@ EXPECTED_FORM_FIELDS = ("prompt", "agent", "session_id", "group_id", "thread_nam
 
 
 @contextmanager
-def _mounted(mode=ExecutionMode.REST_SYNC, message_type=None):
+def _mounted(mode=ExecutionMode.REST):
     """Mount the handler's router on a TestClient, capturing each request model ChatService receives."""
     captured = []
 
     config = Mock()
     config.api.max_file_size = 10_000_000
-    config.execution = _ExecutionConfig(mode=mode, message_type=message_type)
+    config.execution = _ExecutionConfig(mode=mode)
     config.authorization = None  # read as the routes are mounted (#603): a Mock attribute would read as a configured block
 
     async def _sse(req, sse_format):
@@ -128,7 +128,7 @@ class TestPrincipalComesFromTheSurface:
         assert captured[0].principal is None
 
     def test_the_sse_path_overwrites_it_too(self):
-        with _mounted(ExecutionMode.REST_SYNC, "delta") as (client, captured):
+        with _mounted(ExecutionMode.REST_STREAMING) as (client, captured):
             client.post(AgentRESTRequestHandler.CHAT_PATH, json={"prompt": "hello", "session_id": "s-1", "principal": self.FORGED})
 
         assert captured[0].principal is None
@@ -137,7 +137,7 @@ class TestPrincipalComesFromTheSurface:
         """Scheduling without a principal raises PermissionError before the stream opens; the route maps it as the thread routes do."""
         config = Mock()
         config.api.max_file_size = 10_000_000
-        config.execution = _ExecutionConfig(mode=ExecutionMode.REST_SYNC, message_type="delta")
+        config.execution = _ExecutionConfig(mode=ExecutionMode.REST_STREAMING)
         config.authorization = None
         chat_service = Mock()
         chat_service.process_stream_chat_async = AsyncMock(side_effect=PermissionError("scheduling requires an authenticated principal"))
@@ -154,11 +154,11 @@ class TestPrincipalComesFromTheSurface:
         assert response.json()["detail"] == "scheduling requires an authenticated principal"
 
 
-class TestReplyMessageType:
-    """The direct REST handler streams SSE only for rest_sync + delta (#641)."""
+class TestStreamingMode:
+    """The direct REST handler streams SSE only in rest_streaming mode (#641, renamed #1045)."""
 
-    def test_rest_sync_delta_streams_sse_on_chat(self):
-        with _mounted(ExecutionMode.REST_SYNC, "delta") as (client, captured):
+    def test_rest_streaming_streams_sse_on_chat(self):
+        with _mounted(ExecutionMode.REST_STREAMING) as (client, captured):
             response = client.post(AgentRESTRequestHandler.CHAT_PATH, json={"prompt": "hello", "session_id": "s-1"})
 
         assert response.status_code == 200
@@ -166,17 +166,17 @@ class TestReplyMessageType:
         assert '"delta": "hi"' in response.text
         assert captured[0].prompt == "hello"
 
-    def test_rest_sync_delta_streams_sse_on_multipart(self):
-        with _mounted(ExecutionMode.REST_SYNC, "delta") as (client, _):
+    def test_rest_streaming_streams_sse_on_multipart(self):
+        with _mounted(ExecutionMode.REST_STREAMING) as (client, _):
             response = client.post(AgentRESTRequestHandler.CHAT_MULTIPART_PATH, data={"prompt": "hello"})
 
         assert response.status_code == 200
         assert response.headers["content-type"].startswith("text/event-stream")
 
     @pytest.mark.parametrize("path", [AgentRESTRequestHandler.CHAT_PATH, AgentRESTRequestHandler.CHAT_MULTIPART_PATH])
-    def test_async_delta_returns_json(self, path):
-        """Under async the direct handler keeps returning JSON, whichever message type is set."""
-        with _mounted(ExecutionMode.ASYNC, "delta") as (client, _):
+    def test_websocket_streaming_returns_json(self, path):
+        """Under a websocket mode the direct handler keeps returning JSON, even when it streams."""
+        with _mounted(ExecutionMode.WEBSOCKET_STREAMING) as (client, _):
             if path == AgentRESTRequestHandler.CHAT_PATH:
                 response = client.post(path, json={"prompt": "hello", "session_id": "s-1"})
             else:

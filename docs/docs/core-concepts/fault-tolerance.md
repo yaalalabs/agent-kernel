@@ -197,7 +197,7 @@ In queue-backed deployments, retries are message-driven and fully configurable:
 - **Visibility-timeout retries**: a message whose processing fails is not deleted; it reappears on the queue after the visibility timeout and is retried.
 - **`max_receive_count`**: `execution.queues.input.max_receive_count` / `output.max_receive_count` (default 3) bound the retry attempts. On exhaustion, `on_permanent_failure` sends an error response downstream (output queue → response store or WebSocket), so the client receives an error instead of waiting forever.
 - **Dead-letter queues**: optional per-queue DLQs catch messages that exceed the SQS redrive `maxReceiveCount`. The Terraform modules set the app-level limit one below the SQS limit so a graceful error is delivered before DLQ redrive.
-- **Response-store read retries**: `execution.response_store.retry_count` × `delay` control how long `rest_sync` waits for a reply before returning a timeout.
+- **Response-store read retries**: `execution.response_store.retry_count` × `delay` control how long `rest` waits for a reply before returning a timeout.
 
 ### Framework-Level Retries
 

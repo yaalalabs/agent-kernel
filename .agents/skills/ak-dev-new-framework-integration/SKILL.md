@@ -179,10 +179,10 @@ async def stream(self, agent: Any, session: Session, requests: list[AgentRequest
 async def stream(self, agent: Any, session: Session, requests: list[AgentRequest]) -> AsyncGenerator[StreamEvent, None]:
     """
     <Name> streaming is not implemented in this adapter yet.
-    :raises NotImplementedError: Always raised — use rest_sync mode instead.
+    :raises NotImplementedError: Always raised — use rest mode instead.
     """
     raise NotImplementedError(
-        "<Name> streaming is not implemented in the Agent Kernel adapter yet. Use rest_sync mode."
+        "<Name> streaming is not implemented in the Agent Kernel adapter yet. Use rest mode."
     )
     yield  # make this an async generator to satisfy the type contract
 

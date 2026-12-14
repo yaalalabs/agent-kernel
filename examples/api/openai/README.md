@@ -42,10 +42,10 @@ On startup you'll see the pipeline boot:
 
 ```
 ak.api.http - INFO - in_memory queue transport resolved: starting the single-process pipeline topology
-ak.pipeline.io_handler - INFO - IOHandler starting: mode=rest_sync, message_type=complete, transport=in_memory, topology=single-process, websocket=off
+ak.pipeline.io_handler - INFO - IOHandler starting: mode=rest, transport=in_memory, topology=single-process, websocket=off
 ```
 
-## 1. Synchronous REST (`mode: rest_sync`, the default)
+## 1. Synchronous REST (`mode: rest`, the default)
 
 The request is enqueued; the caller waits until the reply lands in the response store.
 
@@ -59,12 +59,12 @@ curl -s -X POST http://localhost:8000/api/v1/chat \
 Requests in the same `session_id` are processed strictly in order and share conversation memory;
 different sessions run in parallel.
 
-## 2. Asynchronous REST (`mode: rest_async`)
+## 2. Asynchronous REST (`mode: rest_polling`)
 
 Accept-then-poll: previously only available on the AWS ECS deployment, now identical locally.
 
 ```bash
-AK_EXECUTION__MODE=rest_async uv run app.py
+AK_EXECUTION__MODE=rest_polling uv run app.py
 ```
 
 ```bash
@@ -77,12 +77,12 @@ curl -s "http://localhost:8000/api/v1/chat?request_id=<id>&session_id=s2"
 # {"result": "4", "session_id": "s2"}     (a second poll returns 404: replies are read once)
 ```
 
-## 3. Token streaming over SSE (`rest_sync` + `delta`)
+## 3. Token streaming over SSE (`rest_streaming`)
 
 Each token is fanned out as its own output-queue message and bridged to the open SSE response.
 
 ```bash
-AK_EXECUTION__MODE=rest_sync AK_EXECUTION__MESSAGE_TYPE=delta uv run app.py
+AK_EXECUTION__MODE=rest_streaming uv run app.py
 ```
 
 ```bash

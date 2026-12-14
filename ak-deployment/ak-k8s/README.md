@@ -91,15 +91,15 @@ shared image whose per-Deployment `command` selects the entry file.
 | agent-runner | `python app_agent_runner.py` | registers your agent modules, then `AgentRunner.run()` |
 | ws-gateway | `python app_ws_gateway.py` | `WebSocketGateway.run()`; authenticates each handshake's `?token=` through the `identity` block in `config.yaml` and refuses to start without one |
 
-Your `config.yaml` (baked into the image) declares what runs: `execution.mode`, agents,
-logging. The chart injects where it runs as environment variables, which override the
+Your `config.yaml` (baked into the image) declares what runs: agents, logging. The chart
+injects where it runs, and the execution mode, as environment variables, which override the
 corresponding `config.yaml` fields (the same app/infra split the ECS Terraform deployment
-uses):
+uses). Set `execution.mode` in your values to the mode your app expects: it is always
+injected, defaults to `rest`, and wins over `execution.mode` in `config.yaml`:
 
 | Variable | Source |
 |---|---|
 | `AK_EXECUTION__MODE` | `execution.mode` |
-| `AK_EXECUTION__MESSAGE_TYPE` | `execution.messageType` (only when set) |
 | `AK_EXECUTION__QUEUES__TYPE` | `transport.type` |
 | `AK_EXECUTION__QUEUES__NATS__*` / `__KAFKA__*` | `transport.nats.*` / `transport.kafka.*` connection values |
 | `AK_EXECUTION__QUEUES__INPUT__URL` / `__OUTPUT__URL` | `transport.sqs.*` (sqs transport) |
@@ -189,14 +189,14 @@ bounded retry, dedup, permanent-failure replies) are identical over all of them.
 Sizing rule: `replicas * transport.input.noOfConsumers <= partitions`, or extra consumers
 find no free partition.
 
-## WebSocket delivery (`async` mode)
+## WebSocket delivery (`websocket`, `websocket_streaming`)
 
-Enable the gateway tier for `async` mode on a broker transport, with either message type:
+Enable the gateway tier for the websocket modes on a broker transport:
 
 ```yaml
 execution:
-  mode: async
-  messageType: delta   # one STREAM_CHUNK per chunk; omit (or complete) for one CHAT_RESPONSE per reply
+  mode: websocket_streaming
+  
 wsGateway:
   enabled: true
   auth:
@@ -213,9 +213,9 @@ by the shared token; replies reach all of a user's connections on whichever gate
 them, and io/runner pods roll without dropping a single connection.
 
 `execution.mode: stream` was removed. The chart validates neither `execution.mode` nor
-`execution.messageType`, so `--set execution.mode=stream` still renders, but the pods fail at
-config load with a migration message: use `mode: async` with `messageType: delta` for chunks over
-WebSocket. SSE (`mode: rest_sync` with `messageType: delta`) needs no gateway tier, but on a broker
+`execution.mode`, so `--set execution.mode=stream` now fails the render rather than at
+config load with a migration message: use `mode: websocket_streaming` for chunks over
+WebSocket. SSE (`mode: rest_streaming`) needs no gateway tier, but on a broker
 transport it needs a shared response store that can stream chunks (`redis` or `valkey`); with any
 other store the io-handler fails at startup.
 

@@ -84,7 +84,8 @@ class WebSocketGateway:
             )
         if not config.execution.is_websocket:
             raise AKConfigError(
-                f"the WebSocket gateway serves execution.mode async; execution.mode is {config.execution.mode}: "
+                f"the WebSocket gateway serves execution.mode websocket and websocket_streaming; execution.mode is "
+                f"{config.execution.mode}: "
                 "replies in REST modes go to the response store and would never reach a WebSocket client"
             )
         if getattr(config, "identity", None) is None:

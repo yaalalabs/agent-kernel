@@ -6,7 +6,7 @@ locals {
 
   # Flatten the endpoint map into a shape suitable for the path builders below. Entries stay keyed
   # by method and path, as gateway_endpoints_map is: several methods may share a path (GET and POST
-  # on the chat path in rest_async queue mode), so openapi_paths_block groups them per path.
+  # on the chat path in rest_polling queue mode), so openapi_paths_block groups them per path.
   openapi_paths_flat = {
     for key, ep in local.gateway_endpoints_map :
     key => {

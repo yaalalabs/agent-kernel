@@ -7,7 +7,7 @@
 # sandbox-pods namespace). Baked in as config.yaml by deploy/package.sh.
 
 execution:
-  mode: rest_sync
+  mode: rest
 
   queues:
     type: nats

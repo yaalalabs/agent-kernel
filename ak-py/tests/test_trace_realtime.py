@@ -459,7 +459,7 @@ class TestModuleSelection:
     def test_the_traced_class_is_attached_whatever_the_execution_mode(self, monkeypatch, module_cls):
         # As the default realtime class is: only the pipeline, in realtime mode, ever instantiates it.
         module, _, _, traced_realtime, traced_runner = module_cls
-        _configure(monkeypatch, tracing=True, mode=ExecutionMode.REST_SYNC)
+        _configure(monkeypatch, tracing=True, mode=ExecutionMode.REST)
         monkeypatch.setattr(traced_realtime, "__init__", lambda self, *a, **k: pytest.fail("the traced realtime class was instantiated in text mode"))
 
         m = module([])
