@@ -140,7 +140,7 @@ may still be running (and billing); `ak-bench finish --deployment <id>` tears th
 Example, one deployment by hand:
 
 ```bash
-uv run ak-bench deploy --host lambda --mode websocket  # --build-ak-local: ak-py's working tree
+uv run ak-bench deploy --host lambda --mode websocket --build-ak-local  # ak-py's working tree
 uv run ak-bench step --deployment <id> --test-type steady --step 1
 uv run ak-bench step --deployment <id> --test-type burst --step 1
 uv run ak-bench after-all-steps --deployment <id>

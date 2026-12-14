@@ -212,7 +212,8 @@ The standard `AWS/Lambda` metrics have no CPU or memory metric. Two sources, bot
 - **No CPU.**
 - Caveat: "when invocations share an execution environment, Lambda reports the maximum memory used across all
   invocations", so it's a high-water mark per environment, not the memory of that invocation.
-- In the `lambda` host's `after_all_steps` list (per step: read over each step's range at the end of the run).
+- Written, not bound: it can replace `aws.lambda_insights` in the `lambda` host's `after_all_steps` list by hand
+  (per step: read over each step's range at the end of the run).
 
 ### 2. `aws.lambda_insights`: Lambda Insights extension (memory)
 
