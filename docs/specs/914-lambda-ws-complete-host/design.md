@@ -299,44 +299,62 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
     sample is true until the next one, so the graph draws steps);
   - per tier, one Logs Insights query of `deployment.logs[tier]`: `fields @timestamp, @message, @logStream | filter
     @message like "START RequestId: " or @message like "END RequestId: " or @message like "REPORT RequestId: " or
-    @message like "INIT_REPORT" or @message like "INIT_START"`, from `start − timeout_s` to `min(end + timeout_s, now)`
-    (the tier's `settings.tiers.<tier>.timeout_s`): no invocation runs longer, so every line of an invocation in the
-    step finds its pair;
-  - each `@message` matched with `^(START|END) RequestId: (\S+)` (others skipped), paired by request id into (start,
-    end) spans (a repeated line keeps the earliest START and the latest END);
-  - INIT counted (2026-12-12, problem 6 of `Scratches/30.Benchmark-Lambda-WS-Complete`): rows sorted by time; a
-    `REPORT RequestId: <id>` line gives the request's busy time, `Duration` + `Init Duration` (cold start) + the
-    `Init Duration` of every `INIT_REPORT` line (init timeout, no request id) read before it on the same `@logStream`
-    and not yet taken; an `INIT_REPORT` with `Phase: invoke` is skipped (that re-run is inside `Duration`). A span with
-    END and REPORT opens at the earlier of `END − busy` and its START (warm: its START; a repeated START keeps the
-    earliest), in `_taken_at`; with END but no REPORT it opens at START; a REPORT with neither START nor END read is
-    dropped;
-  - `INIT_START` (PR #1080 review): only for a START with no END read (its END and REPORT past the read, or a lost END
-    line). An init running across the step end puts its START just after `end` and its END and REPORT up to the 10 s
-    init limit past `end + timeout_s`, after the read (only on a step cut off at the maximum cool-down). The first
-    `INIT_START` on a `@logStream` is taken by that stream's next START; if it is at most `INIT_LIMIT` (12 s: the 10 s
-    limit plus slack) before it, that span opens at the `INIT_START`. A longer gap is a worker Lambda started ahead of
-    any request (proactive init), idle until its START, so it opens at START, as `END − busy` gives when REPORT is read
-    (its REPORT has no `Init Duration`). An `INIT_START` with no START after it is open from its time when it is at most
-    `INIT_LIMIT` before the read end (a worker still starting); an older one is a worker started ahead and never given a
-    request: not counted, no error. An `INIT_START` between a START and its END on the same `@logStream` is skipped: an
-    init run again inside the request (after an init timeout), not a new boot. The request ends at its END line, or at
-    its REPORT line when the END line is lost, so a later re-boot on that stream is still used;
+    @message like "INIT_REPORT" or @message like "INIT_START"`, over exactly `[start, end)` (rewritten 2026-12-14 to the
+    step-edge rules of `Scratches/30.Benchmark-Lambda-WS-Complete/step-edge-scenarios.md`: nothing outside the step is
+    read). The rows are grouped by `@logStream` (one stream is one worker, one request at a time) and each stream is
+    read by `LambdaLogStream`: lines sorted by time, paired by request id inside the stream (a repeated START keeps the
+    earliest, a repeated END the latest), a line that doesn't start with a Lambda prefix skipped (an app line);
+  - REPORT read: the request closes at its END, or at its REPORT when the END is lost, and opens at `closed −
+    Duration − Init Duration`, minus the `Init Duration` of each `Phase: init` `INIT_REPORT` (an init that failed, no
+    request id) before the stream's first request, given to that first request; or at its START if earlier. Warm, that
+    is its START; cold, zip or image alike (image functions log no `INIT_START`); a spare worker used later has no
+    `Init Duration` in its REPORT, so it opens at its START, as AWS counts it. A `Phase: invoke` `INIT_REPORT` is
+    skipped (that re-run is inside `Duration`);
+  - END read, REPORT not read (REPORT just past the step end, or lost): closes at END, opens at its boot start for the
+    stream's first request, else at START;
+  - START with no END and no REPORT: still running at the step end, from its boot start (first request) or its START;
+    if a later request starts on the same stream its END was lost: an error, closed at that request's first line;
+  - boot start (the stream's first request, REPORT not read): its first `INIT_START` when at most `INIT_LIMIT` (12 s:
+    Lambda's 10 s init limit plus slack) before the START (a longer gap is a spare whose idle time AWS doesn't count),
+    or a failed `Phase: init` `INIT_REPORT`'s time minus its `Init Duration` (Lambda runs the request right after it);
+    the earliest of those, else START. An image cold start unfinished at the step end opens at its START (no
+    `INIT_START`): up to ~10 s missed, at the step end only (a `shortcut:` comment in the code);
+  - known limit (PR #1080 item 19): sometimes a request's REPORT line isn't logged before the step ends, because the
+    step was cut off at `max_cooldown_s` while workers were still busy. (A normal step end waits until every request
+    is answered, so it doesn't happen there.) Without the REPORT, the fetcher can't tell how long the worker's init
+    took, so it can't tell a cold start from a spare worker (one AWS started ahead of a request, idle until its
+    START). Because of that:
+    - on a zip tier, a spare whose `INIT_START` is at most 12 s before its START (or before the step end, with no
+      START) is counted from its `INIT_START`, so up to 12 s of idle time is counted as busy. This is kept on purpose:
+      a non-zero count at the step end shows the step was cut off with workers busy;
+    - on an image tier, Lambda logs no `INIT_START`, so a booting worker isn't seen until its START: its init is
+      missed, and a worker with no START by the step end isn't counted at all.
+
+    The fetcher can't fix this. The fix is a `max_cooldown_s` long enough that steps aren't cut off;
+  - a stream with no request line read (a worker booting at the step end): open from its `INIT_START` to the step end
+    when that is at most `INIT_LIMIT` before the step end (older: a spare, not counted, no error); from a failed
+    `Phase: init` `INIT_REPORT`'s init start when that line is at most `timeout_s` before the step end (the re-run init
+    inside the request can take that long before START), else an error. Only the stream's first boot counts: an init
+    line after its first request line is an init run again inside a request, never a new worker;
+  - an END or REPORT with no START: the first request on its stream started before the step (no error; from the step
+    start, or from `END − busy` when REPORT is read); otherwise its START was lost: an error, counted only when its
+    REPORT is read;
   - the spans go to the shared `OpenSpans.counts` (`fetchers/common/open_spans.py`): one `running` sample per change
     at its exact time, plus one at the step start and one at its end; a START with no END stays open to the end;
   - what the number means: how many workers are busy (INIT or a request) at the same moment, as
     `ConcurrentExecutions` counts; a worker waiting for a request is not counted. Limitation: approximate during cold
     starts. AWS counts a cold-start request from when it reaches Lambda, our span from when INIT starts; the worker
     setup in between is missed, because Lambda doesn't log when a request reaches it (a new worker's first line is
-    `INIT_START`). On run `20261212T074712Z`: the same as AWS when warm, about 1% lower in the cold-start minute (934 vs
+    `INIT_START` on zip functions, `START` on image ones). On run `20261212T074712Z`: the same as AWS when warm, about 1% lower in the cold-start minute (934 vs
     942). Exact count: X-Ray active tracing with a 100% sampling rule and a fetcher reading the `AWS::Lambda` segment;
     not done (see `research/platform-scaling-and-cost.md` in #786);
-  - a line still without its pair is a lost line, returned in `ScalingInfo.errors` and logged by `FetcherInvoker` as
-    one `ERROR` per request id (`<tier>: invocation <id> has a START line at <ts> but no END line`, or an END line but
-    no START line; else `... has an END line at <ts> but no REPORT line, counted from its START line` for a span in
-    the step; and `<tier>: log stream <s> has an INIT_REPORT line at <ts> but no REPORT line after it` for one before
-    the step end whose REPORT was due by the read end). Not an error: an END before the step (its START was before the read), a START at or after the step
-    end (the next step's), a START whose END may still come (`START + timeout_s` after `now`). Still counted as above.
+  - lost lines, judged from the worker's own lines (a pair cut by the step edge is normal, not an error), returned in
+    `ScalingInfo.errors` and logged by `FetcherInvoker` as one `ERROR` each: `<tier>: invocation <id> has a START line
+    at <ts> but no END line` (another request starts later on its stream), `... has an END line at <ts> but no START
+    line` (or a REPORT line, when the END is lost too; not the first request on its stream), and `<tier>: log stream
+    <s> has an INIT_REPORT line at <ts> but no REPORT line after it` (a failed init with no request line, older than
+    `timeout_s` before the step end: a lost START or a spare whose init failed). An END with no REPORT is no longer an
+    error (2026-12-14). Still counted as above.
 - **Run-log on failure, never a fallback value:** every fetcher lets SDK errors raise; `FetcherInvoker` logs them and
   the columns stay empty (`benchmark/ak_bench/run/fetcher_invoker.py:19-35`).
 
@@ -484,9 +502,13 @@ Found on the first Lambda runs and kept in this issue (PR #1080) rather than mov
   - `ConcurrentExecutions`: period-end `ts`, missing minute → 0 once older than `metric_delay_s`, newer minutes left
     out, short read moved back, empty lookback → zeros, nothing old enough → no samples;
   - `aws.lambda_log_streams`: the same missing-period cases with `log_delay_s`;
-  - `aws.lambda_invocations`: query and read-back start per tier timeout, START / END paired by id, a START before
-    the step counts from its start, a cold start from `END − Duration − Init Duration`, an init timeout from its
-    `INIT_REPORT` on the same log stream (`Phase: invoke` skipped), missing REPORT / unclaimed INIT_REPORT errors, non-matching rows skipped, no tiers → no call; `OpenSpans` on its own (overlaps,
+  - `aws.lambda_invocations`: one test per step-edge scenario: query over exactly `[start, end)` per tier, lines
+    paired per log stream, an END first on its stream from the step start, a START with no END open to the end, an
+    `INIT_START` with no START counted only within 12 s of the step end, a lost END closed by REPORT, zip and image
+    cold starts from `END − Duration − Init Duration`, an init timeout from its `INIT_REPORT` on the same stream (also
+    with no START yet at the step end; older → error), `Phase: invoke` skipped, a spare used later from its START, the
+    boot start without REPORT, an init after the stream's first request not a new worker, lost START / lost END errors,
+    non-matching rows skipped, no tiers → no call; `OpenSpans` on its own (overlaps,
     open before start, never closed, outside the window, close and open in the same millisecond);
   - `aws.lambda_report_memory`: `mem_mb` / `mem_pct` maths, bin-end `ts`, worker = log stream;
   - `aws.lambda_insights`: per-stream and `per_log_stream=false` grouping, events without `function_name`, no

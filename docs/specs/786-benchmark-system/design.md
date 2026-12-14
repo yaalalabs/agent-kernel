@@ -312,24 +312,33 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   invocation writes `START RequestId: <id>` when it starts and `END RequestId: <id>` when it ends (an invocation that
   times out or crashes too). Per tier, the fetcher reads both lines from the tier's log group, pairs them by request
   id into (start, end) spans and counts the spans open at each moment: one `running` sample per change, at its own
-  millisecond, plus one at the step start and one at its end. The read covers `timeout_s` (the tier's timeout, in
-  `deployment.json`) on both sides of the step, so every line of an invocation in the step finds its pair. A line still
-  without its pair is a lost line: the run log gets one `ERROR` per request id ("has a START line at <ts> but no END
-  line", or the other way round), and the invocation is still counted (a START with no END stays open to the step
-  end, an END with no START counts from the step start). **INIT is counted** (decided 2026-12-12, as
-  `ConcurrentExecutions` does): each span opens at `END − Duration − Init Duration` of the request's `REPORT` line, minus
-  the `Init Duration` of any `INIT_REPORT` line (an init that timed out, no request id; `Phase: invoke` ones are inside
-  `Duration`) before it on the same log stream (one stream is one worker), or at its START if earlier (a repeated
-  START keeps the earliest). Warm, that is its START. No `REPORT`: from
-  START, with an `ERROR` ("has an END line at <ts> but no REPORT line"); an `INIT_REPORT` with no later `REPORT` on its
-  stream: an `ERROR` too. Without INIT, the cold-start peak was 605 against `ConcurrentExecutions`' 956 (run
-  `20261210T151802Z`). Provisioned concurrency / SnapStart inits (not for a request) must not be counted if a host adds
-  them. **What the number means:** how many workers are busy (in INIT or running a request) at the same moment, the same
+  millisecond, plus one at the step start and one at its end. The read covers exactly the step (rewritten
+  2026-12-14 to the step-edge rules: nothing outside the step is read), and the lines are paired inside each log
+  stream (one stream is one worker, one request at a time). A pair cut by the step edge is normal: a START with no END
+  stays open to the step end, an END first on its stream counts from the step start. A lost line is judged from the
+  worker's own lines: an END with no START that is not the first on its stream, or a START followed by another
+  request's START on the same stream; the run log gets one `ERROR` each, and an `INIT_REPORT` (failed init) with no
+  request after it, older than `timeout_s` before the step end, gets one too. **INIT is counted** (decided
+  2026-12-12, as `ConcurrentExecutions` does): each span opens at `END − Duration − Init Duration` of the request's
+  `REPORT` line (a REPORT also closes the span when END is lost), minus the `Init Duration` of any `Phase: init`
+  `INIT_REPORT` line (an init that failed, no request id) before the stream's first request (`Phase: invoke` ones are
+  inside `Duration`), or at its START if earlier. Warm, that is its START. With no REPORT read, the stream's first
+  request opens at its `INIT_START` when that is at most 12 s before its START (else a spare worker, whose idle time
+  AWS doesn't count), or at its failed init's start; an `INIT_START` with no START counts only within 12 s of the step
+  end. Image functions log no `INIT_START`, so there the init is seen only in REPORT's `Init Duration`. Known limit:
+  when a step is cut off at `max_cooldown_s`, a request's REPORT line may not be logged before the step ends. Without
+  it, a cold start can't be told from a spare worker. So on a zip tier a spare whose `INIT_START` is at most 12 s
+  before its START is counted from its `INIT_START` (up to 12 s of idle time counted as busy, kept on purpose: it
+  shows the step was cut off with workers busy). On an image tier, which logs no `INIT_START`, a booting worker isn't
+  seen until its START, and one with no START by the step end isn't counted. Without INIT,
+  the cold-start peak was 605 against `ConcurrentExecutions`' 956 (run `20261210T151802Z`). Provisioned concurrency /
+  SnapStart inits (not for a request) must not be counted if a host adds them.
+  **What the number means:** how many workers are busy (in INIT or running a request) at the same moment, the same
   thing `ConcurrentExecutions` counts. A worker that is up but waiting for a request is not counted. Workers created is
-  a different number: one `INIT_START` line per worker. **Limitation: approximate during cold starts.** AWS counts a
+  a different number: one `INIT_START` line per worker (zip functions only; image functions log none). **Limitation: approximate during cold starts.** AWS counts a
   cold-start request from when it reaches Lambda; our span opens when INIT starts, so the worker setup in between
   (about 190 ms, up to about 650 ms) is missed. Lambda doesn't log when a request reaches it (a new worker's first line
-  is `INIT_START`), so the logs can't give that time. On run `20261212T074712Z`: the same as AWS when warm, about 1%
+  is `INIT_START`, or `START` on an image function), so the logs can't give that time. On run `20261212T074712Z`: the same as AWS when warm, about 1%
   lower in the cold-start minute (934 vs 942). The exact count needs X-Ray active tracing with a 100% sampling rule
   (the `AWS::Lambda` segment starts when Lambda receives the invoke) and a fetcher reading it; not done (cost, and
   unchecked that the segment starts before `INIT_START`). See `research/platform-scaling-and-cost.md`. The
