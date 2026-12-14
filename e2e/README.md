@@ -28,7 +28,7 @@ Verification depth differs by platform:
 ```
 e2e/
   app/                  Deployable agent app: one OpenAI agent + Slack + Telegram handlers
-    deploy/             Terraform (yaalalabs/ak-containerized/aws) + Dockerfile + deploy.sh + scale.sh
+    deploy/             Terraform (open-agent-kernel/ak-containerized/aws) + Dockerfile + deploy.sh + scale.sh
   tests/                pytest harness that drives the deployed instance
     scripts/            One-time helpers (Telegram login, webhook registration)
 ```

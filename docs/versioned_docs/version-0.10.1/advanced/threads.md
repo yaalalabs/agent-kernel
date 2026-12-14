@@ -349,5 +349,5 @@ thread:
 
 ## Examples
 
-- [`examples/api/thread-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/thread-openai): text-only threads on the `static` identity provider, two users with their own thread lists
-- [`examples/api/multimodal/thread-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/multimodal/thread-openai): threads with image/file attachments
+- [`examples/api/thread-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/thread-openai): text-only threads on the `static` identity provider, two users with their own thread lists
+- [`examples/api/multimodal/thread-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/multimodal/thread-openai): threads with image/file attachments

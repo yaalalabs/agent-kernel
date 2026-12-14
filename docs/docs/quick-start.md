@@ -660,7 +660,7 @@ provider "docker" {
 }
 
 module "serverless_agents" {
-    source    = "yaalalabs/ak-serverless/aws"
+    source    = "open-agent-kernel/ak-serverless/aws"
     version   = "0.8.1"
     providers = { aws = aws, docker = docker }
 
@@ -742,7 +742,7 @@ Explore more examples in our [Examples](./examples/basic-agent) section:
 - [Basic Single Agent](./examples/basic-agent)
 - [Multi-Agent System](./examples/multi-agent)
 
-Example snippets can be found [here](https://github.com/yaalalabs/agent-kernel/tree/develop/examples).
+Example snippets can be found [here](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples).
 
 ## Troubleshooting
 
@@ -786,4 +786,4 @@ uv add "agentkernel[your-framework]"
 
 ---
 
-**Need help?** Check out our [GitHub Issues](https://github.com/yaalalabs/agent-kernel/issues) or open a discussion!
+**Need help?** Check out our [GitHub Issues](https://github.com/open-agent-kernel/agent-kernel/issues) or open a discussion!

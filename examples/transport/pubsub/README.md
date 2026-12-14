@@ -139,5 +139,5 @@ skips itself when Docker or `OPENAI_API_KEY` is missing.
   that.
 
 This stack is deliberately not production shaped: the emulator has no IAM and keeps messages in
-memory. See the [Queue Mode Guide](https://kernel.yaala.ai/docs/advanced/queue-mode-guide) for the
+memory. See the [Queue Mode Guide](https://openagentkernel.ai/docs/advanced/queue-mode-guide) for the
 full picture.

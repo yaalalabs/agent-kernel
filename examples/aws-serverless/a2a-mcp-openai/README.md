@@ -130,7 +130,7 @@ cd deploy
 `demo_auth_token` is the one credential the static identity provider in `config.yaml` accepts. It reaches the authorizer and
 the request-handler Lambda as an environment variable (this is a demo; use `oidc`, `cognito`, `entra` or `firebase` for real
 tokens, and keep the secret in SSM). `../openai-auth` shows the Auth0 block, and the
-[Identity and Access](https://kernel.yaala.ai/docs/next/advanced/identity-and-access) page covers every provider.
+[Identity and Access](https://openagentkernel.ai/docs/next/advanced/identity-and-access) page covers every provider.
 
 ## Test on the real deployment
 

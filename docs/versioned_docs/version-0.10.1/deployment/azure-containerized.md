@@ -39,7 +39,7 @@ graph TB
 
 ## Deployment
 
-Refer to [example Azure Container Apps implementation](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/azure-containerized/openai-cosmos) which leverages OAK's [terraform module](https://registry.terraform.io/modules/yaalalabs/ak-containerized/azurerm) for Container Apps deployment.
+Refer to [example Azure Container Apps implementation](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/azure-containerized/openai-cosmos) which leverages OAK's [terraform module](https://registry.terraform.io/modules/open-agent-kernel/ak-containerized/azurerm) for Container Apps deployment.
 
 The module is provider-agnostic: it does not configure the `azurerm` provider itself, so your root `main.tf` must configure it and pass it into the module explicitly:
 
@@ -50,7 +50,7 @@ provider "azurerm" {
 }
 
 module "container_app" {
-  source    = "yaalalabs/ak-containerized/azurerm"
+  source    = "open-agent-kernel/ak-containerized/azurerm"
   version   = "0.8.1"
   providers = { azurerm = azurerm }
 
@@ -58,7 +58,7 @@ module "container_app" {
 }
 ```
 
-See the [ak-azure/containerized module docs](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-azure/containerized#-providers) for details.
+See the [ak-azure/containerized module docs](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-azure/containerized#-providers) for details.
 
 ## Advantages
 
@@ -302,7 +302,7 @@ agent runner app (`AgentRunner.run()`) works the queue. The module adds:
 
 ```hcl
 module "agent" {
-  source               = "yaalalabs/ak-containerized/azurerm"
+  source               = "open-agent-kernel/ak-containerized/azurerm"
   # ...
   queue_mode           = true
   create_redis_cluster = true   # required: the response store the edge reads replies from
@@ -313,7 +313,7 @@ Your `config.yaml` declares `execution.queues.type: servicebus` and `execution.r
 module injects the queue URLs and the Redis URL. Supported modes are `rest_sync` and `rest_async`. WebSocket
 delivery and scheduling are not supported yet (scheduling is tracked in #952). See the
 [Queue Mode Guide](../advanced/queue-mode-guide#running-queue-mode-on-azure-service-bus) and
-[examples/azure-containerized/openai-queue-mode](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/azure-containerized/openai-queue-mode).
+[examples/azure-containerized/openai-queue-mode](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/azure-containerized/openai-queue-mode).
 
 ## Monitoring
 
@@ -335,7 +335,7 @@ OAK provides a health endpoint:
 
 ## Application Endpoints
 
-Users can expose their own API endpoints alongside the OAK endpoints without having to do any custom implementation. Refer to [example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/azure-containerized/crewai).
+Users can expose their own API endpoints alongside the OAK endpoints without having to do any custom implementation. Refer to [example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/azure-containerized/crewai).
 
 ## Best Practices
 
@@ -351,4 +351,4 @@ Users can expose their own API endpoints alongside the OAK endpoints without hav
 
 ## Example Deployment
 
-See [examples/azure-containerized](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/azure-containerized)
+See [examples/azure-containerized](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/azure-containerized)

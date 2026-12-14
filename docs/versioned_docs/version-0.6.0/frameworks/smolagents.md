@@ -102,4 +102,4 @@ See [Tools](../core-concepts/tools) for the full guide on writing and binding to
 
 ## Example
 
-See [examples/cli/smolagents](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/smolagents) for complete examples.
+See [examples/cli/smolagents](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/smolagents) for complete examples.

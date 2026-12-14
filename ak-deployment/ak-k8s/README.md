@@ -164,7 +164,7 @@ secretStore:
   `rfc8693` needs the `auth` extra in the image.
 
 The environment still wins: a set, non-empty `OPENAI_API_KEY` in the container (for example from
-an `extraEnv` `secretKeyRef`) is used before any mounted file. See [Secret Resolution](https://github.com/yaalalabs/agent-kernel/tree/develop/docs/docs/advanced/secrets.md) for the
+an `extraEnv` `secretKeyRef`) is used before any mounted file. See [Secret Resolution](https://github.com/open-agent-kernel/agent-kernel/tree/develop/docs/docs/advanced/secrets.md) for the
 provider side.
 
 ## Transports
@@ -368,7 +368,7 @@ chart references, for mirroring. The chart itself is published as an OCI artifac
 be copied into the same registry and installed by digest:
 
 ```bash
-helm pull oci://ghcr.io/yaalalabs/charts/agent-kernel --version <version>
+helm pull oci://ghcr.io/open-agent-kernel/charts/agent-kernel --version <version>
 helm install ak oci://registry.example.internal/charts/agent-kernel --version <version>
 ```
 
@@ -424,7 +424,7 @@ for a CI node, expecting the example image preloaded via `kind load docker-image
 
 ## Publishing
 
-The chart is pushed as an OCI artifact to `oci://ghcr.io/yaalalabs/charts` by the
+The chart is pushed as an OCI artifact to `oci://ghcr.io/open-agent-kernel/charts` by the
 `publish-chart` workflow, which the release pipeline (`publish.yaml`) dispatches for every
 release tag once the GitHub release exists (it can also be dispatched by hand to republish a
 tag). The tag minus its `v` is the chart version; the same release run pins the install

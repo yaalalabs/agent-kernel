@@ -158,5 +158,5 @@ the reason the authorizer gives), carol's `404` and empty catalog, and the same 
 that every question in the audit log is in Acme's names, and that a second app whose policy file disappears
 once it is serving answers `500` and runs no tool. `OPENAI_API_KEY` must be exported. No service is needed.
 
-See [Identity and access](https://kernel.yaala.ai/docs/advanced/identity-and-access) for every setting, and
+See [Identity and access](https://openagentkernel.ai/docs/advanced/identity-and-access) for every setting, and
 *Bring your own authorizer* there for `EngineAuthorizer`.

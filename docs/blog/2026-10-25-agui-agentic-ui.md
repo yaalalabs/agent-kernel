@@ -112,7 +112,7 @@ if __name__ == "__main__":
     IOHandler.run(handlers=[AGUIPipelineRequestHandler(authoriser=DemoAuth())])
 ```
 
-Mounting `AGUIPipelineRequestHandler` is what turns AG-UI on. There is no flag to forget. The agent runs on Agent Kernel's queue pipeline: on your laptop that is still one process with nothing else to install, and pointing the config at a broker, with shared storage such as Redis for replies and sessions, moves the runs off the web tier without touching this code or your frontend. The [AG-UI docs](https://kernel.yaala.ai/docs/integrations/agui) list every setting a broker needs.
+Mounting `AGUIPipelineRequestHandler` is what turns AG-UI on. There is no flag to forget. The agent runs on Agent Kernel's queue pipeline: on your laptop that is still one process with nothing else to install, and pointing the config at a broker, with shared storage such as Redis for replies and sessions, moves the runs off the web tier without touching this code or your frontend. The [AG-UI docs](https://openagentkernel.ai/docs/integrations/agui) list every setting a broker needs.
 
 ### 3. Configure AG-UI
 
@@ -151,7 +151,7 @@ Watch the events stream in: `RUN_STARTED`, a tool call to `update_agui_state`, t
 
 ### 5. Put a UI on it
 
-The stream is plain Server-Sent Events, so any frontend can read it with `fetch`. The quickest start is our example: [`examples/api/agui`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/agui) is a small React + TypeScript app that renders every event kind: streamed answers, a thinking block, a card per tool call, a live status strip, a shared task-list panel and file attachments. Its code is written to be read, and easy to lift into your own app.
+The stream is plain Server-Sent Events, so any frontend can read it with `fetch`. The quickest start is our example: [`examples/api/agui`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/agui) is a small React + TypeScript app that renders every event kind: streamed answers, a thinking block, a card per tool call, a live status strip, a shared task-list panel and file attachments. Its code is written to be read, and easy to lift into your own app.
 
 ## The Bottom Line
 
@@ -164,7 +164,7 @@ Your agent finally has a face.
 Agent Kernel is open source under Apache 2.0.
 
 - AG-UI protocol (official site): https://docs.ag-ui.com
-- AG-UI in Agent Kernel: https://kernel.yaala.ai/docs/integrations/agui
-- Runnable example with a React frontend: [`examples/api/agui`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/agui)
-- Human-in-the-loop over AG-UI: [`examples/api/hitl`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/hitl)
-- GitHub: https://github.com/yaalalabs/agent-kernel
+- AG-UI in Agent Kernel: https://openagentkernel.ai/docs/integrations/agui
+- Runnable example with a React frontend: [`examples/api/agui`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/agui)
+- Human-in-the-loop over AG-UI: [`examples/api/hitl`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/hitl)
+- GitHub: https://github.com/open-agent-kernel/agent-kernel

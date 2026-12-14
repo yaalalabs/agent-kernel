@@ -77,7 +77,7 @@ Deploying to Azure is as simple as deploying to AWS:
 
 ```bash
 # Clone an Azure example
-git clone https://github.com/yaalalabs/agent-kernel
+git clone https://github.com/open-agent-kernel/agent-kernel
 cd examples/azure-containerized/openai-cosmos/deploy
 
 # Configure and deploy
@@ -104,8 +104,8 @@ The goal remains unchanged: write your agent once, deploy it everywhere.
 
 Agent Kernel is open source and community-driven. Whether you're running on AWS today and evaluating Azure, or building greenfield with multi-cloud requirements, we've got you covered.
 
-- 📖 [Azure Deployment Guide](https://kernel.yaala.ai/docs/deployment/overview)
-- 💻 [GitHub Repository](https://github.com/yaalalabs/agent-kernel)
+- 📖 [Azure Deployment Guide](https://openagentkernel.ai/docs/deployment/overview)
+- 💻 [GitHub Repository](https://github.com/open-agent-kernel/agent-kernel)
 - 💬 [Discord Community](https://discord.gg/snrPzb46uu)
 
 **The future of AI agents is multi-cloud. The future is now.**

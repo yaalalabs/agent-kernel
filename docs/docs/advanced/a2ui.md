@@ -45,7 +45,7 @@ implements. One listing components your client cannot draw is worse than no cata
 emit them confidently and nothing will render. OAK cannot know what your frontend can draw,
 so the catalog is yours, and so is the prompt built from it.
 
-See [`examples/api/a2ui-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/a2ui-openai)
+See [`examples/api/a2ui-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/a2ui-openai)
 for a runnable one.
 
 ## What a client receives

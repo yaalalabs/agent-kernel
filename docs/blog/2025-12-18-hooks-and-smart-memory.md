@@ -239,7 +239,7 @@ prompt = user_question  # Agent tools fetch from cache as needed
 
 ### Real-World Example: RAG with Cache
 
-Check out our [key-value-cache example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/memory/key-value-cache):
+Check out our [key-value-cache example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/memory/key-value-cache):
 
 ```python
 # Senior assistant with RAG hook
@@ -366,9 +366,9 @@ Your hook enriches the prompt before the agent sees it. Magic! ✨
 ## Learn More
 
 **Examples:**
-- 🎯 [Hooks Example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/hooks) - Guardrails, RAG, and disclaimers
-- 💾 [Memory Example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/memory/key-value-cache) - Volatile and non-volatile cache
-- ☁️ [Redis/DynamoDB Examples](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/memory) - Production memory backends
+- 🎯 [Hooks Example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/hooks) - Guardrails, RAG, and disclaimers
+- 💾 [Memory Example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/memory/key-value-cache) - Volatile and non-volatile cache
+- ☁️ [Redis/DynamoDB Examples](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/memory) - Production memory backends
 
 **Documentation:**
 - 📚 [Execution Hooks Guide](/docs/integrations/hooks) - Complete reference with examples
