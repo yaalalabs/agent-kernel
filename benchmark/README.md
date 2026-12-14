@@ -17,7 +17,7 @@ uv run ak-bench --help
 
 Copy [ak-bench.example.yaml](ak-bench.example.yaml) to `ak-bench.yaml` and edit it.
 
-Cloud data on AWS (`after-all-steps`): the trace lines and CPU / memory (and on `lambda` the worker counts) are read
+Cloud data on AWS (`after-all-steps`): the trace lines and CPU / memory (and on `lambda` the approximate worker counts) are read
 with CloudWatch Logs Insights, so the caller needs `logs:StartQuery` and `logs:GetQueryResults` on the deployment's log
 groups (`logs` in its `deployment.json`), plus `/aws/lambda-insights` (`lambda`) or
 `/aws/ecs/containerinsights/<prefix>/performance` (`ecs`, `<prefix>` being its cluster name). A missing permission
