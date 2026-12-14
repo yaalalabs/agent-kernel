@@ -136,7 +136,8 @@ Everything per deployment is under `$AK_BENCH_OUTPUT/lambda/`, never in this fol
 once: the `dist_*` packages (the zips and the runner's image folder) and `terraform/` (`TF_DATA_DIR`), all removed by a successful `destroy.sh`. The Terraform state is in S3 at `benchmarks/lambda-websocket/<id>/terraform.tfstate`; its lock
 stops a `destroy.sh` running on top of a `deploy.sh`. Providers come from `TF_PLUGIN_CACHE_DIR`
 (`~/.terraform.d/plugin-cache` by default). Terraform doesn't lock that cache, so start two deployments at once only
-after one `init` has filled it.
+after one `init` has filled it. With `--build-ak-local`, don't start two from the same checkout: each `deploy.sh`
+rebuilds the shared `ak-py/dist`, so one can delete the other's wheel.
 
 ## Left after teardown
 
