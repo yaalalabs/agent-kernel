@@ -1219,9 +1219,10 @@ flowchart TD
     - The send call's own time is in the next stage: the input-queue send in `AGENT_RECEIVED`, the output-queue send
       in `OUTPUT_RECEIVED` (so `OUTPUT_ENQUEUED` is about 0 in complete mode). If the AWS runs show these calls matter,
       a trace point after the call is added rather than moving the existing one back.
-    - Done for the WebSocket broadcast (decided 2026-12-01, first Lambda run: about 1.6 s on a response handler's first
-      send): `RESPONSE_DELIVERED` is written after the push instead of before, so connection lookup and push are in
-      `OUTPUT_RECEIVED` → `RESPONSE_DELIVERED`, and `CLIENT_RECEIVED` is only API Gateway → client.
+    - The WebSocket broadcast is no exception: `RESPONSE_DELIVERED` is written before the push, so connection lookup
+      and push are in `CLIENT_RECEIVED`, including a response handler's first send (about 1.6 s on the first Lambda
+      run). Writing it after the push (2026-12-01 to 2026-12-14) was dropped: on a CPU-saturated ECS task the push
+      returned up to 2.2 s after the client had the reply, so `CLIENT_RECEIVED` went negative.
 - **Trace lines are added next to the existing stage-style INFO lines, not in place of them:**
   - The INFO lines on the request path stay at `INFO` with their text but **drop their `[...]` tag** (e.g.
     `[AGENT DONE] request_id=...` → `Agent done: request_id=...`), so normal logs still show them.

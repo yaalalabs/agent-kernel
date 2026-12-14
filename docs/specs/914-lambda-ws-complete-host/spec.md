@@ -8,7 +8,8 @@ and ak-py changes made here"). The other shared harness changes found while buil
 through the existing seams: the deployment folder script contract (`benchmark/app/deploy/README.md`), the five
 `BaseFetcher` families (`benchmark/ak_bench/fetchers/core/`) and `HostRegistry`
 (`benchmark/ak_bench/hosts/registry.py:10`). No `ak-deployment/` file changes; in `ak-py/` only the
-`RESPONSE_DELIVERED` trace moves after the WebSocket send (and its tests).
+`RESPONSE_DELIVERED` trace moves after the WebSocket send in the pipeline handler and before it on Lambda
+(and their tests).
 
 Dev skills this follows: `ak-dev-bench-new-host`, `ak-dev-bench-new-fetcher`, `ak-dev-bench-architecture`.
 File layout follows `Scratches/25.Benchmarking-Design/implementation/code-layout.md` ("aws/").
@@ -73,7 +74,7 @@ benchmark/
     └── test_registries.py                 # lambda is now a built-in
 ak-py/
 ├── src/agentkernel/pipeline/response_handler.py                   # RESPONSE_DELIVERED after the WebSocket send
-├── src/agentkernel/deployment/aws/serverless/akresponsehandler.py # the same on Lambda
+├── src/agentkernel/deployment/aws/serverless/akresponsehandler.py # before the send on Lambda
 └── tests/test_serverless_trace_stages.py, tests/test_pipeline_response_handler.py  # the order against the send
 ```
 

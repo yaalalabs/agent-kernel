@@ -78,7 +78,9 @@ The issue gives the goal. These are the facts found in the code while designing;
 - **The ECS trace points exist** (#911): `REQUEST_HANDLER_START` and `INPUT_ENQUEUED` in the containerized WebSocket
   API (`ak-py/src/agentkernel/deployment/aws/containerized/core/api/websocket_api.py:354,379`), the agent runner stages
   in `pipeline/agent_runner.py:133-142`, and `OUTPUT_RECEIVED` / `RESPONSE_DELIVERED` in
-  `pipeline/response_handler.py`.
+  `pipeline/response_handler.py`. `RESPONSE_DELIVERED` moved back before the WebSocket send here (2026-12-14): traced
+  after it, a CPU-saturated task wrote it up to 2.2 s after the client had the reply, so `CLIENT_RECEIVED` went
+  negative.
 - **The rest service is two tiers in one.** In WebSocket queue mode it handles `$connect` and the chat frames, and it
   also consumes the output queue and pushes the replies (`rest_service.tf:59-65`). So its log group has four trace
   stages, and the runner's has the rest.
