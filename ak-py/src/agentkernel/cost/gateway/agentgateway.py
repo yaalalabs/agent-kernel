@@ -21,10 +21,12 @@ class AgentgatewayGateway(LLMGateway):
     """Each user's key is an ``llm.apiKey`` record named by its alias, holding the user and the budget.
 
     The admin API needs ``storage.mode: hybrid`` and an ``llm.policies.apiKey`` block; it takes no credential, so its
-    port must stay off any network untrusted callers can reach.
+    port must stay off any network untrusted callers can reach. No admin key is read or sent: ``admin_key`` is ignored
+    with a warning, and the secret ``admin_key_key`` names is never read.
     """
 
     capabilities = GatewayCapabilities(user_keys=True, user_budgets=True, usage_filters=frozenset({"user", "session", "request"}))
+    takes_admin_key = False
 
     _KEYS: ClassVar[str] = "/api/config/resources/llm.apiKey"
     _LOGS: ClassVar[str] = "/api/logs/search"
@@ -47,7 +49,7 @@ class AgentgatewayGateway(LLMGateway):
         *,
         secrets: SecretManager | None = None,
         transport: httpx.BaseTransport | None = None,
-    ):
+    ) -> None:
         if not config.admin_url:
             # base_url's port serves the admin routes only behind the UI login (gateway-verification.md 12).
             raise AKConfigError("cost.gateway.admin_url is required for Agentgateway: its admin port, e.g. http://agentgateway:15000")
@@ -118,19 +120,21 @@ class AgentgatewayGateway(LLMGateway):
         return UserKey(key=key, alias=alias)
 
     def converge_user_key(self, user_id: str, key: str) -> None:
-        """Deletes every record for the user's alias but the oldest. Duplicates split the budget counter."""
+        """Deletes every record for the user's alias that holds ``key``, but the oldest. Duplicates split the budget
+        counter. A record holding another key is left for ``revoke_user_key``."""
         self._ensure_checked()
         alias = self.alias_for(user_id)
         # shortcut: assumes a PUT is visible to the next GET (hybrid storage, verified on 1.8.1); re-verify against a
         # live gateway if its config writes become asynchronous.
-        kept, *duplicates = self._records(alias) or [None]
-        for duplicate in duplicates:
-            # Another sender may delete the same duplicate: a 404 is success. Same key value, so not a revoke.
-            self._request("converge user key", "DELETE", f"{self._KEYS}/{duplicate['id']}", accept=frozenset({404}))
+        kept, *others = self._records(alias) or [None]
         if kept is None:
             raise GatewayAdminError("converge user key", None, f"Agentgateway holds no key record for {alias}")
         if kept["value"].get("key") != key:
             raise GatewayAdminError("converge user key", None, f"Agentgateway holds a different key for {alias}; revoke the user's key to recover")
+        for duplicate in others:
+            if duplicate["value"].get("key") == key:
+                # Another sender may delete the same duplicate: a 404 is success. Same key value, so not a revoke.
+                self._request("converge user key", "DELETE", f"{self._KEYS}/{duplicate['id']}", accept=frozenset({404}))
 
     def update_budget(self, user_id: str, budget: Budget, key: str) -> Budget:
         # An update replaces the whole record, so the key value is sent again. Keeping the budget's name and window
@@ -227,7 +231,10 @@ class AgentgatewayGateway(LLMGateway):
         with self._reading("fetch usage", response.status_code, UsageRetrievalError):
             answer = response.json()
             rows = [self._row(log) for log in answer["logs"]]
-            next_position = answer.get("nextCursor") or None
+            next_position = answer.get("nextCursor")
+            if next_position is not None and not isinstance(next_position, str):
+                raise TypeError(f"nextCursor is a {type(next_position).__name__}, not a string")
+            next_position = next_position or None
         return UsageReport.from_rows(query, "USD", rows, next_position)
 
     @staticmethod

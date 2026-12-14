@@ -47,6 +47,8 @@ class LLMGateway(ABC):
     """
 
     capabilities: ClassVar[GatewayCapabilities]
+    # False for a gateway whose admin API takes no credential: no admin key is read or sent.
+    takes_admin_key: ClassVar[bool] = True
     _REDACTED: ClassVar[str] = "***"
     _DETAIL_LIMIT: ClassVar[int] = 500
     _log = logging.getLogger("ak.cost.gateway")
@@ -65,7 +67,11 @@ class LLMGateway(ABC):
         """
         self._config = config
         self._instance_capabilities = type(self).capabilities
-        self._admin_key = config.admin_key or self._secret_admin_key(config.admin_key_key, secrets)
+        self._admin_key = ""
+        if self.takes_admin_key:
+            self._admin_key = config.admin_key or self._secret_admin_key(config.admin_key_key, secrets)
+        elif config.admin_key:
+            self._log.warning(f"cost.gateway.admin_key is ignored: {type(self).__name__}'s admin API takes no credential")
         headers = {"Authorization": f"Bearer {self._admin_key}"} if self._admin_key else {}
         # Every caller shares the client, so it keeps no cookie an answer sets.
         self._admin = httpx.Client(
@@ -79,7 +85,7 @@ class LLMGateway(ABC):
 
     @staticmethod
     def _secret_admin_key(name: str, secrets: SecretManager | None) -> str:
-        """The admin key from the secret ``admin_key_key`` names. Agentgateway takes none, so a missing secret is no key."""
+        """The admin key from the secret ``admin_key_key`` names; a missing secret is no key."""
         manager = secrets if secrets is not None else SecretManager.current()
         try:
             return manager.get(name, default=None) or ""
@@ -249,9 +255,21 @@ class LLMGateway(ABC):
 
     def _redact(self, text: str, values: Iterable[str]) -> str:
         """Replaces the admin key and ``values`` in an error detail, then cuts it at ``_DETAIL_LIMIT`` characters."""
-        for value in (self._admin_key, *values):
-            if value:
-                text = text.replace(value, self._REDACTED)
+        # Spans are found in the original text and merged, so a key inside another key is redacted whole.
+        spans: list[list[int]] = []
+        for value in filter(None, (self._admin_key, *values)):
+            start = text.find(value)
+            while start != -1:
+                spans.append([start, start + len(value)])
+                start = text.find(value, start + 1)
+        merged: list[list[int]] = []
+        for start, end in sorted(spans):
+            if merged and start <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], end)
+            else:
+                merged.append([start, end])
+        for start, end in reversed(merged):
+            text = text[:start] + self._REDACTED + text[end:]
         return text[: self._DETAIL_LIMIT]
 
 

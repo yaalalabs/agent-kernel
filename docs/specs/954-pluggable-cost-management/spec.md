@@ -282,13 +282,16 @@ class LLMGateway(ABC):
   settings:
   - `base_url=admin_url or base_url`, `timeout=10.0`, `follow_redirects=False`
   - `cookies=ServiceHttp.no_cookies()` (`identity/http.py:18`)
-  - the admin key, when set, as `Authorization: Bearer`
+  - the admin key, when set, as `Authorization: Bearer`. A gateway whose admin API takes no credential sets
+    `takes_admin_key = False` (Agentgateway): no admin key is read or sent, the secret `admin_key_key` names is never
+    read, and an explicit `admin_key` is ignored with a warning, so a key left from another gateway goes nowhere
   - A non-2xx answer, or no answer, becomes `GatewayAdminError(operation, status, detail)` through a shared
     `_raise_for_status` on the base. The detail is read from `{"error": {"message": ...}}`, `{"error": "..."}` or
     `{"detail": ...}`; a body that is not JSON as its text (Agentgateway answers its errors in plain text); else the
     HTTP reason phrase.
   - The admin key and any user key are redacted from the detail, which is then cut at 500 characters, so a cut never
-    leaves part of a key.
+    leaves part of a key. Every key's spans are found in the original text and overlapping spans are redacted as one,
+    so a key inside another key leaves no part of either.
   - A 2xx answer that does not parse into the shape the adapter reads (not JSON, a missing field) becomes the same
     error, through `_reading`, with `unreadable answer: ...` as its detail. It is never left a `ValueError`, which the
     routes answer as the caller's 400.
@@ -317,12 +320,12 @@ capabilities = GatewayCapabilities(user_keys=True, user_budgets=True,
 |---|---|---|
 | `route(model)` | `("litellm_proxy/" + model, base_url)` | LiteLLM's proxy provider |
 | `create_user_key` | `POST /user/new` `{user_id, auto_create_key: false, max_budget?, budget_duration?}`; a 409 `User with id <id> already exists` is accepted (`internal_user_endpoints.py:288-291`). Then `POST /key/generate` `{user_id, key_alias, key}` | `proxy/_types.py:1939`, `:1299`, `:1341`; `internal_user_endpoints.py:220-223`, `:290`, `:309`; `key_management_endpoints.py:1489-1502` |
-| re-sent key | the key row is an upsert with an empty `update` (`proxy/utils.py:5666-5674`), so a re-send never fails on the token: it answers 200 (a no-op, also when concurrent senders pass the alias check together) or 400 alias taken (`:7802`). On the 400 → `GET /key/info?key=<sha256 hex of the value>` (the hash keeps the key out of URLs and logs, `:4352`). `info.status == "active"` (one of `active`, `revoked`, `expired`, `deleted`, `:4456`, `:6476-6483`) and `info.user_id == user_id` is success; anything else re-raises the original error. Verified ([research/gateway-verification.md](research/gateway-verification.md) 4–6) | `key_management_endpoints.py:4346`, `:4456`; `proxy/schema.prisma:487` |
+| re-sent key | the key row is an upsert with an empty `update` (`proxy/utils.py:5666-5674`), so a re-send never fails on the token: it answers 200 (a no-op, also when concurrent senders pass the alias check together, and a token another user holds is left as it is) or 400 alias taken (`:7802`). On either → `GET /key/info?key=<sha256 hex of the value>` (the hash keeps the key out of URLs and logs, `:4352`). `info.status == "active"` (one of `active`, `revoked`, `expired`, `deleted`, `:4456`, `:6476-6483`) and `info.user_id == user_id` is success; anything else re-raises the 400's error, or on a 200 raises `GatewayAdminError` saying LiteLLM does not hold the key active for the alias, the key redacted. Verified ([research/gateway-verification.md](research/gateway-verification.md) 4–6) | `key_management_endpoints.py:4346`, `:4456`; `proxy/schema.prisma:487` |
 | custom keys disabled | a 403 `Custom API key values are disabled ...` → `GatewayAdminError` whose logged detail names `general_settings.disable_custom_api_keys` | `key_management_endpoints.py:490-503` |
 | `update_budget` | `POST /user/update` `{user_id, max_budget, budget_duration}` | `internal_user_endpoints.py:1667`; `proxy/_types.py:2007` |
 | `current_budget` | `GET /user/info?user_id=` → `user_info.max_budget`, `budget_duration` | `internal_user_endpoints.py:928` |
 | `revoke_user_key` | `POST /key/delete` `{key_aliases: [alias]}` | `proxy/_types.py:1514` |
-| `fetch_usage` | `GET /spend/logs/v2?user_id=&session_id=&start_date=&end_date=&page=&page_size=<limit>&sort_by=startTime&sort_order=asc`. Dates `YYYY-MM-DD HH:MM:SS` UTC. One page per call: `page` is `int(position)`, 1 when `None`; the next position is `str(page + 1)` while `page < total_pages`, else `None`. LiteLLM's bounds are inclusive and whole seconds, so rows outside `[start, end)` are dropped (a `startTime` without an offset is UTC); `data` and `total_pages` are required. Offset paging over batched spend-log writes, so page sums are best effort (design.md) | `spend_management_endpoints.py:2459`, `:2514`, `:2548-2556`, `:2661-2668`, `:3059` |
+| `fetch_usage` | `GET /spend/logs/v2?user_id=&session_id=&start_date=&end_date=&page=&page_size=<limit>&sort_by=startTime&sort_order=asc`. Dates `YYYY-MM-DD HH:MM:SS` UTC. One page per call: `page` is `int(position)`, 1 when `None`; the next position is `str(page + 1)` while `page < total_pages`, else `None`. `data` must be a list and `total_pages` a nonnegative integer, else the answer is unreadable. LiteLLM's bounds are inclusive and whole seconds, so rows outside `[start, end)` are dropped (a `startTime` without an offset is UTC); `data` and `total_pages` are required. Offset paging over batched spend-log writes, so page sums are best effort (design.md) | `spend_management_endpoints.py:2459`, `:2514`, `:2548-2556`, `:2661-2668`, `:3059` |
 | `attribution_headers` | `x-litellm-session-id: <session>`, `x-litellm-spend-logs-metadata: {"ak_agent_id","ak_request_id"}` (JSON) | `litellm_pre_call_utils.py:84`, `:1322-1330` |
 | `attribution_body` | not overridden (`{}`). The `x-litellm-session-id` header alone sets the session under both `missing_session_id` values. The SDK's `metadata=` kwarg never reaches the proxy ([research/gateway-verification.md](research/gateway-verification.md) 1–3) | |
 | `error_from` | `error.body["message"]`, the envelope's `error` object as the SDK keeps it, with the status from `error.status_code`. No body (a connection error, an answer that is not the envelope) → `None`, so the error keeps its existing handling. Not `.response.json()`: LiteLLM's exceptions carry a synthetic response with no body, and `.message` is prefixed `litellm.<Type>: Litellm_proxyException -` (verified, [research/gateway-verification.md](research/gateway-verification.md) 14) | the OpenAI error envelope, `proxy_server.py:1919-1927` |
@@ -354,11 +357,11 @@ capabilities = GatewayCapabilities(user_keys=True, user_budgets=True,
 |---|---|---|
 | `route(model)` | `("openai/" + model, base_url.rstrip("/") + "/v1")` | OpenAI-compatible LLM listener |
 | `create_user_key` | `PUT /api/config/resources/llm.apiKey` `{"resources":[{"value":{"key", "metadata":{"name": alias, "user": user_id}, "budgets":[...]?}}]}` Made idempotent here, because the collection `PUT` matches on nothing: every call creates a new record, even with the same key, the same `metadata.name` or a sent `id`, and duplicate records split the budget counter. 1) `GET` the collection; if a record with `metadata.name == alias` exists, skip the create. 2) Else `PUT` the collection. 3) Always (also when step 1 skipped the create), `converge_user_key`. `budgets` in `value` is accepted and enforced ([research/gateway-verification.md](research/gateway-verification.md) 7–8) | `ui.rs:106-116`; `research/agentgateway-runtime-keys.md` |
-| `converge_user_key` | `GET` the collection and `DELETE .../{id}` every record for the alias except the oldest (`createdAt`, then `id`), so concurrent senders converge on one. A `DELETE` answered 404 is success: two senders may delete the same duplicate. If the kept record's key differs from `key`, raise `GatewayAdminError`. Deleting a duplicate of the same value is not a revoke: the key stays live | `ui.rs:108-116` |
+| `converge_user_key` | `GET` the collection. If the oldest record for the alias (`createdAt`, then `id`) does not hold `key`, raise `GatewayAdminError` before deleting anything. Else `DELETE .../{id}` every other record for the alias holding the same `key`, so concurrent senders converge on one. A record holding another key is left for `revoke_user_key`. A `DELETE` answered 404 is success: two senders may delete the same duplicate. Deleting a duplicate of the same value is not a revoke: the key stays live | `ui.rs:108-116` |
 | `update_budget` | find the id by listing `GET /api/config/resources/llm.apiKey` and matching `metadata.name == alias`, then `PUT .../llm.apiKey/{id}` with the whole record (key value, metadata, one budget named `ak-budget`) | `ui.rs:108-116` |
 | `current_budget` | the kept record's `ak-budget` from the list: `limit.amount` and `window.rolling`, exactly as set. Not `/api/budgets/status`, which gives the window in milliseconds, amounts as strings, and one entry per duplicate record (verified) | `ui.rs:108-116` |
 | `revoke_user_key` | list, match by alias, `DELETE .../llm.apiKey/{id}` | `ui.rs:112` |
-| `fetch_usage` | `POST /api/logs/search` `{"timeRange":{"from","to"}` (RFC 3339 strings), "filters":{"attributes":{...}}, "includeAttributes": true, "limit": <limit>, "cursor": <position>}`. One page per call; the gateway's `nextCursor` is the next position | `ui.rs:118`; `telemetry/log_store.rs:442-505`, `:617-622` |
+| `fetch_usage` | `POST /api/logs/search` `{"timeRange":{"from","to"}` (RFC 3339 strings), "filters":{"attributes":{...}}, "includeAttributes": true, "limit": <limit>, "cursor": <position>}`. One page per call; the gateway's `nextCursor` is the next position. A `nextCursor` that is neither a string nor null makes the answer unreadable | `ui.rs:118`; `telemetry/log_store.rs:442-505`, `:617-622` |
 | `attribution_headers` | `x-ak-session-id`, `x-ak-agent-id`, `x-ak-request-id` (each only when set) | operator mapping, design.md |
 | `error_from` | as LiteLLM: `error.body["message"]`, no body → `None` (the same SDK path, verified for `openai/`, [research/gateway-verification.md](research/gateway-verification.md) 14); the status from `error.status_code`. A budget refusal is `429 {"error":{"message":"budget exceeded","type":"rate_limit_error","code":"budget_exceeded"}}`, the OpenAI envelope (verified) | |
 | `validate_duration` | `^\d+(s\|m\|h\|d)$`, sent as `{"rolling": duration}` | per-key budgets |
@@ -381,8 +384,9 @@ capabilities = GatewayCapabilities(user_keys=True, user_budgets=True,
 - **`startup_check`:**
   1. `GET /api/config/resources/llm.apiKey`. A 409 whose body names `llm.policies.apiKey` → `AKConfigError`.
   2. `POST /api/logs/search {"limit": 1}`. A body containing `request log storage is not running` (`log_store.rs:85`)
-     narrows `instance_capabilities` to no usage filters, with one warning. Any other answer is logged as a warning
-     and does not stop key provisioning; a usage read then reports it.
+     narrows `instance_capabilities` to no usage filters, with one warning. Any other HTTP error is logged as a
+     warning and does not stop key provisioning; a later usage read reports a failure only if that read fails too.
+     No answer at all is handled as in step 3.
   3. An unreachable gateway logs an error and is checked again on the first admin call.
 - **First-call 401:** `GatewayLiteLLM` retries a call once after 2 s when the gateway answers 401 and
   `UserKeyManager.created_within(user_id, seconds=10)` is true. Writes apply asynchronously. Nothing else retries.

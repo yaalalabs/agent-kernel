@@ -36,6 +36,7 @@ class LLMGatewayContract:
     - ``gateway``: always.
     - ``refusal``: always; ``(error, status, message)``, a recorded budget refusal as the model call raises it.
     - ``usage_query`` and ``failing_gateway``: when the gateway declares usage filters.
+    - ``usage_request_ids``: optional; the request ids ``usage_query``'s pages return, in order.
     - ``live_keys``: when the gateway declares ``user_keys``.
 
     A check whose capability the gateway does not declare is skipped.
@@ -55,6 +56,11 @@ class LLMGatewayContract:
     def usage_query(self) -> UsageQuery:
         """A query whose result runs over at least two pages, for a gateway that declares usage filters."""
         raise NotImplementedError("subclasses of a gateway with usage filters must override the `usage_query` fixture")
+
+    @pytest.fixture
+    def usage_request_ids(self) -> list[str] | None:
+        """The request ids of the rows ``usage_query``'s pages return, in page order; None skips that check."""
+        return None
 
     @pytest.fixture
     def failing_gateway(self) -> LLMGateway:
@@ -110,15 +116,21 @@ class LLMGatewayContract:
         if not gateway.instance_capabilities.usage_filters:
             pytest.skip("the gateway declares no usage filters")
         query = request.getfixturevalue("usage_query")
+        expected = request.getfixturevalue("usage_request_ids")
         report = gateway.fetch_usage(query)
-        pages = 1
+        rows, pages = list(report.rows), 1
         while report.next_cursor is not None:
             assert pages < _MAX_PAGES, "the cursor never reached the last page"
             cursor = UsageCursor.decode(report.next_cursor)
             assert (cursor.start, cursor.end) == (query.start, query.end), "a cursor must keep the first page's window"
             report = gateway.fetch_usage(query.model_copy(update={"position": cursor.position}))
+            rows += report.rows
             pages += 1
         assert pages >= 2, "usage_query must run over at least two pages"
+        dumped = [row.model_dump_json() for row in rows]
+        assert len(set(dumped)) == len(dumped), "a page repeated a row of an earlier page"
+        if expected is not None:
+            assert [row.request_id for row in rows] == expected, "each page must return the next rows"
 
     # 4. re-sending create_user_key with the same value succeeds and leaves one live key
 

@@ -35,7 +35,7 @@ class LiteLLMGateway(LLMGateway):
         *,
         secrets: SecretManager | None = None,
         transport: httpx.BaseTransport | None = None,
-    ):
+    ) -> None:
         super().__init__(config, secrets=secrets, transport=transport)
         if not self._admin_key:
             # Every admin route needs the master key; without it provisioning fails on the first user, not at startup.
@@ -80,13 +80,17 @@ class LiteLLMGateway(LLMGateway):
             if e.status_code != 403 or "custom api key" not in e.detail.lower():
                 raise
             raise GatewayAdminError(e.operation, e.status_code, f"{e.detail}. {self._CUSTOM_KEYS_OFF}") from None
-        # The key row is an upsert with an empty update, so a re-send never fails on the token; a 400 is the alias
-        # already taken, which is this key when LiteLLM holds it active for this user (gateway-verification.md 6).
-        if response.status_code == 400 and not self._holds(user_id, key):
-            detail = self._detail(response)
-            if "already exists" in detail:
-                detail = f"{detail}. LiteLLM does not hold this key active for {alias}; revoke the user's key to recover"
-            raise GatewayAdminError("create user key", 400, self._redact(detail, (key,)))
+        # The key row is an upsert with an empty update, so a re-send never fails on the token, and a 200 leaves a
+        # token another user holds as it is; a 400 is the alias already taken. Either way the key is this user's only
+        # when LiteLLM holds it active for them (gateway-verification.md 6).
+        if not self._holds(user_id, key):
+            if response.status_code == 400:
+                detail = self._detail(response)
+                if "already exists" in detail:
+                    detail = f"{detail}. LiteLLM does not hold this key active for {alias}; revoke the user's key to recover"
+            else:
+                detail = f"LiteLLM does not hold this key active for {alias}"
+            raise GatewayAdminError("create user key", response.status_code, self._redact(detail, (key,)))
         return UserKey(key=key, alias=alias)
 
     def _create_user(self, user_id: str, budget: Budget | None) -> None:
@@ -144,8 +148,13 @@ class LiteLLMGateway(LLMGateway):
         response = self._request("fetch usage", "GET", "/spend/logs/v2", params=params, error=UsageRetrievalError)
         with self._reading("fetch usage", response.status_code, UsageRetrievalError):
             body = response.json()
-            rows = [row for row in map(self._row, body["data"]) if query.start <= row.timestamp < query.end]
-            next_position = str(page + 1) if page < int(body["total_pages"]) else None
+            data, total_pages = body["data"], body["total_pages"]
+            if not isinstance(data, list):
+                raise TypeError(f"data is a {type(data).__name__}, not a list")
+            if not isinstance(total_pages, int) or isinstance(total_pages, bool) or total_pages < 0:
+                raise ValueError(f"total_pages is {total_pages!r}, not a nonnegative integer")
+            rows = [row for row in map(self._row, data) if query.start <= row.timestamp < query.end]
+            next_position = str(page + 1) if page < total_pages else None
         return UsageReport.from_rows(query, "USD", rows, next_position)
 
     @classmethod
