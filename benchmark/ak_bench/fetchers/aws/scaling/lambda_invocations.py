@@ -1,5 +1,6 @@
 import re
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 from ak_bench.fetchers.aws.common.cloudwatch_logs import LogsInsights
 from ak_bench.fetchers.aws.common.session import AwsClients
@@ -7,6 +8,8 @@ from ak_bench.fetchers.common.open_spans import OpenSpans
 from ak_bench.fetchers.core.scaling import CountSample, ScalingInfo, ScalingInfoFetcher
 from ak_bench.hosts.host import Deployment, RunInfo
 from ak_bench.results.common.keyed_csv import KeyedCsv
+
+Span = tuple[datetime | None, datetime | None]
 
 
 class LambdaInvocationsScalingInfoFetcher(ScalingInfoFetcher):
@@ -20,14 +23,6 @@ class LambdaInvocationsScalingInfoFetcher(ScalingInfoFetcher):
         ' | filter @message like "START RequestId: " or @message like "END RequestId: "'
         ' or @message like "REPORT RequestId: " or @message like "INIT_REPORT" or @message like "INIT_START"'
     )
-    LINE = re.compile(r"^(START|END) RequestId: (\S+)")
-    REPORT = re.compile(r"^REPORT RequestId: (\S+)\s+Duration: ([\d.]+) ms")
-    INIT = re.compile(r"Init Duration: ([\d.]+) ms")
-    INIT_REPORT = re.compile(r"^INIT_REPORT Init Duration: ([\d.]+) ms")
-    INIT_START = re.compile(r"^INIT_START ")
-    # Lambda's 10 s init limit plus slack for the line times: a longer INIT_START-to-START gap is a worker Lambda started
-    # ahead of any request (proactive init), idle until its START
-    INIT_LIMIT = timedelta(seconds=12)
 
     def __init__(self, clients: AwsClients, **kwargs):
         super().__init__(**kwargs)
@@ -39,80 +34,137 @@ class LambdaInvocationsScalingInfoFetcher(ScalingInfoFetcher):
             return info
         insights = LogsInsights(self.clients.get("logs", deployment.settings["region"]))
         for tier in deployment.resources:
-            # no invocation runs longer than the tier's timeout, so reading that far on both sides of the step gives every
-            # line paired with one inside it: a line still without its pair is a lost line, logged as an error
             timeout = timedelta(seconds=deployment.settings["tiers"][tier]["timeout_s"])
-            read_end = min(end + timeout, self._now())
-            spans, inits_left, booting = self._spans(insights.query([deployment.logs[tier]], self.QUERY, start - timeout, read_end))
-            for request_id, (opened, closed, ms, _) in sorted(spans.items(), key=lambda item: item[1][0] or item[1][1]):
-                if opened is None and closed >= start:  # an END before the step can belong to a START before the read
-                    info.errors.append(f"{tier}: invocation {request_id} has an END line at {KeyedCsv.cell(closed)} but no START line")
-                elif closed is None and opened < end and opened + timeout <= read_end:  # else it may still be running
-                    info.errors.append(f"{tier}: invocation {request_id} has a START line at {KeyedCsv.cell(opened)} but no END line")
-                elif closed is not None and ms is None and closed >= start and opened < end:
-                    info.errors.append(
-                        f"{tier}: invocation {request_id} has an END line at {KeyedCsv.cell(closed)} but no REPORT line, counted from its START line"
-                    )
-            for stream, t in inits_left:
-                if t < end and t + timeout <= read_end:  # else its request's REPORT may still come
-                    info.errors.append(f"{tier}: log stream {stream} has an INIT_REPORT line at {KeyedCsv.cell(t)} but no REPORT line after it")
-            busy = [(self._taken_at(*span), span[1]) for span in spans.values()]
-            # a worker still starting up at the read's edge is taken from its INIT_START; an older INIT_START with no START is
-            # a worker started ahead of any request, idle: not counted, and not an error
-            busy += [(t, None) for _, t in booting if read_end - t <= self.INIT_LIMIT]
-            info.samples += [CountSample(ts, tier, "running", n) for ts, n in OpenSpans.counts(busy, start, end)]
+            # nothing outside the step is read: a line pair cut by the step edge is normal there, not a lost line
+            streams: dict[str, list[dict[str, str]]] = {}
+            for row in insights.query([deployment.logs[tier]], self.QUERY, start, end):
+                streams.setdefault(row.get("@logStream", ""), []).append(row)
+            spans: list[Span] = []
+            for stream, rows in streams.items():
+                stream_spans, errors = LambdaLogStream(stream, rows).spans(start, end, timeout)
+                spans += stream_spans
+                info.errors += [f"{tier}: {error}" for error in errors]
+            info.samples += [CountSample(ts, tier, "running", n) for ts, n in OpenSpans.counts(spans, start, end)]
         return info
 
-    def _spans(self, rows: list[dict[str, str]]) -> tuple[dict[str, list], list[tuple[str, datetime]], list[tuple[str, datetime]]]:
-        """{request id: [START time, END time, busy ms from REPORT, INIT_START time]}, then the INIT_REPORT lines no REPORT took and
-        the INIT_START lines no START took, each as (log stream, time)."""
-        spans: dict[str, list] = {}
-        inits: dict[str, list[tuple[datetime, float]]] = {}  # INIT_REPORT lines per log stream, waiting for the stream's next REPORT
-        # INIT_START per log stream, waiting for the stream's next START: when an init runs across the step's end, the
-        # request's END and REPORT can come after the read, and its INIT_START is then the only line that shows when it began
-        init_starts: dict[str, datetime] = {}
-        in_request: set[str] = set()  # log streams between a START and its END (or REPORT, when the END line is lost)
+
+@dataclass
+class Request:
+    """One invocation on a log stream, from the lines of it that were read."""
+
+    request_id: str
+    started: datetime | None = None  # earliest START (a repeated START keeps the earliest)
+    ended: datetime | None = None  # latest END
+    reported: datetime | None = None  # REPORT time, a backup END when the END line is lost
+    busy_ms: float | None = None  # REPORT's Duration + Init Duration
+
+    @property
+    def closed(self) -> datetime | None:
+        return self.ended or self.reported
+
+    @property
+    def seen(self) -> datetime:
+        return min(t for t in (self.started, self.ended, self.reported) if t is not None)
+
+
+class LambdaLogStream:
+    """The lines of one log stream (one worker, one request at a time) and the busy spans they show."""
+
+    LINE = re.compile(r"^(START|END) RequestId: (\S+)")
+    REPORT = re.compile(r"^REPORT RequestId: (\S+)\s+Duration: ([\d.]+) ms")
+    INIT = re.compile(r"Init Duration: ([\d.]+) ms")
+    INIT_REPORT = re.compile(r"^INIT_REPORT Init Duration: ([\d.]+) ms")
+    PHASE_INIT = re.compile(r"\bPhase: init\b")
+    INIT_START = re.compile(r"^INIT_START ")
+    # Lambda's 10 s init limit plus slack for the line times: a longer INIT_START-to-START gap is a worker Lambda started
+    # ahead of any request (a spare), whose init and idle time AWS doesn't count
+    INIT_LIMIT = timedelta(seconds=12)
+
+    def __init__(self, stream: str, rows: list[dict[str, str]]):
+        self.stream = stream
+        requests: dict[str, Request] = {}
+        init_starts: list[datetime] = []
+        failed: list[tuple[datetime, float]] = []
         for row in sorted(rows, key=lambda row: row["@timestamp"]):
-            message, t, stream = row.get("@message", ""), LogsInsights.parse_time(row["@timestamp"]), row.get("@logStream", "")
+            message, t = row.get("@message", ""), LogsInsights.parse_time(row["@timestamp"])
             if self.INIT_START.match(message):
-                if stream not in in_request:  # an init run again inside a request (after an init timeout) is not a new boot
-                    init_starts.setdefault(stream, t)  # an init run again before START keeps the first
+                init_starts.append(t)
             elif (match := self.INIT_REPORT.match(message)) is not None:
-                if "Phase: invoke" not in message:  # an init re-run inside the request is already in its REPORT Duration
-                    inits.setdefault(stream, []).append((t, float(match[1])))
+                if self.PHASE_INIT.search(message):  # a Phase: invoke re-run init is already inside the request's Duration
+                    failed.append((t, float(match[1])))
             elif (match := self.REPORT.match(message)) is not None:
-                in_request.discard(stream)  # written with END: frees the stream even if its END line is lost
-                # one log stream is one worker: its INIT_REPORT (an init that timed out) is waited for by its next request
+                request = requests.setdefault(match[1], Request(match[1]))
                 init = self.INIT.search(message)
-                waited = [ms for _, ms in inits.pop(stream, [])]
-                spans.setdefault(match[1], [None, None, None, None])[2] = float(match[2]) + (float(init[1]) if init else 0) + sum(waited)
+                request.reported, request.busy_ms = t, float(match[2]) + (float(init[1]) if init else 0)
             elif (match := self.LINE.match(message)) is not None:  # else an app line that happens to hold the words
                 kind, request_id = match.groups()
-                span = spans.setdefault(request_id, [None, None, None, None])
+                request = requests.setdefault(request_id, Request(request_id))
                 if kind == "START":
-                    in_request.add(stream)
-                    span[0] = min(span[0] or t, t)
-                    if (began := init_starts.pop(stream, None)) is not None and t - began <= self.INIT_LIMIT:
-                        span[3] = began
+                    request.started = min(request.started or t, t)
                 else:
-                    in_request.discard(stream)
-                    span[1] = max(span[1] or t, t)
-        # a REPORT whose START and END lie outside the read (at its edge) has no span to move
-        spans = {request_id: span for request_id, span in spans.items() if span[0] or span[1]}
-        return spans, [(stream, t) for stream, waiting in inits.items() for t, _ in waiting], list(init_starts.items())
+                    request.ended = max(request.ended or t, t)
+        # shortcut: requests are keyed by id, so an async retry reusing its id on the same stream merges into one; our
+        # tiers are API Gateway (sync) and SQS (a new id each time), key by occurrence if an async tier is added
+        self.requests = sorted(requests.values(), key=lambda request: request.seen)
+        # only the stream's first boot: an init line after its first request line is an init run again inside a request
+        first = self.requests[0].seen if self.requests else None
+        boot_starts = [t for t in init_starts if first is None or t <= first]
+        self.init_start = boot_starts[0] if boot_starts else None
+        self.failed_inits = [(t, ms) for t, ms in failed if first is None or t <= first]
 
-    @staticmethod
-    def _taken_at(opened: datetime | None, closed: datetime | None, ms: float | None, init_started: datetime | None) -> datetime | None:
-        """When the worker was taken: END minus all the REPORT says the request waited for, or its START if earlier (a repeated
-        START); with no END read, its INIT_START if its init came right before it, else its START."""
-        if closed is not None and ms is not None:
-            # REPORT holds the request's whole wait, and leaves out the idle time of a worker started ahead of any request
-            since = closed - timedelta(milliseconds=ms)
-            return min(opened or since, since)
-        if closed is None and init_started is not None:
-            return init_started
-        return opened
+    def spans(self, start: datetime, end: datetime, timeout: timedelta) -> tuple[list[Span], list[str]]:
+        """The busy spans (None = open from the step start / to the step end) and the lost-line errors of this worker."""
+        if not self.requests:
+            return self._booting(end, timeout)
+        spans: list[Span] = []
+        errors: list[str] = []
+        for i, request in enumerate(self.requests):
+            first, closed = i == 0, request.closed
+            if request.started is None and not first:  # the first on its stream started before the step: not an error
+                line = "an END" if request.ended else "a REPORT"
+                errors.append(f"invocation {request.request_id} has {line} line at {KeyedCsv.cell(closed)} but no START line")
+                if request.busy_ms is None:  # no telling when it began: not counted
+                    continue
+            if request.busy_ms is not None:
+                # REPORT holds the request's whole wait (its init too) and leaves out a spare worker's idle time; an init
+                # that failed before it is in its own INIT_REPORT line
+                waited = request.busy_ms + (sum(ms for _, ms in self.failed_inits) if first else 0)
+                since = closed - timedelta(milliseconds=waited)
+                spans.append((min(request.started or since, since), closed))
+                continue
+            opened = self._boot_start(request.started) if first else request.started
+            if closed is not None:  # REPORT just after the step end, or lost
+                spans.append((opened, closed))
+            elif i + 1 < len(self.requests):  # the worker runs one request at a time: the next one shows its END was lost
+                errors.append(f"invocation {request.request_id} has a START line at {KeyedCsv.cell(request.started)} but no END line")
+                spans.append((opened, self.requests[i + 1].seen))
+            else:  # still running at the step end
+                spans.append((opened, None))
+        return spans, errors
 
-    @staticmethod
-    def _now() -> datetime:
-        return datetime.now(UTC)
+    def _boot_start(self, started: datetime | None) -> datetime | None:
+        """When the first request's worker began booting, else its START; only used when its REPORT isn't read."""
+        if started is None:
+            return None
+        # Lambda runs the request right after a failed init, so there's no idle gap to leave out
+        booted = [t - timedelta(milliseconds=ms) for t, ms in self.failed_inits]
+        # shortcut: image functions log no INIT_START, so an image cold start unfinished at the step end opens at its START
+        # (up to ~10 s of init not counted); only REPORT's Init Duration shows it, which comes after the step end
+        if self.init_start is not None and started - self.init_start <= self.INIT_LIMIT:
+            booted.append(self.init_start)
+        return min([started, *booted])
+
+    def _booting(self, end: datetime, timeout: timedelta) -> tuple[list[Span], list[str]]:
+        """A worker with no request line read: booting at the step end, a spare, or a failed init that got no request."""
+        booted: list[datetime] = []
+        if self.init_start is not None and end - self.init_start <= self.INIT_LIMIT:  # older: a spare, not counted
+            booted.append(self.init_start)
+        errors: list[str] = []
+        if self.failed_inits:
+            # the init run again inside the request can take up to the timeout before its START
+            last = self.failed_inits[-1][0]
+            if end - last <= timeout:
+                booted.append(self.failed_inits[0][0] - timedelta(milliseconds=self.failed_inits[0][1]))
+            else:  # a lost START, or a spare whose init failed
+                errors.append(f"log stream {self.stream} has an INIT_REPORT line at {KeyedCsv.cell(last)} but no REPORT line after it")
+        return ([(min(booted), None)] if booted else []), errors
