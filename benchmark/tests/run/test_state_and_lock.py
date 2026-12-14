@@ -203,6 +203,19 @@ def test_acquire_and_release(state, run_log):
     assert state.read()["lock"] is None
 
 
+def test_release_clears_the_lock_even_when_its_log_line_fails(state, run_log, monkeypatch):
+    lock = DeploymentLock(state, run_log, "step steady 1")
+    lock.acquire()
+
+    def fail(message):
+        raise OSError("run.log not writable")
+
+    monkeypatch.setattr(run_log, "info", fail)
+    with pytest.raises(OSError):
+        lock.release()
+    assert state.read()["lock"] is None
+
+
 def test_release_leaves_another_holders_lock(state, run_log):
     other = set_lock(state, os.getpid(), "other-box")
     DeploymentLock(state, run_log, "step steady 1").release()
