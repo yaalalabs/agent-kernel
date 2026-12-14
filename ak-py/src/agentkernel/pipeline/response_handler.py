@@ -301,12 +301,12 @@ class ResponseHandler:
         if not isinstance(body, dict):
             body = {"response": body}
 
+        # before the send: after it, a CPU-starved task logs it after the client already has the reply
+        self._trace(TraceStage.RESPONSE_DELIVERED, message)
         # endpoint_url is the API Gateway return address on ECS; pod push ignores it.
         self._get_ws_handler().broadcast(
             endpoint_url=message.attributes.get(ATTR_ENDPOINT_URL), message=body, user_id=user_id, message_type=message_type
         )
-        # after the send, so AK's send time isn't counted as the trip to the client
-        self._trace(TraceStage.RESPONSE_DELIVERED, message)
         # Chunks are one message per token: INFO here would log the whole reply token by token.
         log = self._log.debug if message_type == WebSocketHandlerABC.MessageType.STREAM_CHUNK else self._log.info
         log(f"Output done: broadcasted {message_type.value} via WebSocket: user_id={user_id}")

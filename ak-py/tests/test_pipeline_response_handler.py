@@ -173,7 +173,7 @@ class TestWebSocketDeltaDelivery:
             (TraceStage.OUTPUT_RECEIVED, "r1"),
             (TraceStage.RESPONSE_DELIVERED, "r1"),
         ]
-        assert sent_at[-1] == [TraceStage.OUTPUT_RECEIVED]  # RESPONSE_DELIVERED is written after the WebSocket send
+        assert sent_at[-1] == [TraceStage.OUTPUT_RECEIVED, TraceStage.RESPONSE_DELIVERED]  # written before the WebSocket send
 
     def test_a_chunk_without_user_id_raises_for_retry_instead_of_reaching_the_store(self, monkeypatch):
         _use_mode(monkeypatch, ExecutionMode.WEBSOCKET_STREAMING)
