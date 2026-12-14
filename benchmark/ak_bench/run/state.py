@@ -105,9 +105,11 @@ class DeploymentLock:
         """Clears the lock only if this process holds it."""
         with self.state.update() as data:
             held = data.get("lock")
-            if held and held["pid"] == os.getpid() and held["host"] == socket.gethostname():
+            released = bool(held) and held["pid"] == os.getpid() and held["host"] == socket.gethostname()
+            if released:
                 data["lock"] = None
-                self.run_log.info(f"deployment lock released by {self.command}")
+        if released:  # logged after the write, so a failing run.log can't keep the lock held
+            self.run_log.info(f"deployment lock released by {self.command}")
 
     def force_unlock(self, confirm: Callable[[str], bool]) -> None:
         """Clears a lock this machine can't check (another machine's, or a dead local process) after confirm()."""
