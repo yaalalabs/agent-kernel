@@ -88,5 +88,14 @@
     "accent": "AI agents self-evolve",
     "subtitle": "Knowledge bases, so an agent stops starting every conversation from zero.",
     "drawing": "remember"
+  },
+  {
+    "slug": "identity-registry-authorization",
+    "post": "2026-12-14-identity-registry-authorization.md",
+    "label": "Identity and access",
+    "title": "Who is calling",
+    "accent": "your agent?",
+    "subtitle": "Identity, an agent registry and authorization for AI agents, as configuration.",
+    "drawing": "guard"
   }
 ]
