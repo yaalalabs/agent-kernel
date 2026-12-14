@@ -177,6 +177,125 @@ def test_a_cold_start_counts_from_its_init_the_init_timeout_from_its_init_report
     ]
 
 
+def test_an_init_across_the_step_end_counts_from_its_init_start_a_worker_started_ahead_from_its_start(stub, run_info, monkeypatch):
+    now_is(monkeypatch, 20)  # the read stops at now, before 10 s + the 30 s timeout
+    init = "INIT_START Runtime Version: python:3.12.v38\tRuntime Version ARN: arn:aws:lambda:eu-west-1::runtime:abc"
+    expect(
+        stub,
+        "/aws/lambda/b-req",
+        at(-30),
+        at(20),
+        [
+            (-25, init, "w5"),  # started ahead of any request (proactive init), idle until its START
+            (-15, init, "w4"),  # started ahead, never given a request: not counted, no error
+            (1, "START RequestId: ahead Version: $LATEST", "w5"),
+            (2, init, "w2"),
+            (3, "END RequestId: ahead", "w5"),
+            (3, report("ahead", 2000), "w5"),  # no Init Duration: from END - 2 s, its START, not its INIT_START
+            (4, "START RequestId: cold Version: $LATEST", "w2"),
+            (6, "END RequestId: cold", "w2"),
+            (6, report("cold", 2000, 2000), "w2"),  # from END - 2 s - 2 s, as its INIT_START
+            (-20, init, "w6"),
+            (9, "START RequestId: ahead-edge Version: $LATEST", "w6"),  # started ahead, END past the read: from its START
+            (9.5, init, "w1"),  # init across the step end: from 9.5 s though its END and REPORT are past the read
+            (10.5, "START RequestId: edge Version: $LATEST", "w1"),
+            (12, init, "w3"),  # no START yet: still starting at the read's edge, after the step
+        ],
+    )
+    expect(stub, "/aws/lambda/b-runner", at(-300), at(20), [])
+    info = LambdaInvocationsScalingInfoFetcher(FakeClients(stub.client)).fetch(run_info, DEPLOYMENT, T0, at(10))
+    assert [(s.ts, s.value) for s in info.samples if s.tier == "request_handler"] == [
+        (T0, 0),
+        (at(1), 1),
+        (at(2), 2),
+        (at(3), 1),
+        (at(6), 0),
+        (at(9), 1),
+        (at(9.5), 2),
+        (at(10), 2),
+    ]
+    assert info.errors == []
+
+
+def test_a_worker_still_starting_at_the_read_edge_counts_from_its_init_start(stub, run_info, monkeypatch):
+    now_is(monkeypatch, 15)
+    init = "INIT_START Runtime Version: python:3.12.v38\tRuntime Version ARN: arn:aws:lambda:eu-west-1::runtime:abc"
+    expect(stub, "/aws/lambda/b-req", at(-30), at(15), [(8, init, "w1")])  # within the init limit of the read end
+    expect(stub, "/aws/lambda/b-runner", at(-300), at(15), [])
+    info = LambdaInvocationsScalingInfoFetcher(FakeClients(stub.client)).fetch(run_info, DEPLOYMENT, T0, at(10))
+    assert [(s.ts, s.value) for s in info.samples if s.tier == "request_handler"] == [(T0, 0), (at(8), 1), (at(10), 1)]
+    assert info.errors == []
+
+
+def test_an_init_start_inside_a_request_is_not_a_new_boot(stub, run_info, monkeypatch):
+    now_is(monkeypatch, 15)  # the read stops within the init limit of the second INIT_START
+    init = "INIT_START Runtime Version: python:3.12.v38\tRuntime Version ARN: arn:aws:lambda:eu-west-1::runtime:abc"
+    expect(
+        stub,
+        "/aws/lambda/b-req",
+        at(-30),
+        at(15),
+        [
+            (-10, init, "w1"),
+            (0, "INIT_REPORT Init Duration: 10000.00 ms\tPhase: init\tStatus: timeout", "w1"),
+            (0.1, "START RequestId: r Version: $LATEST", "w1"),
+            (1, init, "w1"),  # the init run again inside r: not a worker booting
+            (3, "INIT_REPORT Init Duration: 2000.00 ms\tPhase: invoke\tStatus: success", "w1"),
+            (5, "END RequestId: r", "w1"),
+            (5, report("r", 4900), "w1"),  # from END - 4.9 s - the 10 s INIT_REPORT: its first INIT_START
+            (6, "START RequestId: next Version: $LATEST", "w1"),  # warm, END past the read: from its START, not 1 s
+        ],
+    )
+    expect(stub, "/aws/lambda/b-runner", at(-300), at(15), [])
+    info = LambdaInvocationsScalingInfoFetcher(FakeClients(stub.client)).fetch(run_info, DEPLOYMENT, T0, at(10))
+    assert [(s.ts, s.value) for s in info.samples if s.tier == "request_handler"] == [(T0, 1), (at(5), 0), (at(6), 1), (at(10), 1)]
+    assert info.errors == []
+
+
+def test_an_init_start_inside_a_request_is_not_a_worker_booting_at_the_read_edge(stub, run_info, monkeypatch):
+    now_is(monkeypatch, 12)  # the read stops within the init limit of the second INIT_START, no START after it
+    init = "INIT_START Runtime Version: python:3.12.v38\tRuntime Version ARN: arn:aws:lambda:eu-west-1::runtime:abc"
+    expect(
+        stub,
+        "/aws/lambda/b-req",
+        at(-30),
+        at(12),
+        [
+            (-10, init, "w1"),
+            (0, "INIT_REPORT Init Duration: 10000.00 ms\tPhase: init\tStatus: timeout", "w1"),
+            (0.1, "START RequestId: r Version: $LATEST", "w1"),
+            (1, init, "w1"),  # the init run again inside r: not counted as a second worker
+            (5, "END RequestId: r", "w1"),
+            (5, report("r", 4900), "w1"),
+        ],
+    )
+    expect(stub, "/aws/lambda/b-runner", at(-300), at(12), [])
+    info = LambdaInvocationsScalingInfoFetcher(FakeClients(stub.client)).fetch(run_info, DEPLOYMENT, T0, at(10))
+    assert [(s.ts, s.value) for s in info.samples if s.tier == "request_handler"] == [(T0, 1), (at(5), 0), (at(10), 0)]
+    assert info.errors == []
+
+
+def test_a_lost_end_line_still_frees_the_stream_at_its_report(stub, run_info, monkeypatch):
+    now_is(monkeypatch, 12)
+    init = "INIT_START Runtime Version: python:3.12.v38\tRuntime Version ARN: arn:aws:lambda:eu-west-1::runtime:abc"
+    expect(
+        stub,
+        "/aws/lambda/b-req",
+        at(-30),
+        at(12),
+        [
+            (0, "START RequestId: r Version: $LATEST", "w1"),
+            (2, report("r", 2000), "w1"),  # its END line lost: open to the step end, as before
+            (8.5, init, "w1"),  # the worker boots again after r: a new boot, not inside r
+            (9.5, "START RequestId: s Version: $LATEST", "w1"),  # END past the read: from its INIT_START
+        ],
+    )
+    expect(stub, "/aws/lambda/b-runner", at(-300), at(12), [])
+    info = LambdaInvocationsScalingInfoFetcher(FakeClients(stub.client)).fetch(run_info, DEPLOYMENT, T0, at(10))
+    assert [(s.ts, s.value) for s in info.samples if s.tier == "request_handler"] == [(T0, 1), (at(8.5), 2), (at(10), 2)]
+    assert info.errors == []
+
+
 def test_no_tiers_make_no_call_and_need_no_region(run_info):
     clients = FakeClients(None)
     info = LambdaInvocationsScalingInfoFetcher(clients).fetch(run_info, Deployment("", {}, {}, {}, {}), T0, at(10))

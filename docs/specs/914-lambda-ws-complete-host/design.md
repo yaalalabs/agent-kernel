@@ -299,7 +299,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
     sample is true until the next one, so the graph draws steps);
   - per tier, one Logs Insights query of `deployment.logs[tier]`: `fields @timestamp, @message, @logStream | filter
     @message like "START RequestId: " or @message like "END RequestId: " or @message like "REPORT RequestId: " or
-    @message like "INIT_REPORT"`, from `start − timeout_s` to `min(end + timeout_s, now)`
+    @message like "INIT_REPORT" or @message like "INIT_START"`, from `start − timeout_s` to `min(end + timeout_s, now)`
     (the tier's `settings.tiers.<tier>.timeout_s`): no invocation runs longer, so every line of an invocation in the
     step finds its pair;
   - each `@message` matched with `^(START|END) RequestId: (\S+)` (others skipped), paired by request id into (start,
@@ -309,7 +309,19 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
     `Init Duration` of every `INIT_REPORT` line (init timeout, no request id) read before it on the same `@logStream`
     and not yet taken; an `INIT_REPORT` with `Phase: invoke` is skipped (that re-run is inside `Duration`). A span with
     END and REPORT opens at the earlier of `END − busy` and its START (warm: its START; a repeated START keeps the
-    earliest), in `_taken_at`; without REPORT it opens at START; a REPORT with neither START nor END read is dropped;
+    earliest), in `_taken_at`; with END but no REPORT it opens at START; a REPORT with neither START nor END read is
+    dropped;
+  - `INIT_START` (PR #1080 review): only for a START with no END read (its END and REPORT past the read, or a lost END
+    line). An init running across the step end puts its START just after `end` and its END and REPORT up to the 10 s
+    init limit past `end + timeout_s`, after the read (only on a step cut off at the maximum cool-down). The first
+    `INIT_START` on a `@logStream` is taken by that stream's next START; if it is at most `INIT_LIMIT` (12 s: the 10 s
+    limit plus slack) before it, that span opens at the `INIT_START`. A longer gap is a worker Lambda started ahead of
+    any request (proactive init), idle until its START, so it opens at START, as `END − busy` gives when REPORT is read
+    (its REPORT has no `Init Duration`). An `INIT_START` with no START after it is open from its time when it is at most
+    `INIT_LIMIT` before the read end (a worker still starting); an older one is a worker started ahead and never given a
+    request: not counted, no error. An `INIT_START` between a START and its END on the same `@logStream` is skipped: an
+    init run again inside the request (after an init timeout), not a new boot. The request ends at its END line, or at
+    its REPORT line when the END line is lost, so a later re-boot on that stream is still used;
   - the spans go to the shared `OpenSpans.counts` (`fetchers/common/open_spans.py`): one `running` sample per change
     at its exact time, plus one at the step start and one at its end; a START with no END stays open to the end;
   - what the number means: how many workers are busy (INIT or a request) at the same moment, as
