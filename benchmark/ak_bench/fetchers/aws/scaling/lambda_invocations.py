@@ -13,7 +13,7 @@ Span = tuple[datetime | None, datetime | None]
 
 
 class LambdaInvocationsScalingInfoFetcher(ScalingInfoFetcher):
-    """The `running` count per tier at each change: the invocations whose worker is taken (its INIT, then START to END)."""
+    """The approximate `running` count per tier at each change: the invocations whose worker is taken (its INIT, then START to END)."""
 
     name = "aws.lambda_invocations"
     count_types = frozenset({"running"})

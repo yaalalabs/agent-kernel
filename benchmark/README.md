@@ -218,7 +218,7 @@ Example, one step whose load ends at 11:31:20:
   has no such check: its cool-down ends on the requests and the SQS queues alone (an invocation fed by SQS holds its
   message in flight until it returns, so empty queues mean nothing is running).
 - On Lambda, `step_run.after_all_steps_wait_s` must cover the Logs Insights ingestion lag of the lines the trace,
-  `aws.lambda_invocations` and `aws.lambda_insights` fetchers read (the host binds no CloudWatch metric fetcher), or
+  `aws.lambda_invocations` (approximate worker counts) and `aws.lambda_insights` fetchers read (the host binds no CloudWatch metric fetcher), or
   the last minutes of the last step are not in the logs yet when `after-all-steps` reads them, and they are blank in
   the graphs (earlier steps are read long after they ended). Use at least 300 s: Logs Insights can miss log lines
   ingested a couple of minutes before the query.

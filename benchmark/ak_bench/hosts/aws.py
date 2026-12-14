@@ -10,7 +10,7 @@ from ak_bench.hosts.host import Host
 clients = AwsClients()
 sqs = SqsQueueDepthFetcher(clients, settle_window_s=60)  # SQS approximate counts settle at least 1 min after the last send
 traces = CloudWatchLogsTraceFetcher(clients)
-invocations = LambdaInvocationsScalingInfoFetcher(clients)
+invocations = LambdaInvocationsScalingInfoFetcher(clients)  # approximate worker counts
 lambda_insights = LambdaInsightsResourceFetcher(clients)
 # Written, not bound (one fetcher per family): LambdaLogStreamsScalingInfoFetcher(clients) or
 # CloudWatchMetricScalingInfoFetcher(clients, "AWS/Lambda", "ConcurrentExecutions", "FunctionName") can replace

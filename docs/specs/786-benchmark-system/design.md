@@ -224,7 +224,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
      - (`ecs`, planned; `lambda` has none here).
   4. **Outside the steps:** the `after_all_steps` list after the last step, by the `after-all-steps` command, before
      `plot`: each per-step fetcher once per step over that step's own time range (`lambda`: `TraceFetcher`,
-     `aws.lambda_invocations`, `aws.lambda_insights`), each
+     `aws.lambda_invocations` (approximate worker counts), `aws.lambda_insights`), each
      whole-run fetcher once (none on AWS); the `after_teardown` list by the optional `post-run` command (AWS: billed cost, ~1 day after).
 - **Run timeline (one host × mode):**
 
@@ -304,11 +304,11 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   |---|---|---|
   | `aws.ecs_api` (`DescribeServices`) | desired, running | `ecs`: `during_step`, `cooldown_checks` |
   | `aws.ecs_scaling_activities` | desired (exact decision times) | `ecs`: `after_step` |
-  | `aws.lambda_invocations` (invocations from their cold-start INIT, or `START`, to their `END` log line, one sample per change) | running | `lambda`: `after_all_steps` (per step, decided 2026-12-09) |
+  | `aws.lambda_invocations` (approximate: invocations from their cold-start INIT, or `START`, to their `END` log line, one sample per change) | running | `lambda`: `after_all_steps` (per step, decided 2026-12-09) |
   | `aws.cloudwatch_metric.ConcurrentExecutions` (`Maximum`, 60 s) | running | written, not bound since 2026-12-09 (one value per minute) |
   | `aws.lambda_log_streams` (environments with a `REPORT` line per period, counts only) | running | written, not bound; added to a list by hand if needed |
 
-- **`aws.lambda_invocations`: busy workers from the `START` / `END` lines** (decided 2026-12-09, #914). Every
+- **`aws.lambda_invocations`: approximate busy workers from the `START` / `END` lines** (decided 2026-12-09, #914). Every
   invocation writes `START RequestId: <id>` when it starts and `END RequestId: <id>` when it ends (an invocation that
   times out or crashes too). Per tier, the fetcher reads both lines from the tier's log group, pairs them by request
   id into (start, end) spans and counts the spans open at each moment: one `running` sample per change, at its own
@@ -335,7 +335,7 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   SnapStart inits (not for a request) must not be counted if a host adds them.
   **What the number means:** how many workers are busy (in INIT or running a request) at the same moment, the same
   thing `ConcurrentExecutions` counts. A worker that is up but waiting for a request is not counted. Workers created is
-  a different number: one `INIT_START` line per worker (zip functions only; image functions log none). **Limitation: approximate during cold starts.** AWS counts a
+  a different number: one `INIT_START` line per worker (zip functions only; image functions log none). **Limitation: the count is approximate.** AWS counts a
   cold-start request from when it reaches Lambda; our span opens when INIT starts, so the worker setup in between
   (about 190 ms, up to about 650 ms) is missed. Lambda doesn't log when a request reaches it (a new worker's first line
   is `INIT_START`, or `START` on an image function), so the logs can't give that time. On run `20261212T074712Z`: the same as AWS when warm, about 1%
@@ -779,7 +779,7 @@ flowchart TD
 
         MORE{"More step runs?"}
         WAIT["<b>3.1 · Wait</b> · until after_all_steps_wait_s (default 300) since the last step ended, only what's left<br/>skipped when the host has no after_all_steps fetchers"]
-        AAS["<b>3 · After all steps</b> · ak-bench after-all-steps<br/>per step: per-step fetchers over [step start, step end], into its step folder;<br/>(Lambda: traces, START / END worker count, Lambda Insights)<br/>whole run: per_step = False fetchers over [deploy start, now] (empty on AWS)"]
+        AAS["<b>3 · After all steps</b> · ak-bench after-all-steps<br/>per step: per-step fetchers over [step start, step end], into its step folder;<br/>(Lambda: traces, approximate START / END worker count, Lambda Insights)<br/>whole run: per_step = False fetchers over [deploy start, now] (empty on AWS)"]
         PLOT["<b>4 · Plot</b> · ak-bench plot: each step's CSVs<br/>from its raw files, then graphs (PNG)"]
         FIN["<b>5 · Finish</b> · ak-bench finish: tear down (destroy.sh)<br/>prints whether post-run is needed; reads no data, draws nothing"]
     end
@@ -942,7 +942,7 @@ flowchart TD
     sqs = SqsQueueDepthFetcher(settle_window_s=60)        # chosen by transport, not cloud; shared by both hosts
     traces = CloudWatchLogsTraceFetcher()
     cost = CostExplorerCostFetcher()
-    invocations = LambdaInvocationsScalingInfoFetcher()
+    invocations = LambdaInvocationsScalingInfoFetcher()  # approximate worker counts
     ecs_api = EcsApiScalingInfoFetcher()
 
     HOSTS = {
@@ -1024,7 +1024,7 @@ flowchart TD
   | Host | `during_step` | `cooldown_checks` (after "all requests settled") | `after_step` | `after_all_steps` | `after_teardown` |
   |---|---|---|---|---|---|
   | `ecs` | `aws.ecs_api`, `sqs` | `sqs`, `aws.ecs_api` | trace lines, `aws.ecs_scaling_activities`, `aws.ecs_container_insights`, `aws.ecs_service_metrics` | – | Cost Explorer |
-  | `lambda` | `sqs` | `sqs` | – | trace lines, `aws.lambda_invocations` (decided 2026-12-09), `aws.lambda_insights` (all per step, decided 2026-12-06) | Cost Explorer |
+  | `lambda` | `sqs` | `sqs` | – | trace lines, `aws.lambda_invocations` (approximate worker counts, decided 2026-12-09), `aws.lambda_insights` (all per step, decided 2026-12-06) | Cost Explorer |
 
 - Benchmark deployment settings, applied by the deployment folders and recorded in the metadata:
   - `ecs`: `scaling_config.enabled = true`, `min_count >= 1`.
@@ -1258,7 +1258,7 @@ flowchart TD
     minute, the Lambda memory bins, the Lambda log-stream counts). On the row at its period start (`ts - period_s`),
     clipped to the step start for the period the step starts in.
   - **Held count** (a point reading with `holds_value` set): true from its `ts` until the next one (a count of open
-    spans, `aws.lambda_invocations`), so the graphs draw it as steps, not as a line between readings.
+    spans, `aws.lambda_invocations`' approximate worker count), so the graphs draw it as steps, not as a line between readings.
   - Throughput and latency (Tx/s, Rx/s, errors, timeouts, latency p0..p100) are calculated and need a span: windows of
     `throughput_latency_window_s` from the step start, on the window rows only. Nothing else uses the windows.
   - Window rows' step part: the part covering most of the window (the window of the first send is `load`); a reading
@@ -1377,7 +1377,7 @@ Answered by looking at real data, not by a decision. Each has a fallback already
 
 - **R1.** Scaling fetchers: ECS keeps `aws.ecs_api` alone or adds `aws.ecs_scaling_activities` (and whether its
   "Setting desired count to N" wording is stable enough to parse). Lambda: decided 2026-12-09, `aws.lambda_invocations`
-  (START / END lines) is bound; the first runs compare its per-minute maximum with `ConcurrentExecutions` (Maximum).
+  (approximate worker counts from the START / END lines) is bound; the first runs compare its per-minute maximum with `ConcurrentExecutions` (Maximum).
 - **R2.** Lambda delay: the delay the after-all-steps read allows for. `aws.lambda_invocations` and the trace lines
   need the Logs Insights ingestion lag covered (300 s); `ConcurrentExecutions`' `metric_delay_s` and
   `aws.lambda_log_streams`' `log_delay_s` only if one of them gets bound.

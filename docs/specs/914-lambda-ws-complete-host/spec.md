@@ -46,7 +46,7 @@ benchmark/
 │       ├── trace/cloudwatch_logs.py       # CloudWatchLogsTraceFetcher
 │       ├── scaling/
 │       │   ├── cloudwatch_metric.py       # CloudWatchMetricScalingInfoFetcher (not bound since 2026-12-09)
-│       │   ├── lambda_invocations.py      # LambdaInvocationsScalingInfoFetcher + LambdaLogStream (START / END / REPORT / INIT_REPORT / INIT_START lines per log stream, step only; bound 2026-12-09, rewritten 2026-12-14)
+│       │   ├── lambda_invocations.py      # LambdaInvocationsScalingInfoFetcher + LambdaLogStream (approximate worker counts from START / END / REPORT / INIT_REPORT / INIT_START lines per log stream, step only; bound 2026-12-09, rewritten 2026-12-14)
 │       │   └── lambda_log_streams.py      # LambdaLogStreamsScalingInfoFetcher (not bound)
 │       └── resources/
 │           ├── memory_bins.py             # MemoryBinsResourceFetcher (shared base of the two below)
@@ -673,7 +673,7 @@ filter `_aws.Timestamp` >= <start ms> and `_aws.Timestamp` < <end ms>
 clients = AwsClients()
 sqs = SqsQueueDepthFetcher(clients, settle_window_s=60)
 traces = CloudWatchLogsTraceFetcher(clients)
-invocations = LambdaInvocationsScalingInfoFetcher(clients)
+invocations = LambdaInvocationsScalingInfoFetcher(clients)  # approximate worker counts
 lambda_insights = LambdaInsightsResourceFetcher(clients)
 # Written, not bound (one fetcher per family): LambdaLogStreamsScalingInfoFetcher(clients) or
 # CloudWatchMetricScalingInfoFetcher(clients, "AWS/Lambda", "ConcurrentExecutions", "FunctionName") can replace

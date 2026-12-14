@@ -2,7 +2,7 @@
 
 Adds the first real host to `ak-bench`: the deployment folder `benchmark/app/deploy/aws/lambda/websocket/`, which
 deploys the benchmark app on AWS Lambda + SQS in queue mode with WebSocket complete delivery; the shared AWS fetcher
-code (`fetchers/aws/`) that reads queue depth, trace lines, worker counts and memory;
+code (`fetchers/aws/`) that reads queue depth, trace lines, approximate worker counts and memory;
 and the `lambda` entry in the host registry. Built on the #912 harness; everything plugs in through the deployment folder script contract, the
 `BaseFetcher` families and `HostRegistry`. The shared harness changes found while building it, the `"route": "chat"`
 frame among them (without it API Gateway never routes a frame to the chat handler, see Motivation), moved to #912;
@@ -294,7 +294,8 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
     and its worker-count graph ends early. Earlier steps are read long after they ended, so every minute of them is
     known. Not bound on the `lambda` host, so it doesn't set the Lambda wait (see After-all-steps).
   - Written, not bound (2026-12-09): `aws.lambda_invocations` replaced it on the Lambda host.
-- **`LambdaInvocationsScalingInfoFetcher`** (`scaling/lambda_invocations.py`, bound 2026-12-09):
+- **`LambdaInvocationsScalingInfoFetcher`** (`scaling/lambda_invocations.py`, bound 2026-12-09): approximate worker
+  counts:
   - `name = "aws.lambda_invocations"`, `count_types = {"running"}`, `period_s = None`, `holds_value = True` (each
     sample is true until the next one, so the graph draws steps);
   - per tier, one Logs Insights query of `deployment.logs[tier]`: `fields @timestamp, @message, @logStream | filter
@@ -342,8 +343,8 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   - the spans go to the shared `OpenSpans.counts` (`fetchers/common/open_spans.py`): one `running` sample per change
     at its exact time, plus one at the step start and one at its end; a START with no END stays open to the end;
   - what the number means: how many workers are busy (INIT or a request) at the same moment, as
-    `ConcurrentExecutions` counts; a worker waiting for a request is not counted. Limitation: approximate during cold
-    starts. AWS counts a cold-start request from when it reaches Lambda, our span from when INIT starts; the worker
+    `ConcurrentExecutions` counts; a worker waiting for a request is not counted. Limitation: the count is approximate.
+    AWS counts a cold-start request from when it reaches Lambda, our span from when INIT starts; the worker
     setup in between is missed, because Lambda doesn't log when a request reaches it (a new worker's first line is
     `INIT_START` on zip functions, `START` on image ones). On run `20261212T074712Z`: the same as AWS when warm, about 1% lower in the cold-start minute (934 vs
     942). Exact count: X-Ray active tracing with a 100% sampling rule and a fetcher reading the `AWS::Lambda` segment;
@@ -414,12 +415,12 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   | `during_step` | `sqs` |
   | `cooldown_checks` | `sqs` (`settle_window_s = 60`) |
   | `after_step` | none |
-  | `after_all_steps` | trace fetcher, `aws.lambda_invocations`, `aws.lambda_insights` (all per step) |
+  | `after_all_steps` | trace fetcher, `aws.lambda_invocations` (approximate worker counts), `aws.lambda_insights` (all per step) |
   | `after_teardown` | none |
 
 - Written, not bound (one fetcher per family): `aws.lambda_report_memory`, `aws.lambda_log_streams` and
   `CloudWatchMetricScalingInfoFetcher("AWS/Lambda", "ConcurrentExecutions", "FunctionName")`, which
-  `aws.lambda_invocations` replaced on 2026-12-09 (one value per minute vs one per change).
+  `aws.lambda_invocations` replaced on 2026-12-09 (one value per minute vs one approximate value per change).
 - No `poll_interval_s` in the host: `sqs` takes `fetchers.sqs.poll_interval_s` (or the default) from `ak-bench.yaml`.
 - Importing `hosts/aws.py` makes no cloud call and needs no credentials or region.
 
@@ -477,7 +478,7 @@ Found on the first Lambda runs and kept in this issue (PR #1080) rather than mov
 - **`BaseFetcher.holds_value`** (default `false`): each point reading is true until the next one, so the graphs draw
   it as steps (`steps-post`), no dots. `aws.lambda_invocations` sets it.
 - **`OpenSpans`** (`fetchers/common/open_spans.py`): how many spans are open at each moment, one `(ts, count)` per
-  change; `aws.lambda_invocations` counts its invocations with it.
+  change; `aws.lambda_invocations` counts its invocations with it (an approximate worker count).
 - **Graph tier order** (`results/graphs/step_graphs.py`, `TIER_ORDER`): tier panels top to bottom in the request's
   path (`request_handler`, `runner`, `response_handler`), any other tier after them.
 - **ak-py: `RESPONSE_DELIVERED` after the WebSocket send** (`pipeline/response_handler.py`,
@@ -570,7 +571,7 @@ Found on the first Lambda runs and kept in this issue (PR #1080) rather than mov
 ### Acceptance
 
 - As in the issue: deploy / `finish`; tag on every resource; secret only in SSM and the tokens accepted; steady and
-  burst steps fill every Lambda column (queue depth both queues, trace stages, `aws.lambda_invocations` per tier,
+  burst steps fill every Lambda column (queue depth both queues, trace stages, `aws.lambda_invocations` approximate worker counts per tier,
   memory from Lambda Insights; CPU empty); the cool-down check order; `lambda_insights: false` path; cloud-free tests;
   first real run answers R1-R4; its run log shows deploy → steps (no after-step wait) → after-all-steps (one wait, then
   3 fetchers per step) → plot → finish, and

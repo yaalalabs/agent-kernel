@@ -143,7 +143,7 @@ acceptance run, not in CI.
 - **Goal:** the design's Acceptance list holds and the first-run checks are answered.
 - **Steps:**
   1. Mock-agent run with `step_run.after_all_steps_wait_s` 300: `ak-bench run --host lambda --build-ak-local --steps <small N>`, then a
-     1000 step; check every Lambda column (queue depth both queues, trace stages, `aws.lambda_invocations` per tier,
+     1000 step; check every Lambda column (queue depth both queues, trace stages, `aws.lambda_invocations` approximate worker counts per tier,
      memory from Lambda Insights only; CPU empty) and the cool-down check order in the run log.
   2. Tag on every resource; auth secret only in SSM; tokens accepted at `$connect`.
   3. A run with `host_settings.lambda.lambda_insights: false` (no layer, `aws.lambda_insights` empty).

@@ -133,7 +133,7 @@ Contract (`fetchers/core/base.py`):
   - A fetcher that reads several workers in one read stamps them all with **one** `ts`, so they combine on one row
     (p0..p100, min / avg / max are taken over the values of one moment or period only).
   - **`holds_value = True`** (a `BaseFetcher` class flag, point readings only): each reading is true until the next
-    one (a count of open spans, `aws.lambda_invocations`), so the graphs draw it as steps, not slopes, and without dots.
+    one (a count of open spans, `aws.lambda_invocations`' approximate worker count), so the graphs draw it as steps, not slopes, and without dots.
 - **Late data:** a source that publishes with a delay must not report a recent period as 0. Clip the read to
   `now - <delay>` (a constructor parameter with a measured default) so a missing recent period is left out, not zero
   (`DelayedPeriods` in `fetchers/aws/common/periods.py` does this on an epoch `TimeGrid`; use `TimeGrid`, never
