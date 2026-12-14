@@ -165,6 +165,19 @@ class TestCallKwargs:
         assert call["headers"] == {"x-trace": "keep"}
         assert call["extra_headers"] == {"x-trace": "keep", "x-ak-session-id": "s1", "x-ak-request-id": "req-1"}
 
+    def test_a_callers_attribution_header_in_another_case_is_replaced(self, client: GatewayLiteLLM, in_run: None) -> None:
+        call = client.call_kwargs(
+            "m",
+            headers={"X-AK-Session-ID": "forged", "x-trace": "keep"},
+            extra_headers={"X-Ak-Request-Id": "forged", "x-trace": "keep"},
+        )
+        assert call["headers"] == {"x-trace": "keep"}
+        assert call["extra_headers"] == {"x-trace": "keep", "x-ak-session-id": "s1", "x-ak-request-id": "req-1"}
+
+    def test_a_callers_custom_llm_provider_is_dropped(self, client: GatewayLiteLLM, in_run: None) -> None:
+        call = client.call_kwargs("gpt-4o-mini", custom_llm_provider="openai")
+        assert "custom_llm_provider" not in call and call["model"] == "gw/gpt-4o-mini"
+
     @pytest.mark.parametrize(
         "name, value",
         [("client", object()), ("fallbacks", [{"model": "openai/gpt-4o-mini", "api_key": "other"}]), ("model_list", [{"model_name": "m"}])],

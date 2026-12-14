@@ -179,7 +179,7 @@ class TestThreadRecorder:
         manager.store_attachments.assert_not_called()
         manager.get_or_create_thread.assert_not_called()
 
-    def test_a_thread_another_user_created_first_keeps_none_of_this_turn(self, monkeypatch):
+    def test_a_thread_another_user_created_first_keeps_none_of_this_turn(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A create lost to a concurrent first request by another user: its files are deleted, nothing is appended."""
         manager = MagicMock()
         attachments = [ThreadAttachment(attachment_id="att-1", name="a.png", mime_type="image/png")]

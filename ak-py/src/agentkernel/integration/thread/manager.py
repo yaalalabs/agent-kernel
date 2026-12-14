@@ -129,6 +129,9 @@ class ConversationThreadManager:
         # A concurrent first request for the same session_id may have won the create: the store returns its thread.
         if created.user_id != user_id:
             raise PermissionError(f"Thread {session_id} is not owned by user {user_id}")
+        if name is not None and (name != created.name or not created.name_locked):
+            # The winner was this user's other request: this request's explicit name still applies.
+            return self._store.update_name(session_id, name)
         return created
 
     def append_message(

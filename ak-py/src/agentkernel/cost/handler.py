@@ -82,6 +82,10 @@ class CostRESTRequestHandler(AuthorisedRESTRequestHandler):
                 # A stored key that no longer decrypts (a wrong or rotated encryption key): logged, never shown.
                 self._log.error(f"Budget change for user {change.user_id} failed: {type(e).__name__} reading the stored key")
                 return self._internal_error()
+            except Exception as e:
+                # Another failure, such as the key store's backend: the caller never sees its text or a traceback.
+                self._log.error(f"Budget change for user {change.user_id} failed: {type(e).__name__}")
+                return self._internal_error()
             return {"user_id": change.user_id, "max_budget": updated.max_budget, "duration": updated.duration}
 
         @router.get(self.USAGE_PATH)

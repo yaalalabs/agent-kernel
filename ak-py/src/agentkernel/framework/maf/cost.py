@@ -80,21 +80,27 @@ class GatewayChatClient(FunctionInvocationLayer, ChatMiddlewareLayer, ChatTeleme
         calls: dict[int, dict[str, str]] = {}
         finish_reason = response_id = served = None
         usage = None
-        async for chunk in chunks:
-            response_id, served = chunk.id or response_id, chunk.model or served
-            usage = self._usage_of(getattr(chunk, "usage", None)) or usage
-            for choice in chunk.choices:
-                finish_reason = choice.finish_reason or finish_reason
-                if choice.delta.content:
-                    yield ChatResponseUpdate(
-                        role="assistant", contents=[Content.from_text(choice.delta.content)], response_id=response_id, model=served
-                    )
-                # A streamed tool call arrives in fragments keyed by index; it is yielded whole at the end.
-                for fragment in choice.delta.tool_calls or []:
-                    call = calls.setdefault(fragment.index, {"id": "", "name": "", "arguments": ""})
-                    call["id"] = fragment.id or call["id"]
-                    call["name"] += (fragment.function.name or "") if fragment.function else ""
-                    call["arguments"] += (fragment.function.arguments or "") if fragment.function else ""
+        try:
+            async for chunk in chunks:
+                response_id, served = chunk.id or response_id, chunk.model or served
+                usage = self._usage_of(getattr(chunk, "usage", None)) or usage
+                for choice in chunk.choices:
+                    finish_reason = choice.finish_reason or finish_reason
+                    if choice.delta.content:
+                        yield ChatResponseUpdate(
+                            role="assistant", contents=[Content.from_text(choice.delta.content)], response_id=response_id, model=served
+                        )
+                    # A streamed tool call arrives in fragments keyed by index; it is yielded whole at the end.
+                    for fragment in choice.delta.tool_calls or []:
+                        call = calls.setdefault(fragment.index, {"id": "", "name": "", "arguments": ""})
+                        call["id"] = fragment.id or call["id"]
+                        call["name"] += (fragment.function.name or "") if fragment.function else ""
+                        call["arguments"] += (fragment.function.arguments or "") if fragment.function else ""
+        finally:
+            # A consumer that stops early closes this generator at its yield: close the gateway stream now, not at GC.
+            aclose = getattr(chunks, "aclose", None)
+            if aclose is not None:
+                await aclose()
         contents = [self._call_of(call["id"], call["name"], call["arguments"]) for _, call in sorted(calls.items())]
         if usage:
             contents.append(Content.from_usage(usage))
@@ -151,6 +157,9 @@ class GatewayChatClient(FunctionInvocationLayer, ChatMiddlewareLayer, ChatTeleme
         if allowed is not None:
             # Chat Completions has no allowed_tools: the model is sent only the tools it may call.
             tools = [tool for tool in tools if (tool.get("function") or tool).get("name") in allowed]
+        mode = choice.get("mode") if isinstance(choice, Mapping) else choice
+        if not tools and (mode == "required" or (isinstance(choice, Mapping) and choice.get("required_function_name"))):
+            raise ValueError("tool_choice requires a tool call, but no tool is left to send: allowed_tools names none of the tools")
         if tools:
             kwargs["tools"] = tools
             if isinstance(choice, Mapping):

@@ -177,6 +177,15 @@ class TestBudgets:
         response = _put(api)
         assert (response.status_code, response.json()) == (500, {"error": "Internal server error"})
 
+    def test_another_key_store_failure_is_a_bare_500_without_its_text(self, api: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        async def unreachable(*args: Any, **kwargs: Any) -> NoReturn:
+            raise ConnectionError("redis://user:password@cache.internal:6379 is unreachable")
+
+        monkeypatch.setattr(CostManager.get().keys, "akey_for", unreachable)
+        response = _put(api)
+        assert (response.status_code, response.json()) == (500, {"error": "Internal server error"})
+        assert "password" not in response.text
+
 
 class TestUsage:
     def _get(self, api, **params):

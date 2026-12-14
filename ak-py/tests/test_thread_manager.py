@@ -90,6 +90,24 @@ class TestConversationThreadManager:
 
         assert thread_enabled.get_thread("s1").user_id == "u1"
 
+    def test_a_create_lost_to_the_same_users_request_keeps_its_explicit_name(self, thread_enabled):
+        """The same user's two first requests for one session_id: the loser's explicit name still applies."""
+        thread_enabled.get_or_create_thread("s1", "u1", first_prompt="Hello")
+
+        with patch.object(InMemoryThreadStore, "load_metadata", return_value=None):
+            thread = thread_enabled.get_or_create_thread("s1", "u1", name="My thread", first_prompt="Hello again")
+
+        assert (thread.name, thread.name_locked) == ("My thread", True)
+        assert thread_enabled.get_thread("s1").name == "My thread"
+
+    def test_a_create_lost_to_the_same_users_request_without_a_name_keeps_the_winners(self, thread_enabled):
+        thread_enabled.get_or_create_thread("s1", "u1", first_prompt="Hello")
+
+        with patch.object(InMemoryThreadStore, "load_metadata", return_value=None):
+            thread = thread_enabled.get_or_create_thread("s1", "u1", first_prompt="Hello again")
+
+        assert (thread.name, thread.name_locked) == ("Hello", False)
+
     def test_explicit_name_wins_over_prompt(self, thread_enabled):
         thread = thread_enabled.get_or_create_thread("s1", "u1", name="My thread", first_prompt="Hello world")
         assert thread.name == "My thread"

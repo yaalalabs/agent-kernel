@@ -5,6 +5,8 @@ import asyncio
 import json
 import subprocess
 import sys
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -20,6 +22,7 @@ from agentkernel.core.chat_service import ChatService  # noqa: E402
 from agentkernel.core.model import BaseRunRequest, Principal  # noqa: E402
 from agentkernel.core.runtime import Runtime  # noqa: E402
 from agentkernel.core.session.in_memory import InMemorySessionStore  # noqa: E402
+from agentkernel.cost import GatewayLiteLLM  # noqa: E402
 from agentkernel.framework.maf.cost import GatewayChatClient  # noqa: E402
 
 ALICE = Principal(subject="alice", provider="oidc", namespace="https://issuer.example")
@@ -85,6 +88,46 @@ class TestTheCallGoesThroughTheGateway:
         kwargs = GatewayChatClient._kwargs_of({"tools": [add, other], "tool_choice": {"mode": mode, "allowed_tools": ["add"]}})
         assert [tool["function"]["name"] for tool in kwargs["tools"]] == ["add"]
         assert kwargs["tool_choice"] == mode and "allowed_tools" not in kwargs
+
+    @pytest.mark.parametrize(
+        "choice", [{"mode": "required", "allowed_tools": []}, {"mode": "required", "required_function_name": "add", "allowed_tools": []}]
+    )
+    def test_a_required_tool_choice_that_leaves_no_tools_is_refused(self, choice: dict) -> None:
+        with pytest.raises(ValueError, match="no tool is left"):
+            GatewayChatClient._kwargs_of({"tools": [add], "tool_choice": choice})
+
+    def test_an_auto_tool_choice_that_leaves_no_tools_sends_none(self) -> None:
+        kwargs = GatewayChatClient._kwargs_of({"tools": [add], "tool_choice": {"mode": "auto", "allowed_tools": []}})
+        assert "tools" not in kwargs and "tool_choice" not in kwargs
+
+    @pytest.mark.asyncio
+    async def test_a_stream_stopped_early_closes_the_gateway_stream(self, gateway_cost, monkeypatch: pytest.MonkeyPatch) -> None:
+        _in_run(ALICE)
+        delta = SimpleNamespace(content="hel", tool_calls=None)
+        chunk = SimpleNamespace(id="r1", model="m", usage=None, choices=[SimpleNamespace(finish_reason=None, delta=delta)])
+
+        class _Chunks:
+            closed = False
+
+            def __aiter__(self) -> "_Chunks":
+                return self
+
+            async def __anext__(self) -> SimpleNamespace:
+                return chunk  # never ends on its own
+
+            async def aclose(self) -> None:
+                self.closed = True
+
+        chunks = _Chunks()
+
+        async def acompletion(*args: Any, **kwargs: Any) -> _Chunks:
+            return chunks
+
+        monkeypatch.setattr(GatewayLiteLLM, "acompletion", acompletion)
+        stream = GatewayChatClient("m")._stream([Message("user", [Content.from_text("hi")])], {})
+        assert (await stream.__anext__()).text == "hel"
+        await stream.aclose()
+        assert chunks.closed
 
     def test_without_allowed_tools_every_tool_is_sent(self) -> None:
         kwargs = GatewayChatClient._kwargs_of({"tools": [add, {"type": "function", "function": {"name": "raw"}}], "tool_choice": "auto"})

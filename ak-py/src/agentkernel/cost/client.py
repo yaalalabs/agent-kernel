@@ -82,14 +82,19 @@ class GatewayLiteLLM:
         gateway = self._manager.gateway
         route, api_base = gateway.route(model)
         built = self._merged(dict(kwargs), gateway.attribution_body(attribution))
+        attribution_headers = gateway.attribution_headers(attribution)
+        # A caller's header named like one of ours, in any case, would be sent beside it: ours must be the only one.
+        ours = frozenset(name.lower() for name in attribution_headers)
         if kwargs.get("headers"):
-            built["headers"] = self._without_credentials(kwargs["headers"])
-        built["extra_headers"] = {**self._without_credentials(kwargs.get("extra_headers") or {}), **gateway.attribution_headers(attribution)}
+            built["headers"] = self._without_credentials(kwargs["headers"], ours)
+        built["extra_headers"] = {**self._without_credentials(kwargs.get("extra_headers") or {}, ours), **attribution_headers}
         if built.get("stream"):
             built["stream_options"] = {**(built.get("stream_options") or {}), "include_usage": True}
         # Agent Kernel's values always win: a framework forwards its own api_key and base_url, which would send the call
-        # under another key or past the gateway.
+        # under another key or past the gateway. The route names the provider, so a caller's custom_llm_provider would
+        # send the gateway's prefix as part of the model name.
         built.pop("base_url", None)
+        built.pop("custom_llm_provider", None)
         built.update(model=route, api_key=key, api_base=api_base)
         return built
 
@@ -107,9 +112,11 @@ class GatewayLiteLLM:
         return {name: value for name, value in kwargs.items() if name not in cls._ROUTING_KWARGS}
 
     @staticmethod
-    def _without_credentials(headers: dict[str, Any]) -> dict[str, Any]:
-        """``headers`` without a credential of the caller's, which would win over the user's key."""
-        return {name: value for name, value in headers.items() if name.lower() not in GatewayLiteLLM._CREDENTIAL_HEADERS}
+    def _without_credentials(headers: dict[str, Any], also: frozenset[str] = frozenset()) -> dict[str, Any]:
+        """``headers`` without a credential of the caller's, which would win over the user's key, nor a header named
+        in ``also`` (lower case), in any case."""
+        dropped = GatewayLiteLLM._CREDENTIAL_HEADERS | also
+        return {name: value for name, value in headers.items() if name.lower() not in dropped}
 
     @classmethod
     def _merged(cls, base: dict[str, Any], ours: dict[str, Any]) -> dict[str, Any]:
