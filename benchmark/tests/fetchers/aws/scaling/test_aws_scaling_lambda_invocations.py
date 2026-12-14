@@ -14,19 +14,15 @@ RESOURCES = {"request_handler": {"function": "b-req"}, "runner": {"function": "b
 LOGS = {"request_handler": "/aws/lambda/b-req", "runner": "/aws/lambda/b-runner"}
 SETTINGS = {"region": "eu-west-1", "tiers": {"request_handler": {"timeout_s": 30}, "runner": {"timeout_s": 300}}}
 DEPLOYMENT = Deployment("wss://x", RESOURCES, {}, LOGS, SETTINGS)
+INIT_START = "INIT_START Runtime Version: python:3.12.v38\tRuntime Version ARN: arn:aws:lambda:eu-west-1::runtime:abc"
 
 
 def at(seconds: float) -> datetime:
     return T0 + timedelta(seconds=seconds)
 
 
-def now_is(monkeypatch, seconds: float) -> None:
-    monkeypatch.setattr(LambdaInvocationsScalingInfoFetcher, "_now", staticmethod(lambda: at(seconds)))
-
-
 @pytest.fixture
-def stub(monkeypatch):
-    now_is(monkeypatch, 1000)  # long after every read window
+def stub():
     with Stubber(offline_client("logs")) as stubber:
         yield stubber
         stubber.assert_no_pending_responses()
@@ -68,232 +64,240 @@ def report(request_id: str, duration_ms: float, init_ms: float | None = None) ->
     return line + (f"\tInit Duration: {init_ms:.2f} ms" if init_ms is not None else "")
 
 
-def test_start_and_end_lines_paired_by_id_read_back_by_each_tier_timeout_repeats_widen(stub, run_info):
+def init_failed(init_ms: float, phase: str = "init") -> str:
+    return f"INIT_REPORT Init Duration: {init_ms:.2f} ms\tPhase: {phase}\tStatus: timeout"
+
+
+def request_handler(stub, run_info, messages, end: float = 10) -> tuple[list[tuple[datetime, int]], list[str]]:
+    """The request handler's (ts, running) samples and the errors for a step from 0 s to `end`, the runner reading nothing."""
+    expect(stub, "/aws/lambda/b-req", T0, at(end), messages)
+    expect(stub, "/aws/lambda/b-runner", T0, at(end), [])
+    info = LambdaInvocationsScalingInfoFetcher(FakeClients(stub.client)).fetch(run_info, DEPLOYMENT, T0, at(end))
+    return [(s.ts, s.value) for s in info.samples if s.tier == "request_handler"], info.errors
+
+
+def test_each_tier_reads_exactly_the_step_and_pairs_lines_per_log_stream(stub, run_info):
     expect(
         stub,
         "/aws/lambda/b-req",
-        at(-30),
-        at(40),  # 30 s timeout on both sides of the step
+        T0,
+        at(10),
         [
-            (-40, "END RequestId: old"),  # its START was before the read: left out, no error
-            (-5, "START RequestId: a Version: $LATEST"),  # started before the step: counted from its start
-            (1.5, "START RequestId: b Version: $LATEST"),
-            (1.75, "START RequestId: b Version: $LATEST"),  # repeated: the earliest START is kept
-            (2.25, "END RequestId: a"),
-            (2.25, report("a", 7250)),  # warm: END - Duration is its START
-            (3, "app log: START RequestId: x"),  # not a Lambda line
-            (3.5, "END RequestId: b"),  # repeated: the latest END is kept
-            (4, "END RequestId: b"),
-            (4, report("b", 2250)),  # the run of the repeated START: the earlier START is kept
-            (6, "START RequestId: c Version: $LATEST"),  # END after the step: open to the step end, no error
-            (12, "END RequestId: c"),
-            (12, report("c", 6000)),
-            (12, "START RequestId: next Version: $LATEST"),  # the next step's: left out, no error
+            (1, "START RequestId: a Version: $LATEST", "w1"),
+            (2, "START RequestId: b Version: $LATEST", "w2"),  # another worker: no END, still running at the step end
+            (5, "START RequestId: c Version: $LATEST", "w1"),  # a's worker takes another request: a's END was lost
         ],
     )
-    expect(stub, "/aws/lambda/b-runner", at(-300), at(310), [])
+    expect(stub, "/aws/lambda/b-runner", T0, at(10), [(3, "START RequestId: r Version: $LATEST", "w1")])
     clients = FakeClients(stub.client)
     info = LambdaInvocationsScalingInfoFetcher(clients).fetch(run_info, DEPLOYMENT, T0, at(10))
     assert info.samples == [
-        CountSample(T0, "request_handler", "running", 1),
-        CountSample(at(1.5), "request_handler", "running", 2),
-        CountSample(at(2.25), "request_handler", "running", 1),
-        CountSample(at(4), "request_handler", "running", 0),
-        CountSample(at(6), "request_handler", "running", 1),
-        CountSample(at(10), "request_handler", "running", 1),
+        CountSample(T0, "request_handler", "running", 0),
+        CountSample(at(1), "request_handler", "running", 1),
+        CountSample(at(2), "request_handler", "running", 2),
+        CountSample(at(5), "request_handler", "running", 2),  # a closes as c opens
+        CountSample(at(10), "request_handler", "running", 2),
         CountSample(T0, "runner", "running", 0),
-        CountSample(at(10), "runner", "running", 0),
+        CountSample(at(3), "runner", "running", 1),
+        CountSample(at(10), "runner", "running", 1),
     ]
-    assert info.errors == [] and clients.calls == [("logs", "eu-west-1")]
+    assert info.errors == ["request_handler: invocation a has a START line at 2026-12-09T10:00:01.000Z but no END line"]
+    assert clients.calls == [("logs", "eu-west-1")]
 
 
-def test_a_line_without_its_pair_is_an_error_unless_its_pair_may_still_come(stub, run_info, monkeypatch):
-    now_is(monkeypatch, 20)  # the read stops at now, before 10 s + the 30 s timeout
-    expect(
+def test_a_warm_request_runs_from_its_start_to_its_end(stub, run_info):
+    samples, errors = request_handler(stub, run_info, [(1, "START RequestId: a Version: $LATEST"), (3, "END RequestId: a"), (3, report("a", 2000))])
+    assert samples == [(T0, 0), (at(1), 1), (at(3), 0), (at(10), 0)] and errors == []
+
+
+def test_an_end_first_on_its_stream_runs_from_the_step_start_without_error(stub, run_info):  # scenarios 1, 7
+    samples, errors = request_handler(
         stub,
-        "/aws/lambda/b-req",
-        at(-30),
-        at(20),
+        run_info,
         [
-            (-12, "START RequestId: before Version: $LATEST"),
-            (-11, "END RequestId: before"),  # no REPORT, but before the step: no error
-            (-10, "START RequestId: lost-end Version: $LATEST"),  # its END was due by 20 s
-            (8, "INIT_REPORT Init Duration: 10000.00 ms\tPhase: init\tStatus: timeout", "w9"),  # its REPORT may still come
-            (3, "END RequestId: lost-start"),  # its START was due after -30 s
-            (8, "START RequestId: running Version: $LATEST"),  # its END may still come (due by 38 s)
+            (2, "END RequestId: a", "w1"),
+            (2, report("a", 5000), "w1"),  # from -3 s, clipped to the step start
+            (4, "END RequestId: b", "w2"),  # no REPORT read either: from the step start
         ],
     )
-    expect(stub, "/aws/lambda/b-runner", at(-300), at(20), [])
-    info = LambdaInvocationsScalingInfoFetcher(FakeClients(stub.client)).fetch(run_info, DEPLOYMENT, T0, at(10))
-    assert info.errors == [
-        "request_handler: invocation lost-end has a START line at 2026-12-09T09:59:50.000Z but no END line",
-        "request_handler: invocation lost-start has an END line at 2026-12-09T10:00:03.000Z but no START line",
+    assert samples == [(T0, 2), (at(2), 1), (at(4), 0), (at(10), 0)] and errors == []
+
+
+def test_a_start_without_its_end_is_running_at_the_step_end_without_error(stub, run_info):  # scenarios 2, 3
+    samples, errors = request_handler(stub, run_info, [(6, "START RequestId: a Version: $LATEST")])
+    assert samples == [(T0, 0), (at(6), 1), (at(10), 1)] and errors == []
+
+
+def test_an_init_start_near_the_step_end_without_a_start_is_running_from_it(stub, run_info):  # scenarios 4, 5, 6
+    samples, errors = request_handler(stub, run_info, [(8, INIT_START)])
+    assert samples == [(T0, 0), (at(8), 1), (at(10), 1)] and errors == []
+
+
+def test_an_older_init_start_without_a_start_is_a_spare_not_counted_without_error(stub, run_info):  # scenario 5, spare
+    samples, errors = request_handler(stub, run_info, [(5, INIT_START)], end=30)  # 25 s before the step end
+    assert samples == [(T0, 0), (at(30), 0)] and errors == []
+
+
+def test_a_lost_end_line_is_closed_by_its_report(stub, run_info):  # scenario 9
+    samples, errors = request_handler(stub, run_info, [(0, "START RequestId: a Version: $LATEST"), (2, report("a", 2000))])
+    assert samples == [(T0, 1), (at(2), 0), (at(10), 0)] and errors == []
+
+
+def test_a_zip_cold_start_runs_from_end_minus_duration_minus_init_duration(stub, run_info):  # scenario 14
+    samples, errors = request_handler(
+        stub,
+        run_info,
+        [(1, INIT_START), (2.8, "START RequestId: a Version: $LATEST"), (7, "END RequestId: a"), (7, report("a", 4200, 1800))],
+    )
+    assert samples == [(T0, 0), (at(1), 1), (at(7), 0), (at(10), 0)] and errors == []
+
+
+def test_an_image_cold_start_without_init_start_runs_from_end_minus_duration_minus_init_duration(stub, run_info):  # 14, image
+    samples, errors = request_handler(
+        stub, run_info, [(2.8, "START RequestId: a Version: $LATEST"), (7, "END RequestId: a"), (7, report("a", 4200, 1800))]
+    )
+    assert samples == [(T0, 0), (at(1), 1), (at(7), 0), (at(10), 0)] and errors == []
+
+
+def test_an_init_timeout_adds_its_init_duration_to_the_streams_next_report(stub, run_info):  # scenario 15
+    samples, errors = request_handler(
+        stub,
+        run_info,
+        [
+            (1, INIT_START),
+            (11, init_failed(10000)),
+            (18, "START RequestId: a Version: $LATEST"),  # the init runs again inside the request
+            (23, "END RequestId: a"),
+            (23, report("a", 12000)),  # from 23 - 12 - the INIT_REPORT's 10 s
+        ],
+        end=40,
+    )
+    assert samples == [(T0, 0), (at(1), 1), (at(23), 0), (at(40), 0)] and errors == []
+
+
+def test_a_failed_init_without_a_start_at_the_step_end_runs_from_its_init_start(stub, run_info):  # scenario 15 at the step end
+    samples, errors = request_handler(
+        stub,
+        run_info,
+        [
+            (50, init_failed(10000), "w1"),  # its request's START may come up to the 30 s timeout later: from 40 s
+            (20, init_failed(10000), "w2"),  # 40 s before the step end: no request came, an error, not counted
+        ],
+        end=60,
+    )
+    assert samples == [(T0, 0), (at(40), 1), (at(60), 1)]
+    assert errors == ["request_handler: log stream w2 has an INIT_REPORT line at 2026-12-09T10:00:20.000Z but no REPORT line after it"]
+
+
+def test_an_init_re_run_inside_the_request_is_skipped(stub, run_info):  # scenario 16
+    samples, errors = request_handler(
+        stub,
+        run_info,
+        [
+            (2, init_failed(7065, "invoke"), "w1"),
+            (2, "START RequestId: a Version: $LATEST", "w1"),
+            (9, "END RequestId: a", "w1"),
+            (9, report("a", 7000), "w1"),  # its Duration holds the re-run init: from its START
+            (5, init_failed(2000, "invoke"), "w2"),  # alone on its stream: not a boot, no error
+        ],
+    )
+    assert samples == [(T0, 0), (at(2), 1), (at(9), 0), (at(10), 0)] and errors == []
+
+
+def test_a_spare_used_later_runs_from_its_start(stub, run_info):  # scenario 18
+    samples, errors = request_handler(
+        stub,
+        run_info,
+        [(1, INIT_START), (20, "START RequestId: a Version: $LATEST"), (21, "END RequestId: a"), (21, report("a", 1000))],  # no Init Duration
+        end=30,
+    )
+    assert samples == [(T0, 0), (at(20), 1), (at(21), 0), (at(30), 0)] and errors == []
+
+
+def test_without_its_report_the_first_request_runs_from_its_boot_start(stub, run_info):  # rule 4
+    samples, errors = request_handler(
+        stub,
+        run_info,
+        [
+            (15, INIT_START, "w1"),
+            (20, "START RequestId: a Version: $LATEST", "w1"),  # 5 s after its INIT_START: from 15 s
+            (1, INIT_START, "w2"),
+            (20, "START RequestId: b Version: $LATEST", "w2"),  # 19 s after: a spare, from its START
+            (22, init_failed(10000), "w3"),
+            (22.05, "START RequestId: c Version: $LATEST", "w3"),
+            (27, "END RequestId: c", "w3"),  # REPORT past the step end: from its failed init's start, 12 s
+        ],
+        end=30,
+    )
+    assert samples == [(T0, 0), (at(12), 1), (at(15), 2), (at(20), 3), (at(27), 2), (at(30), 2)] and errors == []
+
+
+def test_an_init_start_after_the_streams_first_request_is_not_a_new_worker(stub, run_info):  # rule 5
+    samples, errors = request_handler(
+        stub,
+        run_info,
+        [
+            (1, "START RequestId: a Version: $LATEST", "w1"),
+            (2, "END RequestId: a", "w1"),
+            (2, report("a", 1000), "w1"),
+            (8, INIT_START, "w1"),  # no START after it: not counted
+            (0.5, "START RequestId: b Version: $LATEST", "w2"),
+            (1, "END RequestId: b", "w2"),
+            (1, report("b", 500), "w2"),
+            (8, INIT_START, "w2"),
+            (9, "START RequestId: c Version: $LATEST", "w2"),  # not the first request: from its START
+        ],
+    )
+    assert samples == [(T0, 0), (at(0.5), 1), (at(1), 1), (at(2), 0), (at(9), 1), (at(10), 1)] and errors == []
+
+
+def test_an_end_without_its_start_mid_stream_is_an_error_counted_only_from_its_report(stub, run_info):  # rule 6
+    samples, errors = request_handler(
+        stub,
+        run_info,
+        [
+            (1, "START RequestId: a Version: $LATEST"),
+            (2, "END RequestId: a"),
+            (2, report("a", 1000)),
+            (5, "END RequestId: b"),
+            (5, report("b", 2000)),  # from 3 s
+            (7, "END RequestId: c"),  # no REPORT either: not counted
+            (8, report("d", 500)),  # END lost too: the error names its REPORT, counted from 7.5 s
+        ],
+    )
+    assert samples == [(T0, 0), (at(1), 1), (at(2), 0), (at(3), 1), (at(5), 0), (at(7.5), 1), (at(8), 0), (at(10), 0)]
+    assert errors == [
+        "request_handler: invocation b has an END line at 2026-12-09T10:00:05.000Z but no START line",
+        "request_handler: invocation c has an END line at 2026-12-09T10:00:07.000Z but no START line",
+        "request_handler: invocation d has a REPORT line at 2026-12-09T10:00:08.000Z but no START line",
     ]
-    # still counted: lost-end from the step start to its end, lost-start from the step start to its END
-    assert [(s.ts, s.value) for s in info.samples if s.tier == "request_handler"] == [(T0, 2), (at(3), 1), (at(8), 2), (at(10), 2)]
 
 
-def test_a_cold_start_counts_from_its_init_the_init_timeout_from_its_init_report_on_the_same_log_stream(stub, run_info):
-    expect(
+def test_a_start_followed_by_another_start_is_an_error_closed_by_the_next_one(stub, run_info):  # rule 3
+    samples, errors = request_handler(
         stub,
-        "/aws/lambda/b-req",
-        at(-30),
-        at(60),
+        run_info,
+        [(1, "START RequestId: a Version: $LATEST"), (4, "START RequestId: b Version: $LATEST"), (6, "END RequestId: b"), (6, report("b", 2000))],
+    )
+    assert samples == [(T0, 0), (at(1), 1), (at(4), 1), (at(6), 0), (at(10), 0)]
+    assert errors == ["request_handler: invocation a has a START line at 2026-12-09T10:00:01.000Z but no END line"]
+
+
+def test_app_lines_holding_the_words_are_skipped_and_repeated_lines_widen(stub, run_info):
+    samples, errors = request_handler(
+        stub,
+        run_info,
         [
-            (-20, report("edge", 5), "w6"),  # its START and END outside the read: nothing to move
-            (1, "START RequestId: warm Version: $LATEST", "w1"),
-            (4, "END RequestId: warm", "w1"),
-            (4, report("warm", 3000), "w1"),  # no Init Duration: from END - 3 s, its START
-            (2, "INIT_REPORT Init Duration: 10000.00 ms\tPhase: init\tStatus: timeout", "w3"),
-            (5, "START RequestId: lost-report Version: $LATEST", "w4"),
-            (8, "END RequestId: lost-report", "w4"),  # no REPORT: from its START, an error
-            (10, "START RequestId: cold Version: $LATEST", "w2"),
-            (12.01, "START RequestId: timed-out Version: $LATEST", "w3"),
-            (14, "INIT_REPORT Init Duration: 2000.00 ms\tPhase: invoke\tStatus: error\tError Type: Runtime.Unknown", "w3"),  # inside its Duration
-            (14.3, "END RequestId: cold", "w2"),
-            (14.3, report("cold", 4300, 8500), "w2"),  # from END - 4.3 s - 8.5 s
-            (20, "INIT_REPORT Init Duration: 10000.00 ms\tPhase: init\tStatus: timeout", "w5"),  # no REPORT after it: an error
-            (24, "END RequestId: timed-out", "w3"),
-            (24, report("timed-out", 12000), "w3"),  # from END - 12 s - the 10 s INIT_REPORT of its log stream
+            (1, "app log: INIT_START and START RequestId: x"),
+            (1.5, "START RequestId: b Version: $LATEST"),
+            (1.75, "START RequestId: b Version: $LATEST"),  # repeated: the earliest START is kept
+            (3, "app log: END RequestId: b"),
+            (3.5, "END RequestId: b"),
+            (4, "END RequestId: b"),  # repeated: the latest END is kept
+            (4, report("b", 2250)),
         ],
     )
-    expect(stub, "/aws/lambda/b-runner", at(-300), at(330), [])
-    info = LambdaInvocationsScalingInfoFetcher(FakeClients(stub.client)).fetch(run_info, DEPLOYMENT, T0, at(30))
-    assert [(s.ts, s.value) for s in info.samples if s.tier == "request_handler"] == [
-        (T0, 0),
-        (at(1), 1),
-        (at(1.5), 2),  # cold
-        (at(2), 3),  # timed-out
-        (at(4), 2),
-        (at(5), 3),
-        (at(8), 2),
-        (at(14.3), 1),
-        (at(24), 0),
-        (at(30), 0),
-    ]
-    assert info.errors == [
-        "request_handler: invocation lost-report has an END line at 2026-12-09T10:00:08.000Z but no REPORT line, counted from its START line",
-        "request_handler: log stream w5 has an INIT_REPORT line at 2026-12-09T10:00:20.000Z but no REPORT line after it",
-    ]
-
-
-def test_an_init_across_the_step_end_counts_from_its_init_start_a_worker_started_ahead_from_its_start(stub, run_info, monkeypatch):
-    now_is(monkeypatch, 20)  # the read stops at now, before 10 s + the 30 s timeout
-    init = "INIT_START Runtime Version: python:3.12.v38\tRuntime Version ARN: arn:aws:lambda:eu-west-1::runtime:abc"
-    expect(
-        stub,
-        "/aws/lambda/b-req",
-        at(-30),
-        at(20),
-        [
-            (-25, init, "w5"),  # started ahead of any request (proactive init), idle until its START
-            (-15, init, "w4"),  # started ahead, never given a request: not counted, no error
-            (1, "START RequestId: ahead Version: $LATEST", "w5"),
-            (2, init, "w2"),
-            (3, "END RequestId: ahead", "w5"),
-            (3, report("ahead", 2000), "w5"),  # no Init Duration: from END - 2 s, its START, not its INIT_START
-            (4, "START RequestId: cold Version: $LATEST", "w2"),
-            (6, "END RequestId: cold", "w2"),
-            (6, report("cold", 2000, 2000), "w2"),  # from END - 2 s - 2 s, as its INIT_START
-            (-20, init, "w6"),
-            (9, "START RequestId: ahead-edge Version: $LATEST", "w6"),  # started ahead, END past the read: from its START
-            (9.5, init, "w1"),  # init across the step end: from 9.5 s though its END and REPORT are past the read
-            (10.5, "START RequestId: edge Version: $LATEST", "w1"),
-            (12, init, "w3"),  # no START yet: still starting at the read's edge, after the step
-        ],
-    )
-    expect(stub, "/aws/lambda/b-runner", at(-300), at(20), [])
-    info = LambdaInvocationsScalingInfoFetcher(FakeClients(stub.client)).fetch(run_info, DEPLOYMENT, T0, at(10))
-    assert [(s.ts, s.value) for s in info.samples if s.tier == "request_handler"] == [
-        (T0, 0),
-        (at(1), 1),
-        (at(2), 2),
-        (at(3), 1),
-        (at(6), 0),
-        (at(9), 1),
-        (at(9.5), 2),
-        (at(10), 2),
-    ]
-    assert info.errors == []
-
-
-def test_a_worker_still_starting_at_the_read_edge_counts_from_its_init_start(stub, run_info, monkeypatch):
-    now_is(monkeypatch, 15)
-    init = "INIT_START Runtime Version: python:3.12.v38\tRuntime Version ARN: arn:aws:lambda:eu-west-1::runtime:abc"
-    expect(stub, "/aws/lambda/b-req", at(-30), at(15), [(8, init, "w1")])  # within the init limit of the read end
-    expect(stub, "/aws/lambda/b-runner", at(-300), at(15), [])
-    info = LambdaInvocationsScalingInfoFetcher(FakeClients(stub.client)).fetch(run_info, DEPLOYMENT, T0, at(10))
-    assert [(s.ts, s.value) for s in info.samples if s.tier == "request_handler"] == [(T0, 0), (at(8), 1), (at(10), 1)]
-    assert info.errors == []
-
-
-def test_an_init_start_inside_a_request_is_not_a_new_boot(stub, run_info, monkeypatch):
-    now_is(monkeypatch, 15)  # the read stops within the init limit of the second INIT_START
-    init = "INIT_START Runtime Version: python:3.12.v38\tRuntime Version ARN: arn:aws:lambda:eu-west-1::runtime:abc"
-    expect(
-        stub,
-        "/aws/lambda/b-req",
-        at(-30),
-        at(15),
-        [
-            (-10, init, "w1"),
-            (0, "INIT_REPORT Init Duration: 10000.00 ms\tPhase: init\tStatus: timeout", "w1"),
-            (0.1, "START RequestId: r Version: $LATEST", "w1"),
-            (1, init, "w1"),  # the init run again inside r: not a worker booting
-            (3, "INIT_REPORT Init Duration: 2000.00 ms\tPhase: invoke\tStatus: success", "w1"),
-            (5, "END RequestId: r", "w1"),
-            (5, report("r", 4900), "w1"),  # from END - 4.9 s - the 10 s INIT_REPORT: its first INIT_START
-            (6, "START RequestId: next Version: $LATEST", "w1"),  # warm, END past the read: from its START, not 1 s
-        ],
-    )
-    expect(stub, "/aws/lambda/b-runner", at(-300), at(15), [])
-    info = LambdaInvocationsScalingInfoFetcher(FakeClients(stub.client)).fetch(run_info, DEPLOYMENT, T0, at(10))
-    assert [(s.ts, s.value) for s in info.samples if s.tier == "request_handler"] == [(T0, 1), (at(5), 0), (at(6), 1), (at(10), 1)]
-    assert info.errors == []
-
-
-def test_an_init_start_inside_a_request_is_not_a_worker_booting_at_the_read_edge(stub, run_info, monkeypatch):
-    now_is(monkeypatch, 12)  # the read stops within the init limit of the second INIT_START, no START after it
-    init = "INIT_START Runtime Version: python:3.12.v38\tRuntime Version ARN: arn:aws:lambda:eu-west-1::runtime:abc"
-    expect(
-        stub,
-        "/aws/lambda/b-req",
-        at(-30),
-        at(12),
-        [
-            (-10, init, "w1"),
-            (0, "INIT_REPORT Init Duration: 10000.00 ms\tPhase: init\tStatus: timeout", "w1"),
-            (0.1, "START RequestId: r Version: $LATEST", "w1"),
-            (1, init, "w1"),  # the init run again inside r: not counted as a second worker
-            (5, "END RequestId: r", "w1"),
-            (5, report("r", 4900), "w1"),
-        ],
-    )
-    expect(stub, "/aws/lambda/b-runner", at(-300), at(12), [])
-    info = LambdaInvocationsScalingInfoFetcher(FakeClients(stub.client)).fetch(run_info, DEPLOYMENT, T0, at(10))
-    assert [(s.ts, s.value) for s in info.samples if s.tier == "request_handler"] == [(T0, 1), (at(5), 0), (at(10), 0)]
-    assert info.errors == []
-
-
-def test_a_lost_end_line_still_frees_the_stream_at_its_report(stub, run_info, monkeypatch):
-    now_is(monkeypatch, 12)
-    init = "INIT_START Runtime Version: python:3.12.v38\tRuntime Version ARN: arn:aws:lambda:eu-west-1::runtime:abc"
-    expect(
-        stub,
-        "/aws/lambda/b-req",
-        at(-30),
-        at(12),
-        [
-            (0, "START RequestId: r Version: $LATEST", "w1"),
-            (2, report("r", 2000), "w1"),  # its END line lost: open to the step end, as before
-            (8.5, init, "w1"),  # the worker boots again after r: a new boot, not inside r
-            (9.5, "START RequestId: s Version: $LATEST", "w1"),  # END past the read: from its INIT_START
-        ],
-    )
-    expect(stub, "/aws/lambda/b-runner", at(-300), at(12), [])
-    info = LambdaInvocationsScalingInfoFetcher(FakeClients(stub.client)).fetch(run_info, DEPLOYMENT, T0, at(10))
-    assert [(s.ts, s.value) for s in info.samples if s.tier == "request_handler"] == [(T0, 1), (at(8.5), 2), (at(10), 2)]
-    assert info.errors == []
+    assert samples == [(T0, 0), (at(1.5), 1), (at(4), 0), (at(10), 0)] and errors == []
 
 
 def test_no_tiers_make_no_call_and_need_no_region(run_info):

@@ -110,12 +110,12 @@ uv run ak-bench plot --deployment $DEP                                      # an
 uv run ak-bench finish --deployment $DEP                                    # destroy.sh only: reads no data, draws no graphs
 ```
 
-**When the cloud data is read:** a step reads only the SQS queue depth. The trace lines, the worker count (from
+**When the cloud data is read:** a step reads only the SQS queue depth. The trace lines, the approximate worker count (from
 the functions' `START` / `END` / `REPORT` lines, cold-start INIT included, `aws.lambda_invocations`: how many workers are busy at the same moment, not how many are up; the same as CloudWatch
 `ConcurrentExecutions` when warm, about 1% lower in a cold-start burst, because AWS also counts the worker setup before INIT, which Lambda doesn't
 log; an exact count would need X-Ray active tracing at 100% sampling) and Lambda Insights memory of every step are read by `after-all-steps`, each over its own step's time
 range, after one wait: `step_run.after_all_steps_wait_s` (300 s for Lambda) since the last step ended, so CloudWatch
-has published the last minutes. Until then a step's trace, worker count and memory columns are empty, and `plot`
+has published the last minutes. Until then a step's trace, approximate worker count and memory columns are empty, and `plot`
 warns about it. `after-all-steps` can be run again (after `step --replace`, or a failed fetcher): it re-reads every
 step and replaces the rows. Run it **before `finish`**: `terraform destroy` deletes the functions' log groups, so the
 trace lines are gone after teardown (`finish` warns if steps were not read yet, and tears down anyway).
@@ -138,7 +138,8 @@ Everything per deployment is under `$AK_BENCH_OUTPUT/lambda/`, never in this fol
 once: the `dist_*` packages (the zips and the runner's image folder) and `terraform/` (`TF_DATA_DIR`), all removed by a successful `destroy.sh`. The Terraform state is in S3 at `benchmarks/lambda-websocket/<id>/terraform.tfstate`; its lock
 stops a `destroy.sh` running on top of a `deploy.sh`. Providers come from `TF_PLUGIN_CACHE_DIR`
 (`~/.terraform.d/plugin-cache` by default). Terraform doesn't lock that cache, so start two deployments at once only
-after one `init` has filled it.
+after one `init` has filled it. With `--build-ak-local`, don't start two from the same checkout: each `deploy.sh`
+rebuilds the shared `ak-py/dist`, so one can delete the other's wheel.
 
 ## Left after teardown
 
