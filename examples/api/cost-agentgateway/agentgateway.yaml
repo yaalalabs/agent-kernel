@@ -1,0 +1,44 @@
+# Agentgateway settings for Agent Kernel's cost management (Agentgateway 1.8):
+# - hybrid storage, so the admin API can create each user's key at run time, with a budget;
+# - the apiKey policy, so every model call needs one of those keys (and is charged to its owner);
+# - a request-log database, so the usage route can read each call back;
+# - Agent Kernel's attribution headers mapped onto the log: the agent, the session and the request.
+
+config:
+  # The admin API has no authentication: keep this port off any network untrusted callers can reach.
+  # docker-compose.yaml publishes it on loopback only.
+  adminAddr: "0.0.0.0:15000"
+  storage:
+    mode: hybrid
+  database:
+    url: "sqlite:///home/nonroot/agentgateway.db?mode=rwc"
+  standardAttributes:
+    group: request.headers["x-ak-agent-id"]
+    session: request.headers["x-ak-session-id"]
+
+frontendPolicies:
+  accessLog:
+    database:
+      add:
+        ak.request_id: request.headers["x-ak-request-id"]
+
+llm:
+  port: 4000
+  policies:
+    apiKey:
+      mode: strict
+      keys: []
+  models:
+    # The real model: Agentgateway calls OpenAI with OPENAI_API_KEY, which docker-compose.yaml passes in.
+    - name: gpt-4o-mini
+      provider: openAI
+      params:
+        apiKey: $OPENAI_API_KEY
+    # A fixed reply from the mock upstream in docker-compose.yaml, priced as gpt-4o-mini, so budgets and usage
+    # work with no provider key. app_test.py runs the agent on it (COST_EXAMPLE_MODEL=ak-mock).
+    - name: ak-mock
+      provider: openAI
+      params:
+        model: gpt-4o-mini
+        baseUrl: http://mock-upstream:4000
+        apiKey: sk-ak-mock-upstream
