@@ -113,8 +113,6 @@ The issue gives the goal. These are the facts found in the code while designing;
   - Later, out of this issue: once a release has `execution_mode = "websocket"` and `TRACE`,
     the maintainer moves both folders and the app pin to it by hand.
 
-- **DD4: moved to #916** (Fargate tasks get the run tag through the module's `propagate_tags`, for the billed cost).
-
 - **DD5: Resource names use a short hash of the deployment id, not the id itself.**
   - Chosen: Terraform `prefix` = `akb-` + the first 12 hex characters of the SHA-256 of `AK_BENCH_DEPLOYMENT_ID`
     (16 characters). The run tag, the Terraform state key and `deployment.json` keep the full id. The prefix is
@@ -124,8 +122,7 @@ The issue gives the goal. These are the facts found in the code while designing;
 
 - **DD6: ECS creates the Container Insights log group; `destroy.sh` deletes it** (decided 2026-12-13).
   - Chosen: ECS creates `/aws/ecs/containerinsights/<cluster>/performance` itself on its first write. It carries no
-    run tag (its ingestion cost is a fixed allocation under R7, #916). Terraform doesn't own it, so `destroy.sh` deletes it
-    with the AWS CLI after `terraform destroy`.
+    run tag. Terraform doesn't own it, so `destroy.sh` deletes it with the AWS CLI after `terraform destroy`.
   - Rejected: create it in Terraform (tagged, deleted at `finish`); not worth the extra resource. Leaving it behind
     after teardown.
   - Why a wait and a second check: users report ECS still flushes buffered metrics after the cluster is deleted and
@@ -296,7 +293,7 @@ every tier in `deployment.resources`. Errors raise; `FetcherInvoker` logs them a
   | `cooldown_checks` | `sqs` (`settle_window_s = 60`), then `aws.ecs_api`: requests → queues → workers |
   | `after_step` | none |
   | `after_all_steps` | trace, `aws.ecs_container_insights` (per step) |
-  | `after_teardown` | none (the billed cost is #916) |
+  | `after_teardown` | none |
 
 - The step's cool-down ends once every request settled, both queues were empty in every poll of the last 60 s, and
   every tier's running count is back at its starting count and equals its desired count. Checking desired too stops a
@@ -344,8 +341,7 @@ The issue's checklist.
 
 - [ ] **D1:** `ak-bench deploy --host ecs --mode websocket` deploys with the settings above and writes `deployment.json`
   and `run-metadata.json`; `ak-bench finish` tears it down.
-- [ ] **D2:** Every resource the folder creates carries the `ak-bench-run-id` tag with the deployment id (the Fargate
-  tasks get it with #916).
+- [ ] **D2:** Every resource the folder creates carries the `ak-bench-run-id` tag with the deployment id.
 - [ ] **D3:** The auth secret is in SSM and in no component's environment, and the clients' signed tokens are accepted.
 - [ ] **D4:** The agent runner autoscales (`scaling_config.enabled = true`, `min_count >= 1`), recorded in the run
   metadata.
@@ -364,7 +360,6 @@ The issue's checklist.
 
 ## Non-goals
 
-- The billed cost (`aws.cost_explorer`, `post-run`, `propagate_tags`, R7) and custom cost (#916).
 - Lambda and the shared AWS fetchers (#914).
 - Moving the ECS and Lambda folders and the app pin to the next registry releases (done by hand later, DD3).
 - Other modes (`websocket_streaming`, `rest_polling`).

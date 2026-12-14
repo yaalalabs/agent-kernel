@@ -10,7 +10,7 @@ the harness changes left here are progress logging and the ones the first runs n
 "Harness changes moved to #912" and "Harness and ak-py changes made here").
 
 The system design is `docs/specs/786-benchmark-system/design.md` (PR #893): sections "Hosts", "Deployment folders",
-"Scaling", "Resource usage", "Cost", "Throughput and latency" and "Check on the first runs". This document cites them instead
+"Scaling", "Resource usage", "Throughput and latency" and "Check on the first runs". This document cites them instead
 of restating them and pins down what the Lambda build needs. Script contract: `benchmark/app/deploy/README.md`.
 Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/platform-scaling-and-cost.md` and
 `research/resource-usage.md`. Research specific to this host: [research/](research/README.md).
@@ -112,7 +112,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   so `deploy.sh` and `destroy.sh` always use the same one; the other inputs are `TF_VAR_*` from the `AK_BENCH_*`
   variables.
 - **Tag:** provider `default_tags { ak-bench-run-id = AK_BENCH_DEPLOYMENT_ID }`, so every resource Terraform creates
-  carries it (#786 Cost; the billed cost that reads it is #916).
+  carries it.
 - **Packaging (decided 2026-11-30):** one package per function, built the way the examples build their `dist_*`
   packages. The agent runner is a container image (`package_type = "Image"`): `dist_agent_runner/` plus the folder's
   `Dockerfile`, which the module builds for `linux/amd64` and pushes to the deployment's ECR repository. The request
@@ -385,7 +385,7 @@ Research behind the fetcher choices: `docs/specs/786-benchmark-system/research/p
   | `cooldown_checks` | `sqs` (`settle_window_s = 60`) |
   | `after_step` | none |
   | `after_all_steps` | trace fetcher, `aws.lambda_invocations`, `aws.lambda_insights` (all per step) |
-  | `after_teardown` | none (the billed cost is #916) |
+  | `after_teardown` | none |
 
 - Written, not bound (one fetcher per family): `aws.lambda_report_memory`, `aws.lambda_log_streams` and
   `CloudWatchMetricScalingInfoFetcher("AWS/Lambda", "ConcurrentExecutions", "FunctionName")`, which
@@ -407,7 +407,6 @@ later. On this host (fetchers moved to `after_all_steps` 2026-12-06, so a run wa
   `[started, ended]`, into its step folder; the next `plot` builds the step CSVs from them.
 - **Finish:** `destroy.sh` only; prints that post-run is not needed (no `after_teardown` fetcher). `terraform destroy` deletes the
   functions' log groups, which `after-all-steps` reads, so it runs before `finish` (as `run` does).
-- **Post-run:** nothing to run on this host until #916 binds the billed cost.
 - A failed step, after-all-steps or plot in `run` leaves the Lambda deployment up (billing) and prints the `finish`
   command.
 
@@ -543,7 +542,6 @@ Found on the first Lambda runs and kept in this issue (PR #1080) rather than mov
 ## Non-goals
 
 - ECS and its fetchers (#915).
-- The billed cost (`aws.cost_explorer`, `post-run`, R7) and custom cost (#916).
 - WebSocket delta, `rest_async`; image packaging for the request handler, response handler and connection handler.
 - Any change to the harness (`run/`, `load/`, `results/`, `fetchers/core/`) other than progress logging and the
   changes in "Harness and ak-py changes made here" (the other harness changes are in #912), or to `ak-deployment/`

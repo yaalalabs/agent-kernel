@@ -625,7 +625,7 @@ HOSTS: dict[str, Host] = {
             cooldown_checks=[sqs, ecs_api],  # requests -> queues -> workers
             after_step=[],
             after_all_steps=[traces, container_insights],  # read per step, at the end
-            after_teardown=[],  # billed cost: #916
+            after_teardown=[],
         ),
     ),
 }
@@ -832,7 +832,7 @@ The first real run (D9) covers the rest.
 | Done item | Proved by |
 |---|---|
 | D1 | by hand: `ak-bench deploy --host ecs --mode websocket --build-ak-local` writes `deployment.json` with `endpoint`, both tiers' `cluster` / `service` / `task_family`, both queues, both `logs`, `settings`; `run-metadata.json` holds `tiers` / `transport`; `ak-bench finish` ends with `destroy.sh` exit 0 |
-| D2 | by hand after deploy: `aws resourcegroupstaggingapi get-resources --tag-filters Key=ak-bench-run-id,Values=<id>` lists the services, queues, ALB / NLB, VPC Link and ECR repositories (the tag on the Fargate tasks comes with #916) |
+| D2 | by hand after deploy: `aws resourcegroupstaggingapi get-resources --tag-filters Key=ak-bench-run-id,Values=<id>` lists the services, queues, ALB / NLB, VPC Link and ECR repositories |
 | D3 | by hand: `aws ecs describe-task-definition` of both families has no `AK_BENCH_AUTH_SECRET` in `environment`; `aws ssm get-parameter --name /ak/<prefix>/ak_bench_auth_secret` exists; a step's requests complete (`per-request.csv` has no auth errors) |
 | D4 | `outputs.tf` `settings.tiers.runner.autoscaling` and `min_workers = 1`, recorded in `run-metadata.json`; by hand: `aws application-autoscaling describe-scalable-targets --service-namespace ecs` lists the runner with min 1 / max 10 |
 | D5 | by hand: `step` steady and burst, `after-all-steps`, `plot`; per step the CSVs `queue-depth.sqs.csv`, `stage-timestamps.aws.cloudwatch_logs.csv`, `scaling-samples.aws.ecs_api.csv` (desired and running per tier), `resource-usage.aws.ecs_container_insights.csv` exist and are non-empty; the cloud-free tests of each fetcher |

@@ -2,7 +2,7 @@
 
 How the approved [design.md](design.md) is built: the deployment folder
 `benchmark/app/deploy/aws/lambda/websocket/`, the shared AWS code under `benchmark/ak_bench/fetchers/aws/`, the
-`lambda` host bundle in `benchmark/ak_bench/hosts/aws.py` (the billed cost is #916), progress logging, and the harness and ak-py changes the first runs needed (design: "Harness
+`lambda` host bundle in `benchmark/ak_bench/hosts/aws.py`, progress logging, and the harness and ak-py changes the first runs needed (design: "Harness
 and ak-py changes made here"). The other shared harness changes found while building it moved to #912
 (design: "Harness changes moved to #912"). The design is the requirements source; this document says how each requirement is met. Everything plugs in
 through the existing seams: the deployment folder script contract (`benchmark/app/deploy/README.md`), the five
@@ -685,7 +685,7 @@ HOSTS: dict[str, Host] = {
             cooldown_checks=[sqs],      # no worker check: empty queues mean nothing is running
             after_step=[],
             after_all_steps=[traces, invocations, lambda_insights],  # read per step, at the end
-            after_teardown=[],          # billed cost: #916
+            after_teardown=[],
         ),
     ),
 }
@@ -737,9 +737,9 @@ HOSTS: dict[str, Host] = {
 1. **`HostRegistry.names()` returns `["lambda"]`** instead of `[]`; `ak-bench run` with no `--host` and no `hosts`
    in the config now deploys `lambda` (intentional: first built-in host). The unknown-host error lists `lambda`.
 2. **`ak-bench.example.yaml` no longer configures `aws.ecs_api`** (intentional: the example deploys `lambda`).
-3. **`finish` on a `lambda` deployment prints "post-run not needed"** (empty `after_teardown`; the billed cost is
-   #916). The `finish` / `post-run` code is #912's; `lambda`'s
-   per-step fetchers are in `after_all_steps` (empty `after_step`), so a step has no after-step wait and
+3. **`finish` on a `lambda` deployment prints "post-run not needed"** (empty `after_teardown`). The `finish` /
+   `post-run` code is #912's; `lambda`'s per-step fetchers are in `after_all_steps` (empty `after_step`), so a step
+   has no after-step wait and
    `after-all-steps` waits `after_all_steps_wait_s` (default 900 s) once, then reads each step.
 4. **Every command prints its progress lines to the console** (stderr), the same lines as in `run.log` (intentional:
    without a handler only warnings reached the console, so the `INFO` lines were invisible). Nothing else in the run changes.
