@@ -159,6 +159,36 @@ class TestTheCipherFromConfiguration:
         assert value not in str(refused.value)
 
 
+class TestTheCipherFromASecret:
+    FIELD = "cost.key_store.encryption_key"
+
+    def test_no_secret_name_is_no_cipher(self):
+        assert CredentialCipher.from_secret(None, self.FIELD) is None
+
+    def test_the_key_is_read_from_the_named_secret(self, monkeypatch):
+        key = os.urandom(32)
+        monkeypatch.setenv(KEY_NAME, _encoded(key))
+
+        cipher = CredentialCipher.from_secret(KEY_NAME, self.FIELD)
+
+        assert CredentialCipher(key).decrypt(cipher.encrypt(TOKEN, "ref-1"), "ref-1") == TOKEN
+
+    @pytest.mark.parametrize(
+        "value, refusal",
+        [(None, f"secret '{KEY_NAME}' not found"), (_encoded(bytes(16)), "decodes to 16 bytes"), ("not base64 at all!", "is not base64url")],
+    )
+    def test_its_errors_name_the_given_field(self, monkeypatch, value, refusal):
+        if value is None:
+            monkeypatch.delenv(KEY_NAME, raising=False)
+        else:
+            monkeypatch.setenv(KEY_NAME, value)
+
+        with pytest.raises(AKConfigError, match=f"^{self.FIELD}: .*{refusal}") as refused:
+            CredentialCipher.from_secret(KEY_NAME, self.FIELD)
+
+        assert "identity.credentials" not in str(refused.value)
+
+
 # --- the backends -------------------------------------------------------------------------------------
 
 
