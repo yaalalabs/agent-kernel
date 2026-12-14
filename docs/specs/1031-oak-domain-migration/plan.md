@@ -104,7 +104,8 @@ No user-visible change.
   2. Run `deploy-docs.yml` manually if nothing deployed today, download its `github-pages` artifact, run the
      generator, and commit the output to `yaalalabs/kernel-yaala-ai-redirect` with Pages from `main`, no custom
      domain (§9). The generated `CNAME` is left out of the commit (§9). 2026-12-10: generated from run 48290902643
-     (`develop` at `3a1af05c3`) and checked locally; the repository is created by an organization owner.
+     (`develop` at `3a1af05c3`) and checked locally. 2026-12-14: the repository, created by an organization owner,
+     has the site on `main` (`874f142`, no `CNAME`) and Pages built at `yaalalabs.github.io/kernel-yaala-ai-redirect`.
   3. Run the settings export against `yaalalabs/agent-kernel` once, to check the script (§10). 2026-12-10: two runs
      gave identical output.
   4. Rehearse the board item move into a second copy of the old board, then delete that copy; note the old
