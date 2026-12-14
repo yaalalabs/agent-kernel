@@ -1,7 +1,7 @@
 import React from "react";
 import { FaAws, FaMicrosoft } from "react-icons/fa";
 import { VscAzure } from "react-icons/vsc";
-import { TbBrandSlack, TbBrandTeams, TbComponents, TbMarkdown, TbPlugConnected, TbTerminal2, TbVariable } from "react-icons/tb";
+import { TbBrandSlack, TbBrandTeams, TbComponents, TbMarkdown, TbPlugConnected, TbRoute, TbTerminal2, TbVariable } from "react-icons/tb";
 import {
   SiApachekafka,
   SiAuth0,
@@ -189,7 +189,9 @@ export const INTEGRATION_ROWS: IntegrationRow[] = [
       { name: "DeepEval", role: "Evaluator", href: TESTING, logo: "/img/integrations/deepeval.svg" },
       { name: "Opik", role: "Evaluator", href: TESTING, logo: "/img/integrations/opik.svg", mono: true, wide: true },
       { name: "TypeSafe JEV", role: "Evaluator", href: TESTING, logo: "/img/integrations/typesafe.png" },
-      { name: "LiteLLM", role: "LLM gateway", href: "/docs/advanced/multimodal", logo: "/img/integrations/litellm.png", mono: true },
+      { name: "LiteLLM", role: "LLM gateway", href: "/docs/advanced/multimodal", logo: "/img/integrations/litellm.png", mono: true, title: "LiteLLM: multimodal and thread-naming models, and LiteLLM Proxy as the cost management gateway" },
+      // Drop `next` once the page ships in a release.
+      { name: "Agentgateway", role: "LLM gateway", href: "/docs/next/advanced/cost#agentgateway", icon: <TbRoute />, title: "Agentgateway: the cost management gateway, with per-user keys and budgets" },
     ],
   },
 ];

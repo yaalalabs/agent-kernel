@@ -15,6 +15,7 @@ Open Agent Kernel (OAK) is a lightweight **AI agent runtime** and adapter layer 
 - **Identity and Access**: One configured identity provider (any OIDC issuer such as Auth0, Keycloak or Okta, Amazon Cognito, Microsoft Entra ID, Firebase, a static credential map, or your own by dotted path) authenticates every surface; tools, hooks, threads and scheduled tasks see the same `Principal`, and a role mapper derives roles from groups and claims. An optional `authorization` block grants principals a level on agents, so a caller runs and is listed only the agents it is granted or may see, with the grants written in the block or held by a policy engine (Casbin, OpenFGA, or any decision point that speaks AuthZEN). A tool calls another service as the caller with a token exchanged for it (OAuth 2.0 Token Exchange)
 - **Secret Resolution**: `SecretManager` resolves API keys and passwords environment-first, falling back to a pluggable provider (`env`, `aws_ssm` for AWS SSM Parameter Store, `kubernetes` for Kubernetes Secrets mounted into the pod, or your own) with a TTL'd process cache
 - **Scheduled Tasks**: Deferred and recurring chat execution (`schedule.at`/`schedule.cron`) with a management REST API, five agent-facing tools, and pluggable provider (`local`, `eventbridge`) and store (`in_memory`, `redis`, `valkey`, `dynamodb`) backends
+- **Cost Management**: Every model call through an LLM gateway (LiteLLM Proxy, Agentgateway, or your own) as the calling user, with a key and budget per user, usage read back per user, session or request, and budget and usage REST routes
 - **Human in the Loop**: Pause a run for a person's approval or answer and resume from their decision — `status: "PAUSED"` with HTTP 202, a `resume` block carrying `approved`/`denied`/`cancelled` decisions, supported on OpenAI Agents SDK, LangGraph, Pydantic AI, Google ADK and Microsoft Agent Framework over REST, streaming and AG-UI
 - **Flexible Deployment**: Interactive CLI, REST API, serverless, or containerized deployment — see the "Multi-Cloud Deployment" section below
 - **Pluggable Architecture**: Easy to extend with custom framework adapters
@@ -820,6 +821,30 @@ sort key; the AWS Terraform modules create it when `create_dynamodb_schedule_tab
   - **Default**: `0` (disabled)
   - **Description**: DynamoDB item TTL in seconds
   - **Environment Variable**: `AK_SCHEDULE__STORE__DYNAMODB__TTL`
+
+#### Cost Management
+
+A `cost` block sends every model call through an LLM gateway as the run's user: OAK's own calls (attachment
+descriptions, `analyze_attachments`, thread naming) and your agents' calls through a framework binding
+(`GatewayLitellmModel`, `GatewayLiteLLMClient`, `GatewayChatClient`, `GatewayLiteLLMModel`, `GatewayCrewLLM`,
+`GatewayChatLiteLLM`, or `agentkernel.cost.GatewayLiteLLM` directly). OAK creates each user's key at the gateway
+and keeps it encrypted; a call over the user's budget reaches the caller with the gateway's own status and message.
+Needs the `cost` extra: `uv add "agentkernel[cost]"`.
+
+- **Gateway**: `cost.gateway.type` (`litellm`, `agentgateway` or a dotted path), `base_url`, `admin_url`
+  (Agentgateway's admin port), and the admin key from the secret `admin_key_key` names (`LLM_GATEWAY_ADMIN_KEY`).
+  Environment variables: `AK_COST__GATEWAY__TYPE`, `AK_COST__GATEWAY__BASE_URL`, `AK_COST__GATEWAY__ADMIN_URL`
+- **Budgets**: `cost.budget.default` (`max_budget`, `duration`) for new users, and `cost.budget.authorizer`, a
+  dotted path to a `BudgetChangeAuthorizer`; without one every budget change is refused
+- **Key store**: `cost.key_store.type` (`in_memory`, `redis`, `valkey`, `dynamodb` or a dotted path) and
+  `cost.key_store.encryption_key`, the secret holding a base64url-encoded 32-byte key (required by the shared
+  stores). The DynamoDB table (`ak-cost-keys` by default) has a partition key named `user_key` (S), no sort key and
+  no TTL; the AWS Terraform modules create it when `create_dynamodb_cost_key_table = true`
+- **Routes**: the application mounts `CostRESTRequestHandler` for `PUT /api/v1/cost/budgets` and
+  `GET /api/v1/cost/usage`; it requires an `identity` block
+
+See [Cost Management](https://kernel.yaala.ai/docs/advanced/cost), `examples/api/cost-litellm` and
+`examples/api/cost-agentgateway`.
 
 #### Secret Resolution
 

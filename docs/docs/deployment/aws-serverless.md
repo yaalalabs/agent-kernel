@@ -1350,6 +1350,24 @@ For the full example see [examples/aws-serverless/openai](https://github.com/yaa
 and for the application side (resolution order, caching, rotation) see the
 [Secret Resolution guide](../advanced/secrets.md).
 
+
+## Cost Management
+
+| Variable | Description | Type | Default |
+|---|---|---|---|
+| `create_dynamodb_cost_key_table` | Create the DynamoDB table [cost management](../advanced/cost.md) keeps users' gateway keys in (partition `user_key`, no sort key, no TTL), grant the request handler and the agent runner (the request handler in queue mode too: it builds the cost manager and can serve the budget route) `dynamodb:GetItem`, `PutItem` and `DeleteItem` on it, and inject its generated name as `AK_COST__KEY_STORE__DYNAMODB__TABLE_NAME` | `bool` | `false` |
+
+```hcl
+create_dynamodb_cost_key_table = true
+ssm_enabled                    = true # the gateway admin key and the encryption key resolve from SSM
+```
+
+**Turn it on only with a `cost` block in `config.yaml`** that sets the gateway and `key_store.type: dynamodb`:
+the injected table name alone makes config loading fail with `cost.gateway Field required`. Create the
+gateway admin key and the encryption key yourself as `SecureString` parameters, for example
+`/ak/<prefix>/llm_gateway_admin_key` and `/ak/<prefix>/cost_key_encryption_key`. Deleting the table loses
+every stored key: each user then gets a new key, and a new budget counter, on their next call.
+
 ## Messaging integrations
 
 Slack, Teams, WhatsApp, Messenger, Instagram and Telegram run on Lambda in the REST modes

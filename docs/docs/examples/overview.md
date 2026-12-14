@@ -30,6 +30,8 @@ Examples demonstrating OAK's API capabilities and integrations:
 - **`instagram/`** - Instagram integration example
 - **`telegram/`** - Telegram integration example
 - **`schedule-openai/`** - Deferred and recurring chats: a chat request carrying a `schedule` block is registered instead of run (HTTP 202), with the in-process `local` provider, an `in_memory` task store, the `/api/v1/schedules` management routes, and an agent that can schedule work itself
+- **`cost-litellm/`** - Cost management through a LiteLLM proxy in Docker Compose: each user's own key and budget, the `/api/v1/cost` budget and usage routes, a sample budget rule, and an app sending its own end users' questions; runs with no provider key on a priced mock model
+- **`cost-agentgateway/`** - The same through Agentgateway: runtime keys in hybrid storage, the attribution header mapping, a private admin port, and the gateway's 429 budget refusal
 - **`claude/`** - Claude Agent SDK subagents and a bound tool served through the REST chat endpoint
 - **`claude-hitl/`** - Claude Agent SDK tool approval: pause a REST request, approve or deny it, and resume the same session
 - **`claude-streaming/`** - Claude Agent SDK token streaming over SSE (`rest_streaming`), including a bound tool's call, arguments and result as stream events

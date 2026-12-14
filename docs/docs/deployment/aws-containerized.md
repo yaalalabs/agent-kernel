@@ -319,6 +319,24 @@ Two further consequences worth knowing:
 For the full example see [examples/aws-containerized/openai-schedule](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-schedule),
 and for the application side see the [Scheduling guide](../advanced/scheduling.md).
 
+
+## Cost Management
+
+| Variable | Description | Type | Default |
+|---|---|---|---|
+| `create_dynamodb_cost_key_table` | Create the DynamoDB table [cost management](../advanced/cost.md) keeps users' gateway keys in (partition `user_key`, no sort key, no TTL), grant the REST service and, when `queue_mode = true`, the agent runner `dynamodb:GetItem`, `PutItem` and `DeleteItem` on it, and inject its generated name as `AK_COST__KEY_STORE__DYNAMODB__TABLE_NAME` | `bool` | `false` |
+
+```hcl
+create_dynamodb_cost_key_table = true
+ssm_enabled                    = true # the gateway admin key and the encryption key resolve from SSM
+```
+
+**Turn it on only with a `cost` block in `config.yaml`** that sets the gateway and `key_store.type: dynamodb`:
+the injected table name alone makes config loading fail with `cost.gateway Field required`. Create the
+gateway admin key and the encryption key yourself as `SecureString` parameters, for example
+`/ak/<prefix>/llm_gateway_admin_key` and `/ak/<prefix>/cost_key_encryption_key`. Deleting the table loses
+every stored key: each user then gets a new key, and a new budget counter, on their next call.
+
 ## Secret Resolution (SSM Parameter Store)
 
 Application secrets such as `OPENAI_API_KEY` can be read from AWS SSM Parameter Store instead of being

@@ -308,6 +308,37 @@ implementation: `examples/aws-serverless/schedule-openai/lambda_request_handler.
 New outputs on both AWS stacks (null unless the matching flag is set): `schedule_group_name`,
 `schedule_group_arn`, `scheduler_execution_role_arn`, `schedule_table_name`, `schedule_table_arn`.
 
+### Deploying Cost Management
+
+Cost management (`ak-add-capabilities`) needs the gateway running beside the app (LiteLLM Proxy with its
+database, or Agentgateway in hybrid storage with its admin port on a private network) and, for more than one
+process, a shared key store. On AWS, `create_dynamodb_cost_key_table = true` (serverless and containerized)
+creates the key table (partition `user_key`, no sort key, no TTL), grants the tiers that run agents and serve
+the routes `dynamodb:GetItem`, `PutItem` and `DeleteItem` on it (the serverless request handler in queue mode
+too), and injects `AK_COST__KEY_STORE__DYNAMODB__TABLE_NAME`.
+
+```hcl
+create_dynamodb_cost_key_table = true
+ssm_enabled                    = true   # the gateway admin key and the encryption key resolve from SSM
+```
+
+```yaml
+cost:
+  gateway:
+    type: litellm
+    base_url: https://litellm.internal:4000
+  key_store:
+    type: dynamodb
+    encryption_key: COST_KEY_ENCRYPTION_KEY   # /ak/<prefix>/cost_key_encryption_key: base64url, 32 bytes
+```
+
+- **Turn the flag on only with the `cost` block.** The injected table name alone makes config loading fail
+  with `cost.gateway Field required` (every `AK_COST__*` variable creates a `cost` block).
+- Create `/ak/<prefix>/llm_gateway_admin_key` (LiteLLM's master key) and the encryption key yourself as
+  `SecureString` parameters.
+- Deleting the table loses every stored key: each user then gets a new key, and a new budget counter, on
+  their next call.
+
 ### Deploying Secret Resolution (AWS SSM)
 
 Secret resolution (`ak-add-capabilities`) follows the same split: the app declares

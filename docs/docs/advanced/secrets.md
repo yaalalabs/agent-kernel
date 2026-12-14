@@ -271,6 +271,7 @@ and WebSocket fields always use their `AK_*` name:
 | `gmail.client_id`, `client_secret` | `AK_GMAIL__CLIENT_ID`, `AK_GMAIL__CLIENT_SECRET` | `/ak/<prefix>/ak_gmail__client_id`, `/ak/<prefix>/ak_gmail__client_secret` |
 | `livekit.api_key`, `api_secret` | `AK_LIVEKIT__API_KEY`, `AK_LIVEKIT__API_SECRET` | `/ak/<prefix>/ak_livekit__api_key`, `/ak/<prefix>/ak_livekit__api_secret` |
 | `websocket_api.push_auth_token` | `AK_WEBSOCKET_API__PUSH_AUTH_TOKEN` | `/ak/<prefix>/ak_websocket_api__push_auth_token` |
+| `cost.gateway.admin_key` ([cost management](cost.md)) | `LLM_GATEWAY_ADMIN_KEY`, named by `cost.gateway.admin_key_key` | `/ak/<prefix>/llm_gateway_admin_key` |
 
 **Naming the keys yourself.** Every messaging integration reads its credentials in its adapter's
 constructor, under the keys its config block names, so the inbound and outbound adapters agree on them in
@@ -286,6 +287,11 @@ whatsapp:
 
 A key must be an environment-variable-style name (`^[A-Z][A-Z0-9_]*$`); a malformed one fails when the
 adapter is constructed.
+
+**Encryption keys.** `cost.key_store.encryption_key` (like the credential store's `encryption_key`) has no
+default: it names the secret holding a base64url-encoded 32-byte key, read when the store is built, so
+`encryption_key: COST_KEY_ENCRYPTION_KEY` reads the `COST_KEY_ENCRYPTION_KEY` environment variable, then
+`/ak/<prefix>/cost_key_encryption_key`.
 
 A provider failure surfaces as `SecretError` from the component that needed the value — at adapter
 construction for the messaging integrations, on first use for the others — rather than as a missing
