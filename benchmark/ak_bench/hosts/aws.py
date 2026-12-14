@@ -35,7 +35,7 @@ HOSTS: dict[str, Host] = {
             after_step=[],
             # read per step at the end of the run, once after_all_steps_wait_s
             after_all_steps=[traces, invocations, lambda_insights],
-            after_teardown=[],  # billed cost: #916
+            after_teardown=[],
         ),
     ),
     "ecs": Host(

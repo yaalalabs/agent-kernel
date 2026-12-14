@@ -743,7 +743,7 @@ graph LR
 
 6. Post-run  (about a day after finish; refused if not torn down)
    ▶ ak-bench post-run --deployment D | --run-id R      (by hand only, never run by run)
-   ├─ 6.1 after_teardown fetchers over [deploy_started, teardown_at]   (lambda, ecs: cost)
+   ├─ 6.1 after_teardown fetchers over [deploy_started, teardown_at]   (AWS: cost)
    └─ 6.2 draws only those fetchers' graphs (cost → cost-by-service); a fetcher with no graph is logged, not drawn
 
 Extra:
@@ -1031,13 +1031,10 @@ flowchart TD
   - `ecs`: `scaling_config.enabled = true`, `min_count >= 1`. Also (decided 2026-12-13, #915):
     - `scale_in_cooldown = 60` (AK's default is 120 s), so even a one-task-at-a-time scale-in fits the 30 min maximum
       cool-down;
-    - the Fargate tasks carry the run tag (#916, moved there from #915): the `ak-aws/containerized` module sets
-      `propagate_tags = "SERVICE"` on both ECS services (the folder uses it at once through the local module path).
-      Without it the Fargate compute is missing from the billed cost;
     - resource names use the prefix `akb-` + the first 12 hex characters of the SHA-256 of the deployment id (ALB and
       target group names allow at most 32 characters). The run tag, the Terraform state
       key and `deployment.json` keep the full id;
-    - ECS creates the Container Insights log group on first write (untagged, so a fixed allocation under R7);
+    - ECS creates the Container Insights log group on first write (untagged);
       `destroy.sh` deletes it after `terraform destroy`, waiting first and checking again, as ECS can recreate it;
     - the folder uses the in-repo module by local path and requires `--build-ak-local`, as the Lambda folder does
       (0.10.2 refuses `TRACE`, and module 0.10.2 knows only `execution_mode = "async"`); both folders move to the next
@@ -1422,9 +1419,8 @@ Answered by looking at real data, not by a decision. Each has a fallback already
   June 2026 faster-scaling change (check the CloudWatch alarms the policy creates). The same for the rest service's
   CPU / memory policies (added 2026-12-13, #915): whether a step scales it out, and whether its scale-in (300 s
   cooldown) ends within `max_cooldown_s`; if not, `host_settings.ecs.max_cooldown_s` is raised.
-- **R7.** Cost: the run tag reaches every billed resource (ECS: the Fargate tasks through `propagate_tags`, NLB /
-  ALB, VPC Link, the backlog Lambda; the Container Insights log group is untagged); anything untagged or shared is listed as a
-  fixed allocation. Also confirm that Cost Explorer returns the tagged cost of torn-down resources (`post-run` reads it
+- **R7.** Cost: the run tag reaches every billed resource; anything untagged or shared is listed as a fixed
+  allocation. Also confirm that Cost Explorer returns the tagged cost of torn-down resources (`post-run` reads it
   after teardown).
 - **R10** (added 2026-11-27, #914). Lambda deployment: the zip stays under Lambda's size limits with the real agent's
   dependencies and the Lambda Insights layer; the Logs Insights `@timestamp` millisecond filter works; the 128 MB
