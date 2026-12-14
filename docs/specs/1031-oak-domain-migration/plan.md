@@ -134,7 +134,9 @@ No user-visible change.
   7. If `deploy-docs.yml` deployed after the redirect site was built, rebuild it from that run (§9). Move the Pages
      domains back to back: `openagentkernel.ai` on `agent-kernel`, then `kernel.yaala.ai` on the redirect
      repository; wait for both certificates (§12, steps 1 to 3).
-  8. Merge PR B; wait for `deploy-docs.yml` and its DEV sync (§12, step 4).
+  8. Merge `develop` into PR B, rewrite the old references it brought in (18 lines in 8 files by 2026-12-14, in
+     docs, a README and changelog fragments), and check that `python scripts/legacy_references.py` exits 0 and CI
+     passes. Then merge PR B; wait for `deploy-docs.yml` and its DEV sync (§12, step 4).
   9. Move the board: the item script and its check, "Auto-add to project", the repository link, then close the old
      board (§4).
   10. Run the live checks (spec, Testing); dispatch `integration-test-weekly.yaml`.

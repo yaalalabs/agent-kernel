@@ -173,8 +173,8 @@ the issues, and the rollover needs no code change.
     on 2026-12-10 by resending the 19 sprints with `updateProjectV2Field`, safe while the board has no items; step 1
     then passed.
 - After the check passes, in the window:
-  - "Auto-add to project" is re-created on the new board with the old one's filter (read from the old board's
-    Workflows page), for `open-agent-kernel/agent-kernel`
+  - "Auto-add to project" is re-created on the new board with the old one's filter, `is:issue is:open` (read from
+    the old board's Workflows page on 2026-12-14), for `open-agent-kernel/agent-kernel`
   - `linkProjectV2ToRepository` links the new board to `agent-kernel`; `unlinkProjectV2FromRepository` removes the
     old board's link
   - the new board's short description is cleared
