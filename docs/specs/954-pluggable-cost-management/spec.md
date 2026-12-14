@@ -489,15 +489,19 @@ class UserKeyManager:
     that raises (the gateway may have kept the key, as Agentgateway does when its re-list after the `PUT` fails) checks
     the store: a key it no longer holds is revoked by value, best effort, before the error is raised; a key it still
     holds stays pending and is sent again. So no interleaving leaves a key at the gateway the store has lost, without
-    a lock across processes, unless the compensation itself fails (below).
+    a lock across processes, unless the compensation itself fails or never starts (below).
   - **Remaining gap:** the compensation is best effort. If it cannot run to the end, the key can stay at the gateway
     with no stored record, and every later key for that user fails until an operator runs `forget` again, which clears
-    it by alias. Two cases:
+    it by alias. Three cases:
     - the compensating `revoke_key_value` fails (after a failed activation, or after a failed create);
     - after a failed create, the store read that decides whether the key was forgotten fails too, so nothing is
-      revoked (the gateway may have kept the key, for example Agentgateway's `PUT` landed and its re-list failed).
-    - Both are logged: through `key_for`'s error path, or as the warning "Could not clean up the forgotten gateway
-      key".
+      revoked (the gateway may have kept the key, for example Agentgateway's `PUT` landed and its re-list failed);
+    - after a successful create, `mark_active` raises on its store read (a `forget` may have finished before the create
+      landed), so the revoke after a failed activation never starts and the gateway keeps a key the store may no
+      longer hold.
+    - The first two are logged: through `key_for`'s error path, or as the warning "Could not clean up the forgotten
+      gateway key". The third is logged by `key_for` only when the store raises a `CredentialError`; any other store
+      error reaches the caller as it is.
   - Revoke comes first so a failed `forget` can be run again until it completes: the stored key is kept until the
     revoke succeeds, and a revoke of keys already gone is a no-op (404 on both gateways). Deleting first would leave
     the old key at the gateway with nothing to revoke it by; every new key would then clash with it (a different key
