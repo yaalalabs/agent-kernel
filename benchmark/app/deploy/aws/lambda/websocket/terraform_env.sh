@@ -13,6 +13,9 @@ export TF_VAR_host_settings="$AK_BENCH_HOST_SETTINGS"
 if [ -n "${AK_BENCH_MOCK_AGENT_MAX_DELAY_S:-}" ]; then
 	export TF_VAR_mock_min_delay_s="$AK_BENCH_MOCK_AGENT_MIN_DELAY_S"
 	export TF_VAR_mock_max_delay_s="$AK_BENCH_MOCK_AGENT_MAX_DELAY_S"
+else
+	# a stale value from the caller's shell must not deploy the MockAgent
+	unset TF_VAR_mock_min_delay_s TF_VAR_mock_max_delay_s
 fi
 
 tf_init() {
