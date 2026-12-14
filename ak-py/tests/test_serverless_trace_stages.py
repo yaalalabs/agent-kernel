@@ -92,8 +92,8 @@ def test_complete_rest(caplog):
     assert _traces(caplog, "ak.aws.responsehandler") == [(TraceStage.OUTPUT_RECEIVED, "req-1"), (TraceStage.RESPONSE_DELIVERED, "req-1")]
 
 
-def test_complete_websocket_delivered_after_send(caplog):
-    """async + complete: the Response Handler traces RESPONSE_DELIVERED only after the WebSocket send."""
+def test_complete_websocket_delivered_before_send(caplog):
+    """async + complete: the Response Handler traces RESPONSE_DELIVERED before the WebSocket send."""
     sent_at = []
     with (
         caplog.at_level(TRACE, logger="ak"),
@@ -106,7 +106,7 @@ def test_complete_websocket_delivered_after_send(caplog):
         ResponseHandler.process_message(_output_record({"result": "ok", "session_id": "s1"}))
 
     assert _traces(caplog, "ak.aws.responsehandler") == [(TraceStage.OUTPUT_RECEIVED, "req-1"), (TraceStage.RESPONSE_DELIVERED, "req-1")]
-    assert sent_at == [[TraceStage.OUTPUT_RECEIVED]]  # RESPONSE_DELIVERED is written after the WebSocket send
+    assert sent_at == [[TraceStage.OUTPUT_RECEIVED, TraceStage.RESPONSE_DELIVERED]]  # written before the WebSocket send
 
 
 def test_delta_websocket(caplog):
@@ -163,4 +163,4 @@ def test_delta_websocket(caplog):
         (TraceStage.OUTPUT_RECEIVED, "req-1"),
         (TraceStage.RESPONSE_DELIVERED, "req-1"),
     ]
-    assert sent_at[-1][-1] == TraceStage.OUTPUT_RECEIVED  # RESPONSE_DELIVERED is written after the WebSocket send
+    assert sent_at[-1][-1] == TraceStage.RESPONSE_DELIVERED  # written before the WebSocket send

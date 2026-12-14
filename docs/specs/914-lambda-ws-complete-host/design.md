@@ -465,7 +465,10 @@ Found on the first Lambda runs and kept in this issue (PR #1080) rather than mov
 - **ak-py: `RESPONSE_DELIVERED` after the WebSocket send** (`pipeline/response_handler.py`,
   `deployment/aws/serverless/akresponsehandler.py`): traced after `broadcast()`, so AK's send time isn't counted as
   the trip to the client. Tests check the order against the send for Lambda complete and delta and for the pipeline
-  handler. Deviation from the issue, which lists AK trace points (#911) as out of scope.
+  handler. On Lambda (`akresponsehandler.py`) it moved back before the send on 2026-12-14, so it is never written after
+  the client has the reply: a slow send return wrote it up to 2.2 s late, so `CLIENT_RECEIVED` went negative. The
+  pipeline handler's order is #915's change. Deviation from the issue, which lists AK trace points (#911) as out of
+  scope.
 
 ### Progress logging
 
