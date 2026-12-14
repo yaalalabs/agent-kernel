@@ -126,7 +126,7 @@ config:
   storage:
     mode: hybrid               # runtime keys in the database
   database:
-    url: "sqlite:///var/lib/agentgateway/agentgateway.db?mode=rwc"   # Postgres for several instances
+    url: "sqlite:///home/nonroot/agentgateway.db?mode=rwc"   # Postgres for several instances
   standardAttributes:
     group: request.headers["x-ak-agent-id"]
     session: request.headers["x-ak-session-id"]
@@ -149,7 +149,8 @@ llm:
 ```
 
 - **Hybrid storage and a database:** the admin API can then create keys at run time, and the request log is kept for
-  usage. Without the request log, usage is unavailable and OAK warns at startup.
+  usage. Without the request log, usage is unavailable and OAK warns at startup. The image runs as uid 65532, so
+  the SQLite file's directory must be writable by it: mount the volume at `/home/nonroot`, as the example does.
 - **The `apiKey` policy:** every call needs a key, and is charged to its owner. The user comes from the key, so it
   needs no header.
 - **The header mapping:** OAK sends `x-ak-agent-id`, `x-ak-session-id` and `x-ak-request-id`; the snippet stores them
@@ -247,7 +248,7 @@ class OpsOnly(BudgetChangeAuthorizer):
 ## Deploying
 
 - **AWS:** both Terraform stacks take `create_dynamodb_cost_key_table = true`, which creates the key table, grants the
-  tiers that run agents and serve the routes `GetItem`, `PutItem` and `DeleteItem` on it, and injects
+  tiers that run agents and serve the routes `DescribeTable`, `GetItem`, `PutItem` and `DeleteItem` on it, and injects
   `AK_COST__KEY_STORE__DYNAMODB__TABLE_NAME`. Turn it on only with a `cost` block in `config.yaml`. See
   [AWS serverless](../deployment/aws-serverless.md) and [AWS containerized](../deployment/aws-containerized.md).
 - **Secrets:** the admin key and the encryption key resolve through the [secret capability](secrets.md): with

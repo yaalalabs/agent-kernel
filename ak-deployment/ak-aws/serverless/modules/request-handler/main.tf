@@ -120,7 +120,8 @@ resource "aws_iam_role_policy_attachment" "lambda_dynamodb_thread_attachment" {
   policy_arn = aws_iam_policy.lambda_dynamodb_thread_policy[0].arn
 }
 
-# Cost management's user keys: a consistent read, a conditional put and a delete, nothing else.
+# Cost management's user keys: the table check the driver makes on connect, a consistent read, a conditional put
+# and a delete, nothing else.
 resource "aws_iam_policy" "lambda_dynamodb_cost_key_policy" {
   count = var.create_dynamodb_cost_key_table == true ? 1 : 0
   name  = "${var.prefix}-${var.function_name}-ddb-cost-key"
@@ -128,7 +129,7 @@ resource "aws_iam_policy" "lambda_dynamodb_cost_key_policy" {
     Version = "2012-10-17"
     Statement = [{
       Effect   = "Allow"
-      Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+      Action   = ["dynamodb:DescribeTable", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
       Resource = var.dynamodb_cost_key_table_arn
     }]
   })
@@ -409,7 +410,7 @@ module "lambda_deployment" {
       var.dynamodb_thread_table_arn != null ? {
       AK_THREAD__DYNAMODB__TABLE_NAME = var.dynamodb_thread_table_name
     } : {},
-      var.dynamodb_cost_key_table_arn != null ? {
+    var.dynamodb_cost_key_table_arn != null ? {
       AK_COST__KEY_STORE__DYNAMODB__TABLE_NAME = var.dynamodb_cost_key_table_name
     } : {},
     # Scheduling: the group/role/queue coordinates only. `schedule.provider.type` and

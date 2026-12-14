@@ -324,7 +324,7 @@ and for the application side see the [Scheduling guide](../advanced/scheduling.m
 
 | Variable | Description | Type | Default |
 |---|---|---|---|
-| `create_dynamodb_cost_key_table` | Create the DynamoDB table [cost management](../advanced/cost.md) keeps users' gateway keys in (partition `user_key`, no sort key, no TTL), grant the REST service and, when `queue_mode = true`, the agent runner `dynamodb:GetItem`, `PutItem` and `DeleteItem` on it, and inject its generated name as `AK_COST__KEY_STORE__DYNAMODB__TABLE_NAME` | `bool` | `false` |
+| `create_dynamodb_cost_key_table` | Create the DynamoDB table [cost management](../advanced/cost.md) keeps users' gateway keys in (partition `user_key`, no sort key, no TTL), grant the REST service and, when `queue_mode = true`, the agent runner `dynamodb:DescribeTable`, `GetItem`, `PutItem` and `DeleteItem` on it, and inject its generated name as `AK_COST__KEY_STORE__DYNAMODB__TABLE_NAME` | `bool` | `false` |
 
 ```hcl
 create_dynamodb_cost_key_table = true

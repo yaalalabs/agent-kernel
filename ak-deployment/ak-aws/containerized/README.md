@@ -468,7 +468,8 @@ ssm_enabled                    = true # the gateway admin key and the encryption
   yourself as `SecureString` parameters: `/ak/<prefix>/llm_gateway_admin_key` and
   `/ak/<prefix>/cost_key_encryption_key`. The encryption key is 32 random bytes, base64url-encoded.
 - The table holds one encrypted record per user (partition `user_key`, no sort key, no TTL), kept
-  until it is replaced. The tiers get `dynamodb:GetItem`, `PutItem` and `DeleteItem` on it only.
+  until it is replaced. The tiers get `dynamodb:DescribeTable`, `GetItem`, `PutItem` and
+  `DeleteItem` on it only.
 - Deleting the table loses every stored key: each user gets a new key, and with it a new budget
   counter at the gateway, on their next call. Point-in-time recovery is on.
 

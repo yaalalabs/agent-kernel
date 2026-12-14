@@ -212,7 +212,8 @@ resource "aws_iam_role_policy_attachment" "agent_runner_dynamodb_thread_attachme
   policy_arn = aws_iam_policy.agent_runner_dynamodb_thread_policy[0].arn
 }
 
-# Cost management's user keys: a consistent read, a conditional put and a delete, nothing else.
+# Cost management's user keys: the table check the driver makes on connect, a consistent read, a conditional put
+# and a delete, nothing else.
 resource "aws_iam_policy" "agent_runner_dynamodb_cost_key_policy" {
   count = var.create_dynamodb_cost_key_table == true ? 1 : 0
   name  = "${var.prefix}-agent-runner-dynamodb-cost-key"
@@ -221,7 +222,7 @@ resource "aws_iam_policy" "agent_runner_dynamodb_cost_key_policy" {
     Version = "2012-10-17"
     Statement = [{
       Effect   = "Allow"
-      Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+      Action   = ["dynamodb:DescribeTable", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
       Resource = var.dynamodb_cost_key_table_arn
     }]
   })

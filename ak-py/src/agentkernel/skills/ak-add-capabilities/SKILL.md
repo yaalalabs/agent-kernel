@@ -1504,6 +1504,8 @@ curl localhost:8000/api/v1/cost/usage -H "Authorization: Bearer $BOB_TOKEN"
 ```
 
 **Gotchas:**
+- Only calls through `GatewayLiteLLM` or a binding are metered and budgeted. A model built without the
+  binding, or a direct `litellm`, `openai` or provider-SDK call, goes around the gateway: no user key, no budget.
 - Do not pass `client`, `fallbacks` or `model_list` to a gateway call: each is refused with `ValueError`,
   since it would send the call around the gateway. A caller's `Authorization` header is dropped.
 - CrewAI structured output (`output_pydantic`, `output_json`) is refused with cost on: CrewAI sends it

@@ -1355,7 +1355,7 @@ and for the application side (resolution order, caching, rotation) see the
 
 | Variable | Description | Type | Default |
 |---|---|---|---|
-| `create_dynamodb_cost_key_table` | Create the DynamoDB table [cost management](../advanced/cost.md) keeps users' gateway keys in (partition `user_key`, no sort key, no TTL), grant the request handler and the agent runner (the request handler in queue mode too: it builds the cost manager and can serve the budget route) `dynamodb:GetItem`, `PutItem` and `DeleteItem` on it, and inject its generated name as `AK_COST__KEY_STORE__DYNAMODB__TABLE_NAME` | `bool` | `false` |
+| `create_dynamodb_cost_key_table` | Create the DynamoDB table [cost management](../advanced/cost.md) keeps users' gateway keys in (partition `user_key`, no sort key, no TTL), grant the request handler and the agent runner (the request handler in queue mode too: it builds the cost manager and can serve the budget route) `dynamodb:DescribeTable`, `GetItem`, `PutItem` and `DeleteItem` on it, and inject its generated name as `AK_COST__KEY_STORE__DYNAMODB__TABLE_NAME` | `bool` | `false` |
 
 ```hcl
 create_dynamodb_cost_key_table = true

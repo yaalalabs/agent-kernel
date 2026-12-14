@@ -314,8 +314,8 @@ Cost management (`ak-add-capabilities`) needs the gateway running beside the app
 database, or Agentgateway in hybrid storage with its admin port on a private network) and, for more than one
 process, a shared key store. On AWS, `create_dynamodb_cost_key_table = true` (serverless and containerized)
 creates the key table (partition `user_key`, no sort key, no TTL), grants the tiers that run agents and serve
-the routes `dynamodb:GetItem`, `PutItem` and `DeleteItem` on it (the serverless request handler in queue mode
-too), and injects `AK_COST__KEY_STORE__DYNAMODB__TABLE_NAME`.
+the routes `dynamodb:DescribeTable`, `GetItem`, `PutItem` and `DeleteItem` on it (the serverless request
+handler in queue mode too), and injects `AK_COST__KEY_STORE__DYNAMODB__TABLE_NAME`.
 
 ```hcl
 create_dynamodb_cost_key_table = true
