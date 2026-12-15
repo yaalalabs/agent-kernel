@@ -301,8 +301,9 @@ class ResponseHandler:
         if not isinstance(body, dict):
             body = {"response": body}
 
-        # endpoint_url is the API Gateway return address on ECS; pod push ignores it.
+        # before the send: after it, a CPU-starved task logs it after the client already has the reply
         self._trace(TraceStage.RESPONSE_DELIVERED, message)
+        # endpoint_url is the API Gateway return address on ECS; pod push ignores it.
         self._get_ws_handler().broadcast(
             endpoint_url=message.attributes.get(ATTR_ENDPOINT_URL), message=body, user_id=user_id, message_type=message_type
         )

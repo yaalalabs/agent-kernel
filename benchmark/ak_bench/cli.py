@@ -1,4 +1,5 @@
 import argparse
+import logging
 import os
 import sys
 from pathlib import Path
@@ -27,6 +28,13 @@ class BenchCli:
 
     def run(self, argv: list[str]) -> int:
         args = self.parser.parse_args(argv)
+        # Without a handler only WARNING+ reaches the console, so the run.log INFO lines were invisible.
+        logger = logging.getLogger("ak_bench")  # only ours: websockets / boto INFO lines would flood the console
+        if not logger.handlers:  # run() can be called more than once in a process; one handler, or every line repeats
+            handler = logging.StreamHandler(sys.stderr)
+            handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+            logger.addHandler(handler)
+        logger.setLevel(logging.INFO)
         if args.config is not None:
             # BenchConfig.get() reads the file from here, as AKConfig does from AK_CONFIG_PATH_OVERRIDE.
             os.environ[BenchConfig.yaml_file_env_var] = str(args.config)
