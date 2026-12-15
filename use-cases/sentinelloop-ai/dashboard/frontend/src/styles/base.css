@@ -1,0 +1,130 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--ink);
+  scroll-behavior: smooth;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  min-height: 100%;
+  overflow: hidden;
+}
+
+body {
+  margin: 0;
+  background: var(--ink);
+  color: var(--chalk);
+  font-family: var(--font-body);
+  font-size: var(--font-size-md);
+  line-height: var(--line-body);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+img,
+svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Themed scrollbars — thin maroon on raised track */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--maroon) var(--panel-raised);
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--panel-raised);
+}
+
+*::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--maroon) 72%, var(--panel));
+  border: 2px solid var(--panel-raised);
+  border-radius: var(--radius-sm);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--maroon);
+}
+
+/* Prevent accidental horizontal page scroll */
+.ds-shell,
+.sl-landing,
+.ds-main,
+.sl-page-container {
+  overflow-x: clip;
+}
+
+.ds-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 640px) {
+  .ds-btn,
+  .ds-nav__link,
+  .sl-topnav__link,
+  .sl-topnav__menu,
+  .sl-notify__bell,
+  .sl-user__trigger,
+  .sl-router-pill,
+  .ds-loop__hit {
+    min-height: var(--tap-min);
+  }
+
+  .ds-btn {
+    min-width: var(--tap-min);
+    padding-inline: var(--space-4);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
