@@ -13,13 +13,17 @@ export TF_VAR_openai_api_key="${OPENAI_API_KEY:-destroy-placeholder}"
 mkdir -p "$W/dist_rest_service" "$W/dist_agent_runner"
 
 tf_init
-# Nothing deployed (deploy stopped before apply): no cluster, so no Container Insights group to wait for
-if [ -z "$(terraform state list)" ]; then
-	echo "empty Terraform state: nothing to destroy"
+# Read before the destroy, which writes an empty state. No output when there is no state; a state it can't read fails
+# the script. A state an earlier destroy emptied isn't empty here, so a retry after a failed delete deletes again.
+STATE="$(terraform state pull)"
+# Always run: it takes the state lock, so it fails while a deploy.sh still applies, even before its first state write
+terraform destroy -input=false -auto-approve
+# No state (deploy stopped before apply): no cluster, so no Container Insights group to wait for
+if [ -z "$STATE" ]; then
+	echo "there was no Terraform state: no Container Insights log group to delete"
 	rm -rf "$W"/dist_* "$W/terraform"
 	exit 0
 fi
-terraform destroy -input=false -auto-approve
 
 # ECS creates this group itself and can recreate it from buffered metrics after the cluster is gone (design DD6)
 G="/aws/ecs/containerinsights/$PREFIX/performance"

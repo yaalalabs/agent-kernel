@@ -182,7 +182,11 @@ in the Terraform state (encrypted S3 backend).
    `export TF_VAR_openai_api_key="${OPENAI_API_KEY:-destroy-placeholder}"`.
 3. `mkdir -p "$W/dist_rest_service" "$W/dist_agent_runner"`. The `ecr` module hashes the source folder at plan time,
    so an empty folder is enough for a destroy.
-4. `tf_init`; `terraform destroy -input=false -auto-approve`.
+4. `tf_init`; `STATE="$(terraform state pull)"`, read before the destroy (which writes an empty state): no output when
+   there is no state, and a state it can't read (AWS credentials, S3 access) fails the script. Then always
+   `terraform destroy -input=false -auto-approve`: it takes the state lock, so it fails while a `deploy.sh` still
+   applies (after a Ctrl-C), even before that apply's first state write. If `STATE` was empty (the deploy stopped
+   before `terraform apply`): `rm -rf "$W"/dist_* "$W/terraform"` and exit 0, without step 5.
 5. Container Insights log group (DD6), `G="/aws/ecs/containerinsights/$PREFIX/performance"`:
 
    ```bash
@@ -198,8 +202,9 @@ in the Terraform state (encrypted S3 backend).
    echo "waiting 120 s for a late recreate of $G"; sleep 120; delete_insights_group
    ```
 
-   The second call deletes the group only if it came back, and does nothing otherwise. The script waits 300 s in
-   every case, even when the cluster never ran a task.
+   The second call deletes the group only if it came back, and does nothing otherwise. The script waits 300 s
+   whenever there is a state, even when the cluster never ran a task or an earlier `destroy.sh` already emptied the
+   state (so a retry after a failed delete deletes again).
 6. On success: `rm -rf "$W"/dist_* "$W/terraform"`.
 
 Never reads `deployment.json`.
@@ -428,7 +433,7 @@ The folder's README covers these points:
   at least 300 and keep `max_cooldown_s` at 1800.
   Run `after-all-steps` before `finish`.
 - **Left after teardown:** nothing. `destroy.sh` deletes the Container Insights log group and takes about 5 minutes
-  more for it.
+  more for it (no wait when the deploy stopped before `terraform apply`).
 
 `benchmark/app/deploy/README.md`: the tree gets `ecs/websocket/` under `aws/`.
 
@@ -694,7 +699,8 @@ HOSTS: dict[str, Host] = {
 2. **`step_run.max_cooldown_s` defaults to 1800 s instead of 2700 s,** for every host. This is intended and was
    decided 2026-12-13. On Lambda, the cool-down already ends when the queues are empty.
 3. **Tier panels draw `rest_service` first.** No other deployment has that tier, so nothing else moves.
-4. **`destroy.sh` of the ECS folder takes about 5 minutes longer** than `terraform destroy` alone (DD6).
+4. **`destroy.sh` of the ECS folder takes about 5 minutes longer** than `terraform destroy` alone (DD6), except when
+   the deploy stopped before `terraform apply`.
 
 **Non-changes:**
 
@@ -759,7 +765,7 @@ HOSTS: dict[str, Host] = {
 |---|---|
 | Delay rule broken, or `OPENAI_API_KEY` missing for a real-agent run | `terraform apply` fails at plan with the validation message, and nothing is created |
 | `--build-ak-local` not given | `deploy.sh` exits 1 with the guard's message before anything is built or created (DD3) |
-| Packaging fails, or there is no Docker daemon | `deploy.sh` exits non-zero; `destroy.sh` destroys what the state holds |
+| Packaging fails, or there is no Docker daemon | `deploy.sh` exits non-zero; `destroy.sh` destroys what the state holds, and skips the log group waits when there was no state |
 | A task definition with zero or two `awslogs` containers | `deploy.sh` exits 1 naming the family; the harness runs `destroy.sh` |
 | `describe-services` / `describe-task-definition` refused (IAM) | `deploy.sh` exits non-zero (`set -e`); the harness runs `destroy.sh` |
 | `aws logs delete-log-group` fails other than "not found" | `destroy.sh` exits 1 after `terraform destroy` succeeded; the harness logs "resources may be left running"; the log is deleted by hand |
@@ -780,7 +786,7 @@ fetcher keeps per-call state in locals, and `AwsClients.get` holds a lock.
   cool-down poll. It is free.
 - `aws.ecs_container_insights`: one Logs Insights query per step at after-all-steps. It scans the performance group
   over the step plus 5 minutes, and is billed per GB scanned.
-- `destroy.sh`: 300 s of waiting.
+- `destroy.sh`: 300 s of waiting, none when there is no state.
 
 ## Testing
 

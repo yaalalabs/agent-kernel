@@ -153,7 +153,9 @@ after one `init` has filled it.
 Nothing. ECS creates the Container Insights log group `/aws/ecs/containerinsights/<prefix>/performance` itself, so
 `terraform destroy` doesn't remove it, and it can come back from buffered metrics after the cluster is gone.
 `destroy.sh` deletes it 180 s after the destroy and again 120 s later if it came back, so it takes about 5 minutes
-longer than `terraform destroy` alone. If that delete fails, `destroy.sh` exits 1 and the group is deleted by hand:
+longer than `terraform destroy` alone. When there was no Terraform state (the deploy stopped before `terraform apply`),
+`destroy.sh` skips those waits; a state it can't read fails it. If the log group delete fails, `destroy.sh` exits 1
+and the group is deleted by hand:
 
 ```bash
 aws logs delete-log-group --region us-east-2 --log-group-name /aws/ecs/containerinsights/<prefix>/performance

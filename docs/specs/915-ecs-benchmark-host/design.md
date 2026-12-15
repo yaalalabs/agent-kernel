@@ -235,10 +235,11 @@ The issue gives the goal. These are the facts found in the code while designing;
     - `front_door`: `{"type": "api_gateway_websocket", "path": "VPC Link → NLB → ALB → rest_service"}`.
 - **`destroy.sh`:** `terraform init` with the deployment's state key, then `terraform destroy` (a placeholder secret
   when `AK_BENCH_AUTH_SECRET` is empty). It copes with a partial deploy (missing image folders get empty placeholders)
-  and never reads `deployment.json`.
+  and never reads `deployment.json`. It reads the state before the destroy: a state it can't read fails it. The
+  destroy always runs, so its state lock stops it while a `deploy.sh` still applies.
   - Then it deletes the Container Insights log group (DD6): wait 180 s, `aws logs delete-log-group` (cluster name =
     `prefix`, worked out from `AK_BENCH_DEPLOYMENT_ID` as in DD5; "not found" is ignored), wait 120 s, and delete it
-    again if it came back. Any other error fails the script.
+    again if it came back. Any other error fails the script. Skipped when there is no state: no cluster ran.
 
 ### ECS fetchers
 
