@@ -181,7 +181,7 @@ uv pip install --force-reinstall --no-deps agentkernel[api,aws] --target=auth_di
 
 ### 2. Configure
 
-Refer to [Terraform modules](https://registry.terraform.io/modules/yaalalabs/ak-serverless/aws) for configuration details.
+Refer to [Terraform modules](https://registry.terraform.io/modules/open-agent-kernel/ak-serverless/aws) for configuration details.
 
 The module is provider-agnostic: it does not configure the `aws`/`docker` providers itself, so your root `main.tf` must configure them and pass them into the module explicitly:
 
@@ -203,7 +203,7 @@ provider "docker" {
 }
 
 module "serverless_agents" {
-  source    = "yaalalabs/ak-serverless/aws"
+  source    = "open-agent-kernel/ak-serverless/aws"
   version   = "0.8.1"
   providers = { aws = aws, docker = docker }
 
@@ -211,7 +211,7 @@ module "serverless_agents" {
 }
 ```
 
-See the [ak-aws/serverless module docs](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-aws/serverless#-providers) for details.
+See the [ak-aws/serverless module docs](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-aws/serverless#-providers) for details.
 
 ### 3. Deploy
 
@@ -358,7 +358,7 @@ identity:
       groups: https://<your namespace>/roles       # the namespaced claim an Auth0 Action sets; omit if you set none
 ```
 
-The `oidc`, `cognito`, `entra` and `firebase` providers need the `auth` extra (`agentkernel[auth]`: PyJWT, cryptography, httpx) in the authorizer package; `static` needs nothing extra. See [examples/aws-serverless/openai-auth](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai-auth) for the static block, the documented Auth0 block and a test that takes a token from the tenant. [examples/aws-serverless/openai-cognito](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai-cognito) runs the `cognito` provider on a user pool its Terraform creates; the three `AK_IDENTITY__PROVIDER__*` values reach the request handler as well as the authorizer, since both load the same `config.yaml`.
+The `oidc`, `cognito`, `entra` and `firebase` providers need the `auth` extra (`agentkernel[auth]`: PyJWT, cryptography, httpx) in the authorizer package; `static` needs nothing extra. See [examples/aws-serverless/openai-auth](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/openai-auth) for the static block, the documented Auth0 block and a test that takes a token from the tenant. [examples/aws-serverless/openai-cognito](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/openai-cognito) runs the `cognito` provider on a user pool its Terraform creates; the three `AK_IDENTITY__PROVIDER__*` values reach the request handler as well as the authorizer, since both load the same `config.yaml`.
 
 ### WebSocket Connection Handler Authentication
 
@@ -548,7 +548,7 @@ The AWS Lambda entrypoint accepts both of the following payload shapes.
 }
 ```
 
-See [examples/aws-serverless/scalable-openai/lambda_request_handler.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai/lambda_request_handler.py) for the reference implementation.
+See [examples/aws-serverless/scalable-openai/lambda_request_handler.py](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai/lambda_request_handler.py) for the reference implementation.
 
 #### 2. Agent Runner
 
@@ -582,7 +582,7 @@ OpenAIModule([triage_agent, math_agent, history_agent])
 handler = ServerlessAgentRunner.handle
 ```
 
-See [examples/aws-serverless/scalable-openai/lambda_agent_runner.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai/lambda_agent_runner.py) for the reference implementation.
+See [examples/aws-serverless/scalable-openai/lambda_agent_runner.py](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai/lambda_agent_runner.py) for the reference implementation.
 
 > **Streaming (`websocket_streaming`)**: When `execution.mode = websocket_streaming`, use `ServerlessStreamAgentRunner` in place of `ServerlessAgentRunner`. The only difference is the import; the handler is the same. `ServerlessStreamAgentRunner` calls the chat service in streaming mode and sends each yielded token chunk as a **separate SQS message** to the output queue, each with a unique deduplication ID. The response handler then broadcasts each message individually to the WebSocket client.
 
@@ -597,7 +597,7 @@ OpenAIModule([triage_agent])
 handler = ServerlessStreamAgentRunner.handle
 ```
 
-See [examples/aws-serverless/streaming-openai/lambda_agent_runner.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai/lambda_agent_runner.py) for the reference implementation.
+See [examples/aws-serverless/streaming-openai/lambda_agent_runner.py](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai/lambda_agent_runner.py) for the reference implementation.
 
 #### 3. Response Handler
 
@@ -610,7 +610,7 @@ from agentkernel.aws import ResponseHandler
 handler = ResponseHandler.handle
 ```
 
-See [examples/aws-serverless/scalable-openai/lambda_response_handler.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai/lambda_response_handler.py) for the reference implementation.
+See [examples/aws-serverless/scalable-openai/lambda_response_handler.py](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai/lambda_response_handler.py) for the reference implementation.
 
 #### 4. WebSocket Connection Handler (for the websocket modes)
 
@@ -622,7 +622,7 @@ from agentkernel.aws import WebsocketConnectionHandler
 handler = WebsocketConnectionHandler.handler
 ```
 
-See [examples/aws-serverless/websocket-openai/lambda_ws_connection_handler.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/websocket-openai/lambda_ws_connection_handler.py) for the `websocket` reference implementation, and [examples/aws-serverless/streaming-openai/lambda_ws_connection_handler.py](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai/lambda_ws_connection_handler.py) for the `websocket_streaming` reference implementation.
+See [examples/aws-serverless/websocket-openai/lambda_ws_connection_handler.py](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/websocket-openai/lambda_ws_connection_handler.py) for the `websocket` reference implementation, and [examples/aws-serverless/streaming-openai/lambda_ws_connection_handler.py](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai/lambda_ws_connection_handler.py) for the `websocket_streaming` reference implementation.
 
 ### Lambda Package Creation
 
@@ -771,7 +771,7 @@ response_handler = {
 }
 ```
 
-This pattern is recommended for production: build and upload artifacts in CI/CD, then run `terraform apply` without any local build step. See [examples/aws-serverless/scalable-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai) for a complete working example.
+This pattern is recommended for production: build and upload artifacts in CI/CD, then run `terraform apply` without any local build step. See [examples/aws-serverless/scalable-openai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai) for a complete working example.
 
 ### Updating S3Zip code on redeploy
 
@@ -1115,7 +1115,7 @@ In your Terraform configuration, you can customize WebSocket routes:
 
 ```hcl
 module "websocket_deployment" {
-  source = "yaalalabs/ak-serverless/aws"
+  source = "open-agent-kernel/ak-serverless/aws"
   
   execution_mode = "websocket"
   
@@ -1306,7 +1306,7 @@ gateway_endpoints = [
 
 These are the containerized routes, path for path. Without an authorizer they are open; resolve the
 owner from the caller's token rather than trusting a client-supplied `user_id`.
-[`examples/aws-serverless/schedule-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/schedule-openai)
+[`examples/aws-serverless/schedule-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/schedule-openai)
 implements all four with ownership checks and error mapping.
 
 For the application side see the [Scheduling guide](../advanced/scheduling.md).
@@ -1346,7 +1346,7 @@ aws ssm put-parameter --name "/ak/<prefix>/openai_api_key" \
 Do not also inject the key as an environment variable: a set, non-empty environment variable always wins
 over SSM.
 
-For the full example see [examples/aws-serverless/openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai),
+For the full example see [examples/aws-serverless/openai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/openai),
 and for the application side (resolution order, caching, rotation) see the
 [Secret Resolution guide](../advanced/secrets.md).
 
@@ -1356,7 +1356,7 @@ Slack, Teams, WhatsApp, Messenger, Instagram and Telegram run on Lambda in the R
 (`rest`, `rest_polling`) with `queue_mode = true`. The platform's webhook reaches the
 request-handler Lambda, which verifies, acknowledges and enqueues each message; the agent runs behind
 the Input Queue; and the response-handler Lambda delivers the reply back to the platform.
-[`examples/aws-serverless/slack-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/slack-openai)
+[`examples/aws-serverless/slack-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/slack-openai)
 deploys the whole path for Slack.
 
 ```
@@ -1511,6 +1511,127 @@ and one reply.
   in a second stack in `rest_polling`, or on the pipeline.
 - Gmail (a poller) is not supported on Lambda.
 
+## A2A and MCP on Lambda
+
+The request-handler Lambda can serve [A2A](../api/a2a-server.md) and [MCP](../api/mcp-server.md) next to the chat route, in the
+REST modes (`rest`, `rest_polling`) with `queue_mode = true`. Both reach the agent the way chat does: the request handler
+enqueues the call, the agent-runner Lambda runs it, and the request handler reads the reply from the response store. The queue
+workers are unchanged.
+[`examples/aws-serverless/a2a-mcp-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/a2a-mcp-openai)
+deploys the whole path.
+
+```
+A2A / MCP client --> API Gateway (no authorizer on these routes)
+                                          |
+                                          v
+                               Request-handler Lambda (authenticates the bearer token)
+                               LambdaProtocolHost -> the A2A routes + the MCP mount
+                                          |  enqueue, protocol = a2a | mcp
+                                          v
+                Input Queue --> Agent-runner Lambda --> Output Queue --> Response-handler Lambda
+                                          the request handler reads the reply from the response store
+```
+
+### Hosting the routes
+
+Build `LambdaProtocolHost` at module scope in the request-handler Lambda and register its `handle` with `@Lambda.register`
+for every `/a2a` and `/mcp` route, one per verb (the router looks a route up by the resource template API Gateway matched
+and the method):
+
+```python
+from agentkernel.aws import Lambda, LambdaProtocolHost
+from agentkernel.openai import OpenAIModule
+
+OpenAIModule([assistant])  # the cards and tools are built from the agents registered in this Lambda
+protocol = LambdaProtocolHost()
+
+
+@Lambda.register("/a2a", method="GET")
+@Lambda.register("/a2a", method="POST")
+@Lambda.register("/a2a", method="DELETE")
+@Lambda.register("/a2a/{proxy+}", method="GET")
+@Lambda.register("/a2a/{proxy+}", method="POST")
+@Lambda.register("/a2a/{proxy+}", method="DELETE")
+def a2a(event, context):
+    return protocol.handle(event, context)
+
+
+@Lambda.register("/mcp", method="GET")
+@Lambda.register("/mcp", method="POST")
+@Lambda.register("/mcp", method="DELETE")
+@Lambda.register("/mcp/{proxy+}", method="GET")
+@Lambda.register("/mcp/{proxy+}", method="POST")
+@Lambda.register("/mcp/{proxy+}", method="DELETE")
+def mcp(event, context):
+    return protocol.handle(event, context)
+
+
+handler = Lambda.handler
+```
+
+The host runs the same FastAPI app the pipeline's `IOHandler` serves, so the A2A and MCP code is not copied. Enable the
+protocols in `config.yaml` as usual (`a2a.enabled`, `mcp.enabled`, `mcp.stateless_http: true`).
+
+### Terraform
+
+Set the two flags on the `ak-serverless` module. Each adds the `/a2a` or `/mcp` resources to API Gateway, one method per verb
+(`GET`, `POST`, `DELETE`), because the Lambda router looks a route up by resource template and verb:
+
+```hcl
+module "ak_serverless" {
+  # ...
+  queue_mode        = true
+  enable_a2a_server = true
+  enable_mcp_server = true
+}
+```
+
+Both flags need `queue_mode = true` and a REST `execution_mode` (`rest` or `rest_polling`), which the module checks at plan; the request handler refuses the WebSocket modes again when it starts.
+
+### Authentication
+
+The A2A and MCP routes carry **no API Gateway authorizer**, the same as on ECS. The request-handler Lambda authenticates the
+bearer token itself, through the `identity` block of its own `config.yaml`: A2A reads the caller's principal from it, and
+MCP (FastMCP) refuses a missing or bad token.
+
+- **The request handler's `config.yaml` must carry the `identity` block.** Without one, every caller is the anonymous
+  principal, exactly as on ECS. An authorizer Lambda on the same API protects the chat route only.
+- **A2A:** a call with **no token** reaches the agent as the anonymous principal; a call with a **bad token** gets a 401 from the app.
+- **MCP:** with an `identity` block, a call with **no token or a bad one** gets a 401 from FastMCP.
+- To keep anonymous callers away from an agent, add an [`authorization`](../advanced/identity-and-access.md#authorization) block whose grants name `authenticated` (or narrower subjects) rather than `*`: the request handler then refuses an anonymous call before it is queued ([Access](../api/a2a-server.md#access)).
+
+### Declare the protocols in two places
+
+| Where | What | When it is missing |
+|---|---|---|
+| Request-handler Lambda | `@Lambda.register` for each `/a2a` and `/mcp` route and verb, calling `protocol.handle` | a 500: the router has no route |
+| Terraform | `enable_a2a_server`, `enable_mcp_server` | a 403 from API Gateway: no `/a2a` or `/mcp` route |
+
+### Public URL
+
+The agent card advertises `a2a.url`, and MCP names `mcp.url` in its login metadata. Both have to be the API's public URL,
+stage and base path included (`https://<id>.execute-api.<region>.amazonaws.com/<stage>/api/v1/a2a`). They default to `localhost`,
+which the host does not check, so until you set them the card advertises an address no client can reach. Set them as on any
+other deployment: `AK_A2A__URL` and `AK_MCP__URL` in the request handler's `environment_variables`, once you know the API's
+URL (after the first deploy, or up front with a custom domain).
+
+### Session store
+
+Registering an agent builds the runtime's session store. In queue mode the module gives the request handler no session table
+(the agent runner owns the sessions), so a `dynamodb` session type in `config.yaml` fails the request handler at start. Set
+`AK_SESSION__TYPE=in_memory` on the request-handler Lambda, as the example does; it never runs an agent and holds no session.
+
+### Limits
+
+- **29 seconds.** API Gateway stops waiting at 29 s. When A2A or agent MCP runs, `(execution.response_store.retry_count - 1) x delay` has to be at most 27 (2 s are kept for the enqueue and the last store read), or the host refuses to start.
+- **A2A tasks**: `tasks/{id}` across instances is not supported, on Lambda or ECS. Both `a2a.task_store_type` values (`in_memory`, `redis`) keep tasks in the memory of one process.
+- **No streaming**: `message:stream` and streamed MCP replies are not supported.
+- **MCP login metadata** (RFC 9728, with an OpenID identity provider) is served at the root of the host, a path this deployment does not route, so that OAuth discovery is not supported (ECS does not route it either; tracked in #1075).
+- **Memory**: the request handler loads the agents, so deploy it as a container image with far more than the 128 MB default.
+- **WebSocket modes** (`websocket`, `websocket_streaming`) are not supported (#985); direct mode is tracked in #959.
+
+On cold start the host checks what is specific to Lambda (a REST mode, the base-path variables, `mcp.stateless_http: true` since any call can land on another instance, the `sqs` transport, the 27 s wait budget) and the same topology checks ECS runs (a shared response store, and with `identity.credentials` a shared credential store, since the agent-runner Lambda reads the caller's token), and fails the Lambda's init with a message naming the setting. The public URLs are not checked.
+
 ## Cost Optimization
 
 ### Lambda Configuration
@@ -1518,7 +1639,7 @@ and one reply.
 Memory: 512 MB
 Timeout: 30
 
-Refer to [Terraform modules](https://registry.terraform.io/modules/yaalalabs/ak-serverless/aws) to update the configurations.
+Refer to [Terraform modules](https://registry.terraform.io/modules/open-agent-kernel/ak-serverless/aws) to update the configurations.
 
 
 ### Cold Start Mitigation
@@ -1636,7 +1757,7 @@ export AK_SESSION__DYNAMODB__TABLE_NAME=agent-kernel-sessions
 - **Point-in-time recovery (PITR)** - Restore to any second in last 35 days
 
 :::tip
-For detailed DynamoDB session configuration and best practices, see the [Session Management](https://github.com/yaalalabs/agent-kernel/tree/develop/docs/docs/core-concepts/session.md) documentation.
+For detailed DynamoDB session configuration and best practices, see the [Session Management](https://github.com/open-agent-kernel/agent-kernel/tree/develop/docs/docs/core-concepts/session.md) documentation.
 :::
 - **Continuous backups** - Automatic and continuous
 - **99.999% availability SLA** - Five nines uptime
@@ -1670,7 +1791,7 @@ For detailed DynamoDB session configuration and best practices, see the [Session
 - ⚠️ Higher latency (cold starts)
 - ⚠️ 15-minute execution limit
 
-[Learn more about fault tolerance →](https://github.com/yaalalabs/agent-kernel/tree/develop/docs/docs/core-concepts/fault-tolerance.md)
+[Learn more about fault tolerance →](https://github.com/open-agent-kernel/agent-kernel/tree/develop/docs/docs/core-concepts/fault-tolerance.md)
 
 ## Session Storage
 
@@ -1745,11 +1866,11 @@ CloudWatch metrics automatically available:
 
 | Example | Mode | Queues | Description |
 |---------|------|--------|-------------|
-| [scalable-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai) | `rest` / `rest_polling` | Yes | REST API with SQS-backed queue processing |
-| [websocket-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/websocket-openai) | `websocket` | Yes | Full-response WebSocket delivery |
-| [streaming-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai) | `websocket_streaming` | Yes | Event streaming over WebSocket with `ServerlessStreamAgentRunner` |
-| [openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai) | `rest` | Yes | REST API with SQS-backed queue processing, with the OpenAI key read from SSM Parameter Store (`ssm_enabled`); also the base deployment the weekly integration test pipeline's other `aws-serverless` examples reuse the VPC/subnets/security groups of |
-| [schedule-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/schedule-openai) | `rest` | Yes | Deferred and recurring chats on EventBridge Scheduler with a DynamoDB schedule store |
-| [openai-langfuse-trace-evaluation](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai-langfuse-trace-evaluation) | `rest` | Yes | Grades the agent's Langfuse traces with Opik LLM judges behind custom `/eval` and `/check` routes (an asynchronous self-invocation runs the judges) and stores the results in DynamoDB |
+| [scalable-openai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai) | `rest` / `rest_polling` | Yes | REST API with SQS-backed queue processing |
+| [websocket-openai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/websocket-openai) | `websocket` | Yes | Full-response WebSocket delivery |
+| [streaming-openai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai) | `websocket_streaming` | Yes | Event streaming over WebSocket with `ServerlessStreamAgentRunner` |
+| [openai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/openai) | `rest` | Yes | REST API with SQS-backed queue processing, with the OpenAI key read from SSM Parameter Store (`ssm_enabled`); also the base deployment the weekly integration test pipeline's other `aws-serverless` examples reuse the VPC/subnets/security groups of |
+| [schedule-openai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/schedule-openai) | `rest` | Yes | Deferred and recurring chats on EventBridge Scheduler with a DynamoDB schedule store |
+| [openai-langfuse-trace-evaluation](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/openai-langfuse-trace-evaluation) | `rest` | Yes | Grades the agent's Langfuse traces with Opik LLM judges behind custom `/eval` and `/check` routes (an asynchronous self-invocation runs the judges) and stores the results in DynamoDB |
 
-See [examples/aws-serverless](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless) for all available examples.
+See [examples/aws-serverless](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless) for all available examples.

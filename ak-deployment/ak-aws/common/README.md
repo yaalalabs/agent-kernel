@@ -27,7 +27,7 @@ Each module can be used independently by referencing it as a submodule:
 ```hcl
 # ECR Module
 module "ecr" {
-  source = "yaalalabs/ak-common/aws//modules/ecr"
+  source = "open-agent-kernel/ak-common/aws//modules/ecr"
   
   region        = "us-west-2"
   prefix        = "myapp-prod-api"
@@ -36,7 +36,7 @@ module "ecr" {
 
 # VPC Module
 module "vpc" {
-  source = "yaalalabs/ak-common/aws//modules/vpc"
+  source = "open-agent-kernel/ak-common/aws//modules/vpc"
   
   vpc_cidr             = "10.0.0.0/16"
   public_subnet_cidrs  = ["10.0.1.0/24", "10.0.2.0/24"]
@@ -46,7 +46,7 @@ module "vpc" {
 
 # Redis Module
 module "redis" {
-  source = "yaalalabs/ak-common/aws//modules/redis"
+  source = "open-agent-kernel/ak-common/aws//modules/redis"
   
   prefix        = "myapp-prod"
   vpc_id        = module.vpc.vpc_id
@@ -55,7 +55,7 @@ module "redis" {
 
 # S3 Module
 module "s3" {
-  source = "yaalalabs/ak-common/aws//modules/s3"
+  source = "open-agent-kernel/ak-common/aws//modules/s3"
   
   prefix        = "myapp-prod"
   bucket_name   = "my-application-data"
@@ -63,7 +63,7 @@ module "s3" {
 
 # Lambda Package Module
 module "lambda_package" {
-  source = "yaalalabs/ak-common/aws//modules/lambda-package"
+  source = "open-agent-kernel/ak-common/aws//modules/lambda-package"
   
   source_path   = "${path.module}/lambda"
   output_path   = "${path.module}/dist/lambda.zip"
@@ -95,14 +95,14 @@ Each module has its own comprehensive documentation:
 ```hcl
 # Create VPC for Lambda functions
 module "vpc" {
-  source = "yaalalabs/ak-common/aws//modules/vpc"
+  source = "open-agent-kernel/ak-common/aws//modules/vpc"
   
   prefix        = var.prefix
 }
 
 # Create Redis cache
 module "redis" {
-  source = "yaalalabs/ak-common/aws//modules/redis"
+  source = "open-agent-kernel/ak-common/aws//modules/redis"
   
   prefix        = var.prefix
   vpc_id        = module.vpc.vpc_id
@@ -111,7 +111,7 @@ module "redis" {
 
 # Create ECR and build container image
 module "container_image" {
-  source = "yaalalabs/ak-common/aws//modules/ecr"
+  source = "open-agent-kernel/ak-common/aws//modules/ecr"
   
   prefix        = "${var.prefix}-api"
   source_path   = "${path.module}/src"
@@ -119,7 +119,7 @@ module "container_image" {
 
 # Create S3 bucket for data storage
 module "storage" {
-  source = "yaalalabs/ak-common/aws//modules/s3"
+  source = "open-agent-kernel/ak-common/aws//modules/s3"
   
   prefix        = var.prefix
   bucket_name   = "application-data"
@@ -136,7 +136,7 @@ This project is licensed under the terms specified in the LICENSE file.
 
 ## 🔗 Related Projects
 
-- [Open Agent Kernel (OAK)](https://github.com/yaalalabs/agent-kernel) - The main OAK project
+- [Open Agent Kernel (OAK)](https://github.com/open-agent-kernel/agent-kernel) - The main OAK project
 
 ## 📞 Support
 

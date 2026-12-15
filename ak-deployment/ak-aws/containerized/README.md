@@ -99,7 +99,7 @@ Both ECS services set `propagate_tags = "SERVICE"`, so each task carries its ser
 
 ```hcl
 module "containerized_agents" {
-  source    = "yaalalabs/ak-containerized/aws"
+  source    = "open-agent-kernel/ak-containerized/aws"
   version   = "0.8.1"
   providers = { aws = aws, docker = docker }
 
@@ -127,7 +127,7 @@ module "containerized_agents" {
 
 ```hcl
 module "containerized_agents" {
-  source    = "yaalalabs/ak-containerized/aws"
+  source    = "open-agent-kernel/ak-containerized/aws"
   version   = "0.8.1"
   providers = { aws = aws, docker = docker }
 
@@ -435,7 +435,7 @@ create_dynamodb_schedule_table = true
 - Both task roles get the schedule permissions: the REST service serves the management routes
   (amend/cancel reach Scheduler), and the agent runner hosts the `create_schedule` /
   `update_schedule` / `delete_schedule` agent tools.
-- See the [scheduling guide](https://kernel.yaala.ai/docs/advanced/scheduling) for the application
+- See the [scheduling guide](https://openagentkernel.ai/docs/advanced/scheduling) for the application
   side.
 
 ## Deployment Modes
@@ -801,7 +801,7 @@ provider "docker" {
 }
 
 module "containerized_agents" {
-  source    = "yaalalabs/ak-containerized/aws"
+  source    = "open-agent-kernel/ak-containerized/aws"
   version   = "0.8.1"
   providers = { aws = aws, docker = docker }
 

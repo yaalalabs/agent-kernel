@@ -30,7 +30,7 @@ CONFIG = ChangelogConfig(
 
 def changelog_with(*versions: str) -> str:
     """CHANGELOG.md text with one release heading per version, newest first, as towncrier writes them."""
-    sections = [f"## [{v}](https://github.com/yaalalabs/agent-kernel/releases/tag/v{v}) - 2026-11-20\n\n- Entry.\n" for v in versions]
+    sections = [f"## [{v}](https://github.com/open-agent-kernel/agent-kernel/releases/tag/v{v}) - 2026-11-20\n\n- Entry.\n" for v in versions]
     return "# Changelog\n\n<!-- towncrier release notes start -->\n\n" + "\n".join(sections)
 
 

@@ -144,7 +144,7 @@ resource "aws_security_group" "response_handler" {
 # Single shared S3 bucket for all lambda source packages
 module "lambda_source_storage" {
   count                = local.any_s3zip ? 1 : 0
-  source               = "yaalalabs/ak-common/aws//modules/s3"
+  source               = "open-agent-kernel/ak-common/aws//modules/s3"
   version              = "0.10.2"
   region               = var.region
   prefix               = var.prefix
@@ -155,7 +155,7 @@ module "lambda_source_storage" {
 
 module "request_handler_source_package" {
   count            = local.request_handler_enabled ? ((var.request_handler.package_type == "S3Zip" && try(var.request_handler.lambda_package_s3, null) == null) ? 1 : 0) : 0
-  source           = "yaalalabs/ak-common/aws//modules/lambda-package"
+  source           = "open-agent-kernel/ak-common/aws//modules/lambda-package"
   version          = "0.10.2"
   prefix           = "${var.prefix}-${var.request_handler.function_name}"
   region           = var.region
@@ -166,7 +166,7 @@ module "request_handler_source_package" {
 
 module "agent_runner_source_package" {
   count            = (var.agent_runner.package_type == "S3Zip" && try(var.agent_runner.lambda_package_s3, null) == null) ? 1 : 0
-  source           = "yaalalabs/ak-common/aws//modules/lambda-package"
+  source           = "open-agent-kernel/ak-common/aws//modules/lambda-package"
   version          = "0.10.2"
   prefix           = "${var.prefix}-${var.agent_runner.function_name}"
   region           = var.region
@@ -177,7 +177,7 @@ module "agent_runner_source_package" {
 
 module "response_handler_source_package" {
   count            = (var.queue_mode && var.response_handler.package_type == "S3Zip" && try(var.response_handler.lambda_package_s3, null) == null) ? 1 : 0
-  source           = "yaalalabs/ak-common/aws//modules/lambda-package"
+  source           = "open-agent-kernel/ak-common/aws//modules/lambda-package"
   version          = "0.10.2"
   prefix           = "${var.prefix}-${var.response_handler.function_name}"
   region           = var.region
@@ -187,7 +187,7 @@ module "response_handler_source_package" {
 }
 
 module "vpc" {
-  source               = "yaalalabs/ak-common/aws//modules/vpc"
+  source               = "open-agent-kernel/ak-common/aws//modules/vpc"
   version              = "0.10.2"
   count                = var.vpc_id == null ? 1 : 0
   vpc_cidr             = var.vpc_cidr
@@ -199,7 +199,7 @@ module "vpc" {
 
 module "authorizer" {
   count   = local.create_authorizer ? 1 : 0
-  source  = "yaalalabs/ak-common/aws//modules/authorizer"
+  source  = "open-agent-kernel/ak-common/aws//modules/authorizer"
   version = "0.10.2"
   region  = var.region
   prefix  = var.prefix
@@ -247,6 +247,8 @@ module "api_gateway" {
   lambda_function_invoke_arn = local.request_handler_lambda_invoke_arn
   lambda_function_name       = local.request_handler_lambda_function_name
   endpoints                  = local.complete_gateway_endpoints
+  # A2A and MCP: /<name> and /<name>/{proxy+}, the templates ProtocolPaths.ROUTES registers in the request-handler Lambda.
+  proxy_routes = concat(var.enable_a2a_server ? ["a2a"] : [], var.enable_mcp_server ? ["mcp"] : [])
 
   authorizer                            = var.authorizer
   authorizer_lambda_function_name       = local.create_authorizer ? module.authorizer[0].lambda_function_name : ""
@@ -282,7 +284,7 @@ module "websocket_api_gateway" {
 
 module "docker_image" {
   count       = local.request_handler_enabled ? ((var.request_handler.package_type == "Image" && try(var.request_handler.ecr_image_uri, null) == null) ? 1 : 0) : 0
-  source      = "yaalalabs/ak-common/aws//modules/ecr"
+  source      = "open-agent-kernel/ak-common/aws//modules/ecr"
   version     = "0.10.2"
   prefix      = "${var.prefix}-${var.request_handler.function_name}"
   source_path = var.request_handler.package_path
@@ -290,7 +292,7 @@ module "docker_image" {
 
 module "agent_runner_docker_image" {
   count       = (var.agent_runner.package_type == "Image" && try(var.agent_runner.ecr_image_uri, null) == null) ? 1 : 0
-  source      = "yaalalabs/ak-common/aws//modules/ecr"
+  source      = "open-agent-kernel/ak-common/aws//modules/ecr"
   version     = "0.10.2"
   prefix      = "${var.prefix}-${var.agent_runner.function_name}"
   source_path = var.agent_runner.package_path
@@ -298,14 +300,14 @@ module "agent_runner_docker_image" {
 
 module "response_handler_docker_image" {
   count       = var.queue_mode && var.response_handler.package_type == "Image" && try(var.response_handler.ecr_image_uri, null) == null ? 1 : 0
-  source      = "yaalalabs/ak-common/aws//modules/ecr"
+  source      = "open-agent-kernel/ak-common/aws//modules/ecr"
   version     = "0.10.2"
   prefix      = "${var.prefix}-${var.response_handler.function_name}"
   source_path = var.response_handler.package_path
 }
 
 module "redis" {
-  source     = "yaalalabs/ak-common/aws//modules/redis"
+  source     = "open-agent-kernel/ak-common/aws//modules/redis"
   version    = "0.10.2"
   count      = (var.create_redis_cluster == true || local.create_redis_response_store_effective) ? 1 : 0
   prefix     = var.prefix
@@ -315,7 +317,7 @@ module "redis" {
 }
 
 module "valkey" {
-  source     = "yaalalabs/ak-common/aws//modules/valkey"
+  source     = "open-agent-kernel/ak-common/aws//modules/valkey"
   version    = "0.10.2"
   count      = (var.create_valkey_cluster == true || local.create_valkey_response_store_effective) ? 1 : 0
   prefix     = var.prefix
@@ -325,7 +327,7 @@ module "valkey" {
 }
 
 module "dynamodb_memory" {
-  source  = "yaalalabs/ak-common/aws//modules/dynamodb"
+  source  = "open-agent-kernel/ak-common/aws//modules/dynamodb"
   version = "0.10.2"
   count   = var.create_dynamodb_memory_table == true ? 1 : 0
   attributes = [
@@ -341,7 +343,7 @@ module "dynamodb_memory" {
 }
 
 module "dynamodb_multimodal_memory" {
-  source  = "yaalalabs/ak-common/aws//modules/dynamodb"
+  source  = "open-agent-kernel/ak-common/aws//modules/dynamodb"
   version = "0.10.2"
   count   = var.create_dynamodb_multimodal_memory_table == true ? 1 : 0
   attributes = [
@@ -357,7 +359,7 @@ module "dynamodb_multimodal_memory" {
 }
 
 module "dynamodb_thread" {
-  source  = "yaalalabs/ak-common/aws//modules/dynamodb"
+  source  = "open-agent-kernel/ak-common/aws//modules/dynamodb"
   version = "0.10.2"
   count   = var.create_dynamodb_thread_table == true ? 1 : 0
   attributes = [
@@ -373,7 +375,7 @@ module "dynamodb_thread" {
 }
 
 module "dynamodb_schedule" {
-  source  = "yaalalabs/ak-common/aws//modules/dynamodb"
+  source  = "open-agent-kernel/ak-common/aws//modules/dynamodb"
   version = "0.10.2"
   count   = var.create_dynamodb_schedule_table == true ? 1 : 0
   attributes = [
@@ -482,7 +484,7 @@ check "queue_visibility_timeouts" {
 
 module "websocket_connections" {
   count   = local.websocket_api_enabled ? 1 : 0
-  source  = "yaalalabs/ak-common/aws//modules/dynamodb"
+  source  = "open-agent-kernel/ak-common/aws//modules/dynamodb"
   version = "0.10.2"
   attributes = [
     { name = "user_id", type = "S" },
@@ -505,7 +507,7 @@ module "websocket_connections" {
 }
 
 module "dynamodb_response_store" {
-  source  = "yaalalabs/ak-common/aws//modules/dynamodb"
+  source  = "open-agent-kernel/ak-common/aws//modules/dynamodb"
   version = "0.10.2"
   count   = local.create_dynamodb_response_store_effective ? 1 : 0
   attributes = [

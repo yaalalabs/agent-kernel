@@ -275,7 +275,7 @@ MAF's `Agent.run` takes no `**kwargs`, so a misspelled or unknown key raises `Ty
 | `stream` | Managed by the runner based on whether `run()` or `stream()` was called. |
 | `session` | Managed by the runner based on the OAK session context. |
 
-See [examples/cli/maf-run-options](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/maf-run-options) for `options` and `function_invocation_kwargs` with progress reported by MAF's own middleware.
+See [examples/cli/maf-run-options](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/maf-run-options) for `options` and `function_invocation_kwargs` with progress reported by MAF's own middleware.
 
 ## Human in the loop
 
@@ -333,18 +333,18 @@ hosted service, such as an OAuth consent request from a hosted MCP tool, are not
 
 ## Example
 
-See [examples/cli/maf](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/maf) for a
+See [examples/cli/maf](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/maf) for a
 complete CLI example with a bound weather tool.
 
 For per-run context/state carried across turns, see
-[examples/cli/maf_context](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/maf_context):
+[examples/cli/maf_context](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/maf_context):
 a cart kept in the framework context and mutated by native MAF tools through `FunctionInvocationContext`.
 
-For per-agent native run options, see [examples/cli/maf-run-options](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/maf-run-options)
+For per-agent native run options, see [examples/cli/maf-run-options](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/maf-run-options)
 (`options` and `function_invocation_kwargs`, with a deterministic `Run stats:` line on every reply).
 
-For REST, see [examples/api/maf](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/maf), and
-[examples/api/maf-streaming](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/maf-streaming)
+For REST, see [examples/api/maf](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/maf), and
+[examples/api/maf-streaming](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/maf-streaming)
 for token streaming over Server-Sent Events.
 
 ## Supported scope

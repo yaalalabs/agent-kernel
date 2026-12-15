@@ -51,7 +51,7 @@ provider "azurerm" {
 }
 
 module "container_app" {
-  source    = "yaalalabs/ak-containerized/azurerm"
+  source    = "open-agent-kernel/ak-containerized/azurerm"
   version   = "0.8.1"
   providers = { azurerm = azurerm }
 
@@ -65,7 +65,7 @@ module "container_app" {
 
 ```hcl
 module "container_app" {
-  source    = "yaalalabs/ak-containerized/azurerm"
+  source    = "open-agent-kernel/ak-containerized/azurerm"
   providers = { azurerm = azurerm }
 
   region               = "centralus"
@@ -127,7 +127,7 @@ output "container_app_fqdn" {
 
 ```hcl
 module "container_app_redis" {
-  source = "yaalalabs/ak-containerized/azurerm"
+  source = "open-agent-kernel/ak-containerized/azurerm"
 
   region               = "centralus"
   resource_group_name  = "myapp-prod-rg"
@@ -166,7 +166,7 @@ module "container_app_redis" {
 
 ```hcl
 module "container_app_cosmosdb" {
-  source = "yaalalabs/ak-containerized/azurerm"
+  source = "open-agent-kernel/ak-containerized/azurerm"
 
   region               = "centralus"
   resource_group_name  = "myapp-prod-rg"

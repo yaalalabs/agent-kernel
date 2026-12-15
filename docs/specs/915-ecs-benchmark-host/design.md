@@ -115,6 +115,8 @@ The issue gives the goal. These are the facts found in the code while designing;
   - Later, out of this issue: once a release has `execution_mode = "websocket"` and `TRACE`,
     the maintainer moves both folders and the app pin to it by hand.
 
+- ~~**DD4:** Fargate tasks get the run tag through the module: `propagate_tags = "SERVICE"`.~~ (moved to #916)
+
 - **DD5: Resource names use a short hash of the deployment id, not the id itself.**
   - Chosen: Terraform `prefix` = `akb-` + the first 12 hex characters of the SHA-256 of `AK_BENCH_DEPLOYMENT_ID`
     (16 characters). The run tag, the Terraform state key and `deployment.json` keep the full id. The prefix is
@@ -233,10 +235,11 @@ The issue gives the goal. These are the facts found in the code while designing;
     - `front_door`: `{"type": "api_gateway_websocket", "path": "VPC Link → NLB → ALB → rest_service"}`.
 - **`destroy.sh`:** `terraform init` with the deployment's state key, then `terraform destroy` (a placeholder secret
   when `AK_BENCH_AUTH_SECRET` is empty). It copes with a partial deploy (missing image folders get empty placeholders)
-  and never reads `deployment.json`.
+  and never reads `deployment.json`. It reads the state before the destroy: a state it can't read fails it. The
+  destroy always runs, so its state lock stops it while a `deploy.sh` still applies.
   - Then it deletes the Container Insights log group (DD6): wait 180 s, `aws logs delete-log-group` (cluster name =
     `prefix`, worked out from `AK_BENCH_DEPLOYMENT_ID` as in DD5; "not found" is ignored), wait 120 s, and delete it
-    again if it came back. Any other error fails the script.
+    again if it came back. Any other error fails the script. Skipped when there is no state: no cluster ran.
 
 ### ECS fetchers
 
@@ -357,6 +360,8 @@ The issue's checklist.
 - [ ] **D8:** Cloud-free tests (stubbed SDK) for every fetcher in this issue, including the unparseable scaling
   activity description and the host's lists.
 - [ ] **D9:** First real run done, with R1, R5, R6 and R9 answered in #786 `design.md`.
+- ~~**D10:** `post-run` about a day after `finish` writes `cost.aws.cost_explorer.csv` for the ECS deployment.~~
+  (moved to #916)
 - [ ] **Standard items:** tests; `make lint-check-all`; docs; dev skills; bundled skills; changelog; example;
   migration note
 

@@ -1,13 +1,14 @@
 # #1031: Move OAK to openagentkernel.ai and the open-agent-kernel GitHub organization: Implementation Plan
 
-Target: done by Tuesday 2026-12-22. Cutover window: Thursday 2026-12-17. Release freeze: from iteration 5
-(2026-12-14), before the chart copy, to the end of the window. Section numbers refer to `spec.md`. The dates moved one week on 2026-12-09,
-when iterations 4 to 6 had not started.
+Target: done by Tuesday 2026-12-22. Cutover window: Monday 2026-12-14. Release freeze: from Friday
+2026-12-11 (iteration 5), before the chart and module top-ups, to the end of the window. Section numbers refer to `spec.md`. The dates moved one week on 2026-12-09,
+when iterations 4 to 6 had not started. On 2026-12-14 the cutover was brought forward from Thursday 2026-12-17 to
+that day, and phase 3 started with it.
 
 Each iteration ends with a check, and the next starts only after it passes. Results (record names, App ids, test
 messages, digests, timings) go into a checklist comment on #1031 as they happen.
 
-## Phase 1: Prepare (2026-12-01 to 2026-12-16)
+## Phase 1: Prepare (2026-12-01 to 2026-12-14)
 
 No user-visible change.
 
@@ -68,41 +69,55 @@ No user-visible change.
   commit by the bot shows the id-based address. The rollover is not run: it fails on the old board, as it always
   has, until the move.
 
-## Iteration 5: Helm chart at the new registry (Monday 2026-12-14)
+## Iteration 5: Helm chart at the new registry (2026-12-09, top-up Friday 2026-12-11)
 
-- **Goal:** all 9 chart versions are public at `ghcr.io/open-agent-kernel/charts/agent-kernel`.
-- **Steps:**
-  1. Announce the release freeze on Discord and in #1031. It starts before the copy, so no release publishes a
-     chart or module only to `yaalalabs` (§7, §8).
-  2. List the tags again, `oras cp` each, set the package public (§7).
-- **Verify:** digests match for every version; anonymous `helm pull` works for every version.
+- **Goal:** every chart version is public at `ghcr.io/open-agent-kernel/charts/agent-kernel`.
+- **Steps:** the copy runs early, without a freeze, and a top-up on the freeze day adds any later version (decided
+  2026-12-09).
+  1. 2026-12-09: wait until no `publish.yaml`, `publish-chart.yaml` or `sync-terraform.yaml` run is queued or
+     running, list the tags, `oras cp` each, set the package public (§7).
+  2. Friday 2026-12-11: announce the release freeze on Discord and in #1031; it starts then (moved from Monday
+     2026-12-14 on 2026-12-09). It starts before the top-ups, so no release publishes a chart or module only to
+     `yaalalabs` after them (§7, §8).
+  3. Friday 2026-12-11: wait for pending runs again, list the tags again, and `oras cp` each version not yet copied
+     (§7).
+- **Verify:** after each copy, digests match for every version and anonymous `helm pull` works for every version.
 
-## Iteration 6: Terraform modules at the new namespace (Tuesday 2026-12-15)
+## Iteration 6: Terraform modules at the new namespace (2026-12-09, top-up Friday 2026-12-11)
 
 - **Goal:** every module version is published under `open-agent-kernel`.
-- **Steps:**
-  1. Create the nine repositories, push branches and tags from the mirrors, set descriptions, `maintainers` access,
-     and install `open-agent-kernel-ci` on them (§2, §8).
-  2. Publish each module on the registry, approving the HashiCorp app for the organization when asked (§1, §8).
+- **Steps:** run early, like iteration 5, with a top-up once the freeze starts (decided 2026-12-09).
+  1. 2026-12-09: create the nine repositories, push branches and tags from the old ones, set descriptions,
+     `maintainers` access, and install `open-agent-kernel-ci` on them (§2, §8).
+  2. 2026-12-09: publish each module on the registry, approving the HashiCorp app for the organization when asked
+     (§1, §8).
+  3. Friday 2026-12-11, after the freeze starts: run the push again, which sends any tag released since; the
+     registry imports new tags on its own (§8).
 - **Verify:** for each module the two version lists match, and `terraform init` at `0.10.2` succeeds (§8).
 
-## Iteration 7: Cutover preparation (Wednesday 2026-12-16)
+## Iteration 7: Cutover preparation (from 2026-12-10, done on Monday 2026-12-14)
 
 - **Goal:** everything the window needs is ready and approved.
 - **Steps:**
   1. PR B: the rewrite, hand edits and changelog fragment (§13), the guard and its CI step (§14). Title
      `chore: move OAK to openagentkernel.ai and open-agent-kernel (#1031)`. Reviewed and approved, not merged.
+     Opened 2026-12-10 as #1074.
   2. Run `deploy-docs.yml` manually if nothing deployed today, download its `github-pages` artifact, run the
      generator, and commit the output to `yaalalabs/kernel-yaala-ai-redirect` with Pages from `main`, no custom
-     domain (§9).
-  3. Run the settings export against `yaalalabs/agent-kernel` once, to check the script (§10).
+     domain (§9). The generated `CNAME` is left out of the commit (§9). 2026-12-10: generated from run 48290902643
+     (`develop` at `3a1af05c3`) and checked locally. 2026-12-14: the repository, created by an organization owner,
+     has the site on `main` (`874f142`, no `CNAME`) and Pages built at `yaalalabs.github.io/kernel-yaala-ai-redirect`.
+  3. Run the settings export against `yaalalabs/agent-kernel` once, to check the script (§10). 2026-12-10: two runs
+     gave identical output.
   4. Rehearse the board item move into a second copy of the old board, then delete that copy; note the old
-     "Auto-add to project" filter (§4, spec Testing).
+     "Auto-add to project" filter (§4, spec Testing). 2026-12-10: the check passed, and "AK Sprint 19" was
+     added to `open-agent-kernel/projects/1` (§4). Any sprint or option added to the old board later is added the same
+     way before the window.
   5. Announce the window (time, expected length, what users see) on Discord.
 - **Verify:** PR B is green and approved; the generated site, served locally with `python3 -m http.server`, sends
   sample pages, a missing path and the feeds to the right targets; the rehearsal's board check shows no difference.
 
-## Phase 2: Cutover window (Thursday 2026-12-17)
+## Phase 2: Cutover window (Monday 2026-12-14)
 
 ## Iteration 8: Cutover
 
@@ -110,8 +125,9 @@ No user-visible change.
 - **Steps**, in order, each checked before the next:
   1. Confirm no workflow is running and the freeze holds.
   2. Export settings; transfer with the team ids; set team roles; export again and diff; re-create anything
-     missing (§10). Check that `sub_claim_prefix` is `repo:open-agent-kernel@318102028/agent-kernel@1022054597`, and
-     turn on "Use immutable subject claim" if it is not (§11).
+     missing; set the homepage of `agent-kernel` and the nine module repositories (§8, §10). Check that
+     `sub_claim_prefix` is `repo:open-agent-kernel@318102028/agent-kernel@1022054597`, and turn on "Use immutable
+     subject claim" if it is not (§11).
   3. Add `agent-kernel` to `open-agent-kernel-ci`; replace `APP_ID` and `APP_PRIVATE_KEY`; change the ruleset bypass
      actors (§2).
   4. Re-issue the PATs that are scoped to `yaalalabs` (§11).
@@ -120,7 +136,9 @@ No user-visible change.
   7. If `deploy-docs.yml` deployed after the redirect site was built, rebuild it from that run (§9). Move the Pages
      domains back to back: `openagentkernel.ai` on `agent-kernel`, then `kernel.yaala.ai` on the redirect
      repository; wait for both certificates (§12, steps 1 to 3).
-  8. Merge PR B; wait for `deploy-docs.yml` and its DEV sync (§12, step 4).
+  8. Merge `develop` into PR B, rewrite the old references it brought in (18 lines in 8 files by 2026-12-14, in
+     docs, a README and changelog fragments), and check that `python scripts/legacy_references.py` exits 0 and CI
+     passes. Then merge PR B; wait for `deploy-docs.yml` and its DEV sync (§12, step 4).
   9. Move the board: the item script and its check, "Auto-add to project", the repository link, then close the old
      board (§4).
   10. Run the live checks (spec, Testing); dispatch `integration-test-weekly.yaml`.
@@ -130,9 +148,9 @@ No user-visible change.
 - **Rollback:** before step 7, transfer back (§10); between steps 7 and 8, put `kernel.yaala.ai` back on
   `agent-kernel` (§12).
 
-## Phase 3: Pointers, announcement and cleanup (2026-12-18 to 2026-12-22)
+## Phase 3: Pointers, announcement and cleanup (2026-12-14 to 2026-12-22)
 
-## Iteration 9: Proofs (Friday 2026-12-18)
+## Iteration 9: Proofs (started Monday 2026-12-14)
 
 - **Goal:** the parts that only a real run can prove are proven.
 - **Steps:**
@@ -144,13 +162,13 @@ No user-visible change.
   4. The 18 DEV articles show the new canonical URL.
 - **Verify:** each result recorded on #1031.
 
-## Iteration 10: Pointers and announcement (Monday 2026-12-21)
+## Iteration 10: Pointers and announcement (started Monday 2026-12-14)
 
-- **Goal:** old locations point to new ones, and users hear about the move.
+- **Goal:** old locations point to new ones, and users hear about the new name and the move.
 - **Files:** `docs/blog/<date>-oak-moves-home.md` and its PNG banner (PR C).
 - **Steps:** moved notices and archiving for the nine old module repositories; external profiles; Search Console
-  sitemap and Change of Address attempt; Google Analytics stream URL; PR C `docs: announce the move to
-  openagentkernel.ai (#1031)`; Discord post (§15).
+  sitemap and Change of Address attempt; Google Analytics stream URL; PR C `docs: announce the new name and home
+  of Open Agent Kernel (#1031)`; Discord post (§15).
 - **Verify:** the old module repositories show as archived with the notice; the blog post is live and on DEV.
 
 ## Iteration 11: Cleanup (Tuesday 2026-12-22)

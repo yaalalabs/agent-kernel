@@ -33,7 +33,7 @@ Slack --POST /api/v1/slack/events--> API Gateway --> Authorizer (bypass: method 
   no bearer token; the adapter's signature check is the real authentication. To validate real tokens
   instead (Auth0, Keycloak or Okta through `oidc`, or Cognito, Entra ID, Firebase), add `auth` to the
   `authorizer` extra in `pyproject.toml` and swap the block; `../openai-auth` shows the Auth0 block
-  and the [Identity and Access](https://kernel.yaala.ai/docs/next/advanced/identity-and-access) page
+  and the [Identity and Access](https://openagentkernel.ai/docs/next/advanced/identity-and-access) page
   covers every provider.
 - **Agent-runner Lambda**: runs the agent. It keeps the message's return address (`integration`
   plus the `reply_*` context) on the reply.
@@ -70,7 +70,7 @@ authorizer call per request, chat included.
    Bolt's 404 for every mention. The bot answers messages in the channels it is a member of and in
    DMs, so invite it to a channel to use it there.
 
-See the [Slack integration docs](https://kernel.yaala.ai/docs/integrations/slack) for the adapter
+See the [Slack integration docs](https://openagentkernel.ai/docs/integrations/slack) for the adapter
 itself.
 
 ## Build

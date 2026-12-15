@@ -438,32 +438,32 @@ Every example runs on the `static` provider with its credential read from the en
 `DEMO_AUTH_TOKEN` for the AWS and Kubernetes deployments (a sensitive `demo_auth_token` Terraform
 variable, or the `demo-credentials` Secret on Kubernetes).
 
-- [`examples/aws-serverless/openai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai-auth)
+- [`examples/aws-serverless/openai-auth`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/openai-auth)
   : the authorizer Lambda on the static provider, with the Auth0 `oidc` configuration documented beside it.
-- [`examples/api/thread-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/thread-openai)
-  and [`examples/api/multimodal/thread-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/multimodal/thread-openai)
+- [`examples/api/thread-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/thread-openai)
+  and [`examples/api/multimodal/thread-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/multimodal/thread-openai)
   : two users whose threads stay their own.
-- [`examples/api/schedule-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/schedule-openai)
-  and [`examples/aws-serverless/schedule-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/schedule-openai)
+- [`examples/api/schedule-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/schedule-openai)
+  and [`examples/aws-serverless/schedule-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/schedule-openai)
   : scheduled tasks owned by the authenticated caller; the serverless one adds an authorizer Lambda and reads the owner with `Lambda.principal`.
-- [`examples/api/agui`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/agui),
-  [`examples/api/hitl`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/hitl) and
-  [`examples/api/a2ui-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/a2ui-openai)
+- [`examples/api/agui`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/agui),
+  [`examples/api/hitl`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/hitl) and
+  [`examples/api/a2ui-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/a2ui-openai)
   : single-user API demos, the a2ui frontend sending the bearer token.
-- [`examples/aws-containerized/openai-websocket`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-websocket),
-  [`openai-stream`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-stream),
-  [`openai-stream-queue-mode`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-stream-queue-mode) and
-  [`openai-websocket-scalable`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-websocket-scalable)
+- [`examples/aws-containerized/openai-websocket`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-websocket),
+  [`openai-stream`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-stream),
+  [`openai-stream-queue-mode`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-stream-queue-mode) and
+  [`openai-websocket-scalable`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-websocket-scalable)
   : ECS WebSocket handshakes authenticated with `?token=`, custom routes reading the principal.
-- [`examples/aws-containerized/crewai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/crewai-auth)
-  and [`examples/aws-containerized/openai-schedule`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-schedule)
+- [`examples/aws-containerized/crewai-auth`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/crewai-auth)
+  and [`examples/aws-containerized/openai-schedule`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-schedule)
   : ECS REST services on the static provider.
-- [`examples/aws-serverless/slack-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/slack-openai)
+- [`examples/aws-serverless/slack-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/slack-openai)
   : the authorizer with a webhook bypass for Slack's signed deliveries.
-- [`examples/aws-serverless/websocket-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/websocket-openai)
-  and [`examples/aws-serverless/streaming-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai)
+- [`examples/aws-serverless/websocket-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/websocket-openai)
+  and [`examples/aws-serverless/streaming-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai)
   : the `$connect` Lambda on `WebsocketConnectionHandler.handler`.
-- [`examples/k8s/openai-queue-mode`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/k8s/openai-queue-mode)
+- [`examples/k8s/openai-queue-mode`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/k8s/openai-queue-mode)
   : the credential delivered through a Secret and the io and gateway tiers' `extraEnv`, sent by the WebSocket and protocol clients.
-- [`examples/sandbox/identity`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/sandbox/identity)
+- [`examples/sandbox/identity`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/sandbox/identity)
   : sandboxed code running as the caller, with a custom resolver as the override of the default.

@@ -1,6 +1,6 @@
 # Queues Module
 
-This module creates the paired input and output queues used by the scalable serverless deployment. It is a thin wrapper around the shared [common SQS module](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-aws/common/modules/sqs/README.md).
+This module creates the paired input and output queues used by the scalable serverless deployment. It is a thin wrapper around the shared [common SQS module](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-aws/common/modules/sqs/README.md).
 
 This is an internal submodule used by the root serverless stack in `state.tf`; the example below shows wiring, not an independent deployment entrypoint.
 

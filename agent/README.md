@@ -55,7 +55,7 @@ export OPENAI_API_KEY="your-api-key"
 3. Clone the agent-kernel repository for RAG data (first time only):
     ```bash
     cd /tmp
-    git clone --depth 1 git@github.com:yaalalabs/agent-kernel.git agent-kernel-rag
+    git clone --depth 1 git@github.com:open-agent-kernel/agent-kernel.git agent-kernel-rag
     ```
 
 4. Run the application locally:

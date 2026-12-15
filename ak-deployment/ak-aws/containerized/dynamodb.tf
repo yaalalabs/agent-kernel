@@ -50,7 +50,7 @@ resource "aws_dynamodb_table" "schedule_store" {
 # WebSocket connections table, maps user_id <-> connection_id (WebSocket modes only)
 
 module "websocket_connections" {
-  source  = "yaalalabs/ak-common/aws//modules/dynamodb"
+  source  = "open-agent-kernel/ak-common/aws//modules/dynamodb"
   version = "0.10.2"
   count   = local.is_websocket_mode ? 1 : 0
 

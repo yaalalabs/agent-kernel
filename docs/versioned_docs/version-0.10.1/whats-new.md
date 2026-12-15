@@ -7,7 +7,7 @@ description: The latest capabilities added to Open Agent Kernel (OAK), newest fi
 # What's new
 
 The latest capabilities added to Open Agent Kernel (OAK), newest first. Each entry links to its guide.
-For the full history of every release, see the [GitHub releases](https://github.com/yaalalabs/agent-kernel/releases).
+For the full history of every release, see the [GitHub releases](https://github.com/open-agent-kernel/agent-kernel/releases).
 
 - **Queue mode on GCP**: Cloud Run deployments now run the queue pipeline by default: an edge service and a push-driven agent-runner service connected by Google Cloud Pub/Sub, both scaling to zero, with Memorystore for replies. [Learn more →](./deployment/gcp-serverless.md#queue-mode)
 - **Identity and Access**: One configured identity provider (Auth0, Keycloak or Okta over OIDC, Amazon Cognito, Microsoft Entra ID, Firebase, a static map, or your own) authenticates every surface, and tools, hooks, threads and scheduled tasks see the same `Principal`. [Learn more →](./advanced/identity-and-access.md)

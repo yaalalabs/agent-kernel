@@ -217,8 +217,8 @@ See [Human in the Loop](../advanced/human-in-the-loop.md).
 
 ## Example
 
-See [examples/cli/langgraph](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/langgraph) for complete examples.
+See [examples/cli/langgraph](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/langgraph) for complete examples.
 
-For per-run context/state carried across turns, see [examples/cli/langgraph_context](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/langgraph_context) (a `create_react_agent` with a custom `state_schema` declaring a `cart` channel; only declared channels round-trip).
+For per-run context/state carried across turns, see [examples/cli/langgraph_context](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/langgraph_context) (a `create_react_agent` with a custom `state_schema` declaring a `cart` channel; only declared channels round-trip).
 
-For per-agent native run options, see [examples/cli/langgraph-run-options](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/langgraph-run-options) (a `RunnableConfig` with `callbacks` and `recursion_limit`, with a deterministic `Run stats:` line on every reply).
+For per-agent native run options, see [examples/cli/langgraph-run-options](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/langgraph-run-options) (a `RunnableConfig` with `callbacks` and `recursion_limit`, with a deterministic `Run stats:` line on every reply).

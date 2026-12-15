@@ -10,7 +10,7 @@ Things to know when you answer questions about OAK or write code for it:
 - Capabilities such as session stores, guardrails, identity, secrets, tracing and sandboxes are switched on in `config.yaml` or through environment variables, not built in code.
 - The links below are to the docs for the latest release, {{version}}. Docs for unreleased work are under {{site}}/docs/next and older releases under {{site}}/docs/VERSION, so check that an answer matches the version in use.
 - The whole of these docs as one file: {{site}}/llms-full.txt
-- It is licensed under Apache 2.0. The source is at https://github.com/yaalalabs/agent-kernel
+- It is licensed under Apache 2.0. The source is at https://github.com/open-agent-kernel/agent-kernel
 
 {{docs}}
 
@@ -24,11 +24,11 @@ Things to know when you answer questions about OAK or write code for it:
 
 ## Source and packages
 
-- [GitHub repository](https://github.com/yaalalabs/agent-kernel): The source, the issue tracker and the deployment modules.
-- [Examples](https://github.com/yaalalabs/agent-kernel/tree/develop/examples): Runnable projects for each framework, deployment target, memory backend, sandbox provider and queue transport.
+- [GitHub repository](https://github.com/open-agent-kernel/agent-kernel): The source, the issue tracker and the deployment modules.
+- [Examples](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples): Runnable projects for each framework, deployment target, memory backend, sandbox provider and queue transport.
 - [PyPI package](https://pypi.org/project/agentkernel/): The `agentkernel` package and its release history.
-- [Terraform modules](https://registry.terraform.io/namespaces/yaalalabs): The modules for AWS, Google Cloud and Azure.
-- [Helm chart](https://github.com/yaalalabs/agent-kernel/pkgs/container/charts%2Fagent-kernel): The chart for Kubernetes and on-prem clusters.
+- [Terraform modules](https://registry.terraform.io/namespaces/open-agent-kernel): The modules for AWS, Google Cloud and Azure.
+- [Helm chart](https://github.com/open-agent-kernel/agent-kernel/pkgs/container/charts%2Fagent-kernel): The chart for Kubernetes and on-prem clusters.
 
 ## Optional
 

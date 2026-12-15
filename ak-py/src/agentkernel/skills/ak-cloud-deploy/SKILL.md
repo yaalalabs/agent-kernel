@@ -56,18 +56,18 @@ If missing, suggest `ak-init` first.
 ### Step 3: Choose the Correct Terraform Module
 
 Use official modules:
-- AWS serverless: `yaalalabs/ak-serverless/aws`
-- AWS containerized: `yaalalabs/ak-containerized/aws`
-- Azure serverless: `yaalalabs/ak-serverless/azurerm`
-- Azure containerized: `yaalalabs/ak-containerized/azurerm`
-- GCP serverless: `yaalalabs/ak-serverless/google`
-- GCP containerized: `yaalalabs/ak-containerized/google`
+- AWS serverless: `open-agent-kernel/ak-serverless/aws`
+- AWS containerized: `open-agent-kernel/ak-containerized/aws`
+- Azure serverless: `open-agent-kernel/ak-serverless/azurerm`
+- Azure containerized: `open-agent-kernel/ak-containerized/azurerm`
+- GCP serverless: `open-agent-kernel/ak-serverless/google`
+- GCP containerized: `open-agent-kernel/ak-containerized/google`
 
 Use current module version (`0.10.2`) unless user requests another.
 
 Kubernetes does not use Terraform: the Helm chart lives at `ak-deployment/ak-k8s/chart` in the
 OAK repository and is published as an OCI artifact
-(`oci://ghcr.io/yaalalabs/charts/agent-kernel`, versioned with each release). Install the
+(`oci://ghcr.io/open-agent-kernel/charts/agent-kernel`, versioned with each release). Install the
 published chart, as in the Kubernetes section below, not a repository checkout.
 
 All modules are provider-agnostic: they declare `required_providers` but do not configure them internally. Configure each provider (`aws`/`docker`, `azurerm`, or `google`/`google-beta`/`docker`) in the root module and pass it explicitly via the module's `providers = { ... }` argument, as shown in the examples below. Azure's containerized module builds and pushes its image via a nested submodule with its own internal `docker` provider, so no `docker` provider needs to be configured or passed by the caller there.
@@ -501,7 +501,7 @@ This is the single-Lambda pattern: use `request_handler` plus any `gateway_endpo
 
 ```hcl
 module "serverless_agents" {
-  source  = "yaalalabs/ak-serverless/aws"
+  source  = "open-agent-kernel/ak-serverless/aws"
   version = "0.10.2"
 
   prefix               = var.prefix
@@ -552,7 +552,7 @@ Each Lambda can use one of three `package_type` values:
 
 ```hcl
 module "serverless_agents" {
-  source  = "yaalalabs/ak-serverless/aws"
+  source  = "open-agent-kernel/ak-serverless/aws"
   version = "0.10.2"
 
   prefix             = var.prefix
@@ -663,7 +663,7 @@ Build and push artifacts in CI/CD, then point Terraform at them so `terraform ap
   }
 ```
 
-See [examples/aws-serverless/scalable-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai) for a complete working example of this pattern.
+See [examples/aws-serverless/scalable-openai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/scalable-openai) for a complete working example of this pattern.
 
 Terraform only replaces a Lambda's code when `s3_bucket`, `s3_key`, `s3_object_version`, or `source_code_hash` changes. If you re-upload to the **same** S3 key in an **unversioned** bucket, none of those change and the function keeps running the old code. To make `S3Zip` redeploys reliable when pointing at your own artifact (`lambda_package_s3`): enable versioning on the bucket holding the ZIPs, then pass the uploaded object's version through `lambda_package_s3.version_id`.
 
@@ -700,7 +700,7 @@ This follows the current websocket example shape: the request handler stays on t
 
 ```hcl
 module "serverless_agents" {
-  source  = "yaalalabs/ak-serverless/aws"
+  source  = "open-agent-kernel/ak-serverless/aws"
   version = "0.10.2"
 
   prefix               = var.prefix
@@ -855,7 +855,7 @@ Same Terraform shape as WebSocket (`request_handler`, `agent_runner`, `response_
 
 ```hcl
 module "serverless_agents" {
-  source  = "yaalalabs/ak-serverless/aws"
+  source  = "open-agent-kernel/ak-serverless/aws"
   version = "0.10.2"
 
   prefix               = var.prefix
@@ -900,7 +900,7 @@ On an unrecoverable error, the final chunk carries `error` instead of `delta`, w
 - Queue disabled (`queue_mode = false`): the request handler Lambda streams tokens directly to the WebSocket client without SQS.
 - `create_redis_response_store` / `create_valkey_response_store` / `create_dynamodb_response_store` must be `false` for `websocket` and `websocket_streaming` — Terraform validation enforces this.
 - `rest_streaming` is not a Lambda alternative: the Lambda REST router does not stream, so it refuses that pair at router init.
-- See [examples/aws-serverless/streaming-openai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai) for a complete working example.
+- See [examples/aws-serverless/streaming-openai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/streaming-openai) for a complete working example.
 
 **Containerized / direct streaming (no Terraform WebSocket setup)**: wherever the built-in FastAPI REST server runs — local/self-hosted, AWS ECS single-container (non-queue) REST, Azure Container Apps, GCP Cloud Run — SSE event streaming can be enabled in `config.yaml`:
 
@@ -1031,6 +1031,57 @@ response_handler = {
   Redis/Valkey store the request handler can reach).
 - Full example: `examples/aws-serverless/slack-openai`.
 
+### G) A2A and MCP on Lambda
+
+The request-handler Lambda serves A2A and MCP next to chat in queue mode (`queue_mode = true`) with `rest` or
+`rest_polling` (not `websocket` or `websocket_streaming`), on the `sqs` transport. Build `LambdaProtocolHost()` after the agents are registered and
+register its `handle` with `@Lambda.register` for every `/a2a` and `/mcp` route, one per verb:
+
+```python
+from agentkernel.aws import Lambda, LambdaProtocolHost
+from agentkernel.openai import OpenAIModule
+
+OpenAIModule([assistant])
+protocol = LambdaProtocolHost()
+
+
+@Lambda.register("/a2a", method="GET")
+@Lambda.register("/a2a", method="POST")
+@Lambda.register("/a2a", method="DELETE")
+@Lambda.register("/a2a/{proxy+}", method="GET")
+@Lambda.register("/a2a/{proxy+}", method="POST")
+@Lambda.register("/a2a/{proxy+}", method="DELETE")
+def a2a(event, context):
+    return protocol.handle(event, context)
+
+
+@Lambda.register("/mcp", method="GET")
+@Lambda.register("/mcp", method="POST")
+@Lambda.register("/mcp", method="DELETE")
+@Lambda.register("/mcp/{proxy+}", method="GET")
+@Lambda.register("/mcp/{proxy+}", method="POST")
+@Lambda.register("/mcp/{proxy+}", method="DELETE")
+def mcp(event, context):
+    return protocol.handle(event, context)
+
+
+handler = Lambda.handler
+```
+
+- Terraform: `enable_a2a_server = true` and/or `enable_mcp_server = true` on the module (one API Gateway method per verb; both need `queue_mode = true` and a REST `execution_mode`, checked at plan).
+- Auth: as on ECS, the A2A and MCP routes carry no API Gateway authorizer. The request-handler Lambda authenticates the bearer
+  token itself, so the `config.yaml` it carries must have the `identity` block. A2A: a call with no token runs as the anonymous
+  principal (an `authorization` block granting `authenticated` refuses it), a bad token gets a 401. MCP (with an `identity` block): no token or a bad one gets a 401 from FastMCP. An authorizer, if any, protects the chat route only.
+- Config (the host checks `mcp.stateless_http: true`, the response store and its wait; not the URLs): `mcp.stateless_http: true`, `a2a.url` and `mcp.url` set to the
+  API's public URL (stage and base path included; `AK_A2A__URL` / `AK_MCP__URL` in the request handler's `environment_variables`, once the URL is known), and a
+  response store with `(retry_count - 1) x delay` at most 27 s (API Gateway stops waiting at 29 s).
+- The request handler builds the agent registry, so deploy it as a container image with 2 GB of memory, and set
+  `AK_SESSION__TYPE=in_memory` on it (the module gives it no session table in queue mode).
+- Limits: 27 s reply wait (API Gateway stops at 29 s), no cross-instance `tasks/{id}` (both task stores are per-process), no streaming, MCP OIDC login discovery unsupported (the root `.well-known` path is not routed, on ECS either).
+- Declare it in two places (`@Lambda.register` for each `/a2a` and `/mcp` route and verb, the Terraform flags): not registered gives a 500;
+  no flag gives a 403 from API Gateway. There is no authorizer bypass.
+- Full example: `examples/aws-serverless/a2a-mcp-openai`.
+
 ## AWS Containerized (ECS/Fargate)
 
 ### A) Basic Mode (single container, direct execution)
@@ -1047,7 +1098,7 @@ if __name__ == "__main__":
 
 ```hcl
 module "containerized_agents" {
-  source  = "yaalalabs/ak-containerized/aws"
+  source  = "open-agent-kernel/ak-containerized/aws"
   version = "0.10.2"
 
   prefix               = var.prefix
@@ -1126,7 +1177,7 @@ session:
 
 ```hcl
 module "containerized_agents" {
-  source  = "yaalalabs/ak-containerized/aws"
+  source  = "open-agent-kernel/ak-containerized/aws"
   version = "0.10.2"
 
   prefix        = var.prefix
@@ -1248,7 +1299,7 @@ to each message's `endpoint_url` — custom routes registered here, no agent def
 
 ```hcl
 module "containerized_agents" {
-  source  = "yaalalabs/ak-containerized/aws"
+  source  = "open-agent-kernel/ak-containerized/aws"
   version = "0.10.2"
 
   providers = { aws = aws, docker = docker }
@@ -1310,7 +1361,7 @@ handler = AzureFunctions.handler
 
 ```hcl
 module "serverless_agents" {
-  source  = "yaalalabs/ak-serverless/azurerm"
+  source  = "open-agent-kernel/ak-serverless/azurerm"
   version = "0.10.2"
 
   prefix               = var.prefix
@@ -1352,7 +1403,7 @@ module "serverless_agents" {
 
 ```hcl
 module "containerized_agents" {
-  source  = "yaalalabs/ak-containerized/azurerm"
+  source  = "open-agent-kernel/ak-containerized/azurerm"
   version = "0.10.2"
 
   prefix               = var.prefix
@@ -1418,7 +1469,7 @@ def main() -> None:
 
 ```hcl
 module "serverless_agent" {
-  source  = "yaalalabs/ak-serverless/google"
+  source  = "open-agent-kernel/ak-serverless/google"
   version = "0.10.2"
 
   providers = { google = google, google-beta = google-beta, docker = docker }
@@ -1447,7 +1498,7 @@ module "serverless_agent" {
 
 ```hcl
 module "serverless_agent" {
-  source  = "yaalalabs/ak-serverless/google"
+  source  = "open-agent-kernel/ak-serverless/google"
   version = "0.10.2"
 
   providers = { google = google, google-beta = google-beta, docker = docker }
@@ -1498,7 +1549,7 @@ def main() -> None:
 
 ```hcl
 module "containerized_agent" {
-  source  = "yaalalabs/ak-containerized/google"
+  source  = "open-agent-kernel/ak-containerized/google"
   version = "0.10.2"
 
   providers = { google = google, google-beta = google-beta, docker = docker }
@@ -1558,7 +1609,7 @@ session:
 
 ```hcl
 module "agents" {
-  source  = "yaalalabs/ak-serverless/google" # or ak-containerized
+  source  = "open-agent-kernel/ak-serverless/google" # or ak-containerized
   # ... project_id, region, prefix, package_path, providers
   execution_mode   = "rest"             # or rest_polling
   timeout          = 120                     # cover cold starts of both services
@@ -1641,8 +1692,8 @@ also cross-installs Linux wheels so builds work from macOS).
 **Install:**
 
 ```bash
-helm pull oci://ghcr.io/yaalalabs/charts/agent-kernel --version 0.10.2 --untar   # unpacks the flavor values files
-helm install ak oci://ghcr.io/yaalalabs/charts/agent-kernel --version 0.10.2 \
+helm pull oci://ghcr.io/open-agent-kernel/charts/agent-kernel --version 0.10.2 --untar   # unpacks the flavor values files
+helm install ak oci://ghcr.io/open-agent-kernel/charts/agent-kernel --version 0.10.2 \
   -f agent-kernel/values-dev.yaml \
   --set ioHandler.image.repository=<io image> \
   --set agentRunner.image.repository=<runner image> --set image.tag=<tag> \

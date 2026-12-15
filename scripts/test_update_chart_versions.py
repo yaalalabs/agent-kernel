@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from update_chart_versions import SEMVER_PATTERN, find_files, update_chart_versions
 
-CHART = "oci://ghcr.io/yaalalabs/charts/agent-kernel"
+CHART = "oci://ghcr.io/open-agent-kernel/charts/agent-kernel"
 
 
 def _write_temp(content: str, suffix: str) -> Path:

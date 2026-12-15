@@ -4,7 +4,7 @@ How the move in `design.md` is carried out: the settings to make, the commands t
 repository. Three kinds of work are involved. Settings in GitHub, AWS Route 53, Google Workspace, PyPI and the cloud
 accounts are made by hand in the order of `plan.md`. Repository changes ship in two pull requests: PR A in phase 1
 (this spec set, workflows that no longer name the owner, a bot identity action, and the redirect site generator
-with its tests) and PR B in the cutover window (every reference rewritten). A third, small pull request in phase 3 announces the move on the blog.
+with its tests) and PR B in the cutover window (every reference rewritten). A third, small pull request in phase 3 announces the new name and the new home on the blog.
 
 Evidence below was checked on 2026-12-01 against `develop` at `d54e8ba36`. The site file layout comes from the
 `github-pages` artifact of the last successful `deploy-docs.yml` run: 234 MB, 1,269 HTML files.
@@ -151,19 +151,30 @@ the issues, and the rollover needs no code change.
      run; an option or sprint added to the old board after the copy is added to the new one first.
   2. Read every item of the old board in board order, with its content id (issue) or title, body and assignee ids
      (draft issue), and its values of Status, Size, Estimate, Iteration, Priority and Backlog Section.
-  3. Add the items in that order, which reproduces the manual order of the 6 unsorted views: issues with
-     `addProjectV2ItemById` (it returns the existing item when the issue is already there), draft issues with
-     `addProjectV2DraftIssue` (skipped when a draft with the same title exists).
+  3. Add the items in that order: issues with `addProjectV2ItemById` (it returns the existing item when the issue is
+     already there), draft issues with `addProjectV2DraftIssue` (skipped when a draft with the same title exists).
+     Then archive each item that is only on the new board, with `archiveProjectV2Item`: the new board's "Auto-add
+     sub-issues to project" adds the sub-issues of moved items, and the old board has those archived. Then move each
+     item that is out of place with `updateProjectV2ItemPosition`, which reproduces the manual order of the 6
+     unsorted views: added items land at the top, so adding in order alone reverses it.
   4. Set each non-empty value with `updateProjectV2ItemFieldValue`, single-select options and sprints matched by
      name, only where the new item's value differs. Clear each value that is empty on the old item but set on the
      new one with `clearProjectV2ItemFieldValue`, so a value an automation set does not remain.
   5. Wait a minute for the new board's automations ("Item added to project" sets a Status), then run steps 3 and 4
-     again, which restores or clears any value an automation changed.
+     again, which restores or clears any value an automation changed or archives any item it added.
   6. Check: read both boards again and compare, per item (issue number or draft title), position and every value.
      Print each difference; exit 1 if there is any.
+- Rehearsed on 2026-12-10 into a second copy of the old board (`open-agent-kernel/projects/2`, deleted after), with
+  the script `move_board_items.py`:
+  - 159 items: 147 added, and the 12 draft issues, which this copy did include, matched by title; 145 moved into
+    place; 360 values set; 20 sub-issues added by the automation archived; 673 mutations over two runs, with no
+    rate limit hit. The check passed, and no issue was closed by "Auto-close issue".
+  - "AK Sprint 19" was added to the old board after the copy, so step 1 stopped on `projects/1`. It was added there
+    on 2026-12-10 by resending the 19 sprints with `updateProjectV2Field`, safe while the board has no items; step 1
+    then passed.
 - After the check passes, in the window:
-  - "Auto-add to project" is re-created on the new board with the old one's filter (read from the old board's
-    Workflows page), for `open-agent-kernel/agent-kernel`
+  - "Auto-add to project" is re-created on the new board with the old one's filter, `is:issue is:open` (read from
+    the old board's Workflows page on 2026-12-14), for `open-agent-kernel/agent-kernel`
   - `linkProjectV2ToRepository` links the new board to `agent-kernel`; `unlinkProjectV2FromRepository` removes the
     old board's link
   - the new board's short description is cleared
@@ -224,17 +235,28 @@ Added in phase 1, in the AWS account that holds the zone.
 - The 9 published versions are copied with their digests unchanged:
 
   ```bash
-  echo "$CLASSIC_PAT" | oras login ghcr.io -u amithad --password-stdin   # write:packages, read:packages
+  gh auth refresh -h github.com -s write:packages                         # once; read:packages comes with it
+  gh auth token | oras login ghcr.io -u amithad --password-stdin
   for v in 0.9.0 0.9.1 0.9.2 0.9.3 0.9.4 0.9.5 0.10.0 0.10.1 0.10.2; do
     oras cp "ghcr.io/yaalalabs/charts/agent-kernel:$v" "ghcr.io/open-agent-kernel/charts/agent-kernel:$v"
   done
   ```
 
   The tag list came from `https://ghcr.io/v2/yaalalabs/charts/agent-kernel/tags/list` (anonymous token). It is
-  listed again just before the copy, in case a release has added one. The release freeze starts before the copy
-  (section 8), so no release publishes a chart only to `yaalalabs` after it.
+  listed again just before the copy, in case a release has added one. The copy runs on 2026-12-09, without a freeze,
+  and a top-up on 2026-12-11 copies any version released since. The release freeze starts before the top-up
+  (section 8), so no release publishes a chart only to `yaalalabs` after it. A release that finished before the
+  freeze starts `publish-chart.yaml` and `sync-terraform.yaml` with `gh workflow run` (`publish.yaml:223`, `:273`),
+  so the tags are listed only once none of the three is queued or running, which this prints nothing for:
+
+  ```bash
+  for w in publish.yaml publish-chart.yaml sync-terraform.yaml; do
+    gh run list --workflow "$w" --limit 10 --json status,url --jq '.[] | select(.status != "completed") | .url'
+  done
+  ```
 - Package settings on `open-agent-kernel` (`charts/agent-kernel`):
-  - visibility public (phase 1)
+  - visibility public (phase 1). The organization allowed only private packages, as it allows members only private
+    repositories, so Settings, Packages, Package creation got Public first (2026-12-09).
   - after the transfer: "Connect repository" to `agent-kernel`, and Manage Actions access gives `agent-kernel` the
     Write role, so `publish-chart.yaml` can push with `GITHUB_TOKEN`
 - A copied manifest still carries `org.opencontainers.image.source` = `https://github.com/yaalalabs/agent-kernel`, so
@@ -254,16 +276,23 @@ Added in phase 1, in the AWS account that holds the zone.
   ```
 
   `--all` and `--tags` are used, not `--mirror`: a mirror push would also send `refs/pull/*`, which GitHub rejects.
-  Each new repository gets the old one's description and default branch, `maintainers` as admin, and
-  `open-agent-kernel-ci`.
+  Each new repository gets the old one's description, homepage, topics, issues, projects and wiki settings, and
+  default branch, `maintainers` as admin, and `open-agent-kernel-ci`. The homepage stays `https://kernel.yaala.ai`,
+  which redirects after the cutover, and changes to `https://openagentkernel.ai` in the window, with the
+  repository's (section 10).
 - Each module is published on registry.terraform.io (sign in with GitHub, Publish, Module, choose the repository).
   The namespace is the organization name. The registry imports every version tag.
 - Check: for each of the 9 modules, the version list at
   `https://registry.terraform.io/v1/modules/open-agent-kernel/ak-<name>/<provider>/versions` equals the list for
   `yaalalabs/ak-<name>/<provider>`. Then `terraform init` runs in a scratch folder against
   `source = "open-agent-kernel/ak-serverless/aws"`, `version = "0.10.2"`, and the same for every module.
-- Release freeze: from the chart copy (section 7), before the mirror, until the cutover, no release runs. A release in between would sync only to the
-  old repositories (the owner is still `yaalalabs`), and the new namespace would miss that version.
+  - Exception, accepted on 2026-12-09: the three AWS modules lack 8 early beta versions (`0.1.2-b18`, `-b21` to
+    `-b25`, `0.2.0-b1`, `0.2.4-b2`) whose tags were deleted from the old repositories, so there was nothing to
+    mirror. The old namespace still serves them, since the commits it pins are on `develop`.
+- The push runs on 2026-12-09, before the release freeze, and again on 2026-12-11, once the freeze has started
+  (section 7), to send any tag released since; refs already there are unchanged. From then until the cutover no
+  release runs: a release would sync only to the old repositories (the owner is still `yaalalabs`), and the new
+  namespace would miss that version.
 - `sync-terraform.yaml` reaches the new repositories through `github.repository_owner` (section 3), from the first
   release after the transfer.
 
@@ -271,6 +300,8 @@ Added in phase 1, in the AWS account that holds the zone.
 
 - Repository `yaalalabs/kernel-yaala-ai-redirect`, public. Pages: "Deploy from a branch", `main`, `/ (root)`. The
   custom domain is set only in the cutover window, because GitHub refuses a domain that another site still holds.
+  A site published from a branch takes its custom domain from a `CNAME` file in the branch, so the generated `CNAME`
+  is left out of the phase 1 commit and arrives in the window (section 12, step 2).
 - Generator `scripts/redirect_site.py` (PR A), class `RedirectSiteBuilder`:
   - constructor: `build_dir: Path`, `out_dir: Path`, `new_origin: str = "https://openagentkernel.ai"`,
     `old_host: str = "kernel.yaala.ai"`, `moved_at: datetime | None = None` (the date of the feed entry; the time
@@ -323,7 +354,8 @@ Added in phase 1, in the AWS account that holds the zone.
   (the call grants a default role).
 - The same export is run against `open-agent-kernel/agent-kernel` and compared with `diff`. Anything missing is
   re-created from the export. Expected differences: team ids and the App bypass actor (section 2).
-- Repository settings: homepage `https://openagentkernel.ai`. Description and topics unchanged.
+- Repository settings: homepage `https://openagentkernel.ai`, for `agent-kernel` and the nine module repositories
+  (section 8). Description and topics unchanged.
 - Rollback: before the Pages domains move, the transfer can be reversed with a transfer back to `yaalalabs`. After
   that, failures are fixed forward.
 
@@ -369,7 +401,9 @@ In this order, each step checked before the next:
 1. `gh api -X PUT repos/open-agent-kernel/agent-kernel/pages -f cname=openagentkernel.ai`. A Pages site holds one
    domain, so this also frees `kernel.yaala.ai`, which stops serving the site at once.
 2. Right after step 1, without waiting for its certificate:
-   `gh api -X PUT repos/yaalalabs/kernel-yaala-ai-redirect/pages -f cname=kernel.yaala.ai`.
+   `gh api -X PUT repos/yaalalabs/kernel-yaala-ai-redirect/pages -f cname=kernel.yaala.ai`. Then
+   `gh api repos/yaalalabs/kernel-yaala-ai-redirect/contents/CNAME` must show the file on `main`; if it does not,
+   the generated `CNAME` is committed and pushed.
 3. Wait for both certificates, then set `-F https_enforced=true` on each site. From step 1 until then,
    `kernel.yaala.ai` shows GitHub's "site not found" page or a certificate error, and the stubs may send HTTPS
    visitors to `openagentkernel.ai` before its certificate is issued. This outage is expected, and its minutes are
@@ -392,10 +426,11 @@ Mechanical replacements, applied to every tracked file outside the exclusions:
 | `img.shields.io/github/actions/workflow/status/yaalalabs/agent-kernel` (`README.md:19`) | `.../open-agent-kernel/agent-kernel` |
 | `yaalalabs.github.io/agent-kernel` (`docs/README.md:133`) | `openagentkernel.ai` |
 | `ghcr.io/yaalalabs/charts` | `ghcr.io/open-agent-kernel/charts` |
-| `registry.terraform.io/modules/yaalalabs/`, `registry.terraform.io/namespaces/yaalalabs` | the same with `open-agent-kernel` |
+| `registry.terraform.io/modules/yaalalabs/`, `registry.terraform.io/namespaces/yaalalabs`, and `registry.terraform.io/modules/yaalalabs` with no trailing slash (`README.md:201`, `docs/docusaurus.config.js:504`, `docs/blog/2025-10-23-announcing-agent-kernel.md:118`) | the same with `open-agent-kernel` |
 | Terraform sources `yaalalabs/ak-<name>/<provider>` (`.tf`, docs, skills, evals) | `open-agent-kernel/ak-<name>/<provider>` |
 | `agentkernel@yaalalabs.com` | per file, section 6 |
 | `privacy@yaalalabs.com` | `privacy@openagentkernel.ai` |
+| Link text `[yaalalabs/agent-kernel]` (`docs/docs/intro.md:309`, every versioned `intro.md`, `docs/blog/2026-01-13-guardrails-content-safety.md:458`) | `[open-agent-kernel/agent-kernel]` |
 
 - Exclusions: `docs/specs/**`, `CHANGELOG.md` (released sections; new sections come from the updated
   `towncrier.toml`), `docs/blog/.devto-sync-state.json`, and the old-host constants of `scripts/redirect_site.py`
@@ -411,23 +446,31 @@ Mechanical replacements, applied to every tracked file outside the exclusions:
   - `scripts/sync_blogs/utils/common.py:12`: `DEFAULT_SITE_URL = "https://openagentkernel.ai"`
   - `scripts/sync_blogs/devto.py:401` and `scripts/sync_blogs/hashnode.py:317`: the footer label is
     `urlparse(site_url).netloc` instead of the literal host; the docstrings at `devto.py:10` and `hashnode.py:11`
-    follow
+    say "the site (`--site-url`)"
   - `scripts/update_terraform_versions.py`: a module constant `REGISTRY_NAMESPACE = "open-agent-kernel"` builds both
     source patterns (`:60`, `:148`), and the docstring and messages say "OAK modules". Sources in the old namespace
-    are no longer bumped, because no new version is published there.
+    are no longer bumped, because no new version is published there. `scripts/README.md:253-280` follows.
+  - `scripts/deploy/inject_dependencies.py`: `REGISTRY_TO_LOCAL_ROOTS` and the restored sources use the new
+    namespace (mechanical), and `_is_yaalalabs_source` becomes `_is_oak_source`, matching `open-agent-kernel/`
+    (`:204-206`, `:277`)
   - `scripts/update_chart_versions.py:22`: `CHART_REF` with the new registry
   - `ak-deployment/ak-k8s/chart/Chart.yaml`: `description` install lines and guide URL, `home`, `sources`
   - `ak-py/pyproject.toml`: author email `hello@openagentkernel.ai`, URLs at `:23-27`
   - `towncrier.toml:13-14`: the release and issue link templates
   - `.github/workflows/start-new-iteration.yaml:40`: `PROJECT_NUMBER: "1"`;
     `.github/SPRINT_ROLLOVER.md:4,287,397,408,421,432`: the new board's link and number, the App name
-    `open-agent-kernel-ci`, and the local-run example (the owner row changed in PR A)
+    `open-agent-kernel-ci`, and the local-run example (the owner row changed in PR A); the App permission note
+    (`:415-421`) says the new App has had both permissions since it was created
   - `AGENTS.md:174-175`: of "Repository paths, the `yaalalabs/agent-kernel` URL and `kernel.yaala.ai` are
     unchanged.", only "Repository paths are unchanged." stays; the URL and the domain are replaced by a bullet giving
     today's locations (site, repository, chart, Terraform namespace) and saying that the
-    old ones are rejected by `scripts/legacy_references.py`, without writing them out
-  - `README.md`: one sentence under the existing note about the former name, saying OAK moved to its own GitHub
-    organization and domain in December 2026 and that old links redirect
+    old ones are rejected by `scripts/legacy_references.py`, without writing them out. `AGENTS.md:179` lists only
+    the `yaalalabs` identifiers that remain (`author: yaalalabs` in the bundled skills, the
+    `yaalalabs/ak-openai-demo` Docker Hub image)
+  - `DEVELOPER_GUIDE.md:136`: the `COPILOT_REVIEW_PAT` resource owner is "the repository's organization"
+  - `README.md`: the README had no note about the former name, so a two-sentence note goes before "Why OAK": OAK
+    was previously called Agent Kernel, and in December 2026 it moved to its own GitHub organization and to
+    `openagentkernel.ai`; old links and install coordinates keep working
 - Changelog fragment `changelog.d/1031.changed.md`, for users: the docs moved to `openagentkernel.ai`, the repository
   to `open-agent-kernel/agent-kernel`; Helm and Terraform users should change to
   `oci://ghcr.io/open-agent-kernel/charts/agent-kernel` and `open-agent-kernel/ak-*`, because new versions are
@@ -438,13 +481,18 @@ Mechanical replacements, applied to every tracked file outside the exclusions:
 - `scripts/legacy_references.py`, class `LegacyReferenceCheck`:
   - `PATTERNS`: compiled regexes for `kernel\.yaala\.ai`, `github\.com[/:]yaalalabs/agent-kernel`,
     `yaalalabs\.github\.io/agent-kernel`, `ghcr\.io/yaalalabs/`,
-    `registry\.terraform\.io/(modules|namespaces)/yaalalabs`, `"yaalalabs/ak-`,
+    `registry\.terraform\.io/(modules|namespaces)/yaalalabs`, `yaalalabs/ak-(common|serverless|containerized)\b`
+    (sources in backticks and prose too, which docs and skills use),
     `(agentkernel|privacy)@yaalalabs\.com`, `shields\.io/[^\s)"']*yaalalabs/agent-kernel`,
     `github\.com/orgs/yaalalabs/projects/3`
   - `EXCLUDED`: the glob list of section 13
-  - `find(paths: Iterable[Path]) -> list[LegacyReference]`, where `LegacyReference` is a dataclass (`path`, `line`,
-    `text`). Files that do not decode as UTF-8 are skipped.
-  - CLI: with no arguments, it checks `git ls-files`, prints `path:line: text` for each hit, and exits 1 if any
+  - `LegacyReferenceCheck(root: Path = REPO_ROOT)`, with `tracked_files()` (`git ls-files -z` under `root`),
+    `is_excluded(path)` and `find(paths: Iterable[Path]) -> list[LegacyReference]`, where `LegacyReference` is a
+    dataclass (`path`, `line`, `text`). Excluded, missing and non-UTF-8 files are skipped; `text` is cut at
+    `MAX_TEXT` (200) characters.
+  - CLI, `main(argv)`: with no paths, it checks `git ls-files`; given paths, only those; `--root` sets the
+    repository root. It prints `path:line: text` for each hit and, when there are hits, their count and the new
+    locations on stderr, and exits 1
 - CI: a step "Check for old OAK locations" in the `lint` job of `.github/workflows/code-quality.yml`, after
   `make lint-check-all`. It runs on every pull request to `develop`, so the open pull requests are caught when next
   pushed.
@@ -468,9 +516,13 @@ Mechanical replacements, applied to every tracked file outside the exclusions:
 - Search Console: a Domain property for `openagentkernel.ai` (verified by TXT, section 5), the new sitemap submitted.
   If a property for `kernel.yaala.ai` exists, a Change of Address is tried, and the result is noted.
 - Google Analytics: the data stream URL becomes `https://openagentkernel.ai`.
-- Blog post (third pull request, `docs: announce the move to openagentkernel.ai (#1031)`): a short post about the new
-  home and what users change (chart and Terraform coordinates), with a PNG banner from `branding/blog-banner/`
-  (`scripts/sync_blogs/check_images.py` rejects SVG).
+- Blog post (third pull request, `docs: announce the new name and home of Open Agent Kernel (#1031)`): a short post
+  that announces the name Open Agent Kernel together with the new home, and says what users change (the chart and
+  Terraform coordinates and their git remote). It is published at `/blog/agent-kernel-is-now-open-agent-kernel` and
+  names only the new addresses, so `scripts/legacy_references.py` checks it like any other file. Its PNG banner is
+  a page of its own, rendered with `branding/blog-banner/render.mjs --page` and not listed in `banners.json`
+  (`scripts/sync_blogs/check_images.py` rejects SVG). Changed on 2026-12-14 from a post about the move only, with a
+  banner from the template.
 
 ### 16. Cleanup (phase 3, and the next release)
 
@@ -498,8 +550,8 @@ Mechanical replacements, applied to every tracked file outside the exclusions:
 | `.github/workflows/code-quality.yml` | A, B | runs the new script tests |
 | Every file with an old reference (section 13) | B | rewritten |
 | `scripts/legacy_references.py` (new), `code-quality.yml` | B | guard |
-| `scripts/update_terraform_versions.py`, `scripts/update_chart_versions.py`, `scripts/sync_blogs/*` | B | new coordinates |
-| `docs/blog/<date>-oak-moves-home.md` (new) | C | announcement |
+| `scripts/update_terraform_versions.py`, `scripts/update_chart_versions.py`, `scripts/sync_blogs/*`, `scripts/deploy/inject_dependencies.py` | B | new coordinates |
+| `docs/blog/<date>-oak-moves-home.md`, `docs/static/img/blog/oak-moves-home-banner.png` (new) | C | announcement and its banner |
 
 Verified unchanged: `dependency-update-copilot.yml` and `test-trusted-pr.yaml` mint App tokens without `owner`, so
 they follow the repository by default. `deploy-docs.yml` needs no domain setting, because Pages reads the custom
@@ -583,11 +635,13 @@ New and changed tests, in the style of the existing script tests (plain `test_*`
   - also: a path a URL cannot hold raw is percent-encoded and HTML-escaped; a feed without entries gets the
     announcement before its closing tag, and one with neither is refused; the summary counts each kind of file; an
     output directory with files in it, or inside the build, is refused
-- `scripts/test_legacy_references.py` (new): each pattern is found in a sample line; excluded paths and
-  `www.yaalalabs.com` are not reported; the exit code is 1 with hits and 0 without.
+- `scripts/test_legacy_references.py` (new): each pattern is found in a sample line; the new locations and
+  `www.yaalalabs.com` are not reported; excluded, binary and missing files are skipped; the exit code is 1 with
+  hits and 0 without; `tracked_files()` lists what `git ls-files` lists.
 - `scripts/test_update_terraform_versions.py`: fixtures use `open-agent-kernel/ak-*`;
-  `test_skip_non_yaalalabs_modules` becomes `test_skip_other_namespaces` and also asserts that `yaalalabs/ak-*`
-  sources are left alone; `test_update_app_terraform_io` uses the new namespace.
+  `test_skip_non_yaalalabs_modules` becomes `test_skip_other_namespaces` and also asserts that a module from
+  another namespace (`other-org/ak-common/aws`) is left alone, since a `yaalalabs/ak-*` fixture would trip the guard;
+  `test_update_app_terraform_io` uses the new namespace.
 - `scripts/test_update_chart_versions.py:11`: `CHART` uses the new registry.
 - Board item move: no unit test, since it runs once. It is rehearsed before the window (plan, iteration 7): a second
   `copyProjectV2` of the old board, the script run into it, its check passing, then the rehearsal board deleted.

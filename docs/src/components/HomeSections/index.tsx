@@ -292,7 +292,7 @@ export function ClosingPanel(): JSX.Element {
             </Link>
             <Link
               className="ak-btn ak-btn--secondary"
-              to="https://github.com/yaalalabs/agent-kernel"
+              to="https://github.com/open-agent-kernel/agent-kernel"
               target="_blank"
               rel="noopener noreferrer"
             >
