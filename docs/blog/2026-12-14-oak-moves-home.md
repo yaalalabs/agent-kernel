@@ -1,10 +1,10 @@
 ---
-slug: /oak-moves-home
+slug: /agent-kernel-is-now-open-agent-kernel
 title: "Agent Kernel Is Now Open Agent Kernel"
 authors: [amitha]
-tags: [announcement, opensource, helm, terraform]
+tags: [agent-kernel, announcement, opensource, helm, terraform]
 image: /img/blog/oak-moves-home-banner.png
-description: "Agent Kernel is now Open Agent Kernel (OAK), with a home of its own at openagentkernel.ai and in the open-agent-kernel GitHub organization. The code, the license and your setup stay the same."
+description: "Agent Kernel is now Open Agent Kernel (OAK), with a home of its own at openagentkernel.ai and in the open-agent-kernel GitHub organization. The code and the license stay the same, and everything you built on it keeps running."
 ---
 
 # Agent Kernel Is Now Open Agent Kernel
@@ -27,7 +27,7 @@ OAK is the open-source runtime for scalable, compliant AI agents. You build agen
 
 - **Open source.** The code is on GitHub under the Apache 2.0 license.
 - **Open to your framework.** OAK runs agents written with the OpenAI Agents SDK, LangGraph, CrewAI, Google ADK and others, without asking you to rewrite them.
-- **Open to your stack.** Session memory, guardrails, tracing, messaging channels, identity, authorization and code sandboxes are each a list to choose from: Redis or DynamoDB for sessions, Langfuse or Logfire for tracing, Slack or WhatsApp for messaging, Cognito or Entra for identity, Casbin or OpenFGA for authorization, Docker or Kubernetes for sandboxes, and more. If your choice is not on the list, bring your own and name it in the configuration.
+- **Open to your stack.** Session memory, guardrails, tracing, messaging channels, identity and code sandboxes are each a list to choose from: Redis or DynamoDB for sessions, Langfuse or Logfire for tracing, Slack or WhatsApp for messaging, Cognito or Entra for identity, Docker or Kubernetes for sandboxes, and more. If your choice is not on the list, bring your own and name it in the configuration.
 - **Open to your cloud.** The same agent runs on AWS, Azure, GCP or your own Kubernetes cluster.
 
 ## A Home of Its Own

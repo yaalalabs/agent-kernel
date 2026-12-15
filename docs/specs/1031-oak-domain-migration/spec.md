@@ -4,7 +4,7 @@ How the move in `design.md` is carried out: the settings to make, the commands t
 repository. Three kinds of work are involved. Settings in GitHub, AWS Route 53, Google Workspace, PyPI and the cloud
 accounts are made by hand in the order of `plan.md`. Repository changes ship in two pull requests: PR A in phase 1
 (this spec set, workflows that no longer name the owner, a bot identity action, and the redirect site generator
-with its tests) and PR B in the cutover window (every reference rewritten). A third, small pull request in phase 3 announces the move on the blog.
+with its tests) and PR B in the cutover window (every reference rewritten). A third, small pull request in phase 3 announces the new name and the new home on the blog.
 
 Evidence below was checked on 2026-12-01 against `develop` at `d54e8ba36`. The site file layout comes from the
 `github-pages` artifact of the last successful `deploy-docs.yml` run: 234 MB, 1,269 HTML files.
@@ -516,9 +516,13 @@ Mechanical replacements, applied to every tracked file outside the exclusions:
 - Search Console: a Domain property for `openagentkernel.ai` (verified by TXT, section 5), the new sitemap submitted.
   If a property for `kernel.yaala.ai` exists, a Change of Address is tried, and the result is noted.
 - Google Analytics: the data stream URL becomes `https://openagentkernel.ai`.
-- Blog post (third pull request, `docs: announce the move to openagentkernel.ai (#1031)`): a short post about the new
-  home and what users change (chart and Terraform coordinates), with a PNG banner from `branding/blog-banner/`
-  (`scripts/sync_blogs/check_images.py` rejects SVG).
+- Blog post (third pull request, `docs: announce the new name and home of Open Agent Kernel (#1031)`): a short post
+  that announces the name Open Agent Kernel together with the new home, and says what users change (the chart and
+  Terraform coordinates and their git remote). It is published at `/blog/agent-kernel-is-now-open-agent-kernel` and
+  names only the new addresses, so `scripts/legacy_references.py` checks it like any other file. Its PNG banner is
+  a page of its own, rendered with `branding/blog-banner/render.mjs --page` and not listed in `banners.json`
+  (`scripts/sync_blogs/check_images.py` rejects SVG). Changed on 2026-12-14 from a post about the move only, with a
+  banner from the template.
 
 ### 16. Cleanup (phase 3, and the next release)
 
@@ -547,7 +551,7 @@ Mechanical replacements, applied to every tracked file outside the exclusions:
 | Every file with an old reference (section 13) | B | rewritten |
 | `scripts/legacy_references.py` (new), `code-quality.yml` | B | guard |
 | `scripts/update_terraform_versions.py`, `scripts/update_chart_versions.py`, `scripts/sync_blogs/*`, `scripts/deploy/inject_dependencies.py` | B | new coordinates |
-| `docs/blog/<date>-oak-moves-home.md` (new) | C | announcement |
+| `docs/blog/<date>-oak-moves-home.md`, `docs/static/img/blog/oak-moves-home-banner.png` (new) | C | announcement and its banner |
 
 Verified unchanged: `dependency-update-copilot.yml` and `test-trusted-pr.yaml` mint App tokens without `owner`, so
 they follow the repository by default. `deploy-docs.yml` needs no domain setting, because Pages reads the custom
