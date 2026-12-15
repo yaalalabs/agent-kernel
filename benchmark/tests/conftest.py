@@ -18,6 +18,7 @@ def fast_config() -> BenchConfig:
                 "cooldown_poll_interval_s": 0.05,
                 "throughput_latency_window_s": 0.1,
                 "client_timeout_s": 1,
+                "after_all_steps_wait_s": 0,
             },
             "steady_traffic": {"min_send_interval_s": 0.1, "max_send_interval_s": 0.2, "load_time_s": 0.5},
             "fetchers": {"default": {"poll_interval_s": 0.05}},
