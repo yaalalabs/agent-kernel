@@ -589,9 +589,10 @@ What a run **actually cost**, read from the cloud's bill (on AWS, for the whole 
   `BaseFetcher[CostInfo]` like every other fetcher, one per cloud (AWS: `CostExplorerCostFetcher`). `CostInfo` = rows
   of `CostItem(period_start, period_end, service, usd, metric)`; empty where a platform has no bill, and the cost
   columns stay blank.
-- **Where it runs is the host's choice:** a platform whose bill can be read per step puts it in `after_step` (each
-  step folder then gets its own `cost.csv`); AWS puts it in `after_teardown`, which the optional `post-run` command
-  runs, for (deploy start, teardown end).
+- **Where it runs is the host's choice:** `CostFetcher.per_step = False` (the bill belongs to the whole run), so the
+  step lists refuse it; a platform whose bill can be read per step sets `per_step = True` on its fetcher and puts it in
+  `after_all_steps` (each step folder then gets its own `cost.<fetcher>.csv`); AWS puts it in `after_teardown`, which
+  the optional `post-run` command runs, for (deploy start, teardown end).
 - **Shared code:** the family's `store()` writes the cost CSV; the shared report code draws the cost graph. Neither
   calls a cloud API.
 - Adding a cloud = its cost fetcher.
@@ -603,7 +604,7 @@ The billed cost is AWS Cost Explorer `GetCostAndUsage` filtered by the run tag, 
 
 - **One tag value per host × mode** (decided 2026-11-04, PR #893 review; message type added 2026-11-05, dropped
   2026-12-12 when the mode became one `execution.mode` name, #1081): `<run-id>-<host>-<mode>`, e.g.
-  `<run-id>-lambda-websocket`. Each host × mode has its own deployment, so its `cost.csv` holds only that
+  `<run-id>-lambda-websocket`. Each host × mode has its own deployment, so its `cost.<fetcher>.csv` holds only that
   deployment's bill, never another host's or mode's.
 
 - **Metric: `UnblendedCost`** (decided 2026-11-02): the usage at the rate AWS charged, **without discounts and
@@ -631,7 +632,7 @@ The billed cost is AWS Cost Explorer `GetCostAndUsage` filtered by the run tag, 
   midnight). Hourly isn't used.
 - Shared or long-lived resources (e.g. a NAT gateway) can be tagged, but if they're shared across runs or used by
   other things, their cost must be listed as a fixed allocation instead.
-- **Output:** `cost.csv` per host × mode: the billed cost per service and in total, the metric name and
+- **Output:** `cost.<fetcher>.csv` per host × mode: the billed cost per service and in total, the metric name and
   the dates covered.
 - With the mock agent, the cost covers **AK infrastructure only**; LLM token costs are excluded.
 

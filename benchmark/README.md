@@ -100,7 +100,7 @@ The stages of a benchmark run, and the command that runs each (`run` chains 0–
    ├─ 4.1 each step: per-request.csv and per-time-window.csv built from client-requests.csv, step-metadata.json
    │      and the raw fetcher files in its folder (replaced on every plot, so late data fills in), then its graphs
    │      (a step folder from before plot built them is drawn from its CSVs; one without its files is skipped)
-   └─ 4.2 cost graph (only if cost.aws.cost_explorer.csv exists); no built-in graph reads the stage 3.3 data yet
+   └─ 4.2 cost graph (only if a cost.<fetcher>.csv exists, e.g. cost.aws.cost_explorer.csv); no built-in graph reads the stage 3.3 data yet
 
 5. Finish
    ▶ ak-bench finish --deployment D      (warns about steps after-all-steps hasn't read yet, then tears down anyway)

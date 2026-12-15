@@ -465,9 +465,9 @@ change to AK itself is a `TRACE` log level with per-stage trace points on the re
   `BaseFetcher[CostInfo]` like every other fetcher (`fetch(run, deployment, start, end) -> CostInfo`, `store()`
   writes `cost.<fetcher>.csv`). `CostInfo` = rows of `CostItem(period_start, period_end, service, usd, metric)`; empty where a
   platform has no bill.
-  - Where it runs is the host's choice. A platform whose bill can be read per step can put it in `after_step` (each
-    step folder then gets its own `cost.<fetcher>.csv`). AWS puts it in `after_teardown`, run by `post-run`, for (deploy start,
-    teardown end).
+  - Where it runs is the host's choice. A platform whose bill can be read per step can set `per_step = True` on its
+    cost fetcher and put it in `after_all_steps` (each step folder then gets its own `cost.<fetcher>.csv`). AWS puts it
+    in `after_teardown`, run by `post-run`, for (deploy start, teardown end).
   - Cost Explorer still has the charges of resources that were torn down, with the tags they had while running (the
     tag is recorded with the usage), so reading after teardown works; confirmed on the first run (R7).
 - **AWS: `CostExplorerCostFetcher`, one number per run:**
@@ -1255,7 +1255,8 @@ flowchart TD
   to it.
 - Per host × mode: `run-metadata.json`, `state.json` (the deployment and what has run on it, read by
   the separate commands), `cost.<fetcher>.csv` (AWS: whole-run billed cost by service, written by
-  `post-run`). A host whose cost fetcher is in `after_step` writes a `cost.<fetcher>.csv` per step instead.
+  `post-run`). A host whose cost fetcher is per-step (`per_step = True`, in
+  `after_all_steps`) writes a `cost.<fetcher>.csv` per step instead.
 - Per test type: its step folders (no `summary.csv` or `graphs/` yet: see
   [Later](#later-summary-csv-and-graphs-comparing-the-steps)).
 - Per step:

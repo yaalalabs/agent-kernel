@@ -56,7 +56,7 @@ def test_ecs_lists_match_the_design():
 
 
 def test_lambda_post_run_draws_only_the_cost_graph(tmp_path):
-    (tmp_path / "cost.csv").write_text(
+    (tmp_path / "cost.aws.cost_explorer.csv").write_text(
         "period_start,period_end,service,usd,metric,fetcher\n"
         "2026-11-24T00:00:00.000Z,2026-11-25T00:00:00.000Z,AWS Lambda,1.25,UnblendedCost,aws.cost_explorer\n"
     )
