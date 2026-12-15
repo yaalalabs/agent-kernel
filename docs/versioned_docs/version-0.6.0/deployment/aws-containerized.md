@@ -35,11 +35,11 @@ graph TB
 
 ## Deployment
 
-Refer to [example ECS implementation](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/crewai) which leverages Agent Kernel's [terraform module](https://registry.terraform.io/modules/yaalalabs/ak-containerized/aws) for ECS deployment.
+Refer to [example ECS implementation](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/crewai) which leverages Agent Kernel's [terraform module](https://registry.terraform.io/modules/open-agent-kernel/ak-containerized/aws) for ECS deployment.
 
 ### Deployment Package Options
 
-The `yaalalabs/ak-containerized/aws` module supports two artifact sources:
+The `open-agent-kernel/ak-containerized/aws` module supports two artifact sources:
 
 | Option | Variable | Description |
 |---|---|---|
@@ -48,7 +48,7 @@ The `yaalalabs/ak-containerized/aws` module supports two artifact sources:
 
 Exactly one of `package_path` or `ecr_image_uri` must be set.
 
-The pre-built ECR image pattern is recommended for production: build and push the image in CI/CD, then run `terraform apply` referencing the pushed URI. See [examples/aws-containerized/openai-dynamodb](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-dynamodb) for a complete example.
+The pre-built ECR image pattern is recommended for production: build and push the image in CI/CD, then run `terraform apply` referencing the pushed URI. See [examples/aws-containerized/openai-dynamodb](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-dynamodb) for a complete example.
 
 ## Advantages
 
@@ -271,7 +271,7 @@ Agent Kernel provides a health endpoint:
 
 ## Application Endpoints
 
-Users can expose their own API endpoints alongside the Agent Kernel endpoints without having to do any custom implementation. Refer to [example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/crewai).
+Users can expose their own API endpoints alongside the Agent Kernel endpoints without having to do any custom implementation. Refer to [example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/crewai).
 
 ## Authentication
 
@@ -283,7 +283,7 @@ You can configure environment variables in your Terraform configuration like sho
 
 ```hcl
 module "container_app" {
-  source = "yaalalabs/ak-containerized/aws"
+  source = "open-agent-kernel/ak-containerized/aws"
   
   # ... other configuration ...
   
@@ -326,7 +326,7 @@ RESTAPI.add_auth_handlers(auth_validators=[CustomAuthValidator()])
 
 ### Example Implementation
 
-See [examples/aws-containerized/crewai-auth](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/crewai-auth) for a complete authentication example.
+See [examples/aws-containerized/crewai-auth](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/crewai-auth) for a complete authentication example.
 
 
 ## Best Practices
@@ -344,4 +344,4 @@ See [examples/aws-containerized/crewai-auth](https://github.com/yaalalabs/agent-
 
 ## Example Deployment
 
-See [examples/aws-containerized](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized)
+See [examples/aws-containerized](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized)

@@ -18,9 +18,9 @@ swapping the configuration file.
 | Auth0 | `oidc` | [`config.auth0.yaml`](config.auth0.yaml), below; also [`aws-serverless/openai-auth`](../../../aws-serverless/openai-auth) |
 | Okta | `oidc` | [`config.okta.yaml`](config.okta.yaml), below |
 | Any other OpenID Connect issuer | `oidc` | The same block with that issuer's values |
-| Amazon Cognito | `cognito` | [Identity and access: Amazon Cognito](https://kernel.yaala.ai/docs/advanced/identity-and-access#amazon-cognito-cognito) |
-| Microsoft Entra ID | `entra` | [Identity and access: Microsoft Entra ID](https://kernel.yaala.ai/docs/advanced/identity-and-access#microsoft-entra-id-entra) |
-| Firebase Authentication | `firebase` | [Identity and access: Firebase Authentication](https://kernel.yaala.ai/docs/advanced/identity-and-access#firebase-authentication-firebase) |
+| Amazon Cognito | `cognito` | [Identity and access: Amazon Cognito](https://openagentkernel.ai/docs/advanced/identity-and-access#amazon-cognito-cognito) |
+| Microsoft Entra ID | `entra` | [Identity and access: Microsoft Entra ID](https://openagentkernel.ai/docs/advanced/identity-and-access#microsoft-entra-id-entra) |
+| Firebase Authentication | `firebase` | [Identity and access: Firebase Authentication](https://openagentkernel.ai/docs/advanced/identity-and-access#firebase-authentication-firebase) |
 | Static credentials (development, tests, services) | `static` | [`../principal-in-tools`](../principal-in-tools) |
 | A provider of your own | a dotted path | [`../custom-provider`](../custom-provider) |
 

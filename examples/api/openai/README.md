@@ -9,7 +9,7 @@ Example also demonstrates how to optionally add a custom route and custom middle
 context passed to the agent.
 
 Chat execution runs on OAK's **queue-mode pipeline**
-([#495](https://github.com/yaalalabs/agent-kernel/issues/495)): every request flows
+([#495](https://github.com/open-agent-kernel/agent-kernel/issues/495)): every request flows
 
 ```
 REST API (Request Handler) → Input Queue → Agent Runner → Output Queue → Response Handler

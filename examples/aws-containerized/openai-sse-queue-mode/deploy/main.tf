@@ -1,6 +1,6 @@
 # OpenAI Agents over SSE, queue-based token streaming — see ../README.md
 module "containerized_agents" {
-  source  = "yaalalabs/ak-containerized/aws"
+  source  = "open-agent-kernel/ak-containerized/aws"
   version = "0.10.2"
 
   providers = { aws = aws, docker = docker }

@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.12,<3.14"
 license = { text = "Apache-2.0" }
 authors = [
-    { name = "Open Agent Kernel", email = "agentkernel@yaalalabs.com" }
+    { name = "Open Agent Kernel", email = "hello@openagentkernel.ai" }
 ]
 dependencies = [
     "pydantic>=2.11.7,<3.0.0",
@@ -20,11 +20,11 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://kernel.yaala.ai"
-Documentation = "https://kernel.yaala.ai/docs"
-Repository = "https://github.com/yaalalabs/agent-kernel"
-Changelog = "https://github.com/yaalalabs/agent-kernel/blob/develop/CHANGELOG.md"
-Issues = "https://github.com/yaalalabs/agent-kernel/issues"
+Homepage = "https://openagentkernel.ai"
+Documentation = "https://openagentkernel.ai/docs"
+Repository = "https://github.com/open-agent-kernel/agent-kernel"
+Changelog = "https://github.com/open-agent-kernel/agent-kernel/blob/develop/CHANGELOG.md"
+Issues = "https://github.com/open-agent-kernel/agent-kernel/issues"
 
 [project.optional-dependencies]
 auth = [

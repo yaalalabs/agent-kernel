@@ -86,4 +86,4 @@ The tests start `app.py` themselves, with their own credential values, and asser
 catalog for each caller, a run by alice, `refund` never running, bob's `404` for `billing`, the anonymous
 caller's `404` and empty catalog, and a refused token's `401`. `OPENAI_API_KEY` must be exported. No service is needed.
 
-See [Identity and access](https://kernel.yaala.ai/docs/advanced/identity-and-access) for every setting.
+See [Identity and access](https://openagentkernel.ai/docs/advanced/identity-and-access) for every setting.

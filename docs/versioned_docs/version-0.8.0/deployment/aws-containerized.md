@@ -63,7 +63,7 @@ if __name__ == "__main__":
 
 ## Deployment
 
-Refer to [example ECS implementation](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/crewai) which leverages Agent Kernel's [terraform module](https://registry.terraform.io/modules/yaalalabs/ak-containerized/aws) for ECS deployment.
+Refer to [example ECS implementation](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/crewai) which leverages Agent Kernel's [terraform module](https://registry.terraform.io/modules/open-agent-kernel/ak-containerized/aws) for ECS deployment.
 
 The module is provider-agnostic — it does not configure the `aws`/`docker` providers itself, so your root `main.tf` must configure them and pass them into the module explicitly:
 
@@ -85,7 +85,7 @@ provider "docker" {
 }
 
 module "containerized_agents" {
-  source    = "yaalalabs/ak-containerized/aws"
+  source    = "open-agent-kernel/ak-containerized/aws"
   version   = "0.8.0"
   providers = { aws = aws, docker = docker }
 
@@ -93,7 +93,7 @@ module "containerized_agents" {
 }
 ```
 
-See the [ak-aws/containerized module docs](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-aws/containerized#providers) for details.
+See the [ak-aws/containerized module docs](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-aws/containerized#providers) for details.
 
 ## Scalable Queue Mode
 
@@ -203,7 +203,7 @@ if __name__ == "__main__":
 
 ### Terraform
 
-Enable queue mode in the `yaalalabs/ak-containerized/aws` module:
+Enable queue mode in the `open-agent-kernel/ak-containerized/aws` module:
 
 ```hcl
 queue_mode = true
@@ -238,7 +238,7 @@ scaling_config = {
 }
 ```
 
-For the full example see [examples/aws-containerized/openai-dynamodb-scalable](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-dynamodb-scalable).
+For the full example see [examples/aws-containerized/openai-dynamodb-scalable](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-dynamodb-scalable).
 
 For queue mode internals see [Queue Mode Guide](../advanced/queue-mode-guide.md).
 
@@ -470,7 +470,7 @@ Agent Kernel provides a health endpoint:
 
 ## Application Endpoints
 
-Users can expose their own API endpoints alongside the Agent Kernel endpoints without having to do any custom implementation. Refer to [example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/crewai).
+Users can expose their own API endpoints alongside the Agent Kernel endpoints without having to do any custom implementation. Refer to [example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/crewai).
 
 ## Authentication
 
@@ -482,7 +482,7 @@ You can configure environment variables in your Terraform configuration like sho
 
 ```hcl
 module "container_app" {
-  source = "yaalalabs/ak-containerized/aws"
+  source = "open-agent-kernel/ak-containerized/aws"
   
   # ... other configuration ...
   
@@ -525,7 +525,7 @@ RESTAPI.add_auth_handlers(auth_validators=[CustomAuthValidator()])
 
 ### Example Implementation
 
-See [examples/aws-containerized/crewai-auth](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/crewai-auth) for a complete authentication example.
+See [examples/aws-containerized/crewai-auth](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/crewai-auth) for a complete authentication example.
 
 
 ## Best Practices
@@ -543,4 +543,4 @@ See [examples/aws-containerized/crewai-auth](https://github.com/yaalalabs/agent-
 
 ## Example Deployment
 
-See [examples/aws-containerized](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized)
+See [examples/aws-containerized](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized)

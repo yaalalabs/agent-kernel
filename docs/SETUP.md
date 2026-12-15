@@ -57,7 +57,7 @@ The workflow is configured in `.github/workflows/deploy-docs.yml`
 After deployment (takes ~2-5 minutes), website will be available at:
 
 ```
-https://kernel.yaala.ai/
+https://openagentkernel.ai/
 ```
 
 ## 🎨 Customization

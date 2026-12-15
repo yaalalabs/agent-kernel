@@ -29,7 +29,7 @@ Perfect for serverless architectures, Lambda functions requiring VPC access, Red
 
 ```hcl
 module "vpc" {
-  source = "yaalalabs/ak-common/aws//modules/vpc"
+  source = "open-agent-kernel/ak-common/aws//modules/vpc"
 
   vpc_cidr             = "10.0.0.0/16"
   public_subnet_cidrs  = ["10.0.1.0/24", "10.0.2.0/24"]
@@ -47,7 +47,7 @@ module "vpc" {
 
 ```hcl
 module "vpc" {
-  source = "yaalalabs/ak-common/aws//modules/vpc"
+  source = "open-agent-kernel/ak-common/aws//modules/vpc"
 
   vpc_cidr             = "10.0.0.0/16"
   public_subnet_cidrs  = ["10.0.1.0/24", "10.0.2.0/24"]
@@ -68,7 +68,7 @@ resource "aws_lambda_function" "api" {
 
 # Redis cluster in private subnets
 module "redis" {
-  source = "yaalalabs/ak-common/aws//modules/redis"
+  source = "open-agent-kernel/ak-common/aws//modules/redis"
 
   prefix        = "myapp-prod"
   vpc_id        = module.vpc.vpc_id
@@ -81,7 +81,7 @@ module "redis" {
 ```hcl
 # US-West-2 VPC
 module "vpc_us_west" {
-  source = "yaalalabs/ak-common/aws//modules/vpc"
+  source = "open-agent-kernel/ak-common/aws//modules/vpc"
 
   vpc_cidr             = "10.0.0.0/16"
   public_subnet_cidrs  = ["10.0.1.0/24", "10.0.2.0/24"]
@@ -95,7 +95,7 @@ module "vpc_us_west" {
 
 # EU-West-1 VPC
 module "vpc_eu_west" {
-  source = "yaalalabs/ak-common/aws//modules/vpc"
+  source = "open-agent-kernel/ak-common/aws//modules/vpc"
 
   vpc_cidr             = "10.1.0.0/16"
   public_subnet_cidrs  = ["10.1.1.0/24", "10.1.2.0/24"]
@@ -262,7 +262,7 @@ For production environments, consider deploying NAT Gateways in multiple AZs:
 
 ```hcl
 module "vpc" {
-  source = "yaalalabs/ak-common/aws//modules/vpc"
+  source = "open-agent-kernel/ak-common/aws//modules/vpc"
   
   prefix        = "myapp-prod"
 }

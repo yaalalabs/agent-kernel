@@ -139,4 +139,4 @@ the pipeline terminates it. It skips itself when Docker or `OPENAI_API_KEY` is m
 This stack is deliberately not production shaped: one server, no clustering, ephemeral storage. A
 real deployment runs a 3-node cluster with streams and consumers at `replicas: 3`, from the official
 `nats` Helm chart. See the
-[Queue Mode Guide](https://kernel.yaala.ai/docs/advanced/queue-mode-guide) for the full picture.
+[Queue Mode Guide](https://openagentkernel.ai/docs/advanced/queue-mode-guide) for the full picture.

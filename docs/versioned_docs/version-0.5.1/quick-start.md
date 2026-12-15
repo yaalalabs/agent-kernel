@@ -502,7 +502,7 @@ Explore more examples in our [Examples](./examples/basic-agent) section:
 - [Basic Single Agent](./examples/basic-agent)
 - [Multi-Agent System](./examples/multi-agent)
 
-Example snippets can be found [here](https://github.com/yaalalabs/agent-kernel/tree/develop/examples).
+Example snippets can be found [here](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples).
 
 ## Troubleshooting
 
@@ -546,4 +546,4 @@ pip install agentkernel[your-framework]
 
 ---
 
-**Need help?** Check out our [GitHub Issues](https://github.com/yaalalabs/agent-kernel/issues) or open a discussion!
+**Need help?** Check out our [GitHub Issues](https://github.com/open-agent-kernel/agent-kernel/issues) or open a discussion!

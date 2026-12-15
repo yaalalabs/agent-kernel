@@ -66,7 +66,7 @@ provider "azurerm" {
 }
 
 module "python_api" {
-  source    = "yaalalabs/ak-serverless/azurerm"
+  source    = "open-agent-kernel/ak-serverless/azurerm"
   version   = "0.8.1"
   providers = { azurerm = azurerm }
 
@@ -80,7 +80,7 @@ module "python_api" {
 
 ```hcl
 module "python_api" {
-  source    = "yaalalabs/ak-serverless/azurerm"
+  source    = "open-agent-kernel/ak-serverless/azurerm"
   providers = { azurerm = azurerm }
 
   region               = "centralus"
@@ -138,7 +138,7 @@ output "function_app_url" {
 
 ```hcl
 module "nodejs_api" {
-  source = "yaalalabs/ak-serverless/azurerm"
+  source = "open-agent-kernel/ak-serverless/azurerm"
 
   region               = "centralus"
   resource_group_name  = "myapp-prod-rg"
@@ -179,7 +179,7 @@ module "nodejs_api" {
 
 ```hcl
 module "serverless_api_redis" {
-  source = "yaalalabs/ak-serverless/azurerm"
+  source = "open-agent-kernel/ak-serverless/azurerm"
 
   region               = "centralus"
   resource_group_name  = "myapp-prod-rg"
@@ -220,7 +220,7 @@ module "serverless_api_redis" {
 
 ```hcl
 module "serverless_api_cosmosdb" {
-  source = "yaalalabs/ak-serverless/azurerm"
+  source = "open-agent-kernel/ak-serverless/azurerm"
 
   region               = "centralus"
   resource_group_name  = "myapp-prod-rg"
@@ -267,7 +267,7 @@ module "serverless_api_cosmosdb" {
 
 ```hcl
 module "production_api" {
-  source = "yaalalabs/ak-serverless/azurerm"
+  source = "open-agent-kernel/ak-serverless/azurerm"
 
   region               = "centralus"
   resource_group_name  = "enterprise-prod-rg"

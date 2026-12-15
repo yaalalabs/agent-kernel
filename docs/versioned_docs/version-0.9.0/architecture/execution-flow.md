@@ -207,7 +207,7 @@ must therefore test for the key rather than assume every non-terminal frame has 
 ## The Queue Pipeline Abstraction
 
 Chat execution is one fixed abstraction with pluggable edges
-([#495](https://github.com/yaalalabs/agent-kernel/issues/495)). The **five logical components
+([#495](https://github.com/open-agent-kernel/agent-kernel/issues/495)). The **five logical components
 and the message envelope between them never change**; what varies by configuration is the queue
 transport underneath, the reply delivery path, and how the components map onto processes:
 
@@ -303,7 +303,7 @@ sequenceDiagram
   delivered so the caller never hangs. Duplicate `request_id`s are dropped within the dedup window.
 - Surfaces mounted with explicit handlers (the thread handler, messaging integrations, custom
   handlers) do not enqueue: they keep their direct inline execution.
-- Try it: [`examples/api/openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/openai)
+- Try it: [`examples/api/openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/openai)
   walks all three modes with curl.
 
 ## Queue-Based Flow (AWS)

@@ -105,7 +105,7 @@ One to three sentences of Markdown:
 
 - say what changed in the user's terms (config key, API field, CLI flag, class, deployment target),
   not how it was built
-- link the docs page when there is one: `https://kernel.yaala.ai/docs/<path>` (the path under
+- link the docs page when there is one: `https://openagentkernel.ai/docs/<path>` (the path under
   `docs/docs/` without `.md`, unless the page's frontmatter sets `slug` or `id`); check the page
   exists
 - `breaking`: say what to change, starting "To migrate, ..."
@@ -118,7 +118,7 @@ Good:
 ```markdown
 Defer a chat to a later time or a cron cadence with a `schedule` block on the chat request, and
 list, pause or cancel schedules through `/api/v1/schedules`. See
-[Scheduling](https://kernel.yaala.ai/docs/advanced/scheduling).
+[Scheduling](https://openagentkernel.ai/docs/advanced/scheduling).
 ```
 
 Not good: "Refactor ScheduleManager to use the new TaskStore abstraction (#629)": internal, and

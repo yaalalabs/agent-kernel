@@ -90,7 +90,7 @@ locals {
 }
 
 module "vpc" {
-  source               = "yaalalabs/ak-common/aws//modules/vpc"
+  source               = "open-agent-kernel/ak-common/aws//modules/vpc"
   version              = "0.10.2"
   count                = var.vpc_id == null ? 1 : 0
   vpc_cidr             = var.vpc_cidr
@@ -110,7 +110,7 @@ check "sse_requires_streaming_response_store" {
 }
 
 module "redis" {
-  source     = "yaalalabs/ak-common/aws//modules/redis"
+  source     = "open-agent-kernel/ak-common/aws//modules/redis"
   version    = "0.10.2"
   count      = var.create_redis_cluster == true ? 1 : 0
   prefix     = var.prefix
@@ -120,7 +120,7 @@ module "redis" {
 }
 
 module "valkey" {
-  source     = "yaalalabs/ak-common/aws//modules/valkey"
+  source     = "open-agent-kernel/ak-common/aws//modules/valkey"
   version    = "0.10.2"
   count      = var.create_valkey_cluster == true ? 1 : 0
   prefix     = var.prefix
@@ -131,7 +131,7 @@ module "valkey" {
 
 module "docker_image" {
   count       = 1
-  source      = "yaalalabs/ak-common/aws//modules/ecr"
+  source      = "open-agent-kernel/ak-common/aws//modules/ecr"
   version     = "0.10.2"
   prefix      = var.prefix
   source_path = var.rest_service.package_path
@@ -140,14 +140,14 @@ module "docker_image" {
 # Agent Runner Docker Image (optional - only if package_path is provided)
 module "agent_runner_docker_image" {
   count       = var.queue_mode && var.agent_runner.package_path != null ? 1 : 0
-  source      = "yaalalabs/ak-common/aws//modules/ecr"
+  source      = "open-agent-kernel/ak-common/aws//modules/ecr"
   version     = "0.10.2"
   prefix      = "${var.prefix}-runner"
   source_path = var.agent_runner.package_path
 }
 
 module "dynamodb_memory" {
-  source  = "yaalalabs/ak-common/aws//modules/dynamodb"
+  source  = "open-agent-kernel/ak-common/aws//modules/dynamodb"
   version = "0.10.2"
   count   = var.create_dynamodb_memory_table == true ? 1 : 0
   attributes = [
@@ -163,7 +163,7 @@ module "dynamodb_memory" {
 }
 
 module "dynamodb_thread" {
-  source  = "yaalalabs/ak-common/aws//modules/dynamodb"
+  source  = "open-agent-kernel/ak-common/aws//modules/dynamodb"
   version = "0.10.2"
   count   = var.create_dynamodb_thread_table == true ? 1 : 0
   attributes = [

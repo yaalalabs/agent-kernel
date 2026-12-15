@@ -2,14 +2,19 @@
 """
 Update Terraform module versions in .tf files.
 
-This script searches for Terraform module declarations that use yaalalabs/ak-* modules
-and updates their version to the specified version.
+This script searches for Terraform module declarations that use the OAK modules
+(open-agent-kernel/ak-*) and updates their version to the specified version.
 """
 
 import argparse
 import re
 from pathlib import Path
 from typing import List, Tuple
+
+# The Terraform registry namespace of the OAK modules.
+REGISTRY_NAMESPACE = "open-agent-kernel"
+# The source of an OAK module, with or without a registry host.
+OAK_SOURCE = rf'source\s*=\s*"(?:app\.terraform\.io/|registry\.terraform\.io/)?{REGISTRY_NAMESPACE}/ak-[^"]+"'
 
 
 def find_tf_files(directories: List[str], exclude_patterns: List[str] = None) -> List[Path]:
@@ -56,10 +61,9 @@ def update_terraform_versions(file_path: Path, new_version: str) -> Tuple[bool, 
         nonlocal update_count
         module_block = match.group(0)
         
-        # Check if this module uses a yaalalabs/ak-* source
-        source_pattern = r'source\s*=\s*"(?:app\.terraform\.io/|registry\.terraform\.io/)?yaalalabs/ak-[^"]+"'
-        if not re.search(source_pattern, module_block):
-            # Not a yaalalabs/ak-* module, return unchanged
+        # Check if this module uses an OAK module source
+        if not re.search(OAK_SOURCE, module_block):
+            # Not an OAK module, return unchanged
             return module_block
         
         # Check if this module has a version attribute
@@ -94,7 +98,7 @@ def update_terraform_versions(file_path: Path, new_version: str) -> Tuple[bool, 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Update Terraform module versions for yaalalabs/ak-* modules"
+        description="Update Terraform module versions for the OAK modules (open-agent-kernel/ak-*)"
     )
     parser.add_argument(
         "--version",
@@ -145,7 +149,7 @@ def main():
             with open(tf_file, 'r') as f:
                 content = f.read()
             pattern = re.compile(
-                r'source\s*=\s*"(?:app\.terraform\.io/|registry\.terraform\.io/)?yaalalabs/ak-[^"]+"\s*\n\s*\bversion\s*=\s*"[^"]+"',
+                OAK_SOURCE + r'\s*\n\s*\bversion\s*=\s*"[^"]+"',
                 re.MULTILINE
             )
             matches = pattern.findall(content)
@@ -168,7 +172,7 @@ def main():
         print(f"✅ Updated {total_updates} module versions in {total_modified} files")
     
     if total_modified == 0:
-        print("ℹ️  No yaalalabs/ak-* modules found to update")
+        print("ℹ️  No OAK modules (open-agent-kernel/ak-*) found to update")
 
 
 if __name__ == "__main__":

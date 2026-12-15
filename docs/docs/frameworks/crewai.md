@@ -163,6 +163,6 @@ The framework's own human-in-the-loop facility does not intersect what OAK wraps
 
 ## Example
 
-See [examples/cli/crewai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/crewai) for complete examples, and [examples/api/crewai-streaming](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/crewai-streaming) for token streaming over SSE.
+See [examples/cli/crewai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/crewai) for complete examples, and [examples/api/crewai-streaming](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/crewai-streaming) for token streaming over SSE.
 
-For per-agent native run options, see [examples/cli/crewai-run-options](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/crewai-run-options) (a `Crew` `step_callback` and `max_rpm`, with a deterministic `Run stats:` line on every reply).
+For per-agent native run options, see [examples/cli/crewai-run-options](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/crewai-run-options) (a `Crew` `step_callback` and `max_rpm`, with a deterministic `Run stats:` line on every reply).

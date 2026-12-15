@@ -80,7 +80,7 @@ reaches the sandbox created for its owner. A `per_call` profile would give every
 sandbox of its own, but would still leave the conversation open to anyone holding its id. The
 block's one grant gives everyone, the anonymous caller included, the `write` level the sandbox
 tools need, so it changes nothing else here. Narrow it to the callers who may use the agent; see
-[Identity and access](https://kernel.yaala.ai/docs/advanced/identity-and-access#sessions).
+[Identity and access](https://openagentkernel.ai/docs/advanced/identity-and-access#sessions).
 
 ## Why a demo provider
 
