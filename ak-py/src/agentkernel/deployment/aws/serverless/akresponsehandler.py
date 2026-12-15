@@ -161,6 +161,7 @@ class ResponseHandler(LambdaSQSConsumer):
         execution = AKConfig.get().execution
         if execution.is_websocket:
             message_type = LambdaWSHandler.MessageType.STREAM_CHUNK if execution.is_delta else LambdaWSHandler.MessageType.CHAT_RESPONSE
+            # before the send: after it, a slow send return logs it after the client already has the reply
             if traced:
                 cls._log.log(TRACE, "[%s] request_id=%s", TraceStage.RESPONSE_DELIVERED, request_id)
             cls._broadcast_via_websocket(record, message_type=message_type)

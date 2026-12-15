@@ -1,13 +1,14 @@
 from typing import ClassVar
 
 from ak_bench.errors import BenchConfigError
+from ak_bench.hosts import aws
 from ak_bench.hosts.host import Host
 
 
 class HostRegistry:
-    """Built-in hosts by name. ecs / lambda are added by the AWS issues."""
+    """Built-in hosts by name. ecs comes with #915."""
 
-    _BUILTINS: ClassVar[dict[str, Host]] = {}
+    _BUILTINS: ClassVar[dict[str, Host]] = {**aws.HOSTS}
 
     @classmethod
     def get(cls, name: str) -> Host:

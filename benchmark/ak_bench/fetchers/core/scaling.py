@@ -17,6 +17,8 @@ class CountSample:
 @dataclass
 class ScalingInfo:
     samples: list[CountSample] = field(default_factory=list)
+    # problems found in the source data (e.g. a log line without its pair), logged by the harness as errors, never stored
+    errors: list[str] = field(default_factory=list)
 
 
 class ScalingInfoFetcher(BaseFetcher[ScalingInfo]):
@@ -34,6 +36,9 @@ class ScalingInfoFetcher(BaseFetcher[ScalingInfo]):
             return False
         now_running = self._latest_running(now)
         return all(now_running.get(tier) == value for tier, value in self._latest_running(start).items())
+
+    def errors(self, result: ScalingInfo) -> list[str]:
+        return result.errors
 
     def has_value(self, result: ScalingInfo) -> bool:
         return any(sample.count_type == "running" for sample in result.samples)
