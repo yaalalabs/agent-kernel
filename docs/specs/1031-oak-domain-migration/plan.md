@@ -1,13 +1,14 @@
 # #1031: Move OAK to openagentkernel.ai and the open-agent-kernel GitHub organization: Implementation Plan
 
-Target: done by Tuesday 2026-12-22. Cutover window: Thursday 2026-12-17. Release freeze: from Friday
+Target: done by Tuesday 2026-12-22. Cutover window: Monday 2026-12-14. Release freeze: from Friday
 2026-12-11 (iteration 5), before the chart and module top-ups, to the end of the window. Section numbers refer to `spec.md`. The dates moved one week on 2026-12-09,
-when iterations 4 to 6 had not started.
+when iterations 4 to 6 had not started. On 2026-12-14 the cutover was brought forward from Thursday 2026-12-17 to
+that day, and phase 3 started with it.
 
 Each iteration ends with a check, and the next starts only after it passes. Results (record names, App ids, test
 messages, digests, timings) go into a checklist comment on #1031 as they happen.
 
-## Phase 1: Prepare (2026-12-01 to 2026-12-16)
+## Phase 1: Prepare (2026-12-01 to 2026-12-14)
 
 No user-visible change.
 
@@ -94,7 +95,7 @@ No user-visible change.
      registry imports new tags on its own (§8).
 - **Verify:** for each module the two version lists match, and `terraform init` at `0.10.2` succeeds (§8).
 
-## Iteration 7: Cutover preparation (from 2026-12-10, done by Wednesday 2026-12-16)
+## Iteration 7: Cutover preparation (from 2026-12-10, done on Monday 2026-12-14)
 
 - **Goal:** everything the window needs is ready and approved.
 - **Steps:**
@@ -116,7 +117,7 @@ No user-visible change.
 - **Verify:** PR B is green and approved; the generated site, served locally with `python3 -m http.server`, sends
   sample pages, a missing path and the feeds to the right targets; the rehearsal's board check shows no difference.
 
-## Phase 2: Cutover window (Thursday 2026-12-17)
+## Phase 2: Cutover window (Monday 2026-12-14)
 
 ## Iteration 8: Cutover
 
@@ -147,9 +148,9 @@ No user-visible change.
 - **Rollback:** before step 7, transfer back (§10); between steps 7 and 8, put `kernel.yaala.ai` back on
   `agent-kernel` (§12).
 
-## Phase 3: Pointers, announcement and cleanup (2026-12-18 to 2026-12-22)
+## Phase 3: Pointers, announcement and cleanup (2026-12-14 to 2026-12-22)
 
-## Iteration 9: Proofs (Friday 2026-12-18)
+## Iteration 9: Proofs (started Monday 2026-12-14)
 
 - **Goal:** the parts that only a real run can prove are proven.
 - **Steps:**
@@ -161,13 +162,13 @@ No user-visible change.
   4. The 18 DEV articles show the new canonical URL.
 - **Verify:** each result recorded on #1031.
 
-## Iteration 10: Pointers and announcement (Monday 2026-12-21)
+## Iteration 10: Pointers and announcement (started Monday 2026-12-14)
 
-- **Goal:** old locations point to new ones, and users hear about the move.
+- **Goal:** old locations point to new ones, and users hear about the new name and the move.
 - **Files:** `docs/blog/<date>-oak-moves-home.md` and its PNG banner (PR C).
 - **Steps:** moved notices and archiving for the nine old module repositories; external profiles; Search Console
-  sitemap and Change of Address attempt; Google Analytics stream URL; PR C `docs: announce the move to
-  openagentkernel.ai (#1031)`; Discord post (§15).
+  sitemap and Change of Address attempt; Google Analytics stream URL; PR C `docs: announce the new name and home
+  of Open Agent Kernel (#1031)`; Discord post (§15).
 - **Verify:** the old module repositories show as archived with the notice; the blog post is live and on DEV.
 
 ## Iteration 11: Cleanup (Tuesday 2026-12-22)
