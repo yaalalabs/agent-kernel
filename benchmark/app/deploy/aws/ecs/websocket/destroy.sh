@@ -13,6 +13,12 @@ export TF_VAR_openai_api_key="${OPENAI_API_KEY:-destroy-placeholder}"
 mkdir -p "$W/dist_rest_service" "$W/dist_agent_runner"
 
 tf_init
+# Nothing deployed (deploy stopped before apply): no cluster, so no Container Insights group to wait for
+if [ -z "$(terraform state list)" ]; then
+	echo "empty Terraform state: nothing to destroy"
+	rm -rf "$W"/dist_* "$W/terraform"
+	exit 0
+fi
 terraform destroy -input=false -auto-approve
 
 # ECS creates this group itself and can recreate it from buffered metrics after the cluster is gone (design DD6)
