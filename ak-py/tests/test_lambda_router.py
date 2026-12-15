@@ -142,6 +142,20 @@ def test_dispatch_follows_the_resource_api_gateway_selected_over_a_matching_conc
     assert router.dispatch(event, context=None) == (200, {"via": "template"})
 
 
+def test_dispatch_routes_a_template_deeper_than_three_segments(router, monkeypatch):
+    # A route of any depth reaches its handler: nothing in the router limits the segment count.
+    router.register("/a/b/c/{d}/e", method="GET")(lambda e, c: (200, {"d": e["pathParameters"]["d"]}))
+
+    event = make_event_with_env_vars(
+        monkeypatch,
+        "/api/v1/a/b/c/x1/e",
+        resource="/api/v1/a/b/c/{d}/e",
+        pathParameters={"d": "x1"},
+    )
+
+    assert router.dispatch(event, context=None) == (200, {"d": "x1"})
+
+
 def test_dispatch_routes_static_route_when_resource_equals_path(router, monkeypatch):
     router.register("/threads/search", method="GET")(lambda e, c: (200, {"via": "static"}))
     router.register("/threads/{session_id}", method="GET")(lambda e, c: (200, {"via": "template"}))

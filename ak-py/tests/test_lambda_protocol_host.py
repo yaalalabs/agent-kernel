@@ -234,11 +234,11 @@ class TestProtocolPathRoutes:
 
     def test_the_terraform_module_creates_exactly_the_verbs_the_application_registers(self):
         """One method per verb (not ``ANY``): the module and ``ROUTES`` must not drift apart, or a route is 403 at the gateway."""
-        main_tf = Path(__file__).resolve().parents[2] / "ak-deployment/ak-aws/serverless/modules/api-gateway/main.tf"
-        if not main_tf.exists():
+        state_tf = Path(__file__).resolve().parents[2] / "ak-deployment/ak-aws/serverless/state.tf"
+        if not state_tf.exists():
             pytest.skip("the Terraform module is not in this checkout")
-        declared = re.search(r"proxy_methods\s*=\s*\[([^\]]*)\]", main_tf.read_text())
-        assert declared, "proxy_methods not found in the api-gateway module"
+        declared = re.search(r"protocol_methods\s*=\s*\[([^\]]*)\]", state_tf.read_text())
+        assert declared, "protocol_methods not found in the serverless state.tf"
         module_verbs = set(re.findall(r'"([A-Z]+)"', declared.group(1)))
 
         assert module_verbs == {method for _path, method in ProtocolPaths.ROUTES}

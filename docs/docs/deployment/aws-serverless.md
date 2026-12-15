@@ -270,6 +270,14 @@ gateway_endpoints = [
 ]
 ```
 
+A path may have any number of segments. The REST API is built from one OpenAPI document, so every route you list is deployed whole.
+
+The document replaces the whole REST API on every apply. A route, authorizer or gateway response added to
+the same REST API outside the module (in the console, or by other Terraform) is deleted at the next apply,
+so declare every route in `gateway_endpoints`. On the first apply after upgrading from a module version
+that built the API resource by resource, `terraform plan` lists the old API Gateway resources as "will no
+longer be managed by Terraform": that is expected, and the routes the module creates stay in place.
+
 The router does no path matching of its own. API Gateway matches the request against its resources and
 sends the matched template in `event["resource"]` and the values in `event["pathParameters"]`, and the
 router looks the template up among the registered routes. So when two templates overlap, API Gateway's
