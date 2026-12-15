@@ -84,7 +84,7 @@ A live call is not a black box. OAK runs the same hooks you use in other modes, 
 
 ![Where hooks, the call trace and the stored session sit around a live call.](/img/blog/realtime-agent-team-hooks.png)
 
-The [voice guardrails example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/livekit-voice/openai/guardrails) shows two hooks in practice. One redacts emails, card numbers and phone numbers in typed chat. The other watches the agent's live transcript and cuts the agent off when it says a blocked phrase.
+The [voice guardrails example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/livekit-voice/openai/guardrails) shows two hooks in practice. One redacts emails, card numbers and phone numbers in typed chat. The other watches the agent's live transcript and cuts the agent off when it says a blocked phrase.
 
 Two limits to know:
 
@@ -107,12 +107,12 @@ A call now follows the same run lifecycle as a text request:
 
 ## Get Started
 
-1. Set `execution.mode: realtime` and your LiveKit credentials. The [LiveKit guide](https://github.com/yaalalabs/agent-kernel/blob/develop/docs/docs/integrations/livekit.md) lists the settings.
+1. Set `execution.mode: realtime` and your LiveKit credentials. The [LiveKit guide](https://github.com/open-agent-kernel/agent-kernel/blob/develop/docs/docs/integrations/livekit.md) lists the settings.
 2. Register your native live agents, with handoffs, in an OpenAI Agents SDK or Google ADK module.
 3. Run the `IOHandler` with the edge handler shown above, and point a webhook from your LiveKit project at it.
 4. Join a room. The agents join it as participants of their own.
 
-The [LiveKit voice examples](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/livekit-voice) include single-agent calls and multi-agent handoffs for OpenAI and Google ADK.
+The [LiveKit voice examples](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/livekit-voice) include single-agent calls and multi-agent handoffs for OpenAI and Google ADK.
 
 ## The Bottom Line
 
@@ -122,9 +122,9 @@ With OAK, a team of realtime agents can listen, speak, pause for an interruption
 
 Open Agent Kernel is open source under Apache 2.0.
 
-- LiveKit integration guide: [integrations/livekit](https://github.com/yaalalabs/agent-kernel/blob/develop/docs/docs/integrations/livekit.md)
-- Realtime hooks: [integrations/hooks](https://github.com/yaalalabs/agent-kernel/blob/develop/docs/docs/integrations/hooks.md#realtime-hooks)
-- Call traces: [advanced/traceability](https://github.com/yaalalabs/agent-kernel/blob/develop/docs/docs/advanced/traceability.md#realtime-calls)
-- Audio, handoffs and session lifetime through the pipeline: [architecture/realtime-internals](https://github.com/yaalalabs/agent-kernel/blob/develop/docs/docs/architecture/realtime-internals.md)
-- Voice guardrails example: [livekit-voice/openai/guardrails](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/livekit-voice/openai/guardrails)
-- GitHub: https://github.com/yaalalabs/agent-kernel
+- LiveKit integration guide: [integrations/livekit](https://github.com/open-agent-kernel/agent-kernel/blob/develop/docs/docs/integrations/livekit.md)
+- Realtime hooks: [integrations/hooks](https://github.com/open-agent-kernel/agent-kernel/blob/develop/docs/docs/integrations/hooks.md#realtime-hooks)
+- Call traces: [advanced/traceability](https://github.com/open-agent-kernel/agent-kernel/blob/develop/docs/docs/advanced/traceability.md#realtime-calls)
+- Audio, handoffs and session lifetime through the pipeline: [architecture/realtime-internals](https://github.com/open-agent-kernel/agent-kernel/blob/develop/docs/docs/architecture/realtime-internals.md)
+- Voice guardrails example: [livekit-voice/openai/guardrails](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/livekit-voice/openai/guardrails)
+- GitHub: https://github.com/open-agent-kernel/agent-kernel

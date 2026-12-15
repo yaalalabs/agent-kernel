@@ -28,7 +28,7 @@ Perfect for session storage, application caching, real-time analytics, and agent
 ```hcl
 module "redis" {
   source = "../common/modules/memorystore"
-  # source = "yaalalabs/ak-common/google//modules/memorystore"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/memorystore"  # uncomment for registry
 
   project_id    = "my-gcp-project"
   region        = "us-central1"
@@ -42,7 +42,7 @@ module "redis" {
 ```hcl
 module "redis" {
   source = "../common/modules/memorystore"
-  # source = "yaalalabs/ak-common/google//modules/memorystore"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/memorystore"  # uncomment for registry
 
   project_id     = var.project_id
   region         = var.region

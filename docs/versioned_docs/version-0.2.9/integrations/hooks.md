@@ -73,7 +73,7 @@ Pre-execution hooks run **before** an agent processes a prompt. They can:
 The built in REST and Lambda servers automatically packs any properties in the request body, other than ["session_id", "prompt", "agent"] as AgentRequestAny objects (with the key name). 
 These will be passed to PreHooks and will be ignored by the LLM agents
 
-A complete example is provided [here](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/openai)
+A complete example is provided [here](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/openai)
 :::
 
 ### Post-Execution Hooks (Posthook)
@@ -659,7 +659,7 @@ if __name__ == "__main__":
 
 See the complete hooks demonstration in the repository:
 
-📁 **[examples/api/hooks/](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/hooks)**
+📁 **[examples/api/hooks/](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/hooks)**
 
 This example includes:
 - `hooks.py` - Guardrail and RAG hook implementations
@@ -945,4 +945,4 @@ Execution hooks provide powerful extension points for:
 - Each hook receives modifications from previous hooks
 - Keep hooks focused, fast, and error-resistant
 
-Get started with the [complete working example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/hooks) to see hooks in action!
+Get started with the [complete working example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/hooks) to see hooks in action!

@@ -4,7 +4,7 @@ sidebar_position: 7
 
 # GCP Containerized (Cloud Run)
 
-Deploy Agent Kernel agents as always-on containerized services on **GCP Cloud Run** with `min_instance_count ≥ 1`. Uses the [`yaalalabs/ak-containerized/google`](https://registry.terraform.io/modules/yaalalabs/ak-containerized/google) Terraform module.
+Deploy Agent Kernel agents as always-on containerized services on **GCP Cloud Run** with `min_instance_count ≥ 1`. Uses the [`open-agent-kernel/ak-containerized/google`](https://registry.terraform.io/modules/open-agent-kernel/ak-containerized/google) Terraform module.
 
 :::note Supported execution modes
 Cloud Run runs Agent Kernel's built-in REST server, so it supports synchronous JSON REST **and SSE event streaming** (`execution.mode: stream`) with streaming-capable frameworks (OpenAI Agents SDK, LangGraph, Google ADK, Pydantic AI). Queue-based execution and WebSocket delivery are currently AWS-only; see the [Deployment Overview](./overview#execution-modes).
@@ -98,13 +98,13 @@ provider "docker" {
 }
 ```
 
-Pass them into every `module "containerized_agent"` block below via `providers = { google = google, google-beta = google-beta, docker = docker }`. See the [ak-gcp/containerized module docs](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-gcp/containerized#-providers) for details.
+Pass them into every `module "containerized_agent"` block below via `providers = { google = google, google-beta = google-beta, docker = docker }`. See the [ak-gcp/containerized module docs](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-gcp/containerized#-providers) for details.
 
 ### Basic Deployment (with Redis, always-on)
 
 ```hcl
 module "containerized_agent" {
-  source    = "yaalalabs/ak-containerized/google"
+  source    = "open-agent-kernel/ak-containerized/google"
   version   = "0.8.1"
   providers = { google = google, google-beta = google-beta, docker = docker }
 
@@ -136,7 +136,7 @@ module "containerized_agent" {
 
 ```hcl
 module "containerized_agent" {
-  source    = "yaalalabs/ak-containerized/google"
+  source    = "open-agent-kernel/ak-containerized/google"
   version   = "0.8.1"
   providers = { google = google, google-beta = google-beta, docker = docker }
 
@@ -226,8 +226,8 @@ terraform apply
 
 See working examples in the repository:
 
-- [`examples/gcp-containerized/openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-containerized/openai): Basic deployment with Redis
-- [`examples/gcp-containerized/openai-auth`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/gcp-containerized/openai-auth): With JWT authentication
+- [`examples/gcp-containerized/openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-containerized/openai): Basic deployment with Redis
+- [`examples/gcp-containerized/openai-auth`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/gcp-containerized/openai-auth): With JWT authentication
 
 ## Teardown
 

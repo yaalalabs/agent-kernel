@@ -141,7 +141,7 @@ locals {
 
 # VPC — only create if no network_id provided
 module "vpc" {
-  source = "yaalalabs/ak-common/google//modules/vpc"
+  source = "open-agent-kernel/ak-common/google//modules/vpc"
   count = var.network_id == null ? 1 : 0
 
   project_id          = var.project_id
@@ -153,7 +153,7 @@ module "vpc" {
 
 # Docker image — build and push to Artifact Registry
 module "docker_image" {
-  source = "yaalalabs/ak-common/google//modules/artifact-registry"
+  source = "open-agent-kernel/ak-common/google//modules/artifact-registry"
 
 
   project_id    = var.project_id
@@ -172,7 +172,7 @@ resource "time_sleep" "wait_for_network" {
 
 # Redis — optional session cache
 module "redis" {
-  source = "yaalalabs/ak-common/google//modules/memorystore"  # uncomment for registry
+  source = "open-agent-kernel/ak-common/google//modules/memorystore"  # uncomment for registry
   count = local.create_redis ? 1 : 0
 
   project_id    = var.project_id
@@ -187,7 +187,7 @@ module "redis" {
 
 # Firestore — optional session storage
 module "firestore" {
-  source = "yaalalabs/ak-common/google//modules/firestore"  # uncomment for registry
+  source = "open-agent-kernel/ak-common/google//modules/firestore"  # uncomment for registry
   count = var.create_firestore_database ? 1 : 0
 
   project_id    = var.project_id

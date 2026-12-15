@@ -19,7 +19,7 @@ bearer token, and the agent's `whoami` tool reports the same principal for each.
   | Sends a token the provider refuses | `401` | `401`, on every route of the agent, its card included |
 
   Deciding whether an anonymous caller may run the agent at all is the job of an `authorization`
-  block; see [Identity and access](https://kernel.yaala.ai/docs/advanced/identity-and-access).
+  block; see [Identity and access](https://openagentkernel.ai/docs/advanced/identity-and-access).
 - **What a client is told.** The agent's A2A card (`/a2a/assistant/.well-known/agent-card.json`)
   declares an HTTP bearer security scheme, taken from the configured provider.
 

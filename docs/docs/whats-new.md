@@ -8,8 +8,9 @@ description: The latest capabilities added to Open Agent Kernel (OAK), newest fi
 
 The latest capabilities added to Open Agent Kernel (OAK), newest first. Each entry links to its guide.
 For every user-visible change by release, including breaking changes and how to migrate, see the
-[changelog](https://github.com/yaalalabs/agent-kernel/blob/develop/CHANGELOG.md).
+[changelog](https://github.com/open-agent-kernel/agent-kernel/blob/develop/CHANGELOG.md).
 
+- **A2A and MCP on AWS Lambda**: The serverless deployment can now serve the A2A and MCP servers from the request-handler Lambda in queue mode (`rest` and `rest_polling`). Build a `LambdaProtocolHost`, register its `handle` for the `/a2a` and `/mcp` routes, and turn on `enable_a2a_server` and `enable_mcp_server` in the `ak-serverless` Terraform module. [Learn more →](./deployment/aws-serverless.md#a2a-and-mcp-on-lambda)
 - **Policy engines for authorization**: The grants of an `authorization` block can now live where your organisation already writes policy: a Casbin policy file, an OpenFGA store, or any policy decision point that speaks the OpenID Authorization API (AuthZEN), such as Cerbos. A `mapping` names the subjects, resources and levels of a policy that already exists, so the engine is asked in its own names, and the engine can decide each tool call as well. [Learn more →](./advanced/identity-and-access.md#policy-engines)
 - **Token exchange**: An `rfc8693` exchanger turns the caller's token into a token for the service a tool calls, at your authorization server's token endpoint (OAuth 2.0 Token Exchange), made as the client the run's agent declares. [Learn more →](./advanced/identity-and-access.md#token-exchange-rfc8693)
 - **SSE on ECS queue mode**: Token streaming over plain HTTP now works on AWS ECS in queue mode. The API Gateway in front of the ingress service is a REST API that streams partial responses instead of an HTTP API that buffers them, so `execution.mode: rest_streaming` reaches the client chunk by chunk. Needs a Redis or Valkey response store. [Learn more →](./deployment/aws-containerized.md)

@@ -36,7 +36,7 @@ pip install agentkernel[azure,openai]
 
 ### 2. Configure
 
-Refer to [Terraform modules](https://registry.terraform.io/modules/yaalalabs/ak-serverless/azurerm) for configuration details.
+Refer to [Terraform modules](https://registry.terraform.io/modules/open-agent-kernel/ak-serverless/azurerm) for configuration details.
 
 ### 3. Deploy
 
@@ -104,7 +104,7 @@ def custom_app_info_handler(req):
 Memory: 512 MB
 Timeout: 30 seconds
 
-Refer to [Terraform modules](https://registry.terraform.io/modules/yaalalabs/ak-serverless/azurerm) to update the configurations.
+Refer to [Terraform modules](https://registry.terraform.io/modules/open-agent-kernel/ak-serverless/azurerm) to update the configurations.
 
 ### Cold Start Mitigation
 
@@ -302,4 +302,4 @@ Azure Monitor metrics automatically available:
 
 ## Example Deployment
 
-See [examples/azure-serverless](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/azure-serverless)  
+See [examples/azure-serverless](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/azure-serverless)  

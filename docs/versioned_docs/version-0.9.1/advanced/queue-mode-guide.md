@@ -5,7 +5,7 @@ sidebar_position: 10
 # Queue Mode Guide
 
 Queue mode is Agent Kernel's chat execution pipeline
-([#495](https://github.com/yaalalabs/agent-kernel/issues/495)): every chat request travels
+([#495](https://github.com/open-agent-kernel/agent-kernel/issues/495)): every chat request travels
 
 ```
 Request Handler → Input Queue → Agent Runner → Output Queue → Response Handler
@@ -126,7 +126,7 @@ All three REST delivery modes work locally: `rest_sync`, `rest_async` accept-the
 locally too: boot with `IOHandler.run(auth_validator=...)` instead of `RESTAPI.run()` (the gateway
 handlers are co-hosted in the single process) and see
 [WebSocket Delivery on the Pipeline](#websocket-delivery-on-the-pipeline-asyncstream). See
-[`examples/api/openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/openai)
+[`examples/api/openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/openai)
 for curl walkthroughs of each, and [Local Deployment](../deployment/local) for the local flow
 diagram.
 
@@ -170,7 +170,7 @@ explicitly.)
 
 A runnable version of all of this, including a single-broker Docker stack and a small harness that
 provisions topics and lets you inspect the queues and dead-letter topics, is in
-[`examples/transport/kafka`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/transport/kafka).
+[`examples/transport/kafka`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/transport/kafka).
 
 Three Kafka-specific behaviors worth knowing, all consequences of Kafka having no per-message
 acknowledgement model:
@@ -236,10 +236,10 @@ Process layout is identical to the other broker transports: `IOHandler.run()` in
 A runnable version, including a single-server JetStream stack and a harness that inspects the
 streams safely (a work-queue stream cannot be browsed with a second consumer, so it reads by
 sequence), is in
-[`examples/transport/nats`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/transport/nats).
+[`examples/transport/nats`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/transport/nats).
 To run the same two-process topology on a cluster, the [Helm chart](../deployment/onprem-kubernetes)
 deploys it with in-cluster NATS, NACK-managed streams, and KEDA autoscaling
-([`examples/k8s/openai-queue-mode`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/k8s/openai-queue-mode)
+([`examples/k8s/openai-queue-mode`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/k8s/openai-queue-mode)
 walks it end to end on a micro-cluster).
 
 JetStream is the closest fit of any backend here, because the server provides most of what the
@@ -629,9 +629,9 @@ waiting for the full reply.
 See the [AWS Containerized WebSocket
 Mode](../deployment/aws-containerized.md#websocket-mode) docs for the full Terraform
 configuration, IAM, and wire protocol, and
-[`examples/aws-containerized/openai-stream-queue-mode`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-stream-queue-mode)
+[`examples/aws-containerized/openai-stream-queue-mode`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-stream-queue-mode)
 for a full queue-mode streaming example (or
-[`openai-stream`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-stream)
+[`openai-stream`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-stream)
 for the direct-mode variant).
 
 ### Entrypoint Code
@@ -669,7 +669,7 @@ if __name__ == "__main__":
 - IAM for IO container task role: `sqs:SendMessage` on Input Queue; `sqs:ReceiveMessage / DeleteMessage / ChangeMessageVisibility` on Output Queue; `dynamodb:PutItem / GetItem / Query / DeleteItem` on Response Store
 - IAM for Agent Runner task role: `sqs:ReceiveMessage / DeleteMessage / ChangeMessageVisibility` on Input Queue; `sqs:SendMessage` on Output Queue
 
-All of these are provisioned automatically by the `yaalalabs/ak-containerized/aws` Terraform module when `queue_mode = true`.
+All of these are provisioned automatically by the `open-agent-kernel/ak-containerized/aws` Terraform module when `queue_mode = true`.
 
 ### Required Environment Variables
 
@@ -710,7 +710,7 @@ policy. The recommended approach is **backlog-per-task target tracking**:
 3. An ECS Target Tracking policy scales the Agent Runner service to keep
    `BacklogPerTask` at or below `backlog_target`.
 
-The `scaling_config` block in the `yaalalabs/ak-containerized/aws` module provisions
+The `scaling_config` block in the `open-agent-kernel/ak-containerized/aws` module provisions
 this automatically. See the [AWS Containerized deployment docs](../deployment/aws-containerized.md#auto-scaling-for-resilience) for details.
 
 ### Key Differences vs Lambda

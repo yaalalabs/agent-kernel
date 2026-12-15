@@ -42,7 +42,7 @@ A detailed example is provided in the examples section.
 :::info Current Limitation
 Currently, passed images and files are not added to the chat history. So all questions have to be asked with the message sent along with the attachments. Follow up questions, which require re-analysis of the file/image cannot be answered by the LLM.
 
-Please read the [following](https://github.com/yaalalabs/agent-kernel/tree/develop/docs/docs/api/rest-api.md) on how to handle this properly without exhausting the token limits.
+Please read the [following](https://github.com/open-agent-kernel/agent-kernel/tree/develop/docs/docs/api/rest-api.md) on how to handle this properly without exhausting the token limits.
 :::
 
 **Note**: To prevent large files from being passed to LLMs, there is 'max_file_size' in REST API configuration which limits the attached file size.

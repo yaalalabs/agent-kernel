@@ -20,7 +20,7 @@ down to zero.
 
 ```hcl
 module "agent_runner" {
-  source = "yaalalabs/ak-common/google//modules/agent-runner"
+  source = "open-agent-kernel/ak-common/google//modules/agent-runner"
 
   project_id       = "my-gcp-project"
   region           = "us-central1"

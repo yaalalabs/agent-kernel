@@ -37,7 +37,7 @@ concurrency:
 
 env:
   PROJECT_OWNER: ${{ github.repository_owner }}
-  PROJECT_NUMBER: "3"
+  PROJECT_NUMBER: "1"
   PROJECT_REPOSITORY: ${{ github.repository }}
   ITERATION_FIELD: Iteration
   STATUS_FIELD: Status

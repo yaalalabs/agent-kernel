@@ -15,7 +15,7 @@ This Terraform module creates a Lambda-based API Gateway authorizer for custom a
 
 ```hcl
 module "authorizer" {
-  source = "yaalalabs/ak-common/aws//modules/authorizer"
+  source = "open-agent-kernel/ak-common/aws//modules/authorizer"
   version = "0.8.1"
   
   region        = "us-west-2"
@@ -57,8 +57,8 @@ variable), so no credential is written in a file; `oidc` (Auth0, Keycloak, Okta)
 and `firebase` validate signed tokens against the issuer's keys and need the `auth` extra in the
 package. A shared HMAC secret such as a `JWT_SECRET` is not supported: the token providers accept
 asymmetric signatures only. See
-[examples/aws-serverless/openai-auth](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai-auth)
-and [Identity and Access](https://kernel.yaala.ai/docs/next/advanced/identity-and-access).
+[examples/aws-serverless/openai-auth](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/openai-auth)
+and [Identity and Access](https://openagentkernel.ai/docs/next/advanced/identity-and-access).
 
 ## Inputs
 

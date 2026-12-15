@@ -4,7 +4,7 @@ sidebar_position: 1
 
 # Examples Overview
 
-The Agent Kernel repository includes a comprehensive set of examples demonstrating different **multi-cloud deployment patterns**, frameworks, and integrations for **AWS, Azure, and GCP**. All examples are located in the [examples](https://github.com/yaalalabs/agent-kernel/tree/develop/examples) directory and are organized by deployment method and use case.
+The Agent Kernel repository includes a comprehensive set of examples demonstrating different **multi-cloud deployment patterns**, frameworks, and integrations for **AWS, Azure, and GCP**. All examples are located in the [examples](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples) directory and are organized by deployment method and use case.
 
 ## Directory Structure
 

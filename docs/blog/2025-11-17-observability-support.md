@@ -317,7 +317,7 @@ Ready to gain visibility into your AI agents? Here's how to get started:
 
 4. **Run your agents** and watch the traces flow in!
 
-Check out our comprehensive [Traceability and Observability documentation](https://kernel.yaala.ai/docs/advanced/traceability) for detailed setup instructions, troubleshooting tips, and best practices.
+Check out our comprehensive [Traceability and Observability documentation](https://openagentkernel.ai/docs/advanced/traceability) for detailed setup instructions, troubleshooting tips, and best practices.
 
 ## Want to Use a Different Platform?
 

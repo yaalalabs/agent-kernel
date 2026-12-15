@@ -305,12 +305,12 @@ See [Human in the Loop](../advanced/human-in-the-loop.md).
 
 ## Example
 
-See [examples/cli/pydanticai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/pydanticai)
+See [examples/cli/pydanticai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/pydanticai)
 for a complete triage/math/weather delegation-via-tool example.
 
 For per-run context/state carried across turns, see
-[examples/cli/pydanticai_context](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/pydanticai_context)
+[examples/cli/pydanticai_context](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/pydanticai_context)
 — a cart kept in the framework context, mutated by native `RunContext` tools alongside an OAK
 tool that uses `ToolContext`, so the two tool styles are shown side by side.
 
-For per-agent native run options, see [examples/cli/pydanticai-run-options](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/pydanticai-run-options) (`UsageLimits` and an `event_stream_handler`, with a deterministic `Run stats:` line on every reply).
+For per-agent native run options, see [examples/cli/pydanticai-run-options](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/pydanticai-run-options) (`UsageLimits` and an `event_stream_handler`, with a deterministic `Run stats:` line on every reply).

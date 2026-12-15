@@ -130,7 +130,7 @@ through `ctx.deps` instead — that is the object OAK writes back.
   only pre-seeded keys; prebuilt LangGraph agents round-trip only declared state channels; **CrewAI
   does not support it** (a set context is ignored with a warning). To write portably across
   frameworks, pre-seed every key you intend to write. See the
-  [Runner docs](https://github.com/yaalalabs/agent-kernel/blob/develop/docs/docs/core-concepts/runner.md)
+  [Runner docs](https://github.com/open-agent-kernel/agent-kernel/blob/develop/docs/docs/core-concepts/runner.md)
   for the full fidelity table.
 
 ## Running

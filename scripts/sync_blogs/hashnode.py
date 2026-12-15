@@ -8,7 +8,7 @@ in a byline at the top of the body. The Docusaurus site stays the source of trut
 
   - A blog file that has never been synced gets a new Hashnode post, published
     immediately, backdated to the date it went live on the website, and pointing
-    its canonical URL back at kernel.yaala.ai.
+    its canonical URL back at the site (`--site-url`).
   - A blog file that was already synced and then edited gets its Hashnode post
     updated in place (Hashnode's API supports updates, unlike Medium's).
   - What has already been synced is tracked in a small JSON state file next to
@@ -50,6 +50,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -314,7 +315,8 @@ def render_markdown(frontmatter: dict, body: str, site_url: str, authors: list) 
         body = f"{byline}\n\n{body}"
 
     canonical_url = build_canonical_url(site_url, frontmatter["slug"])
-    body += f"\n\n---\n\n*Originally published at [kernel.yaala.ai]({canonical_url}).*\n"
+    site_host = urllib.parse.urlparse(site_url).netloc
+    body += f"\n\n---\n\n*Originally published at [{site_host}]({canonical_url}).*\n"
     return body, canonical_url
 
 

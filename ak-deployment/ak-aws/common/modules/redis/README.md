@@ -28,7 +28,7 @@ Perfect for session storage, application caching, real-time analytics, pub/sub m
 
 ```hcl
 module "redis" {
-  source = "yaalalabs/ak-common/aws//modules/redis"
+  source = "open-agent-kernel/ak-common/aws//modules/redis"
 
   prefix        = "myapp-prod-cache"
   
@@ -52,7 +52,7 @@ module "redis" {
 ```hcl
 # VPC for networking
 module "vpc" {
-  source = "yaalalabs/ak-common/aws//modules/vpc"
+  source = "open-agent-kernel/ak-common/aws//modules/vpc"
 
   prefix        = "myapp-prod"
   vpc_cidr      = "10.0.0.0/16"
@@ -60,7 +60,7 @@ module "vpc" {
 
 # Redis cluster in private subnets
 module "redis" {
-  source = "yaalalabs/ak-common/aws//modules/redis"
+  source = "open-agent-kernel/ak-common/aws//modules/redis"
 
   prefix        = "myapp-prod-session"
   
@@ -99,7 +99,7 @@ resource "aws_lambda_function" "api" {
 ```hcl
 # Development environment (smaller, cost-optimized)
 module "redis_dev" {
-  source = "yaalalabs/ak-common/aws//modules/redis"
+  source = "open-agent-kernel/ak-common/aws//modules/redis"
 
   prefix        = "myapp-dev-cache"
   
@@ -113,7 +113,7 @@ module "redis_dev" {
 
 # Production environment (larger, high-performance)
 module "redis_prod" {
-  source = "yaalalabs/ak-common/aws//modules/redis"
+  source = "open-agent-kernel/ak-common/aws//modules/redis"
 
   prefix        = "myapp-prod-cache"
   
@@ -260,7 +260,7 @@ resource "aws_cloudwatch_metric_alarm" "redis_cpu" {
 
 ```hcl
 module "session_cache" {
-  source = "yaalalabs/ak-common/aws//modules/redis"
+  source = "open-agent-kernel/ak-common/aws//modules/redis"
 
   prefix        = "webapp-prod-session"
   
@@ -277,7 +277,7 @@ module "session_cache" {
 
 ```hcl
 module "api_cache" {
-  source = "yaalalabs/ak-common/aws//modules/redis"
+  source = "open-agent-kernel/ak-common/aws//modules/redis"
 
   prefix        = "api-prod-ratelimit"
   
@@ -293,7 +293,7 @@ module "api_cache" {
 
 ```hcl
 module "analytics_cache" {
-  source = "yaalalabs/ak-common/aws//modules/redis"
+  source = "open-agent-kernel/ak-common/aws//modules/redis"
 
   prefix        = "analytics-prod-realtime"
   

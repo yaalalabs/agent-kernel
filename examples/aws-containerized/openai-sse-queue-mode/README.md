@@ -84,7 +84,7 @@ every stream would die at 29 seconds and look exactly like the old buffering bug
     The deployment sets `ssm_enabled = true` and `config.yaml` selects the `aws_ssm` secret provider, so the app reads the key from SSM at startup; no secret passes through Terraform.
 
 2. **Point the example at the local module.** `deploy/main.tf` pins the published module
-   (`yaalalabs/ak-containerized/aws` `0.10.2`), which predates the streaming REST gateway and has
+   (`open-agent-kernel/ak-containerized/aws` `0.10.2`), which predates the streaming REST gateway and has
    neither `alb_idle_timeout` nor `gateway_integration_timeout`, so a plain `terraform init` against
    it fails on unknown variables. Rewrite the source to this repo's copy:
     ```bash

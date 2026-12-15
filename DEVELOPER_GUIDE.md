@@ -32,7 +32,7 @@ Before you begin development, ensure you have the following installed:
 
 3. **Add the upstream repository**:
    ```bash
-   git remote add upstream https://github.com/yaalalabs/agent-kernel.git
+   git remote add upstream https://github.com/open-agent-kernel/agent-kernel.git
    ```
 
 4. **Create a branch** for your changes:
@@ -133,7 +133,7 @@ Four small workflows run on pull requests:
   outside contributor PRs. To request another review after new commits, remove the label and add
   it again. The label must exist in the repository (`gh label create "Request Copilot"`).
   `COPILOT_REVIEW_PAT` is a fine-grained PAT created by a licensed maintainer with resource owner
-  `yaalalabs`, access to this repository, and "Pull requests: Read and write". It is separate from
+  the repository's organization, access to this repository, and "Pull requests: Read and write". It is separate from
   `COPILOT_REQUEST_TOKEN` (used by the docs-sync workflow) because GitHub only allows the
   account-level Copilot Requests permission on user-owned tokens, and a user-owned token cannot
   hold repository permissions on an organization repo.

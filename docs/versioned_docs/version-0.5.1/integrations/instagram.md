@@ -589,5 +589,5 @@ If you encounter issues:
 1. Check the [troubleshooting section](#troubleshooting) above
 2. Enable debug logging to see detailed request/response information
 3. Review the Instagram Platform documentation
-4. Check the [Agent Kernel GitHub Issues](https://github.com/yaalalabs/agent-kernel/issues)
+4. Check the [Agent Kernel GitHub Issues](https://github.com/open-agent-kernel/agent-kernel/issues)
 5. Visit the [Meta Developer Community](https://developers.facebook.com/community/)
