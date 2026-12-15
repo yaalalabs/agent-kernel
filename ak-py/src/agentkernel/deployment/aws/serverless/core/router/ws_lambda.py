@@ -133,6 +133,11 @@ class LambdaWSHandler(AWSWebSocketHandler):
                 200,
                 self._build_lambda_response(user_id=user_id, msg="Request processed successfully", success=True),
             )
+        # A request the parser or the operation refuses is the caller's error, answered with its reason.
+        except ValueError as e:
+            # The type only: a validation error's text repeats the body, prompt included.
+            self._log.warning(f"Rejected request: {type(e).__name__}")
+            return 400, self._build_lambda_response(user_id=user_id, msg=str(e), success=False)
         except Exception as e:
             self._log.error(f"Request failed: {e}\n{traceback.format_exc()}")
             return (
@@ -296,9 +301,10 @@ class SystemRoutesHandler(LambdaWSHandler):
         Check if queue mode is enabled (queues are configured).
 
         :param: None
-        :return: True if both input and output queues are configured
+        :return: True if an input queue URL is configured
         """
-        return self._config.execution.queues.input.url is not None
+        # An empty URL is no queue, as on the REST Lambda router: queue mode would refuse every frame with a 400.
+        return bool(self._config.execution.queues.input.url)
 
     def get_routes(self) -> dict[str, Callable[[dict[str, Any], Any], Any]]:
         """
@@ -392,18 +398,35 @@ class SystemRoutesHandler(LambdaWSHandler):
                 self.broadcast(endpoint_url=endpoint_url, message=chunk_dict, user_id=user_id, message_type=self.MessageType.STREAM_CHUNK)
 
             return 200, self._build_lambda_response(user_id=user_id, msg="Stream completed successfully", success=True)
+        # A request the parser or the chat service refuses is the caller's error, answered with its reason.
+        except ValueError as e:
+            # The type only: a validation error's text repeats the body, prompt included.
+            self._log.warning(f"Rejected request: {type(e).__name__}")
+            self._broadcast_stream_error(event, e, user_id, session_id)
+            return 400, self._build_lambda_response(user_id=user_id, msg=str(e), success=False)
         except Exception as e:
             self._log.error(f"Stream direct request failed: {e}\n{traceback.format_exc()}")
-            try:
-                endpoint_url = LambdaWSHandler.construct_endpoint_url(event)
-                error_chunk = StreamChunk(error=str(e), done=True)
-                error_chunk_dict = error_chunk.model_dump(exclude_none=True)
-                if session_id:
-                    error_chunk_dict["session_id"] = session_id
-                self.broadcast(endpoint_url=endpoint_url, message=error_chunk_dict, user_id=user_id, message_type=self.MessageType.STREAM_CHUNK)
-            except Exception:
-                pass
+            self._broadcast_stream_error(event, e, user_id, session_id)
             return 500, self._build_lambda_response(user_id=user_id, msg="Stream request processing failed", success=False)
+
+    def _broadcast_stream_error(self, event: dict[str, Any], error: Exception, user_id: str | None, session_id: str | None) -> None:
+        """
+        Best-effort push of a final error chunk to the stream's client.
+
+        :param event: WebSocket chat event
+        :param error: The failure, sent as the chunk's error
+        :param user_id: The connection's user; unknown (and the push skipped by ``broadcast``) when the frame failed early
+        :param session_id: The request's session, added to the chunk when known
+        :return: None
+        """
+        try:
+            endpoint_url = LambdaWSHandler.construct_endpoint_url(event)
+            error_chunk_dict = StreamChunk(error=str(error), done=True).model_dump(exclude_none=True)
+            if session_id:
+                error_chunk_dict["session_id"] = session_id
+            self.broadcast(endpoint_url=endpoint_url, message=error_chunk_dict, user_id=user_id, message_type=self.MessageType.STREAM_CHUNK)
+        except Exception:
+            pass
 
     def _handle_queue_mode(self, event: dict[str, Any], context: Any | None = None) -> tuple[int, dict[str, Any]]:
         """
@@ -455,6 +478,11 @@ class SystemRoutesHandler(LambdaWSHandler):
             response_body["request_id"] = request.request_id
 
             return 200, response_body
+        # A request the parser or a check above refuses is the caller's error, answered with its reason.
+        except ValueError as e:
+            # The type only: a validation error's text repeats the body, prompt included.
+            self._log.warning(f"Rejected request: {type(e).__name__}")
+            return 400, self._build_lambda_response(user_id=user_id, msg=str(e), success=False)
         except Exception as e:
             self._log.error(f"Queue request failed: {e}\n{traceback.format_exc()}")
             return (

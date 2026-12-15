@@ -194,7 +194,8 @@ class DefaultEndpointsHandler:
 
         # A request the parser or the operation refuses is the caller's error, answered with its reason.
         except ValueError as e:
-            self._log.warning(f"Rejected request: {e}")
+            # The type only: a validation error's text repeats the body, prompt included.
+            self._log.warning(f"Rejected request: {type(e).__name__}")
             return (400, self._build_failure_body(request_id, message=str(e)))
 
         # Log and hide unexpected failures behind a generic 500 response.
@@ -371,7 +372,8 @@ class DefaultEndpointsHandler:
             if request.body is None:
                 raise ValueError("body is required")
         except ValueError as e:
-            self._log.warning(f"Rejected request: {e}")
+            # The type only: a validation error's text repeats the body, prompt included.
+            self._log.warning(f"Rejected request: {type(e).__name__}")
             return {
                 "statusCode": 400,
                 "body": json.dumps({"error": str(e), "session_id": None}),
