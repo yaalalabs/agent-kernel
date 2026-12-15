@@ -115,6 +115,8 @@ The issue gives the goal. These are the facts found in the code while designing;
   - Later, out of this issue: once a release has `execution_mode = "websocket"` and `TRACE`,
     the maintainer moves both folders and the app pin to it by hand.
 
+- ~~**DD4:** Fargate tasks get the run tag through the module: `propagate_tags = "SERVICE"`.~~ (moved to #916)
+
 - **DD5: Resource names use a short hash of the deployment id, not the id itself.**
   - Chosen: Terraform `prefix` = `akb-` + the first 12 hex characters of the SHA-256 of `AK_BENCH_DEPLOYMENT_ID`
     (16 characters). The run tag, the Terraform state key and `deployment.json` keep the full id. The prefix is
@@ -357,6 +359,8 @@ The issue's checklist.
 - [ ] **D8:** Cloud-free tests (stubbed SDK) for every fetcher in this issue, including the unparseable scaling
   activity description and the host's lists.
 - [ ] **D9:** First real run done, with R1, R5, R6 and R9 answered in #786 `design.md`.
+- ~~**D10:** `post-run` about a day after `finish` writes `cost.aws.cost_explorer.csv` for the ECS deployment.~~
+  (moved to #916)
 - [ ] **Standard items:** tests; `make lint-check-all`; docs; dev skills; bundled skills; changelog; example;
   migration note
 
