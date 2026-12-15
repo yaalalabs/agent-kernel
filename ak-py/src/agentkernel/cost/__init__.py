@@ -1,0 +1,43 @@
+"""Cost management through an LLM gateway (#954): per-user gateway keys, budgets and usage.
+
+Exports are lazy (same pattern as ``agentkernel.pipeline.ws``), so importing the package never loads the
+optional `cost` extra (httpx, litellm, cryptography).
+"""
+
+import importlib
+from typing import TYPE_CHECKING, Any
+
+_LAZY_EXPORTS = {
+    "AttributionResolver": ".attribution",
+    "GatewayAttributionError": ".errors",
+    "UnsupportedCapabilityError": ".errors",
+    "UsageRetrievalError": ".errors",
+    "Attribution": ".model",
+    "Budget": ".model",
+    "BudgetChange": ".model",
+    "KeyRecord": ".model",
+    "ModelUsage": ".model",
+    "UsageCursor": ".model",
+    "UsageQuery": ".model",
+    "UsageReport": ".model",
+    "UserKey": ".model",
+}
+
+__all__ = sorted(_LAZY_EXPORTS)
+
+if TYPE_CHECKING:  # pragma: no cover: static resolution only, preserves laziness at runtime
+    from .attribution import AttributionResolver
+    from .errors import GatewayAttributionError, UnsupportedCapabilityError, UsageRetrievalError
+    from .model import Attribution, Budget, BudgetChange, KeyRecord, ModelUsage, UsageCursor, UsageQuery, UsageReport, UserKey
+
+
+def __getattr__(name: str) -> Any:
+    module_path = _LAZY_EXPORTS.get(name)
+    if module_path is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module = importlib.import_module(module_path, __name__)
+    return getattr(module, name)
+
+
+def __dir__() -> list[str]:
+    return sorted(__all__)

@@ -40,11 +40,11 @@ def _stream_handler(chunks):
     handler = MagicMock()
     handler.get_response_session_id.side_effect = lambda sid: sid
 
-    async def _achunks(requests, principal=None):
+    async def _achunks(requests, principal=None, request_id=None):
         for chunk in chunks:
             yield chunk
 
-    def _chunks(requests, principal=None):
+    def _chunks(requests, principal=None, request_id=None):
         # A generator, not a list: run_stream_sync hands back an iterator now (#741), and the
         # wrapper closes it, so a double that returns a list no longer matches the interface.
         yield from chunks
@@ -68,6 +68,18 @@ class TestExecute:
         built = handler.run_async.call_args.args[0]
         assert isinstance(built[0], AgentRequestText)
         assert built[0].prompt == "hi"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("request_id", ["req-9", None])
+    async def test_the_body_request_id_reaches_the_run(self, request_id):
+        """#954: the run publishes the id the request carried; None lets Runtime mint one."""
+        body = {"prompt": "hi", "session_id": "s1"} | ({"request_id": request_id} if request_id else {})
+        handler = _mock_handler(AgentReplyText(response="ok"))
+        with patch("agentkernel.core.chat_service.AgentHandler", return_value=handler):
+            await ChatService().execute(BaseRunRequest(**body))
+            ChatService().execute_sync(BaseRunRequest(**body))
+        assert handler.run_async.call_args.kwargs["request_id"] == request_id
+        assert handler.run_sync.call_args.kwargs["request_id"] == request_id
 
     @pytest.mark.asyncio
     async def test_prebuilt_requests_skip_request_builder(self):
@@ -189,7 +201,7 @@ class TestExecuteStream:
 
     @pytest.mark.asyncio
     async def test_in_stream_exception_becomes_error_chunk(self):
-        async def _failing(requests, principal=None):
+        async def _failing(requests, principal=None, request_id=None):
             yield StreamChunk(delta="par")
             raise RuntimeError("stream blew up")
 
@@ -215,7 +227,7 @@ class TestExecuteStreamSync:
         assert collected == chunks
 
     def test_in_stream_exception_becomes_error_chunk(self):
-        def _failing(requests, principal=None):
+        def _failing(requests, principal=None, request_id=None):
             yield StreamChunk(delta="par")
             raise RuntimeError("stream blew up")
 

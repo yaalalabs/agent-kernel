@@ -181,6 +181,31 @@ class TestPublication:
         assert session.get_volatile_cache().get("app-key") is None
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("streamed", [False, True])
+    async def test_the_request_id_is_published_for_the_run_and_minted_when_absent(self, runtime, streamed):
+        """#954: every run has a request id, the one the request carried or one Runtime mints."""
+        seen = []
+
+        class RequestIdRunner(ObservingRunner):
+            def _observe(self, session):
+                seen.append(session.get_request_id())
+
+        agent = SimpleAgent(RequestIdRunner(), name="ids")
+        runtime.register(agent)
+        session = runtime.sessions().new("s1")
+        call = runtime.stream if streamed else runtime.run
+        for request_id in ("req-given", None):
+            result = call(agent, session, [AgentRequestText(prompt="hi")], request_id=request_id)
+            if streamed:
+                [chunk async for chunk in result]
+            else:
+                await result
+
+        assert seen[0] == "req-given"
+        assert len(seen[1]) == 32 and int(seen[1], 16) >= 0
+        assert session.get_request_id() is None
+
+    @pytest.mark.asyncio
     async def test_the_principal_is_per_run(self, runtime, agent):
         session = runtime.sessions().new("s1")
         await _run(runtime, agent, session, principal=_user())

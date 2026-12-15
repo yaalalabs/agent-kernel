@@ -369,15 +369,19 @@ class AgentRunner:
         one delivery contract every schedule provider can honor), so the body is the fallback.
         A body-resolved id is injected back into the attributes because the output side forwards
         request_id/user_id from there (``_send_to_output``, ``ResponseHandler._store_response``).
+        An attribute-resolved id is set on a body that carries none, so the run publishes the id
+        the queue carries (``Session.get_request_id``) instead of minting its own.
 
         :param message: The input message; its attributes are updated on the body-fallback path.
         :param body: The already-validated request body (``extra="allow"``, so a trigger's
-            request_id arrives as an extra attribute).
+            request_id arrives as an extra attribute); given the attribute's id when it has none.
         :return: The resolved request id.
         :raises ValueError: If neither the attributes nor the body carry a request_id.
         """
         request_id = message.attributes.get(ATTR_REQUEST_ID)
         if request_id:
+            if not getattr(body, "request_id", None):
+                body.request_id = request_id
             return request_id
 
         request_id = getattr(body, "request_id", None)
