@@ -95,12 +95,19 @@ def test_logs_insights_query_charges_dropped(stub, run_info):
                 ("AmazonCloudWatch", "USE2-DataScanned-Bytes", "4"),
                 ("AmazonCloudWatch", "DataScanned-Bytes", "5"),
                 ("AmazonCloudWatch", "Global-DataScanned-Bytes", "6"),
+                ("AmazonCloudWatch", "USE1-Omni-DataScanned-Bytes", "7"),
                 ("AmazonCloudWatch", "USE2-DataProcessing-Bytes", "0.75"),
             )
         ],
     )
     info = CostExplorerCostFetcher(FakeClients(stub.client)).fetch(run_info, DEPLOYMENT, START, END)
     assert rows(info) == [(at(DAY1), at(DAY2), "AmazonCloudWatch", 0.75, "UnblendedCost")]
+
+
+def test_another_services_data_scanned_charge_kept(stub, run_info):
+    expect(stub, run_info, [day(DAY1, DAY2, ("Amazon Timestream", "USE2-DataScanned-Bytes", "2"))])
+    info = CostExplorerCostFetcher(FakeClients(stub.client)).fetch(run_info, DEPLOYMENT, START, END)
+    assert rows(info) == [(at(DAY1), at(DAY2), "Amazon Timestream", 2.0, "UnblendedCost")]
 
 
 def test_empty_deployment_gives_the_same_request(stub, run_info):

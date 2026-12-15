@@ -60,7 +60,8 @@ resources are #914's and #915's.
 - **Every page is read** (`NextPageToken`).
 - **Logs Insights query charges excluded:** charges for CloudWatch Logs Insights queries (data scanned) are dropped,
   even if Cost Explorer attributes them to the tag: they are the benchmark's own fetchers measuring, not AK running
-  (#786 Cost).
+  (#786 Cost). Only `AmazonCloudWatch` rows whose usage type ends in `DataScanned-Bytes` are dropped: Amazon
+  Timestream bills a usage type with the same ending, and that cost is kept (AWS Price List, checked 2026-12-15).
 - Constructing it makes no cloud call, so `hosts/aws.py` still imports without a region or credentials.
 - Errors are raised, never swallowed (`FetcherInvoker` logs them; `cost.<fetcher>.csv` isn't written).
 - **When it runs:** only through `ak-bench post-run`, which the person runs about a day after `finish`, once Cost

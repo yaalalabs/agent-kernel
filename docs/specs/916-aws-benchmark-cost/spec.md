@@ -81,7 +81,8 @@ class CostExplorerCostFetcher(CostFetcher):
     TAG = "ak-bench-run-id"
     METRIC = "UnblendedCost"
     REGION = "us-east-1"                # Cost Explorer's one endpoint
-    EXCLUDED_USAGE = "DataScanned-Bytes"  # Logs Insights query charge: the benchmark measuring, not AK running
+    EXCLUDED_SERVICE = "AmazonCloudWatch"  # Logs Insights query charge: the benchmark measuring, not AK running
+    EXCLUDED_USAGE = "DataScanned-Bytes"   # Timestream bills a usage type with the same suffix, so the service is checked too
 
     def __init__(self, clients: AwsClients, **kwargs): ...   # no client made here
     def fetch(self, run: RunInfo, deployment: Deployment, start: datetime, end: datetime) -> CostInfo: ...
@@ -99,11 +100,13 @@ class CostExplorerCostFetcher(CostFetcher):
   - `GroupBy=[{"Type": "DIMENSION", "Key": "SERVICE"}, {"Type": "DIMENSION", "Key": "USAGE_TYPE"}]`: grouped by
     service, and by usage type only so the Logs Insights charge can be dropped (Cost Explorer's `Not` dimension
     filter matches exact values only, and the usage type carries a region prefix the fetcher doesn't know, e.g.
-    `USE2-DataScanned-Bytes`; `us-east-1` has none).
+    `USE1-DataScanned-Bytes`, `USE2-DataScanned-Bytes`, `Global-DataScanned-Bytes`).
   - `NextPageToken` from the previous page while the response has one; every page is read.
 - **Mapping:** for each `ResultsByTime[]` entry and each of its `Groups[]` (`Keys = [service, usage_type]`): skip a
-  group whose usage type ends with `DataScanned-Bytes`; else add `float(Metrics["UnblendedCost"]["Amount"])` to
-  (day, service). One `CostItem(period_start, period_end, service, usd, "UnblendedCost")` per (day, service), with
+  group whose service is `AmazonCloudWatch` and whose usage type ends with `DataScanned-Bytes` (this also drops
+  `<region>-Omni-DataScanned-Bytes`, Logs Insights queries billed as CloudWatch Omni); else add
+  `float(Metrics["UnblendedCost"]["Amount"])` to (day, service). One
+  `CostItem(period_start, period_end, service, usd, "UnblendedCost")` per (day, service), with
   `period_start` / `period_end` = the entry's `TimePeriod.Start` / `End` as UTC midnight datetimes. Days with no
   groups give no rows; zero amounts are kept as 0. Pages may repeat a day (Cost Explorer pages by group), so the sum
   is over every page before the rows are made.
@@ -143,5 +146,5 @@ two pages per deployment); not on any step path.
 
 | File | What it checks |
 |---|---|
-| `tests/fetchers/aws/cost/test_aws_cost_cost_explorer.py` | the request (Stubber `expected_params`): tag `ak-bench-run-id` = `run.deployment_id` with `EQUALS`, `UnblendedCost`, `DAILY`, `GroupBy` SERVICE + USAGE_TYPE, `Start` = deploy day and `End` = teardown day + 1 (a run across UTC midnight covers both days); client asked for `("ce", "us-east-1")`; groups → one `CostItem` per day × service with usage types summed and `metric == "UnblendedCost"`; two pages read through `NextPageToken`, a day split over both pages summed; `USE2-DataScanned-Bytes` and `DataScanned-Bytes` groups dropped; an empty `Deployment("", {}, {}, {}, {})` gives the same request; no groups → empty `CostInfo`; a `ClientError` raises; `fetch_and_store` writes `cost.<fetcher>.csv` with the `aws.cost_explorer` fetcher column; constructing it makes no client |
+| `tests/fetchers/aws/cost/test_aws_cost_cost_explorer.py` | the request (Stubber `expected_params`): tag `ak-bench-run-id` = `run.deployment_id` with `EQUALS`, `UnblendedCost`, `DAILY`, `GroupBy` SERVICE + USAGE_TYPE, `Start` = deploy day and `End` = teardown day + 1 (a run across UTC midnight covers both days); client asked for `("ce", "us-east-1")`; groups → one `CostItem` per day × service with usage types summed and `metric == "UnblendedCost"`; two pages read through `NextPageToken`, a day split over both pages summed; `AmazonCloudWatch` `USE2-DataScanned-Bytes`, `DataScanned-Bytes`, `Global-DataScanned-Bytes` and `USE1-Omni-DataScanned-Bytes` groups dropped; another service's `DataScanned-Bytes` usage (`Amazon Timestream`) kept; an empty `Deployment("", {}, {}, {}, {})` gives the same request; no groups → empty `CostInfo`; a `ClientError` raises; `fetch_and_store` writes `cost.<fetcher>.csv` with the `aws.cost_explorer` fetcher column; constructing it makes no client |
 | `tests/hosts/test_aws_hosts.py` | `after_teardown == ["aws.cost_explorer"]` for `lambda` and `ecs`; post-run's graphs for the `lambda` `after_teardown` list are `cost-by-service.png` only, no step graph |
