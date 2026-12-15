@@ -157,6 +157,21 @@ class _RedisLikeDriver(BaseDriver):
             kwargs["nx"] = True
         return bool(self.client.set(key, value, **kwargs))
 
+    # GET, compare, SET in one script, so no other client's write lands between the compare and the SET.
+    _SET_IF_EQUAL = "if redis.call('GET', KEYS[1]) == ARGV[1] then redis.call('SET', KEYS[1], ARGV[2]) return 1 end return 0"
+
+    def set_if_equal(self, key: str, expected: Any, value: Any) -> bool:
+        """
+        SET a key only if it holds ``expected``: a compare-and-swap. A missing key is no match. Applies no TTL.
+
+        :param key: The key to set.
+        :param expected: The value the key must hold.
+        :param value: The value to store.
+        :return: Whether the SET was applied.
+        """
+        self._log.debug(f"SET {key} if equal")
+        return bool(self.client.eval(self._SET_IF_EQUAL, 1, key, expected, value))
+
     def set_with_expiry(self, key: str, value: Any, ttl: float) -> None:
         """
         SET a key with an expiry of its own, in one command (``SET ... PX``), ignoring the configured TTL.
@@ -210,6 +225,16 @@ class _RedisLikeDriver(BaseDriver):
         """
         self._log.debug(f"DEL {keys}")
         self.client.delete(*keys)
+
+    def getdel(self, key: str) -> Any:
+        """
+        GETDEL a key: read and delete it in one command.
+
+        :param key: The key.
+        :return: The value it held, or None if it did not exist.
+        """
+        self._log.debug(f"GETDEL {key}")
+        return self.client.getdel(key)
 
     def exists(self, key: str) -> bool:
         """
