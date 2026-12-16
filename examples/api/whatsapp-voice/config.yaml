@@ -1,5 +1,7 @@
 execution:
   mode: realtime
+  realtime:
+    playback_lead_ms: 250
 
 whatsapp:
   agent: general

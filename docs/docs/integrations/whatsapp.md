@@ -223,6 +223,8 @@ Configure a realtime agent and a long-running process:
 ```yaml
 execution:
   mode: realtime
+  realtime:
+    playback_lead_ms: 250  # audio held ahead of playback; a late chunk otherwise plays as a gap
 whatsapp:
   agent: general
   calling:
@@ -237,16 +239,41 @@ publicly reachable UDP candidate is required; configure a TURN server when direc
 is unavailable. AWS Lambda is not supported because it cannot keep the WebRTC edge alive after a
 webhook request returns.
 
+### Voice only: text is not answered in realtime mode
+
+The calling handler needs `execution.mode: realtime`, and a process in realtime mode answers
+calls only. A text message that reaches it is sent to the realtime voice pipeline, which has no
+live call to reply on, so the sender gets no reply and the server logs
+`No active realtime edge connection found`. Serve WhatsApp text from a separate process that runs
+in a non-realtime mode with `WebhookRESTRequestHandler(WhatsAppInboundAdapter())`. Meta delivers
+both `messages` and `calls` to one callback URL, so that split needs a proxy that forwards each
+delivery by its `field`. Serving both from one process is tracked in
+[#1100](https://github.com/open-agent-kernel/agent-kernel/issues/1100).
+
+### Audio quality
+
+- Keep `execution.realtime.playback_lead_ms` at 250 or more. The default of 50 ms is too small for
+  this edge: any chunk that arrives late plays as a short gap, which sounds like choppy speech.
+- Run the server on a host whose only network interfaces are ones that can reach the internet,
+  such as a container or VM. On a laptop with Docker or Multipass bridges, WebRTC can pick a bridge
+  address that is down, and the call then sounds choppy and drops with
+  `Consent to send expired` in the log.
+
 ### Meta setup and calling limitations
 
 1. In Meta's WhatsApp Business settings, enable calling with
    `POST /{phone_number_id}/settings` and `{"calling":{"status":"ENABLED"}}`.
 2. Subscribe the app to the `calls` webhook field. Keep the existing `messages` subscription and
    configure both to the same `/whatsapp/webhook` callback URL.
-3. Meta requires the business account to have a messaging limit of at least 2,000 unique
-   recipients. Calls outside configured `call_hours` are blocked. Enabling SIP disables calling
-   webhooks.
-4. Meta changes to calling client settings can take up to seven days to reach WhatsApp clients.
+3. Make sure the app is subscribed to the WhatsApp Business Account, or no webhook reaches your
+   server: `GET /{waba_id}/subscribed_apps` must list your app, and
+   `POST /{waba_id}/subscribed_apps` adds it.
+4. Meta requires the business account to have a messaging limit of at least 2,000 unique
+   recipients. This does not apply to the public test number from the app dashboard, which is
+   enough to test calls; the caller's phone must be on that number's recipient list. Calls outside
+   configured `call_hours` are blocked. Enabling SIP disables calling webhooks.
+5. Meta changes to calling client settings can take up to seven days to reach WhatsApp clients.
+6. Call from the WhatsApp mobile app. WhatsApp Web and Desktop cannot call a business.
 
 Set `AK_WHATSAPP__APP_SECRET` alongside the existing WhatsApp access token, phone-number ID, and
 verify token. The app secret remains optional for a text-only handler, but is mandatory when

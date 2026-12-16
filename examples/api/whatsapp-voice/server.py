@@ -10,7 +10,7 @@ logging.basicConfig(level=logging.INFO)
 general_agent = RealtimeAgent(
     name="general",
     handoff_description="Agent for general questions",
-    instructions="You provide assistance with general queries. Give short and direct answers.",
+    instructions="You provide assistance with general queries. Give short and direct answers. Always reply in English.",
 )
 
 OpenAIModule([general_agent]).run_options(

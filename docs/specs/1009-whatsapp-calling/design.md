@@ -260,6 +260,10 @@ graph LR
 - No `enabled` flag: mounting `WhatsAppWebhookRESTRequestHandler` is the enable switch, as hosting
   an adapter is for every other integration.
 - No `agent` field in `calling`: the existing `whatsapp.agent` applies to both text and calls.
+  - Found in the live test: a realtime-mode process sends text to the realtime pool too, where its
+    reply has no live edge and fails, and a `RealtimeAgent` cannot answer text in any case. This
+    change documents the handler as voice only; serving text and calls from one process is
+    #1100.
 - Existing YAML and `AK_*` environment variables stay valid; a deployment that does not mount the
   new handler behaves exactly as today.
 - `AK_WHATSAPP__CALLING__ICE_SERVERS` accepts the usual JSON list form.
