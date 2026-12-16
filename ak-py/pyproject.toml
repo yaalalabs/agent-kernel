@@ -159,6 +159,7 @@ walledai = [
 ]
 api = [
     "fastapi>=0.118.0,<0.142.0",
+    "python-multipart>=0.0.12,<0.1.0",
     "uvicorn>=0.37.0,<0.53.0",
     "gunicorn>=23.0.0,<27.0.0",
     "httpx>=0.27.0,<0.29.0"
@@ -214,6 +215,7 @@ test = [
 a2a = [
     "a2a-sdk[http-server]==1.2.3",
     "fastapi>=0.118.0,<0.142.0",
+    "python-multipart>=0.0.12,<0.1.0",
     "uvicorn>=0.37.0,<0.53.0",
 ]
 mcp = [

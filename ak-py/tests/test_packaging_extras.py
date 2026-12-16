@@ -47,3 +47,9 @@ def test_the_a2a_extra_ships_the_server_it_is_served_by():
 def test_the_pubsub_extra_ships_the_pubsub_client():
     """#886: the pubsub transport imports google-cloud-pubsub, and nothing else installs it."""
     assert "google-cloud-pubsub" in _requirement_names("pubsub")
+
+
+@pytest.mark.parametrize("extra", ["api", "a2a"])
+def test_each_extra_serving_the_chat_routes_ships_python_multipart(extra):
+    """#1090: FastAPI refuses to register the multipart chat route without it, so the app would not start."""
+    assert "python-multipart" in _requirement_names(extra)
