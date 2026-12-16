@@ -259,11 +259,12 @@ graph LR
     other WhatsApp secrets.
 - No `enabled` flag: mounting `WhatsAppWebhookRESTRequestHandler` is the enable switch, as hosting
   an adapter is for every other integration.
-- No `agent` field in `calling`: the existing `whatsapp.agent` applies to both text and calls.
-  - Found in the live test: a realtime-mode process sends text to the realtime pool too, where its
-    reply has no live edge and fails, and a `RealtimeAgent` cannot answer text in any case. This
-    change documents the handler as voice only; serving text and calls from one process is
-    #1100.
+- No `agent` field in `calling`: the existing `whatsapp.agent` names the realtime agent that
+  answers calls.
+- A process that mounts the calling handler runs in `execution.mode: realtime` and is voice only.
+  Realtime mode sends every run to the realtime pool, so a text that reaches this process has no
+  live edge to reply on and is not answered, and a `RealtimeAgent` cannot answer text in any case.
+  WhatsApp text is served by a separate non-realtime process; one process for both is #1100.
 - Existing YAML and `AK_*` environment variables stay valid; a deployment that does not mount the
   new handler behaves exactly as today.
 - `AK_WHATSAPP__CALLING__ICE_SERVERS` accepts the usual JSON list form.
@@ -293,7 +294,19 @@ graph LR
     URL; calls blocked outside configured `call_hours`; no calling webhooks while SIP is enabled;
     settings can take up to 7 days to reach WhatsApp clients; public UDP/TURN; and the Lambda
     limitation.
-- `docs/docs/integrations/whatsapp.md`: a "Voice calls" section with the same setup and limits.
+  - The README also covers: the app must be subscribed to the WhatsApp Business Account
+    (`/{waba_id}/subscribed_apps`) or no webhook arrives; the public test number is exempt from the
+    2,000-recipient limit and is enough to test calls; calls come from the WhatsApp mobile app;
+    the process is voice only; and audio quality (below).
+  - `config.yaml` sets `execution.realtime.playback_lead_ms: 250`. With the 50 ms default a late
+    output chunk plays as silence on this edge, which sounds like choppy speech; 250 ms matches
+    the LiveKit SQS examples.
+  - Audio quality also needs a host whose network interfaces can all reach the internet: on a
+    host with down Docker or Multipass bridges, WebRTC can nominate a bridge address and the call
+    drops with `Consent to send expired`. `aiortc` offers no host-candidate filter, so this is
+    documented, not handled in code.
+- `docs/docs/integrations/whatsapp.md`: a "Voice calls" section with the same setup and limits,
+  the voice-only note and the audio-quality guidance.
 - `docs/docs/core-concepts/configuration.md`: the `whatsapp.calling` block.
 - `docs/docs/whats-new.md`: one entry.
 - `changelog.d/1009.added.md`: the user-visible change.
@@ -330,6 +343,7 @@ graph LR
   The one exception is the Lambda guard that refuses this handler; it prevents a silent broken
   deployment and adds no infrastructure.
 - Multi-replica realtime; the realtime pipeline remains single-replica (#948).
+- Answering text and calls from one process (two modes, two agents); tracked in #1100.
 - Changing the text adapters, the messages route, or the existing WhatsApp configuration fields.
 
 ## Open questions

@@ -427,7 +427,11 @@ binding a queue or event to the FastAPI loop that built the edge.
   `POST /{phone_number_id}/settings` with `calling.status: "ENABLED"`, the 2,000-recipient
   messaging limit, the `calls` field subscription, the shared callback URL, `call_hours` blocking
   calls outside configured hours, no calling webhooks while SIP is enabled, settings taking up
-  to 7 days to reach WhatsApp clients, public UDP/TURN, and the Lambda limitation.
+  to 7 days to reach WhatsApp clients, public UDP/TURN, and the Lambda limitation. It also covers
+  the `/{waba_id}/subscribed_apps` check, the test number's exemption from the 2,000-recipient
+  limit, calling from the mobile app, the voice-only process, and audio quality
+  (`execution.realtime.playback_lead_ms: 250` in `config.yaml`, and hosts with down bridge
+  interfaces).
 - `docs/docs/integrations/whatsapp.md` gains a "Voice calls" section with the same setup and
   limits; `docs/docs/core-concepts/configuration.md` documents `whatsapp.calling`;
   `docs/docs/whats-new.md` gets one entry.
@@ -468,7 +472,9 @@ calling: _WhatsAppCallingConfig = Field(
 
 - The existing fields `whatsapp.agent`, `access_token`, `access_token_key`,
   `phone_number_id`, `app_secret`, `app_secret_key` and `api_version` are reused unchanged
-  (`core/config.py:217`). `whatsapp.agent` applies to both text and calls.
+  (`core/config.py:217`). `whatsapp.agent` names the realtime agent that answers calls. A process
+  that mounts the calling handler runs in realtime mode and is voice only; text is served by a
+  separate non-realtime process (#1100).
 - `ice_servers` is the only new setting because no existing `AKConfig` model expresses ICE servers
   or TURN credentials. STUN/TURN cannot be derived from the WhatsApp message settings.
 - The default is Google STUN, matching the Pipecat reference and the research note.

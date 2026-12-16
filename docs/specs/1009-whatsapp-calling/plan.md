@@ -113,8 +113,10 @@
      mode, the `whatsapp` extra, and a README covering the Meta setup
      (`calling.status: "ENABLED"` via `POST /{phone_number_id}/settings`, the 2,000-recipient
      messaging limit, `calls` subscription, shared callback URL, `call_hours` blocking, SIP
-     disabling calling webhooks, up to 7 days for client settings), public UDP/TURN, and the
-     Lambda limitation.
+     disabling calling webhooks, up to 7 days for client settings, the `subscribed_apps` check,
+     the test number's exemption from the 2,000 limit, calling from the mobile app), public
+     UDP/TURN, the Lambda limitation, the voice-only process (#1100), and audio quality
+     (`execution.realtime.playback_lead_ms: 250`, hosts with down bridge interfaces).
   2. Add the WhatsApp "Voice calls" docs section, the `whatsapp.calling` configuration block, and
      the `whats-new.md` entry.
   3. Check the landing/features inventories (`docs/src/components/HomeSections/`,
