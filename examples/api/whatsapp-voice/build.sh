@@ -8,7 +8,7 @@ else
 fi
 
 if [[ ${1-} != "local" ]]; then
-  uv sync
+  uv sync --all-extras
 else
   uv sync --find-links ../../../ak-py/dist --upgrade-package agentkernel --reinstall-package agentkernel || true
 fi
