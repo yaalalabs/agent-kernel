@@ -7,7 +7,7 @@ text integration.
 This server answers calls only. It runs in `execution.mode: realtime`, and a text message sent to
 the same number is not answered; serve text from a separate non-realtime process (one process for both is tracked in
 [#1100](https://github.com/open-agent-kernel/agent-kernel/issues/1100)). See
-[Voice only](https://kernel.yaala.ai/docs/integrations/whatsapp#voice-only-text-is-not-answered-in-realtime-mode).
+[Voice only](https://openagentkernel.ai/docs/integrations/whatsapp#voice-only-text-is-not-answered-in-realtime-mode).
 
 ## Run locally
 
@@ -57,5 +57,5 @@ the webhook response.
   Multipass bridges, WebRTC can pick a bridge address that is down; the call then sounds choppy and
   drops with `Consent to send expired` in the log.
 
-See the [WhatsApp integration guide](https://kernel.yaala.ai/docs/integrations/whatsapp#voice-calls)
+See the [WhatsApp integration guide](https://openagentkernel.ai/docs/integrations/whatsapp#voice-calls)
 for the handler behavior and configuration reference.

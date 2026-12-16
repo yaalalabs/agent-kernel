@@ -233,7 +233,7 @@ whatsapp:
       # For TURN, set username and credential, or use credential_key with SecretManager.
 ```
 
-The runnable [WhatsApp voice example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/whatsapp-voice)
+The runnable [WhatsApp voice example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/whatsapp-voice)
 shows the `RealtimeAgent`, handler, and `IOHandler.run(...)` setup. A container or VM with a
 publicly reachable UDP candidate is required; configure a TURN server when direct UDP connectivity
 is unavailable. AWS Lambda is not supported because it cannot keep the WebRTC edge alive after a
@@ -279,7 +279,7 @@ Set `AK_WHATSAPP__APP_SECRET` alongside the existing WhatsApp access token, phon
 verify token. The app secret remains optional for a text-only handler, but is mandatory when
 constructing `WhatsAppWebhookRESTRequestHandler`.
 
-See the runnable [WhatsApp voice example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/whatsapp-voice)
+See the runnable [WhatsApp voice example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/whatsapp-voice)
 for complete credentials, startup, and Meta configuration instructions.
 
 ## Troubleshooting

@@ -75,8 +75,8 @@ if __name__ == "__main__":
 
 For realtime voice calls, use `RealtimeAgent`, set `execution.mode: realtime`, and mount
 `WhatsAppWebhookRESTRequestHandler()` instead. See the runnable
-[WhatsApp voice example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/whatsapp-voice)
-and [voice calling guide](https://kernel.yaala.ai/docs/integrations/whatsapp#voice-calls). The
+[WhatsApp voice example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/whatsapp-voice)
+and [voice calling guide](https://openagentkernel.ai/docs/integrations/whatsapp#voice-calls). The
 calling handler requires the app secret and cannot run on AWS Lambda. A realtime-mode process
 answers calls only: text sent to it gets no reply, so serve text from a separate non-realtime
 process.
