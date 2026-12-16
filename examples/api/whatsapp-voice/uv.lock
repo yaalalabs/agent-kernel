@@ -45,10 +45,6 @@ test = [
     { name = "pytest-html" },
     { name = "pytest-order" },
 ]
-whatsapp = [
-    { name = "fastapi" },
-    { name = "httpx" },
-]
 
 [[package]]
 name = "aiohappyeyeballs"
@@ -4267,7 +4263,7 @@ name = "whatsapp-voice-example"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
-    { name = "agentkernel", extra = ["api", "openai", "whatsapp"] },
+    { name = "agentkernel", extra = ["api", "openai"] },
 ]
 
 [package.dev-dependencies]
@@ -4279,7 +4275,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "agentkernel", extras = ["api", "openai", "whatsapp"], specifier = ">=0.10.2" }]
+requires-dist = [{ name = "agentkernel", extras = ["api", "openai", "whatsapp-calling"], specifier = ">=0.10.2" }]
 
 [package.metadata.requires-dev]
 dev = [

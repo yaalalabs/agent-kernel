@@ -1804,7 +1804,7 @@ Configure integrations with messaging platforms.
   - **Field**: `whatsapp.calling.ice_servers` (defaults to Google's public STUN server)
   - **Environment Variable**: `AK_WHATSAPP__CALLING__ICE_SERVERS` (JSON)
 - **Realtime calling**
-  - Configure `whatsapp.calling.ice_servers` for STUN/TURN and mount `WhatsAppWebhookRESTRequestHandler` with a realtime agent. This requires the `whatsapp` extra and a long-running host; Lambda is not supported. See [WhatsApp voice calls](https://openagentkernel.ai/docs/integrations/whatsapp#voice-calls).
+  - Configure `whatsapp.calling.ice_servers` for STUN/TURN and mount `WhatsAppWebhookRESTRequestHandler` with a realtime agent. This requires the `whatsapp-calling` extra and a long-running host; a realtime-mode process acknowledges text without answering it; Lambda is not supported. See [WhatsApp voice calls](https://openagentkernel.ai/docs/integrations/whatsapp#voice-calls).
 
 ##### Facebook Messenger
 

@@ -1,5 +1,9 @@
 # #1009: Realtime voice on WhatsApp calls (direct, no LiveKit bridge) — Implementation Plan
 
+- **Issues:** #1009
+- **Follows:** `design.md` and `spec.md`
+- **Readers:** the agent that implements it, then a maintainer tracking progress.
+
 ## Iteration 1: Configuration and packaging
 
 - **Goal:** The new configuration parses and the optional dependency extra resolves without changing
@@ -12,7 +16,8 @@
   1. Add `_IceServerConfig` and `_WhatsAppCallingConfig`; add `calling` to `_WhatsAppConfig`
      (spec: Config changes).
   2. Add `aiortc` and `av` to the existing `whatsapp` extra (which already has `httpx` and
-     `fastapi`); do not add a separate `whatsapp-calling` extra.
+     `fastapi`); do not add a separate `whatsapp-calling` extra. (Replaced in Iteration 6: the
+     calling packages moved to a new `whatsapp-calling` extra.)
   3. Refresh `ak-py/uv.lock` with `uv lock` (or `uv sync --all-extras --no-extra crewai`).
 - **Verify:** `cd ak-py && uv run python -c "from agentkernel.core.config import AKConfig; print(AKConfig.get().whatsapp.calling.ice_servers)"` and `make lint-check`.
 
@@ -129,3 +134,36 @@
      `ak-dev-sync-skills-from-branch`.
 - **Verify:** `make lint-check-all`, the Iteration 4 pytest command, and the docs checks touched
   by the change (`cd docs && npm test` when the llms-txt plugin or its inputs change).
+
+## Iteration 6: Review fixes
+
+- **Goal:** Text deployments stop loading the WebRTC packages, a realtime-mode process stops paying
+  for text it cannot answer, and the call edge loses no audio and leaves no call open on a stop.
+- **Files:**
+  - `ak-py/src/agentkernel/integration/whatsapp/adapter.py` (back to the text-only module)
+  - `ak-py/src/agentkernel/integration/whatsapp/calling.py` (new)
+  - `ak-py/src/agentkernel/integration/whatsapp/__init__.py`
+  - `ak-py/src/agentkernel/whatsapp.py`
+  - `ak-py/src/agentkernel/api/handler.py`
+  - `ak-py/src/agentkernel/deployment/aws/serverless/core/webhook_host.py`
+  - `ak-py/pyproject.toml`, `ak-py/uv.lock`
+  - `ak-py/tests/test_whatsapp_calling.py`
+  - the docs, skills, example and changelog files of Iteration 5
+- **Steps:**
+  1. Move the calling code to `calling.py`; export it lazily from `__init__.py` behind
+     `require_extra("whatsapp-calling", ...)`; make `agentkernel/whatsapp.py` delegate instead of
+     star-importing (spec: Module and public surface).
+  2. Add the `whatsapp-calling` extra and return `whatsapp` to `httpx` and `fastapi`; refresh
+     `ak-py/uv.lock` and the example's `uv.lock`.
+  3. In realtime mode, verify and acknowledge text deliveries without enqueuing them
+     (spec: `WhatsAppWebhookRESTRequestHandler`).
+  4. Declare `serverless_compatible: bool = True` on `RESTRequestHandler`; read it directly in
+     `LambdaWebhookGuard`.
+  5. Size the outbound queue from `playback_lead_ms` and keep audio in the buffer when the queue
+     is full (spec: `_CallMedia`).
+  6. Return from `start()` when a stop arrives during negotiation, and terminate again when it
+     arrived during `accept`; make `_CallMedia.end` public.
+  7. Add tests for each, and update the docs, skills, example and changelog to the new extra and
+     the text acknowledgement.
+- **Verify:** `cd ak-py && uv run pytest tests/test_whatsapp_calling.py tests/test_whatsapp_integration.py tests/test_lambda_webhook_host.py -q`;
+  `python -c "import sys, agentkernel.whatsapp; assert 'av' not in sys.modules"`; `make lint-check-all`.

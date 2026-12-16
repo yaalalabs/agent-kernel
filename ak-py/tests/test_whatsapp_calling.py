@@ -14,7 +14,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-import agentkernel.integration.whatsapp.adapter as whatsapp
+import agentkernel.integration.whatsapp.calling as whatsapp
 from agentkernel.core.config import AKConfig
 from agentkernel.core.event import AudioDelta, Interrupt, TextDelta
 from agentkernel.core.model import StreamChunk
@@ -237,6 +237,7 @@ class TestWebhookDispatch:
         handler._adapter = _TextAdapter()
         handler._producer = MagicMock()
         handler._unverified_settings = []
+        handler._answers_text = True
         handler._calling = SimpleNamespace(handle=AsyncMock(return_value={"status": "ok"}))
 
         result = await handler.handle(_request(_call_delivery()))
@@ -250,6 +251,7 @@ class TestWebhookDispatch:
         handler._adapter = _TextAdapter()
         handler._producer = MagicMock()
         handler._unverified_settings = []
+        handler._answers_text = True
         handler._calling = SimpleNamespace(handle=AsyncMock())
 
         await handler.handle(_request({"object": "whatsapp_business_account", "entry": []}))
@@ -262,6 +264,7 @@ class TestWebhookDispatch:
         handler._adapter = WhatsAppInboundAdapter()
         handler._producer = IntegrationProducer(transport)
         handler._unverified_settings = []
+        handler._answers_text = True
         handler._calling = SimpleNamespace(handle=AsyncMock())
         app = FastAPI()
         app.include_router(handler.get_router())
@@ -280,6 +283,37 @@ class TestWebhookDispatch:
         [message] = transport.create_consumer(QueueName.INPUT).fetch(1, 1.0)
         assert message.attributes["integration"] == "whatsapp"
         assert message.attributes["reply_to"] == "15551234567"
+
+    def test_realtime_mode_acknowledges_text_without_enqueuing_it(self):
+        transport = InMemoryTransport()
+        handler = object.__new__(whatsapp.WhatsAppWebhookRESTRequestHandler)
+        handler._adapter = WhatsAppInboundAdapter()
+        handler._producer = IntegrationProducer(transport)
+        handler._unverified_settings = []
+        handler._answers_text = False
+        handler._calling = SimpleNamespace(handle=AsyncMock())
+        app = FastAPI()
+        app.include_router(handler.get_router())
+
+        delivery = _call_delivery()
+        delivery["entry"][0]["changes"].append(
+            {"field": "messages", "value": {"messages": [{"id": "wamid.1", "from": "15551234567", "type": "text", "text": {"body": "hello"}}]}}
+        )
+        body = json.dumps(delivery).encode()
+        signature = "sha256=" + hmac.new(APP_SECRET.encode(), body, hashlib.sha256).hexdigest()
+        client = TestClient(app)
+
+        assert client.post("/whatsapp/webhook", content=body, headers={"x-hub-signature-256": signature}).status_code == 200
+        handler._calling.handle.assert_awaited_once()
+        assert transport.create_consumer(QueueName.INPUT).fetch(1, 0.1) == []
+        assert client.post("/whatsapp/webhook", content=body, headers={"x-hub-signature-256": "sha256=bad"}).status_code == 403
+
+    @pytest.mark.parametrize(("mode", "answers_text"), [("realtime", False), ("rest_polling", True)])
+    def test_only_a_realtime_mode_handler_stops_answering_text(self, monkeypatch, mode, answers_text):
+        monkeypatch.setenv("AK_EXECUTION__MODE", mode)
+        AKConfig._reset()
+
+        assert whatsapp.WhatsAppWebhookRESTRequestHandler()._answers_text is answers_text
 
     def test_lambda_refuses_the_long_lived_call_handler(self):
         handler = object.__new__(whatsapp.WhatsAppWebhookRESTRequestHandler)
@@ -385,6 +419,31 @@ class TestCallMedia:
         assert media._outbound_track.queue.qsize() == 1
         assert media._outbound_track.queue.get_nowait() == bytes(1920)
 
+    def test_outbound_queue_holds_the_playback_lead_plus_headroom(self):
+        media = whatsapp._CallMedia("offer", [], on_audio=lambda _: None, input_batch_bytes=0, playback_lead_ms=1500)
+
+        assert media._max_outbound_frames == whatsapp._CallMedia.MAX_PENDING_OUTBOUND_FRAMES + 75
+
+    def test_a_full_outbound_queue_keeps_the_audio_for_the_next_write(self):
+        frame_bytes = whatsapp._CallMedia.FRAME_BYTES
+        media = object.__new__(whatsapp._CallMedia)
+        media._closed = False
+        media._outbound_resampler = None
+        media._outbound_buffer = bytearray(frame_bytes * 3)
+        media._outbound_track = whatsapp._OutboundAudioTrack(max_frames=1)
+
+        media.write_pcm(bytes(2))
+
+        assert media._outbound_track.queue.qsize() == 1
+        held = len(media._outbound_buffer)
+        assert held >= frame_bytes * 2
+
+        media._outbound_track.queue.get_nowait()
+        media.write_pcm(bytes(2))
+
+        assert media._outbound_track.queue.qsize() == 1
+        assert len(media._outbound_buffer) < held
+
     @pytest.mark.asyncio
     async def test_inbound_pcm_is_resampled_and_batched(self):
         frames = []
@@ -429,7 +488,7 @@ class TestEdgeStartup:
                 order.append(("enqueue", request.end_session, source))
 
         class Media:
-            def __init__(self, offer_sdp, ice_servers, on_audio, input_batch_bytes):
+            def __init__(self, offer_sdp, ice_servers, on_audio, input_batch_bytes, playback_lead_ms):
                 self.ended = asyncio.Event()
 
             async def negotiate(self):
@@ -470,6 +529,7 @@ class TestEdgeStartup:
         edge._terminated_calls = {"call-1": 1.0} if already_terminated else {}
         edge._input_batch_bytes = 4800
         edge._ice_servers = []
+        edge._playback_lead_ms = 0
         edge._stop_requested = threading.Event()
         edge._loop = None
         edge._stop_event = None
@@ -528,6 +588,7 @@ class TestEdgeStartup:
         edge._terminated_calls = {}
         edge._input_batch_bytes = 0
         edge._ice_servers = []
+        edge._playback_lead_ms = 0
         edge._stop_requested = threading.Event()
         edge._loop = None
         edge._stop_event = None
@@ -543,6 +604,91 @@ class TestEdgeStartup:
             await edge.start()
 
         assert order == ["pre_accept", "close"]
+
+    @staticmethod
+    def _stoppable_edge(order, stop_during):
+        """An edge whose ``stop()`` runs while the named negotiation step is awaited."""
+        edge = object.__new__(whatsapp.WhatsAppCallingEdgeAdapter)
+
+        class Media:
+            def __init__(self, *args, **kwargs):
+                self.ended = asyncio.Event()
+
+            async def negotiate(self):
+                return "answer-sdp"
+
+            async def wait_connected(self, timeout):
+                if stop_during == "connect":
+                    await edge.stop()
+
+            def end(self, reason):
+                self.ended.set()
+
+            def mark_accepted(self):
+                order.append("mark_accepted")
+
+            def start(self):
+                order.append("media_start")
+
+            async def close(self):
+                order.append("close")
+
+        class Client:
+            async def pre_accept(self, call_id, answer):
+                order.append("pre_accept")
+
+            async def accept(self, call_id, answer):
+                order.append("accept")
+                if stop_during == "accept":
+                    await edge.stop()
+
+            async def terminate(self, call_id):
+                order.append("terminate")
+
+        StatefulEdgeAdapter.__init__(edge)
+        edge.session_id = "call-1"
+        edge.agent = None
+        edge._offer_sdp = "offer-sdp"
+        edge._user_id = None
+        edge._namespace = None
+        edge._client = Client()
+        edge._terminated_calls = {}
+        edge._input_batch_bytes = 0
+        edge._playback_lead_ms = 0
+        edge._ice_servers = []
+        edge._stop_requested = threading.Event()
+        edge._loop = None
+        edge._stop_event = None
+        edge._pending = None
+        edge._drain_task = None
+        edge._media = None
+        edge._accepted = False
+        edge._released = False
+        edge._end_sent = False
+        edge._init_producer = lambda: None
+        return edge, Media
+
+    @pytest.mark.asyncio
+    async def test_a_stop_during_the_connection_wait_never_accepts(self):
+        order = []
+        edge, Media = self._stoppable_edge(order, "connect")
+
+        with patch.object(whatsapp, "_CallMedia", Media):
+            await edge.start()
+
+        assert order == ["pre_accept", "close", "terminate"]
+
+    @pytest.mark.asyncio
+    async def test_a_stop_during_accept_ends_the_call_after_meta_accepts_it(self):
+        order = []
+        edge, Media = self._stoppable_edge(order, "accept")
+
+        with patch.object(whatsapp, "_CallMedia", Media):
+            await edge.start()
+
+        # stop() terminates while accept is in flight; start() terminates again once accept returns.
+        assert order == ["pre_accept", "accept", "close", "terminate", "terminate"]
+        assert edge._accepted is False
 
 
 class TestEdgeBehavior:

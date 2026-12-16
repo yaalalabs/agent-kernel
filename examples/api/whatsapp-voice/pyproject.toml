@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Open Agent Kernel Direct WhatsApp Voice Example"
 requires-python = ">=3.12"
 dependencies = [
-    "agentkernel[api,openai,whatsapp]>=0.10.2"
+    "agentkernel[api,openai,whatsapp-calling]>=0.10.2"
 ]
 
 [dependency-groups]

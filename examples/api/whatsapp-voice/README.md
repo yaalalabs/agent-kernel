@@ -5,7 +5,8 @@ and Open Agent Kernel's realtime pipeline. It uses the same `/whatsapp/webhook` 
 text integration.
 
 This server answers calls only. It runs in `execution.mode: realtime`, and a text message sent to
-the same number is not answered; serve text from a separate non-realtime process (one process for both is tracked in
+the same number is acknowledged but not answered (it is never sent to the model, so it costs
+nothing); serve text from a separate non-realtime process (one process for both is tracked in
 [#1100](https://github.com/open-agent-kernel/agent-kernel/issues/1100)). See
 [Voice only](https://openagentkernel.ai/docs/integrations/whatsapp#voice-only-text-is-not-answered-in-realtime-mode).
 

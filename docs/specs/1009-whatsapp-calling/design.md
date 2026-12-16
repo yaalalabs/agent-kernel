@@ -1,11 +1,18 @@
 # #1009: Realtime voice on WhatsApp calls (direct, no LiveKit bridge)
 
+- **Issues:** #1009
+- **Status:** In review
+- **Readers:** the maintainer who approves it, then the agent that writes `spec.md` from it.
+- **Length:** over 300 lines: the call flow, media path and Meta setup each need their own rules.
+
 Add a direct WhatsApp Business Calling edge: a WhatsApp user calls the business number, Meta sends
 an SDP offer over the `calls` webhook, and AK answers over WebRTC with `aiortc` and feeds the call
-to the existing realtime pool. No LiveKit room and no bridge. The edge is added to the existing
-`integration/whatsapp/adapter.py`, beside the text adapters. The shared `/whatsapp/webhook` stays
-on the normal message handler: a small subclass of `WebhookRESTRequestHandler` sends `calls`
-deliveries to the edge and still passes every delivery through the existing message path.
+to the existing realtime pool. No LiveKit room and no bridge. The edge goes in a new
+`integration/whatsapp/calling.py`, beside the text adapters in `adapter.py`, so text deployments
+never import `aiortc`. The shared `/whatsapp/webhook` stays on the normal message handler: a small
+subclass of `WebhookRESTRequestHandler` sends `calls` deliveries to the edge and passes text
+deliveries through the existing message path, except in realtime mode, where text is acknowledged
+but not enqueued.
 
 ## Motivation
 
@@ -52,7 +59,8 @@ graph LR
 
 **Minimal-code shape**
 
-- One implementation module: `integration/whatsapp/adapter.py`, the existing text module extended.
+- One new implementation module: `integration/whatsapp/calling.py`. The text module `adapter.py`
+  is unchanged, so a text-only deployment imports neither `aiortc` nor `av`.
 - The dispatcher is a small subclass of the normal message handler, not a second pipeline: it
   runs the `calls` branch, then always runs the existing verify/parse/enqueue path, so a mixed
   delivery loses neither half.
@@ -63,7 +71,8 @@ graph LR
   config/secrets.
 - No new factory: the handler subclass is the only entry point.
 - No shared edge base extraction and no generic shared-path webhook hook; both are follow-ups.
-- No new optional-dependency extra and no new import shim; one new example and one new test file.
+- One new optional-dependency extra, `whatsapp-calling`, and no new import shim; one new example
+  and one new test file.
 - The handler dispatch is small, but the media path is necessarily new: a call is a long-lived
   WebRTC connection, which the one-shot message mode cannot carry. No message-mode-only change can
   avoid the edge, lifecycle and `_CallMedia`.
@@ -72,7 +81,7 @@ graph LR
 
 ### 1. Module and classes
 
-- `ak-py/src/agentkernel/integration/whatsapp/adapter.py` gains:
+- New `ak-py/src/agentkernel/integration/whatsapp/calling.py` holds:
   - `_WhatsAppCallingClient(_WhatsAppClient)`: the Calling API's `pre_accept`, `accept` and
     `terminate`, plus the required `app_secret` check. It inherits the URL, token, phone-number
     id, timeout and secret loading from the existing text client instead of copying them.
@@ -99,8 +108,11 @@ graph LR
 - The only override is `handle`:
   - read the cached raw body once; parse JSON defensively;
   - if any `entry[].changes[].field == "calls"`, await the lifecycle handler's `handle` first;
-  - then always `await super().handle(request)`, so a delivery that carries both `messages` and
-    `calls` is served by both handlers.
+  - then `await super().handle(request)`, so a delivery that carries both `messages` and
+    `calls` is served by both handlers;
+  - in `execution.mode: realtime`, instead of the text path, verify the signature and return the
+    success body without enqueuing. Realtime mode would send the text to the realtime pool, which
+    opens a billed model session whose reply has no live call to reach (see section 7).
 - A failed signature check in the call handler raises before the text path runs; a calls-only
   delivery falls through to the text parser, which ignores it.
 - `requires_pipeline` and `authenticates_itself` are inherited (`True`, `True`).
@@ -111,7 +123,9 @@ graph LR
 - Existing text deployments change one line: from
   `WebhookRESTRequestHandler(WhatsAppInboundAdapter())` to `WhatsAppWebhookRESTRequestHandler()`.
   Message behavior is unchanged. A deployment that does not need calls keeps the old handler.
-- `serverless_compatible = False`. `LambdaWebhookGuard` refuses a handler that declares it, with
+- `serverless_compatible = False`, an attribute declared on `RESTRequestHandler` (default `True`)
+  beside `requires_pipeline` and `authenticates_itself`. `LambdaWebhookGuard` refuses a handler that
+  sets it to `False`, with
   a clear startup error, because Lambda freezes the process once the request returns and cannot
   host a live call edge. The docs state the same limit.
 
@@ -157,6 +171,10 @@ graph LR
   5. `accept` with the same answer;
   6. mark the media accepted, start the inbound reader, and stage the opening prompt, if any;
   7. wait for the media's ended event.
+- `stop()` can run during any `await` of steps 2 to 5, and it releases the call at once. `start()`
+  checks for a stop after each of those steps and returns; when the stop came during `accept`,
+  `start()` calls `terminate` again, because Meta may have received `stop()`'s terminate before
+  the accept.
 - The outbound track starts with the peer connection and sends silence every 20 ms until
   `accept` returns `200`; only then can queued agent audio play.
 - `opening_prompt()` matches LiveKit: it returns a short greeting by default, and an edge subclass
@@ -179,8 +197,9 @@ graph LR
   - `text_delta` / `agent_changed`: log only;
   - `done`: no-op.
 - `deliver` and `deliver_error` are log-only no-ops.
-- The outbound queue is bounded; a full queue drops the new frame with one warning, as the LiveKit
-  edge does for a slow broker.
+- The outbound queue is bounded at `execution.realtime.playback_lead_ms` of audio plus 1 second of
+  headroom, since the pool paces output up to that lead ahead of real time. A full queue keeps the
+  remaining audio in the buffer, with a warning, and the next write moves it on; no frame is lost.
 
 ### 5. Media: `_CallMedia`
 
@@ -262,8 +281,9 @@ graph LR
 - No `agent` field in `calling`: the existing `whatsapp.agent` names the realtime agent that
   answers calls.
 - A process that mounts the calling handler runs in `execution.mode: realtime` and is voice only.
-  Realtime mode sends every run to the realtime pool, so a text that reaches this process has no
-  live edge to reply on and is not answered, and a `RealtimeAgent` cannot answer text in any case.
+  Realtime mode sends every run to the realtime pool, so a text that reached it would open a billed
+  model session with no live edge to reply on, and a `RealtimeAgent` cannot answer text in any
+  case. The handler therefore acknowledges text in realtime mode without enqueuing it (section 2).
   WhatsApp text is served by a separate non-realtime process; one process for both is #1100.
 - Existing YAML and `AK_*` environment variables stay valid; a deployment that does not mount the
   new handler behaves exactly as today.
@@ -271,23 +291,23 @@ graph LR
 
 ### 8. Dependencies and packaging
 
-- Extend the existing `whatsapp` extra in `ak-py/pyproject.toml` with `aiortc` and `av`; the extra
-  already carries `httpx` and `fastapi`. No `whatsapp-calling` extra: calling is part of the
-  WhatsApp integration, and OAK names one extra per platform.
-- One file: the calling classes are added to `integration/whatsapp/adapter.py` alongside the text
-  adapters, and `integration/whatsapp/__init__.py` re-exports them. The top-level
-  `agentkernel/whatsapp.py` shim stays the existing simple
-  `from .integration.whatsapp import *`; no new file.
-- `adapter.py` imports aiortc and av at module level (`_OutboundAudioTrack` subclasses
-  `MediaStreamTrack`, so the import cannot be deferred). Importing the WhatsApp integration
-  therefore loads aiortc/av; the `whatsapp` extra installs them, and without it the import raises
-  the normal `ModuleNotFoundError`, with no hidden fallback.
+- New `whatsapp-calling` extra in `ak-py/pyproject.toml`: `aiortc`, `av`, `httpx` and `fastapi`.
+  The `whatsapp` extra stays text-only (`httpx`, `fastapi`), so a text deployment, a Lambda one
+  included, does not install the WebRTC and codec packages.
+- `calling.py` imports aiortc and av at module level (`_OutboundAudioTrack` subclasses
+  `MediaStreamTrack`). `adapter.py` does not, and `integration/whatsapp/__init__.py` imports the
+  text adapters directly and the three calling classes lazily, through a module `__getattr__`, as
+  `realtime/__init__.py` does. A missing package raises the `require_extra` `ImportError` that names
+  the `whatsapp-calling` extra.
+- The top-level `agentkernel/whatsapp.py` shim delegates to that `__getattr__`, as
+  `agentkernel/aws.py` does, instead of `from .integration.whatsapp import *`, which would load
+  every lazy name.
 
 ### 9. Example, docs and changelog
 
 - New `examples/api/whatsapp-voice/`:
   - `server.py` uses `IOHandler.run(handlers=[WhatsAppWebhookRESTRequestHandler()])`.
-  - `pyproject.toml` depends on `agentkernel[api,openai,whatsapp]`.
+  - `pyproject.toml` depends on `agentkernel[api,openai,whatsapp-calling]`.
   - `README.md` covers the full Meta setup: enable calling with
     `POST /{phone_number_id}/settings` and `calling.status: "ENABLED"`; a messaging limit of at
     least 2,000 unique recipients; subscribe the app to the `calls` field; the shared callback
@@ -321,11 +341,17 @@ graph LR
   - `_WhatsAppCallingClient` sends the documented `pre_accept`, `accept` and `terminate` bodies;
   - the handler subclass sends `calls` to the lifecycle handler and still runs the text path;
     a mixed delivery is served by both, not dropped;
+  - in realtime mode the handler acknowledges a signed text delivery without enqueuing it, still
+    rejects a bad signature, and reads the mode from `execution.mode`;
   - `LambdaWebhookHost` refuses the handler with a clear error;
   - the SDP filter keeps SHA-256 and drops SHA-384/SHA-512;
   - the edge negotiates, calls `pre_accept`, waits for `connected`, then calls `accept` with the
     same answer, and only then starts inbound media and the greeting;
   - the outbound track sends silence before accept and every 20 ms while the queue is empty;
+  - the outbound queue holds the playback lead plus headroom, and a full queue keeps the audio
+    for the next write;
+  - a stop during the connection wait never accepts; a stop during `accept` terminates again
+    once `accept` returns;
   - `deliver_chunk` schedules audio and clears on interrupt;
   - `stop()` closes the connection, sends the end-of-session control, and skips `terminate` after
     Meta's terminate webhook;

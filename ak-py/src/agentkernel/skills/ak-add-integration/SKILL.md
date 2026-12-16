@@ -196,7 +196,7 @@ if __name__ == "__main__":
     IOHandler.run(handlers=[WhatsAppWebhookRESTRequestHandler()])
 ```
 
-Install `agentkernel[api,openai,whatsapp]`, set `AK_WHATSAPP__APP_SECRET`, and add
+Install `agentkernel[api,openai,whatsapp-calling]` (text-only keeps `whatsapp`), set `AK_WHATSAPP__APP_SECRET`, and add
 `whatsapp.calling.ice_servers` when a TURN server is needed. In Meta, enable calling, subscribe to
 both `messages` and `calls` on the same callback, and check its recipient-limit and `call_hours`
 requirements. This needs a long-running host with public UDP/TURN connectivity; AWS Lambda is not

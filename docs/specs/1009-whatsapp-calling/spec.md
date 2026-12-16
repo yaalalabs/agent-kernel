@@ -1,9 +1,13 @@
 # #1009: Realtime voice on WhatsApp calls (direct, no LiveKit bridge) — Implementation Spec
 
+- **Issues:** #1009
+- **Follows:** `design.md`, in review
+- **Readers:** the agent that implements it, then a maintainer spot-checking.
+
 This spec implements `design.md` for #1009: a WhatsApp Business Calling edge that answers a
 user-initiated call over WebRTC with `aiortc`, feeds the caller's audio to the existing realtime
-pool, and plays the agent's audio back. It adds the calling classes to the existing
-`integration/whatsapp/adapter.py`, extends the `whatsapp` optional dependency extra, and adds an
+pool, and plays the agent's audio back. It adds the calling classes in a new
+`integration/whatsapp/calling.py`, adds a `whatsapp-calling` optional dependency extra, and adds an
 example, docs and tests. No LiveKit room and no bridge are involved.
 
 The design's proposed choices are carried forward:
@@ -17,7 +21,8 @@ The design's proposed choices are carried forward:
 - TURN credentials may be inline or resolved through `SecretManager` via `credential_key`;
 - no new call-ended user hook; the existing session-end path is enough;
 - `WhatsAppWebhookRESTRequestHandler` declares `serverless_compatible = False`, and the Lambda
-  host refuses it at startup.
+  host refuses it at startup;
+- in `execution.mode: realtime` the handler acknowledges text deliveries without enqueuing them.
 
 ## Design
 
@@ -25,17 +30,19 @@ The design's proposed choices are carried forward:
 
 ```text
 ak-py/src/agentkernel/
-  whatsapp.py               unchanged: existing `from .integration.whatsapp import *`
+  whatsapp.py               delegates to integration/whatsapp's lazy __getattr__ (as aws.py does)
+  api/handler.py            RESTRequestHandler declares serverless_compatible = True
   integration/whatsapp/
-    adapter.py              existing text adapters and _WhatsAppClient, plus all call code below
-    __init__.py             exports the text adapters and the calling classes
+    adapter.py              unchanged: text adapters and _WhatsAppClient
+    calling.py              new: all call code below
+    __init__.py             exports the text adapters, and the calling classes lazily
 ak-py/tests/
   test_whatsapp_calling.py  new
 examples/api/whatsapp-voice/
   server.py, config.yaml, pyproject.toml, README.md, build.sh   new
 ```
 
-`adapter.py` gains:
+`calling.py` holds:
 
 - `_WhatsAppCallingClient(_WhatsAppClient)` — the Calling API HTTP calls, on the text client's
   inherited configuration;
@@ -53,14 +60,18 @@ tested without constructing a peer connection.
 
 `__all__` is `["WhatsAppCallingEdgeAdapter", "WhatsAppCallingLifecycleAdapter", "WhatsAppWebhookRESTRequestHandler"]`.
 
-`integration/whatsapp/__init__.py` re-exports the text adapters and the three calling classes, and
-`agentkernel/whatsapp.py` stays the existing simple `from .integration.whatsapp import *` shim. No
-new file and no lazy `__getattr__` are added.
+`integration/whatsapp/__init__.py` imports the text adapters from `adapter.py` directly and the
+three calling classes lazily: a `_LAZY_EXPORTS` map and a module `__getattr__` that imports
+`.calling` inside `require_extra("whatsapp-calling", "WhatsApp calling")`, the pattern of
+`realtime/__init__.py`. `__all__` lists all five names. `agentkernel/whatsapp.py` sets `__all__`
+from it and delegates `__getattr__` to it, as `agentkernel/aws.py` does; a star import would load
+every lazy name.
 
-`adapter.py` imports `aiortc` and `av` at module level: `_OutboundAudioTrack` subclasses
-`MediaStreamTrack`, so the import cannot be deferred past class definition. The `whatsapp` extra
-installs `aiortc` and `av`, so importing the WhatsApp integration loads them; without the extra the
-import raises the ordinary `ModuleNotFoundError`, with no hidden fallback.
+`calling.py` imports `aiortc` and `av` at module level: `_OutboundAudioTrack` subclasses
+`MediaStreamTrack`, so the import cannot be deferred past class definition. `adapter.py` does not
+import them, so a text-only deployment (the `whatsapp` extra: `httpx`, `fastapi`) never loads them.
+The `whatsapp-calling` extra adds `aiortc` and `av`; without them, reading a calling class raises
+the `require_extra` `ImportError` that names the extra.
 
 ### `_WhatsAppCallingClient`
 
@@ -206,18 +217,24 @@ class WhatsAppWebhookRESTRequestHandler(WebhookRESTRequestHandler):
   `entry[].changes[].field` for `"calls"`:
   - if found, `await self._calling.handle(request)` first; a signature failure propagates before
     the text path runs;
-  - then always `return await super().handle(request)`, so a mixed `messages` + `calls` delivery
-    is served by both handlers. The text parser ignores `calls` changes; the call parser ignores
-    everything else.
+  - then, when `self._answers_text`, `return await super().handle(request)`, so a mixed
+    `messages` + `calls` delivery is served by both handlers. The text parser ignores `calls`
+    changes; the call parser ignores everything else;
+  - otherwise `await self.adapter.verify(request)`, log at debug, and return
+    `self.adapter.success_response()`: nothing is enqueued.
+- `__init__` sets `self._answers_text = AKConfig.get().execution.mode != ExecutionMode.REALTIME`.
+  In realtime mode a text run would go to the realtime pool, open a billed model session and
+  reply with audio that no live edge can carry, so the text is acknowledged but not run.
 - A non-JSON body, a non-list `entry`, or a change without `field` falls through to the text path,
   which ignores or rejects it exactly as today.
 - Reading the body through Starlette's cached `request.body()` means the inner text
   `verify`/`parse` and the lifecycle `verify_signature` all see the same bytes.
 - The class inherits `requires_pipeline = True` and `authenticates_itself = True`.
-- `serverless_compatible = False` is read by `LambdaWebhookGuard`. The guard adds one check after
-  the type check:
+- `serverless_compatible` is declared on `RESTRequestHandler` (`api/handler.py`) as `True`,
+  beside `requires_pipeline` and `authenticates_itself`; this handler sets it to `False`, and
+  `LambdaWebhookGuard` reads it. The guard adds one check after the type check:
   ```python
-  if getattr(webhook_handler, "serverless_compatible", True) is False:
+  if not webhook_handler.serverless_compatible:
       raise AKConfigError(
           f"{type(webhook_handler).__name__} needs a long-running process and cannot run on Lambda"
       )
@@ -248,7 +265,8 @@ class WhatsAppCallingEdgeAdapter(StatefulEdgeAdapter):
 - `__init__` stores the call id as `session_id`, the offer, caller identity, client and the
   shared `_terminated` map (`self._terminated_calls = terminated_calls or {}`). It reads
   `whatsapp.agent` into `self.agent` (None means the runner's
-  default) and `execution.realtime.input_batch_ms` into `_input_batch_ms`; `_input_batch_bytes`
+  default) and `execution.realtime.input_batch_ms` into `_input_batch_ms` and `playback_lead_ms` into
+  `_playback_lead_ms`; `_input_batch_bytes`
   is `int(EDGE_SAMPLE_RATE * 2 * (_input_batch_ms / 1000))`, so 100 ms is 4800 bytes. It builds
   the `RTCIceServer` list from `whatsapp.calling.ice_servers` (see Config changes).
 - `start` runs on the edge's own thread and loop:
@@ -257,11 +275,13 @@ class WhatsAppCallingEdgeAdapter(StatefulEdgeAdapter):
      and create a bounded `asyncio.Queue(maxsize=MAX_PENDING_REQUESTS)` plus the
      `_drain_requests` task;
   3. create `_CallMedia(offer_sdp, ice_servers, on_audio=self._stage_audio,
-     input_batch_bytes=self._input_batch_bytes)`;
-  4. `answer = await self._media.negotiate()`;
+     input_batch_bytes=self._input_batch_bytes, playback_lead_ms=self._playback_lead_ms)`;
+  4. `answer = await self._media.negotiate()`; return if `_stop_requested` is set;
   5. `await self._client.pre_accept(self.session_id, answer)`;
-  6. `await self._media.wait_connected(timeout=10.0)`;
-  7. `await self._client.accept(self.session_id, answer)`;
+  6. `await self._media.wait_connected(timeout=10.0)`; return if `_stop_requested` is set;
+  7. `await self._client.accept(self.session_id, answer)`; if `_stop_requested` is set, call
+     `_terminate()` and return, because `stop()`'s terminate may have reached Meta before the
+     accept;
   8. mark `_accepted = True` and call `self._media.mark_accepted()`, then
      `self._media.start()` to start reading; the outbound track is already sending silence;
   9. stage `opening_prompt(self._user_id)` if it returns a non-empty string;
@@ -270,7 +290,8 @@ class WhatsAppCallingEdgeAdapter(StatefulEdgeAdapter):
   If steps 3–7 raise (before `accept`), log the failure, `await self._release(terminate=False)`,
   and return. If step 8 raises after `accept`, log, `await self._release(terminate=True)`, and
   return; the host unregisters the edge. If `_stop_requested` is already set before step 2,
-  return without starting.
+  return without starting. `stop()` runs on the edge loop, so it can only interleave at an
+  `await`; it has already released the call when steps 4, 6 or 7 see it.
 - `opening_prompt` returns the same short hello shape as LiveKit
   (`integration/livekit/adapter.py:337`), using the caller identity when present; an edge
   subclass can override it or return `None` for no greeting. The prompt is staged only after
@@ -293,8 +314,8 @@ class WhatsAppCallingEdgeAdapter(StatefulEdgeAdapter):
     `asyncio.to_thread` with the same timeout, logging a warning on failure. This mirrors
     `LiveKitEdgeAdapter._send_session_end` (`integration/livekit/adapter.py:260`).
   - cancel `_drain_task` and close `_media` (idempotent).
-  - if `terminate` and `self.session_id not in self._terminated_calls`, best-effort
-    `await self._client.terminate(self.session_id)`. A user hang-up already recorded by the
+  - if `terminate`, `await self._terminate()`: unless `self.session_id` is in
+    `self._terminated_calls`, best-effort `await self._client.terminate(self.session_id)`. A user hang-up already recorded by the
     lifecycle skips the call; a failure is logged at debug and never raised.
 - `ending` is not overridden. The base returns `False`, so a duplicate `connect` during teardown
   is ignored rather than queued as a restart for a call id that will never return.
@@ -325,13 +346,15 @@ class _CallMedia:
     DISCONNECTED_GRACE_SECONDS = 5.0
 
     def __init__(self, offer_sdp: str, ice_servers: list[RTCIceServer],
-                 on_audio: Callable[[bytes], None], input_batch_bytes: int) -> None: ...
+                 on_audio: Callable[[bytes], None], input_batch_bytes: int,
+                 playback_lead_ms: int = 0) -> None: ...
     async def negotiate(self) -> str: ...
     async def wait_connected(self, timeout: float = 10.0) -> None: ...
     def mark_accepted(self) -> None: ...
     def start(self) -> None: ...
     def write_pcm(self, pcm16_24k: bytes) -> None: ...
     def clear_playback(self) -> None: ...
+    def end(self, reason: str) -> None: ...
     async def close(self) -> None: ...
 ```
 
@@ -372,8 +395,8 @@ binding a queue or event to the FastAPI loop that built the edge.
   - append each resampled frame's `to_bytes()` to a buffer;
   - if `input_batch_bytes == 0`, call `on_audio` per frame; otherwise call it whenever the buffer
     reaches `input_batch_bytes` and clear the buffer;
-  - on track end, flush the remaining buffer and call `_end("inbound track ended")`;
-  - re-raise `asyncio.CancelledError`; log other exceptions and `_end`.
+  - on track end, flush the remaining buffer and call `end("inbound track ended")`;
+  - re-raise `asyncio.CancelledError`; log other exceptions and `end`.
 - `write_pcm` (called on the edge loop):
   - create a 24 kHz `av.AudioFrame(format="s16", layout="mono", samples=len(pcm)//2)`, set
     `sample_rate = EDGE_SAMPLE_RATE`, copy `pcm` into `planes[0]`;
@@ -381,7 +404,11 @@ binding a queue or event to the FastAPI loop that built the edge.
     `av.AudioResampler(format="s16", layout="mono", rate=OUTBOUND_SAMPLE_RATE)`;
   - append the resampled bytes to `_outbound_buffer` and emit 1920-byte frames into the outbound
     track's queue while at least one full frame is buffered;
-  - if the queue is full, drop the new frame and log one warning.
+  - the outbound queue's size is `MAX_PENDING_OUTBOUND_FRAMES` (1 s) plus
+    `ceil(playback_lead_ms / 20)` frames, because the pool paces output up to the lead ahead of
+    real time;
+  - if the queue is full, stop and keep the remaining bytes in `_outbound_buffer` with a warning;
+    the next write moves them on, so no frame is dropped.
 - `_OutboundAudioTrack.recv` always returns a 1920-byte frame every 20 ms. It dequeues a queued
   frame when one is available and the call is accepted; otherwise it builds a silent frame. It
   paces against one monotonic deadline initialized on the first `recv`, sleeps only until that
@@ -392,12 +419,12 @@ binding a queue or event to the FastAPI loop that built the edge.
 - `clear_playback` drains the outbound queue, clears `_outbound_buffer`, and recreates the
   outbound resampler so buffered resampler state cannot replay after a barge-in. Audio already
   handed to aiortc cannot be recalled.
-- `_end(reason)` is idempotent: log the reason and set `ended`.
+- `end(reason)` is idempotent: log the reason and set `ended`.
 - `connectionstatechange`:
   - `connected` → set the `connected` event;
-  - `failed` or `closed` → `_end("connection failed/closed")`;
+  - `failed` or `closed` → `end("connection failed/closed")`;
   - `disconnected` → start a 5 s timer task; if the state becomes `connected` first, cancel it;
-    when the timer fires, `_end("disconnected")`.
+    when the timer fires, `end("disconnected")`.
 - `close` is idempotent: set `_closed`, cancel the read and disconnect-timer tasks, stop the
   outbound track, clear queues, and call `pc.close()`. It never raises for an already-closed
   connection.
@@ -414,7 +441,10 @@ binding a queue or event to the FastAPI loop that built the edge.
 - `integration/adapter/`, `realtime/`, `pipeline/`, `integration/livekit/` and
   `StatefulEdgeRegistry` are not modified. The realtime pool and Response Handler routing are
   unchanged.
-- `integration/whatsapp/adapter.py` gains the calling classes and `__init__.py` re-exports them eagerly, so importing the WhatsApp integration loads `aiortc`/`av`; the `whatsapp` extra installs them. No new top-level file.
+- `integration/whatsapp/calling.py` is new and `__init__.py` exports its classes lazily, so
+  importing the WhatsApp text adapters does not load `aiortc`/`av`. `ak-py/pyproject.toml` adds the
+  `whatsapp-calling` extra (`aiortc`, `av`, `httpx`, `fastapi`); the `whatsapp` extra is unchanged.
+- `api/handler.py` declares `serverless_compatible: bool = True` on `RESTRequestHandler`.
 - `deployment/aws/serverless/core/webhook_host.py` gains one guard: `LambdaWebhookGuard` refuses
   a handler with `serverless_compatible = False`. No other deployment path changes.
 
@@ -423,7 +453,7 @@ binding a queue or event to the FastAPI loop that built the edge.
 - New `examples/api/whatsapp-voice/`: `server.py` mounts
   `WhatsAppWebhookRESTRequestHandler` with a `RealtimeAgent`; `config.yaml` sets
   `execution.mode: realtime` and `whatsapp.agent`; `pyproject.toml` depends on
-  `agentkernel[api,openai,whatsapp]`; `README.md` covers the full Meta setup:
+  `agentkernel[api,openai,whatsapp-calling]`; `README.md` covers the full Meta setup:
   `POST /{phone_number_id}/settings` with `calling.status: "ENABLED"`, the 2,000-recipient
   messaging limit, the `calls` field subscription, the shared callback URL, `call_hours` blocking
   calls outside configured hours, no calling webhooks while SIP is enabled, settings taking up
@@ -473,8 +503,8 @@ calling: _WhatsAppCallingConfig = Field(
 - The existing fields `whatsapp.agent`, `access_token`, `access_token_key`,
   `phone_number_id`, `app_secret`, `app_secret_key` and `api_version` are reused unchanged
   (`core/config.py:217`). `whatsapp.agent` names the realtime agent that answers calls. A process
-  that mounts the calling handler runs in realtime mode and is voice only; text is served by a
-  separate non-realtime process (#1100).
+  that mounts the calling handler runs in realtime mode and is voice only: it acknowledges text
+  without enqueuing it, and text is served by a separate non-realtime process (#1100).
 - `ice_servers` is the only new setting because no existing `AKConfig` model expresses ICE servers
   or TURN credentials. STUN/TURN cannot be derived from the WhatsApp message settings.
 - The default is Google STUN, matching the Pipecat reference and the research note.
@@ -554,10 +584,13 @@ deployment guard, not a pipeline change.
 | `disconnected` longer than 5 s | Media ends; the edge releases and best-effort terminates unless the terminate webhook already recorded the call. |
 | Inbound track ends | Remaining audio is flushed, media ends, and the edge releases. |
 | Lambda host receives the handler | `LambdaWebhookGuard` raises `AKConfigError` at startup; the handler is not served. |
-| Outbound audio queue full | Drops the new frame with one warning; the call continues. |
+| Outbound audio queue full | Keeps the remaining audio in the buffer with a warning; the next write moves it on and the call continues. |
+| Text delivery in realtime mode | Signature verified (403 when bad); acknowledged with the success body and not enqueued; logged at debug. |
+| `stop()` during negotiation | `start()` returns after the step in flight; after `accept` it terminates again. |
 | Inbound staging queue full | Drops the frame with one warning; the call continues. |
 | Response Handler delivers after the edge is gone | Existing Response Handler behavior retries then reports a permanent failure; the edge is already unregistered. |
-| Missing `whatsapp` extra | Importing `agentkernel.whatsapp` raises `ModuleNotFoundError` for `httpx`/`fastapi`/`aiortc`/`av`; no silent fallback. |
+| Missing `whatsapp` extra | Importing `agentkernel.whatsapp` raises `ModuleNotFoundError` for `httpx`/`fastapi`; no silent fallback. |
+| Missing `whatsapp-calling` extra | The text adapters import; reading a calling class raises an `ImportError` naming the `whatsapp-calling` extra. |
 
 ## Testing
 
@@ -586,6 +619,8 @@ WhatsApp account.
 - `WhatsAppWebhookRESTRequestHandler` sends a `calls` delivery to `self._calling.handle` and then
   still runs the text path; a text delivery still enqueues through the existing path; a mixed
   delivery runs both and enqueues its message.
+- In realtime mode the handler acknowledges a signed text delivery with 200 and enqueues nothing,
+  still answers 403 to a bad signature, and `_answers_text` follows `execution.mode`.
 - `LambdaWebhookHost(WhatsAppWebhookRESTRequestHandler())` raises `AKConfigError` at construction.
 - The GET challenge still echoes `hub.challenge` through the inherited text adapter.
 
@@ -621,10 +656,12 @@ WhatsApp account.
 - `stop` closes the media, sends the end-of-session control once, cancels the drain task, and
   best-effort terminates; a second `stop` is a no-op. After a terminate webhook, `terminate` is
   not called; a failure is logged at debug.
+- A `stop` during the connection wait never calls `accept`; a `stop` during `accept` calls
+  `terminate` again once `accept` returns, and the edge is never marked accepted.
 - Inbound batching sends 4800-byte requests at the default 100 ms, passes each frame when
   `input_batch_ms` is 0, and flushes the remainder on track end.
-- Outbound `write_pcm` resamples 24 kHz to 48 kHz and emits 1920-byte frames; a full queue drops
-  with a warning.
+- Outbound `write_pcm` resamples 24 kHz to 48 kHz and emits 1920-byte frames; the queue holds
+  `playback_lead_ms` plus 1 s, and a full queue keeps the remaining audio for the next write.
 - `_OutboundAudioTrack.recv` returns a silence frame every 20 ms when the queue is empty and
   before `mark_accepted`; its deadline advances by 20 ms rather than sleeping after each frame.
 - Media ends on `failed`/`closed`, on `disconnected` after 5 s, and on inbound track end.

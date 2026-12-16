@@ -2,7 +2,7 @@
 
 WhatsApp Business API integration for Open Agent Kernel using webhooks.
 
-The `WhatsAppInboundAdapter` class handles text conversations via WhatsApp Business API webhooks. The optional realtime calling path uses `WhatsAppWebhookRESTRequestHandler` and the realtime execution pipeline over direct WebRTC. Text-only deployments use HTTP clients; voice calling also requires `aiortc` and `av`.
+The `WhatsAppInboundAdapter` class handles text conversations via WhatsApp Business API webhooks. The optional realtime calling path uses `WhatsAppWebhookRESTRequestHandler` and the realtime execution pipeline over direct WebRTC. Text-only deployments use HTTP clients (the `whatsapp` extra); voice calling also requires `aiortc` and `av` (the `whatsapp-calling` extra).
 
 ## How It Works
 
@@ -77,9 +77,9 @@ For realtime voice calls, use `RealtimeAgent`, set `execution.mode: realtime`, a
 `WhatsAppWebhookRESTRequestHandler()` instead. See the runnable
 [WhatsApp voice example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/whatsapp-voice)
 and [voice calling guide](https://openagentkernel.ai/docs/integrations/whatsapp#voice-calls). The
-calling handler requires the app secret and cannot run on AWS Lambda. A realtime-mode process
-answers calls only: text sent to it gets no reply, so serve text from a separate non-realtime
-process.
+calling handler requires the app secret and the `whatsapp-calling` extra, and cannot run on AWS
+Lambda. A realtime-mode process answers calls only: text sent to it is acknowledged but not sent
+to the agent, so serve text from a separate non-realtime process.
 
 ## Configuration Options
 

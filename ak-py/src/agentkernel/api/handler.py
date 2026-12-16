@@ -24,6 +24,8 @@ class RESTRequestHandler(ABC):
     # webhook: RESTAPI mounts its router without the identity dependency, so a platform credential in
     # ``Authorization`` (a Teams Bot Framework token) reaches the handler's check instead of a 401.
     authenticates_itself: bool = False
+    # False for a handler that needs a long-running process (a held WebRTC call): the Lambda webhook host refuses it.
+    serverless_compatible: bool = True
 
     @abstractmethod
     def get_router(self) -> APIRouter:

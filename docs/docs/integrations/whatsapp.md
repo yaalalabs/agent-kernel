@@ -4,7 +4,7 @@ The WhatsApp integration allows you to deploy Open Agent Kernel agents as WhatsA
 
 ## Overview
 
-The `WhatsAppInboundAdapter` class handles text conversations via WhatsApp Business API webhooks. Text-only deployments use the WhatsApp Cloud API and HTTP clients; the optional realtime calling path also uses `aiortc` and `av`.
+The `WhatsAppInboundAdapter` class handles text conversations via WhatsApp Business API webhooks. Text-only deployments use the WhatsApp Cloud API and HTTP clients (the `whatsapp` extra); the optional realtime calling path also uses `aiortc` and `av` (the `whatsapp-calling` extra).
 
 ## How It Works
 
@@ -212,10 +212,11 @@ their audio through the existing realtime execution pipeline. Calls use the same
 `WebhookRESTRequestHandler(WhatsAppInboundAdapter())`.
 
 The calling handler requires `whatsapp.app_secret` so it can authenticate call webhooks. Install
-the existing WhatsApp extra, which includes the WebRTC dependencies:
+the `whatsapp-calling` extra, which adds the WebRTC dependencies (`aiortc` and `av`) to the
+WhatsApp ones. A text-only deployment keeps the lighter `whatsapp` extra:
 
 ```bash
-uv add "agentkernel[api,openai,whatsapp]"
+uv add "agentkernel[api,openai,whatsapp-calling]"
 ```
 
 Configure a realtime agent and a long-running process:
@@ -242,9 +243,10 @@ webhook request returns.
 ### Voice only: text is not answered in realtime mode
 
 The calling handler needs `execution.mode: realtime`, and a process in realtime mode answers
-calls only. A text message that reaches it is sent to the realtime voice pipeline, which has no
-live call to reply on, so the sender gets no reply and the server logs
-`No active realtime edge connection found`. Serve WhatsApp text from a separate process that runs
+calls only. A text message that reaches it is checked against the app secret and acknowledged to
+Meta, but it is not sent to the agent: the realtime pipeline would open a billed model session
+whose reply has no live call to reach. The sender gets no reply, and the server logs the skipped
+delivery at debug level. Serve WhatsApp text from a separate process that runs
 in a non-realtime mode with `WebhookRESTRequestHandler(WhatsAppInboundAdapter())`. Meta delivers
 both `messages` and `calls` to one callback URL, so that split needs a proxy that forwards each
 delivery by its `field`. Serving both from one process is tracked in
