@@ -143,8 +143,9 @@ const STAGES: StageGroup[] = [
       {
         title: 'Realtime voice',
         summary:
-          "LiveKit rooms for OpenAI Agents SDK and Google ADK agents. The gateway sends the user's audio to the agent and plays the streamed reply back to the room.",
+          "LiveKit rooms and direct WhatsApp Business calls for realtime agents. The edge sends the caller's audio to the realtime pipeline and plays the streamed reply back over WebRTC.",
         guide: { label: 'LiveKit voice', to: '/docs/integrations/livekit' },
+        more: [{ label: 'WhatsApp voice calls', to: '/docs/next/integrations/whatsapp#voice-calls' }],
       },
       {
         title: 'REST API',

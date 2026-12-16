@@ -1,8 +1,8 @@
 # WhatsApp Integration
 
-WhatsApp Business API integration for Agent Kernel using webhooks.
+WhatsApp Business API integration for Open Agent Kernel using webhooks.
 
-The `WhatsAppInboundAdapter` class handles conversations with agents via WhatsApp Business API webhooks. This integration uses the WhatsApp Cloud API (https://developers.facebook.com/docs/whatsapp/cloud-api) without requiring third-party libraries beyond standard HTTP clients.
+The `WhatsAppInboundAdapter` class handles text conversations via WhatsApp Business API webhooks. The optional realtime calling path uses `WhatsAppWebhookRESTRequestHandler` and the realtime execution pipeline over direct WebRTC. Text-only deployments use HTTP clients (the `whatsapp` extra); voice calling also requires `aiortc` and `av` (the `whatsapp-calling` extra).
 
 ## How It Works
 
@@ -44,7 +44,7 @@ export AK_WHATSAPP__VERIFY_TOKEN="your_verify_token" # Used when verification of
 export AK_WHATSAPP__ACCESS_TOKEN="your_permanent_access_token"
 export AK_WHATSAPP__APP_SECRET="your_app_secret"  # Optional.
 export AK_WHATSAPP__PHONE_NUMBER_ID="your test or business whats app phone number"
-export AK_WHATSAPP__API_VERSION="v21.0"  # Optional, defaults to v24.0
+export AK_WHATSAPP__API_VERSION="v24.0"  # Optional, defaults to v24.0
 ```
 
 ### Webhook Verification
@@ -72,6 +72,14 @@ OpenAIModule([general_agent])
 if __name__ == "__main__":
     IOHandler.run(handlers=[WebhookRESTRequestHandler(WhatsAppInboundAdapter())])
 ```
+
+For realtime voice calls, use `RealtimeAgent`, set `execution.mode: realtime`, and mount
+`WhatsAppWebhookRESTRequestHandler()` instead. See the runnable
+[WhatsApp voice example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/whatsapp-voice)
+and [voice calling guide](https://openagentkernel.ai/docs/integrations/whatsapp#voice-calls). The
+calling handler requires the app secret and the `whatsapp-calling` extra, and cannot run on AWS
+Lambda. A realtime-mode process answers calls only: text sent to it is acknowledged but not sent
+to the agent, so serve text from a separate non-realtime process.
 
 ## Configuration Options
 
