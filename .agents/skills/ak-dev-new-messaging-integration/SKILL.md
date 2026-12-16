@@ -1,11 +1,9 @@
 ---
 name: ak-dev-new-messaging-integration
 description: >
-  Step-by-step guide for adding a new messaging platform integration to Open Agent Kernel (OAK).
-  Use this skill when you need to add support for a new chat platform (beyond Slack,
-    WhatsApp, Messenger, Instagram, Telegram, Teams, Gmail). Covers writing the
-  inbound/outbound adapter pair, hosting it, webhook verification, attachments, configuration,
-  and examples.
+  Step-by-step guide for adding a new messaging platform integration to Open Agent Kernel (OAK). Use
+  this skill when you need to add support for a new chat platform (beyond Slack, WhatsApp,
+  Messenger, Instagram, Telegram, Teams, Gmail).
 license: Apache-2.0
 metadata:
   author: yaalalabs
@@ -31,7 +29,7 @@ Hosting depends on how the platform delivers events:
 | Source | Host | Entry point |
 |---|---|---|
 | `Source.WEBHOOK` (pushed) | `WebhookRESTRequestHandler` | `IOHandler.run(handlers=[WebhookRESTRequestHandler(MyInboundAdapter())])` |
-| `Source.WEBHOOK` on AWS Lambda | `WebhookRESTRequestHandler` via `LambdaWebhookHost` | `host = LambdaWebhookHost(WebhookRESTRequestHandler(MyInboundAdapter()))` at module scope in the request-handler Lambda, with `Lambda.register(<webhook_path>, method="POST")(host.handle)` (and `GET` → `host.challenge` when the adapter declares a `challenge_path`) (`rest_sync`/`rest_async`, `sqs`), with the route in `gateway_endpoints` and `handler = APIGatewayAuthorizer(bypass=WebhookRouteMatcher.for_integrations("<platform>")).handle` as the authorizer Lambda (`examples/aws-serverless/slack-openai/lambda_auth.py`): the chat route authenticates through the identity provider in the config packaged with that Lambda, the webhook route passes by method and path alone, and the adapter's signature check is its authentication |
+| `Source.WEBHOOK` on AWS Lambda | `WebhookRESTRequestHandler` via `LambdaWebhookHost` | `host = LambdaWebhookHost(WebhookRESTRequestHandler(MyInboundAdapter()))` at module scope in the request-handler Lambda, with `Lambda.register(<webhook_path>, method="POST")(host.handle)` (and `GET` → `host.challenge` when the adapter declares a `challenge_path`) (`rest`/`rest_polling`, `sqs`), with the route in `gateway_endpoints` and `handler = APIGatewayAuthorizer(bypass=WebhookRouteMatcher.for_integrations("<platform>")).handle` as the authorizer Lambda (`examples/aws-serverless/slack-openai/lambda_auth.py`): the chat route authenticates through the identity provider in the config packaged with that Lambda, the webhook route passes by method and path alone, and the adapter's signature check is its authentication |
 | `Source.POLLER` (pulled) | `PollerRunner` | `IOHandler.run(pollers=[PollerRunner(MyInboundAdapter())])` on `in_memory`, `PollerRunner.run(adapter)` as its own container on a broker |
 
 **Adapters must be mounted inside the pipeline.** `WebhookRESTRequestHandler` sets `requires_pipeline = True`, so `RESTAPI.run([...])` refuses it with an `AKConfigError`: without a queue there would be no runner to drain what it enqueues, and the platform would get its 200 while the user never got a reply.
@@ -363,4 +361,4 @@ Then the features page: the **Messaging channels** capability under Connect in `
 - [ ] Documentation in `docs/docs/integrations/<platform>.md`
 - [ ] Landing page inventories: integration item (`HomeSections/integrations.data.tsx`), `pick()` chip on the Messaging channels card (`ArchitectureOverview/data.tsx`), the channel list in the Connect stage's points (`HomeSections/index.tsx`)
 - [ ] The Messaging channels capability on `docs/src/pages/features.tsx` (count and `more` link) and the README/intro roll calls
-- [ ] Changelog fragment `changelog.d/<issue>.added.md` (`+<short-slug>.added.md` when the PR has no issue; `.breaking.md` only when existing code, config or deployments stop working), written for users with `ak-dev-sync-changelog-from-branch`
+- [ ] Changelog fragment `changelog.d/<issue>.added.md` (`.breaking.md` only when existing code, config or deployments stop working), written for users with `ak-dev-sync-changelog-from-branch`

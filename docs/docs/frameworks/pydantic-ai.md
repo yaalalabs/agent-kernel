@@ -227,7 +227,7 @@ PydanticAIModule([agent]).run_options(
 ```
 
 `run_stream_events` does not accept `event_stream_handler` (it is itself the event stream), so in
-`execution.message_type: delta` the handler is dropped with one warning per runner and the adapter's own
+a streaming `execution.mode` the handler is dropped with one warning per runner and the adapter's own
 stream events carry the same information; `usage_limits` applies in both modes.
 
 Reserved (raise `ValueError` at declaration): `user_prompt`, `message_history` (the
@@ -248,7 +248,7 @@ This adapter pauses on **both** of the framework's axes, and they mean different
 from pydantic_ai import Agent, DeferredToolRequests, RunContext
 from pydantic_ai.exceptions import CallDeferred
 
-agent = Agent(model="openai:gpt-4.1-mini", output_type=[str, DeferredToolRequests])
+agent = Agent(model="openai:gpt-6-luna", output_type=[str, DeferredToolRequests])
 
 @agent.tool(name="ask_reason")
 def ask_reason(ctx: RunContext, order_id: str) -> str:
@@ -304,12 +304,12 @@ See [Human in the Loop](../advanced/human-in-the-loop.md).
 
 ## Example
 
-See [examples/cli/pydanticai](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/pydanticai)
+See [examples/cli/pydanticai](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/pydanticai)
 for a complete triage/math/weather delegation-via-tool example.
 
 For per-run context/state carried across turns, see
-[examples/cli/pydanticai_context](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/pydanticai_context)
+[examples/cli/pydanticai_context](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/pydanticai_context)
 — a cart kept in the framework context, mutated by native `RunContext` tools alongside an OAK
 tool that uses `ToolContext`, so the two tool styles are shown side by side.
 
-For per-agent native run options, see [examples/cli/pydanticai-run-options](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/pydanticai-run-options) (`UsageLimits` and an `event_stream_handler`, with a deterministic `Run stats:` line on every reply).
+For per-agent native run options, see [examples/cli/pydanticai-run-options](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/pydanticai-run-options) (`UsageLimits` and an `event_stream_handler`, with a deterministic `Run stats:` line on every reply).

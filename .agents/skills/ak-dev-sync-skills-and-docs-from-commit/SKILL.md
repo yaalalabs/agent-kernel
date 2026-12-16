@@ -209,6 +209,7 @@ Depending on commit impact, review and update files from this list.
 Skill files:
 
 - `.agents/skills/*/SKILL.md`
+- the reference files of a developer skill: `.agents/skills/*/*.md` beside `SKILL.md`, and `.agents/skills/ak-dev-architecture/references/*.md`
 - `ak-py/src/agentkernel/skills/*/SKILL.md`
 - `ak-py/src/agentkernel/skills/*/evals/evals.json`
 
@@ -231,6 +232,8 @@ If example inventory changed, update docs-site overview/index pages that referen
 
 - Ground every update in the commit diff.
 - Keep skill scopes non-overlapping.
+- A skill keeps its long reference material in files beside `SKILL.md`, and `SKILL.md` says when to read each. In `ak-dev-architecture`, a fact about one area goes into that area's file under `references/`; `SKILL.md` holds only the principles, the house patterns and the table of files, and a new area gets a new file and a row. In `ak-dev-testing-conventions`, a new test file gets its row in `test-files.md` and a workflow change goes into `ci-workflows.md`.
+- A developer skill's `description` says what the skill is for and when to use it, in 450 characters or fewer. It does not list what the skill covers: the skill's headings do that.
 - Prefer patching existing skills/docs over creating duplicates.
 - Use current config keys, module inputs, example paths, and versions.
 - Ensure docs examples are executable against current code.

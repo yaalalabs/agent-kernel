@@ -50,7 +50,7 @@ def config(monkeypatch):
         websocket_api=SimpleNamespace(
             endpoint_url=ENDPOINT, connection_table=SimpleNamespace(table_name="ak-connections", ttl=3600), chat_route="chat"
         ),
-        execution=_ExecutionConfig(mode=ExecutionMode.ASYNC),
+        execution=_ExecutionConfig(mode=ExecutionMode.WEBSOCKET),
         identity=None,
     )
     monkeypatch.setattr("agentkernel.core.config.AKConfig.get", classmethod(lambda cls: cfg))

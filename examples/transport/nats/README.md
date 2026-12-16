@@ -110,7 +110,7 @@ Delete a consumer and start again to see the failure message.
 uv run pytest -s
 ```
 
-The suite brings the stack up, starts both processes, exercises `rest_sync` including a multi-turn
+The suite brings the stack up, starts both processes, exercises `rest` including a multi-turn
 session, checks that both streams exist with one consumer per partition, and then feeds the runner
 a message it cannot parse to prove the retry and termination path against a real server: it asserts
 the wire shape while the message lingers through its retries, then that JetStream removes it once
@@ -139,4 +139,4 @@ the pipeline terminates it. It skips itself when Docker or `OPENAI_API_KEY` is m
 This stack is deliberately not production shaped: one server, no clustering, ephemeral storage. A
 real deployment runs a 3-node cluster with streams and consumers at `replicas: 3`, from the official
 `nats` Helm chart. See the
-[Queue Mode Guide](https://kernel.yaala.ai/docs/advanced/queue-mode-guide) for the full picture.
+[Queue Mode Guide](https://openagentkernel.ai/docs/advanced/queue-mode-guide) for the full picture.

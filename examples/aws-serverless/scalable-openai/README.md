@@ -39,16 +39,16 @@ Each Lambda uses an external artifact for deployment — no local Docker build o
 
 The `deploy.sh` script handles building and uploading all three artifacts before running `terraform apply`.
 
-> **Bucket versioning is required for redeploys.** The request/response handlers use the external "bring-your-own bucket" option (`lambda_package_s3`). Terraform only redeploys a Lambda when its `s3_object_version` (or bucket/key) changes, and the key here is stable — so the bucket **must have S3 versioning enabled**. `deploy.sh` uploads each ZIP, captures the new object version, and passes it to Terraform (`-var`) automatically, so changed code redeploys the Lambda. On an unversioned bucket there is no version and the old code keeps running. (Deploying without `deploy.sh`? Set `version_id` in `terraform.tfvars` yourself.) See [issue #548](https://github.com/yaalalabs/agent-kernel/issues/548).
+> **Bucket versioning is required for redeploys.** The request/response handlers use the external "bring-your-own bucket" option (`lambda_package_s3`). Terraform only redeploys a Lambda when its `s3_object_version` (or bucket/key) changes, and the key here is stable — so the bucket **must have S3 versioning enabled**. `deploy.sh` uploads each ZIP, captures the new object version, and passes it to Terraform (`-var`) automatically, so changed code redeploys the Lambda. On an unversioned bucket there is no version and the old code keeps running. (Deploying without `deploy.sh`? Set `version_id` in `terraform.tfvars` yourself.) See [issue #548](https://github.com/open-agent-kernel/agent-kernel/issues/548).
 
 ## Execution Mode
 
-This example defaults to `rest_sync` execution mode with queue mode enabled (`queue_mode = true`).
+This example defaults to `rest` execution mode with queue mode enabled (`queue_mode = true`).
 
-You can switch to `rest_async` by updating `deploy/main.tf`:
+You can switch to `rest_polling` by updating `deploy/main.tf`:
 
 ```hcl
-execution_mode = "rest_async"
+execution_mode = "rest_polling"
 ```
 
 Both modes keep the scalable multi-Lambda architecture (`request_handler`, `agent_runner`, `response_handler`).
@@ -108,7 +108,7 @@ Both modes keep the scalable multi-Lambda architecture (`request_handler`, `agen
 
 After deployment, you can test the scalable agent:
 
-### REST_SYNC Mode (default):
+### rest Mode (default):
 1. **Submit the request**:
    ```bash
    curl -X POST https://your-api-gateway-url/api/v1/chat \
@@ -135,7 +135,7 @@ After deployment, you can test the scalable agent:
      -d '{"query": "status"}'
    ```
 
-### REST_ASYNC Mode (optional)
+### rest_polling Mode (optional)
 
 1. **Submit the request**:
    ```bash

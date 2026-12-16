@@ -23,7 +23,7 @@ whose subscription **pushes** each request to the agent runner, and a reply queu
 
 ```hcl
 module "pubsub" {
-  source = "yaalalabs/ak-common/google//modules/pubsub"
+  source = "open-agent-kernel/ak-common/google//modules/pubsub"
 
   project_id                       = "my-gcp-project"
   prefix                           = "myapp-prod-api"

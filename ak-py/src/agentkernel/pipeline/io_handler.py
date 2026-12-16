@@ -27,7 +27,7 @@ class IOHandler:
 
     - ``in_memory``: single-process: all five pipeline components in one process (this is what
       a plain ``RESTAPI.run()`` boots on a laptop), co-hosting the WebSocket gateway handlers
-      in async mode, which needs an ``identity`` block for the handshake, since a separate
+      in the websocket modes, which need an ``identity`` block for the handshake, since a separate
       gateway process cannot share an in-process queue.
     - broker transports: this process serves the plain-REST API and delivers responses;
       ``AgentRunner.run()`` and, in WS modes, ``WebSocketGateway.run()`` are their own
@@ -46,7 +46,7 @@ class IOHandler:
     ) -> None:
         """Boot the pipeline topology this configuration implies and serve until shutdown.
 
-        On the ``in_memory`` transport in async mode the WebSocket gateway (the ``/ws`` route plus
+        On the ``in_memory`` transport in a websocket mode the gateway (the ``/ws`` route plus
         the push endpoint) is co-hosted here, which requires an ``identity`` block: the connection
         is keyed by the subject the configured provider authenticates. Broker topologies
         authenticate at their standalone gateway instead (``WebSocketGateway.run()``).
@@ -75,8 +75,7 @@ class IOHandler:
         execution = config.execution
         mode = execution.mode
         transport_type = QueueTransportFactory.resolve_type()
-        cls._validate_topology(transport_type, config, pod_push=ws_handler is None)
-        cls._warn_if_no_agents(config)
+        cls.check_deployment(transport_type, config, pod_push=ws_handler is None)
 
         single_process = transport_type == "in_memory"
         # REALTIME is deliberately absent: its replies go through the integration gateway adapter,
@@ -93,7 +92,7 @@ class IOHandler:
                 )
         ws_cohosted = single_process and execution.is_websocket
         cls._log.info(
-            f"IOHandler starting: mode={(mode or ExecutionMode.REST_SYNC).value}, message_type={execution.resolved_message_type.value}, "
+            f"IOHandler starting: mode={(mode or ExecutionMode.REST).value}, "
             f"transport={transport_type}, "
             f"topology={'single-process' if single_process else 'multi-process'}, websocket={'co-hosted' if ws_cohosted else 'off'}"
         )
@@ -200,6 +199,20 @@ class IOHandler:
         )
 
     @classmethod
+    def check_deployment(cls, transport_type: str, config, pod_push: bool = True) -> None:
+        """The startup checks every entry point that serves the pipeline runs: topology fail-fasts, then the no-agents warning.
+
+        Public so a host with its own server process (the Lambda protocol host) runs the same checks as ``run``.
+
+        :param transport_type: The resolved queue transport type.
+        :param config: The ``AKConfig`` to check.
+        :param pod_push: False when the caller supplies its own WebSocket delivery, which needs no push token.
+        :raises AKConfigError: If the topology is unusable.
+        """
+        cls._validate_topology(transport_type, config, pod_push=pod_push)
+        cls._warn_if_no_agents(config)
+
+    @classmethod
     def _validate_topology(cls, transport_type: str, config, pod_push: bool = True) -> None:
         """Fail fast on unsupported/incoherent topology combinations (spec §9, §10).
 
@@ -210,7 +223,7 @@ class IOHandler:
         execution = config.execution
         if execution.is_websocket and transport_type == "in_memory" and getattr(config, "identity", None) is None:
             raise AKConfigError(
-                "async (WebSocket) mode co-hosts the gateway here: add an identity block, the connection is keyed by the authenticated subject"
+                "the websocket modes co-host the gateway here: add an identity block, the connection is keyed by the authenticated subject"
             )
         # REALTIME is deliberately absent: its replies go through the integration adapter, not
         # the WebSocket push endpoint, so it needs no push token.
@@ -238,9 +251,9 @@ class IOHandler:
             # the shared store must be able to stream chunks. Building the store does not connect.
             if execution.is_sse and not ResponseStoreFactory.create().supports_chunk_streaming():
                 raise AKConfigError(
-                    f"execution.mode rest_sync with message_type delta (SSE) on the {transport_type} transport needs a "
-                    f"response store that can stream chunks; {response_store_config.type} cannot. Use a chunk-capable "
-                    "store, or execution.mode async with message_type delta (WebSocket)"
+                    f"execution.mode rest_streaming (SSE) on the {transport_type} transport needs a response store that "
+                    f"can stream chunks; {response_store_config.type} cannot. Use a chunk-capable store, or "
+                    "execution.mode websocket_streaming (WebSocket chunks)"
                 )
         if transport_type != "in_memory":
             from ..api.http import RESTAPI  # local import: RESTAPI.run() lazily imports this module

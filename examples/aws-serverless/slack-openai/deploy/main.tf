@@ -1,5 +1,5 @@
 module "serverless_agents" {
-  source  = "yaalalabs/ak-serverless/aws"
+  source  = "open-agent-kernel/ak-serverless/aws"
   version = "0.10.2"
 
   providers            = { aws = aws, docker = docker }
@@ -10,7 +10,7 @@ module "serverless_agents" {
   vpc_id               = var.vpc_id
   private_subnet_ids   = var.private_subnet_ids
   queue_mode     = true
-  execution_mode = "rest_async"
+  execution_mode = "rest_polling"
   create_dynamodb_memory_table   = true
   create_dynamodb_response_store = true
 

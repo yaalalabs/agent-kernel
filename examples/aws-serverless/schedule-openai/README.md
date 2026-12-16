@@ -35,7 +35,7 @@ POST /api/v1/chat  {"schedule": {...}}       POST /api/v1/chat  (no schedule)
         |             EventBridge Scheduler                                    v
         |             (fires each occurrence)                          Response Store
         |                                                                     |
-        +-- polls the response store for the reply (rest_sync) ---------------+
+        +-- polls the response store for the reply (rest) ---------------+
         |
   GET /schedules, GET|PUT|DELETE /schedules/{task_id}
         (custom Lambda.register routes -> ScheduleManager, direct, no queue round trip)
@@ -310,7 +310,7 @@ aws scheduler list-schedules --group-name "$GROUP" \
 
 ## Related
 
-- Scheduling guide: <https://kernel.yaala.ai/docs/advanced/scheduling>
+- Scheduling guide: <https://openagentkernel.ai/docs/advanced/scheduling>
 - Local-only equivalent (no AWS, `local` provider + `in_memory` store):
   `examples/api/schedule-openai`
 - Containerized equivalent, with the real `ScheduleRESTRequestHandler` routes:

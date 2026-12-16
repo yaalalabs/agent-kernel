@@ -236,14 +236,14 @@ Ready to get started? Here's what to do next:
 
 ## Community & Support
 
-- **GitHub**: [yaalalabs/agent-kernel](https://github.com/yaalalabs/agent-kernel)
+- **GitHub**: [open-agent-kernel/agent-kernel](https://github.com/open-agent-kernel/agent-kernel)
 - **PyPI**: [agentkernel](https://pypi.org/project/agentkernel/)
-- **Issues**: [Report bugs or request features](https://github.com/yaalalabs/agent-kernel/issues)
+- **Issues**: [Report bugs or request features](https://github.com/open-agent-kernel/agent-kernel/issues)
 - **Discord**: [Community chat](https://discord.gg/snrPzb46uu)
 
 ## License
 
-Agent Kernel is released under the MIT License. See the [LICENSE](https://github.com/yaalalabs/agent-kernel/blob/develop/LICENSE) file for details.
+Agent Kernel is released under the MIT License. See the [LICENSE](https://github.com/open-agent-kernel/agent-kernel/blob/develop/LICENSE) file for details.
 
 ---
 

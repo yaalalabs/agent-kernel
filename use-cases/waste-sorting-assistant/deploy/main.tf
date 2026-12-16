@@ -3,7 +3,7 @@ locals {
 }
 
 module "serverless_agents" {
-  source  = "yaalalabs/ak-serverless/aws"
+  source  = "open-agent-kernel/ak-serverless/aws"
   version = "0.9.1"
 
   providers = { aws = aws, docker = docker }
@@ -11,7 +11,7 @@ module "serverless_agents" {
   prefix                       = var.prefix
   product_display_name         = "Waste Sorting Assistant"
   region                       = var.region
-  execution_mode               = "rest_sync"
+  execution_mode               = "rest"
   create_dynamodb_memory_table = true
 
   request_handler = {

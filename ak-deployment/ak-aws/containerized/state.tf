@@ -21,8 +21,8 @@ locals {
   service_name                 = "${var.prefix}-service"
   container_name               = "${var.prefix}-app"
 
-  # WebSocket is "async" only; message_type picks full-response (complete) or chunk-per-message (delta).
-  is_websocket_mode = var.execution_mode == "async"
+  # Both WebSocket modes: websocket is one message per reply, websocket_streaming one per chunk.
+  is_websocket_mode = contains(["websocket", "websocket_streaming"], var.execution_mode)
 
   api_base_segment              = try(trim(var.api_base_path, "/"), "")
   api_base_segment_with_version = "/${join("/", compact([local.api_base_segment, var.api_version]))}"
@@ -74,7 +74,7 @@ locals {
   } : {}
   gateway_endpoints_map = merge(local.default_gateway_map, local.mcp_gateway_map, local.user_gateway_map)
 
-  # rest_async polling: the backend path is hardcoded, not derived from the external path.
+  # rest_polling: the backend path is hardcoded, not derived from the external path.
   poll_gateway_endpoint = {
     path           = local.default_endpoint_path
     method         = "GET"
@@ -83,14 +83,14 @@ locals {
 
   rest_endpoints_map = merge(
     local.gateway_endpoints_map,
-    var.queue_mode && var.execution_mode == "rest_async" ? {
+    var.queue_mode && var.execution_mode == "rest_polling" ? {
       "GET ${local.default_endpoint_path}" = local.poll_gateway_endpoint
     } : {},
   )
 }
 
 module "vpc" {
-  source               = "yaalalabs/ak-common/aws//modules/vpc"
+  source               = "open-agent-kernel/ak-common/aws//modules/vpc"
   version              = "0.10.2"
   count                = var.vpc_id == null ? 1 : 0
   vpc_cidr             = var.vpc_cidr
@@ -102,15 +102,15 @@ module "vpc" {
 
 check "sse_requires_streaming_response_store" {
   assert {
-    condition = !(var.queue_mode && var.execution_mode == "rest_sync" && var.message_type == "delta") || (
+    condition = !(var.queue_mode && var.execution_mode == "rest_streaming") || (
       var.create_redis_cluster || var.create_valkey_cluster
     )
-    error_message = "[IMPORTANT] SSE (execution_mode = \"rest_sync\" with message_type = \"delta\") needs a response store that can stream chunks. This deployment creates neither a Redis nor a Valkey cluster, so unless execution.response_store in config.yaml points at an external Redis or Valkey, the service will fail at startup. Set create_redis_cluster = true or create_valkey_cluster = true."
+    error_message = "[IMPORTANT] SSE (execution_mode = \"rest_streaming\") needs a response store that can stream chunks. This deployment creates neither a Redis nor a Valkey cluster, so unless execution.response_store in config.yaml points at an external Redis or Valkey, the service will fail at startup. Set create_redis_cluster = true or create_valkey_cluster = true."
   }
 }
 
 module "redis" {
-  source     = "yaalalabs/ak-common/aws//modules/redis"
+  source     = "open-agent-kernel/ak-common/aws//modules/redis"
   version    = "0.10.2"
   count      = var.create_redis_cluster == true ? 1 : 0
   prefix     = var.prefix
@@ -120,7 +120,7 @@ module "redis" {
 }
 
 module "valkey" {
-  source     = "yaalalabs/ak-common/aws//modules/valkey"
+  source     = "open-agent-kernel/ak-common/aws//modules/valkey"
   version    = "0.10.2"
   count      = var.create_valkey_cluster == true ? 1 : 0
   prefix     = var.prefix
@@ -131,7 +131,7 @@ module "valkey" {
 
 module "docker_image" {
   count       = 1
-  source      = "yaalalabs/ak-common/aws//modules/ecr"
+  source      = "open-agent-kernel/ak-common/aws//modules/ecr"
   version     = "0.10.2"
   prefix      = var.prefix
   source_path = var.rest_service.package_path
@@ -140,14 +140,14 @@ module "docker_image" {
 # Agent Runner Docker Image (optional - only if package_path is provided)
 module "agent_runner_docker_image" {
   count       = var.queue_mode && var.agent_runner.package_path != null ? 1 : 0
-  source      = "yaalalabs/ak-common/aws//modules/ecr"
+  source      = "open-agent-kernel/ak-common/aws//modules/ecr"
   version     = "0.10.2"
   prefix      = "${var.prefix}-runner"
   source_path = var.agent_runner.package_path
 }
 
 module "dynamodb_memory" {
-  source  = "yaalalabs/ak-common/aws//modules/dynamodb"
+  source  = "open-agent-kernel/ak-common/aws//modules/dynamodb"
   version = "0.10.2"
   count   = var.create_dynamodb_memory_table == true ? 1 : 0
   attributes = [
@@ -163,7 +163,7 @@ module "dynamodb_memory" {
 }
 
 module "dynamodb_thread" {
-  source  = "yaalalabs/ak-common/aws//modules/dynamodb"
+  source  = "open-agent-kernel/ak-common/aws//modules/dynamodb"
   version = "0.10.2"
   count   = var.create_dynamodb_thread_table == true ? 1 : 0
   attributes = [

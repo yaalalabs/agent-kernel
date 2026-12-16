@@ -66,7 +66,7 @@ provider "docker" {
 }
 
 module "serverless_agent" {
-  source    = "yaalalabs/ak-serverless/google"
+  source    = "open-agent-kernel/ak-serverless/google"
   version   = "0.8.1"
   providers = { google = google, google-beta = google-beta, docker = docker }
 
@@ -80,7 +80,7 @@ module "serverless_agent" {
 
 ```hcl
 module "serverless_agent" {
-  source    = "yaalalabs/ak-serverless/google"
+  source    = "open-agent-kernel/ak-serverless/google"
   providers = { google = google, google-beta = google-beta, docker = docker }
 
   project_id           = "my-gcp-project"
@@ -123,7 +123,7 @@ output "service_url" {
 
 ```hcl
 module "serverless_api_redis" {
-  source = "yaalalabs/ak-serverless/google"
+  source = "open-agent-kernel/ak-serverless/google"
 
   project_id           = "my-gcp-project"
   region               = "us-central1"
@@ -152,7 +152,7 @@ module "serverless_api_redis" {
 
 ```hcl
 module "serverless_api_firestore" {
-  source = "yaalalabs/ak-serverless/google"
+  source = "open-agent-kernel/ak-serverless/google"
 
   project_id           = "my-gcp-project"
   region               = "us-central1"
@@ -180,7 +180,7 @@ module "serverless_api_firestore" {
 
 ```hcl
 module "serverless_api_vpc" {
-  source = "yaalalabs/ak-serverless/google"
+  source = "open-agent-kernel/ak-serverless/google"
 
   project_id           = "my-gcp-project"
   region               = "us-central1"
@@ -207,7 +207,7 @@ module "serverless_api_vpc" {
 
 ```hcl
 module "production_api" {
-  source = "yaalalabs/ak-serverless/google"
+  source = "open-agent-kernel/ak-serverless/google"
 
   project_id           = "enterprise-gcp-project"
   region               = "us-central1"
@@ -267,7 +267,7 @@ module "production_api" {
 
 ```hcl
 module "custom_endpoints_api" {
-  source = "yaalalabs/ak-serverless/google"
+  source = "open-agent-kernel/ak-serverless/google"
 
   project_id    = "my-gcp-project"
   region        = "us-central1"
@@ -311,7 +311,7 @@ module "custom_endpoints_api" {
 
 ```hcl
 module "mcp_api" {
-  source = "yaalalabs/ak-serverless/google"
+  source = "open-agent-kernel/ak-serverless/google"
 
   project_id    = "my-gcp-project"
   region        = "us-central1"
@@ -345,7 +345,7 @@ Cloud Run's maximum (60 minutes), so a long run is never cut off.
 
 ```hcl
 module "queued_agents" {
-  source = "yaalalabs/ak-serverless/google"
+  source = "open-agent-kernel/ak-serverless/google"
 
   project_id   = "my-gcp-project"
   region       = "us-central1"
@@ -353,7 +353,7 @@ module "queued_agents" {
   package_path = "${path.module}/dist"
 
   # queue_mode = true is the default; Memorystore is created as the response store
-  execution_mode = "rest_sync" # or rest_async (POST, then poll GET on the chat endpoint)
+  execution_mode = "rest" # or rest_polling (POST, then poll GET on the chat endpoint)
 
   agent_runner = {
     # Same image as the edge, its own entry point: runner() calls CloudRunAgentRunner.run()
@@ -376,7 +376,7 @@ execution:
     type: redis
 ```
 
-`async` (WebSocket) and `realtime` modes are not supported: their replies are pushed to one
+the websocket and `realtime` modes are not supported: their replies are pushed to one
 instance, and Cloud Run instances are not individually addressable. Enable the
 `pubsub.googleapis.com` API first.
 
@@ -526,8 +526,7 @@ When `authorizer` is set, API Gateway validates JWT tokens in every request befo
 | Name | Description | Type | Default | Required |
 |------|-------------|------|---------|:--------:|
 | `queue_mode` | Split into an edge service and an agent-runner service that Pub/Sub pushes requests to, creating Memorystore as the response store. `false` deploys the single service | `bool` | `true` | no |
-| `execution_mode` | `rest_sync` or `rest_async` (adds `GET` on the chat endpoint for polling). Injected as `AK_EXECUTION__MODE` | `string` | `"rest_sync"` | no |
-| `message_type` | `complete`, or `delta` for SSE under `rest_sync`. Injected as `AK_EXECUTION__MESSAGE_TYPE` when set | `string` | `null` | no |
+| `execution_mode` | `rest` or `rest_polling` (adds `GET` on the chat endpoint for polling). Injected as `AK_EXECUTION__MODE` | `string` | `"rest"` | no |
 | `queue_config` | `input_queue_max_receive_count` / `output_queue_max_receive_count` (deliveries before a message is permanently failed and copied to its dead-letter topic) and `batch_size` (messages per pull) | `object` | `{ 3, 3, 1 }` | no |
 | `agent_runner` | Agent-runner service: `cpu`, `memory`, `min_instance_count` (0 scales to zero), `max_instance_count`, `concurrency` (agent runs per instance), `package_path` / `image_uri` (else the edge's image), `command`, `args`, `environment_variables`. Needs its own image or a `command` | `object` | `{}` | no |
 
@@ -802,7 +801,7 @@ locals {
 }
 
 module "api" {
-  source = "yaalalabs/ak-serverless/google"
+  source = "open-agent-kernel/ak-serverless/google"
   
   # ... other config
   cpu                       = local.env_config.cpu

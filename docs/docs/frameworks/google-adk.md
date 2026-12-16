@@ -145,7 +145,7 @@ GoogleADKModule([agent]).run_options(
 )
 ```
 
-With `execution.message_type: delta` the `RunConfig` is copied with `streaming_mode=SSE`, because the stream
+With a streaming `execution.mode` the `RunConfig` is copied with `streaming_mode=SSE`, because the stream
 mapping depends on partial events; one warning is logged per runner when you explicitly set a
 different `streaming_mode`, and
 your object is never mutated. In run mode it is passed as is.
@@ -227,8 +227,8 @@ With `execution.mode: realtime`, an ADK agent runs a live Gemini conversation th
 
 ## Example
 
-See [examples/cli/adk](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/adk) for complete examples.
+See [examples/cli/adk](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/adk) for complete examples.
 
-For per-run context/state carried across turns, see [examples/cli/adk_context](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/adk_context) (a cart kept in `framework_context`, written through `tool_context.state`, with a tool-added key demonstrating ADK's full read-back).
+For per-run context/state carried across turns, see [examples/cli/adk_context](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/adk_context) (a cart kept in `framework_context`, written through `tool_context.state`, with a tool-added key demonstrating ADK's full read-back).
 
-For per-agent native run options, see [examples/cli/adk-run-options](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/adk-run-options) (`plugins` and a `RunConfig` with `max_llm_calls`, with a deterministic `Run stats:` line on every reply).
+For per-agent native run options, see [examples/cli/adk-run-options](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/adk-run-options) (`plugins` and a `RunConfig` with `max_llm_calls`, with a deterministic `Run stats:` line on every reply).

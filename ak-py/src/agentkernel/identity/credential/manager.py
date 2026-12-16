@@ -17,7 +17,7 @@ from collections.abc import AsyncIterator, Mapping
 from typing import TYPE_CHECKING, Any, ClassVar, Optional
 
 from ...core.config import AKConfig
-from ...core.model import Principal
+from ...core.model import AgentIdentitySpec, Principal
 from ...core.util.factory import AKConfigError
 from .broker import CredentialBroker
 from .exchange import TokenExchanger, TokenExchangerFactory
@@ -258,13 +258,14 @@ class CredentialManager:
         exp = principal.claims.get("exp")
         return float(exp) if isinstance(exp, (int, float)) and not isinstance(exp, bool) else None
 
-    def broker(self, principal: Principal | None, agent_id: str) -> CredentialBroker:
+    def broker(self, principal: Principal | None, agent_id: str, identity: AgentIdentitySpec | None = None) -> CredentialBroker:
         """
         :param principal: The run's principal.
         :param agent_id: The agent the run is of.
+        :param identity: How that agent identifies itself, from its descriptor; an exchange is made as it.
         :return: The run's broker.
         """
-        return CredentialBroker(principal, self._store, self._exchangers, agent_id)
+        return CredentialBroker(principal, self._store, self._exchangers, agent_id, identity=identity)
 
     def _delete(self, reference: str) -> None:
         try:

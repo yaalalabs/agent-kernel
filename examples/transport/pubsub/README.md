@@ -112,7 +112,7 @@ python pubsub_tester.py provision                   # create the objects explici
 uv run pytest -s
 ```
 
-The suite brings the stack up, starts both processes, exercises `rest_sync` including a multi-turn
+The suite brings the stack up, starts both processes, exercises `rest` including a multi-turn
 session, checks the topics and subscriptions that were provisioned, and then feeds the runner a
 message it cannot parse to prove the retry and dead-letter path: the message is retried
 `max_receive_count` times and then copied to `agent-input-dlq` with an `ak-error` attribute. It
@@ -139,5 +139,5 @@ skips itself when Docker or `OPENAI_API_KEY` is missing.
   that.
 
 This stack is deliberately not production shaped: the emulator has no IAM and keeps messages in
-memory. See the [Queue Mode Guide](https://kernel.yaala.ai/docs/advanced/queue-mode-guide) for the
+memory. See the [Queue Mode Guide](https://openagentkernel.ai/docs/advanced/queue-mode-guide) for the
 full picture.

@@ -131,8 +131,8 @@ can't stream yet:
 | Pydantic AI | ✅ |
 | Claude Agent SDK | ✅ |
 | Microsoft Agent Framework | ✅ |
-| CrewAI | ❌ (framework adapter does not implement streaming yet) |
-| Smolagents | ❌ (framework adapter does not implement streaming yet) |
+| CrewAI | ✅ |
+| Smolagents | ✅ |
 
 Which event types a given streaming-capable agent actually emits (tool calls, steps, reasoning)
 still depends on how much of its native event stream that framework's adapter surfaces, see each
@@ -202,7 +202,7 @@ the session store, so only the final `user` message in `messages` needs to be se
 
 ## Example
 
-See [`examples/api/agui`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/agui)
+See [`examples/api/agui`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/agui)
 for a full demo: an OpenAI Agents SDK agent that keeps a shared task list in AG-UI state, a
 React/Vite frontend built against `@ag-ui/core`, and a walkthrough of the wire format including raw
 `curl` calls.

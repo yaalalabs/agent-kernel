@@ -4,7 +4,7 @@ sidebar_position: 1
 
 # Examples Overview
 
-The Agent Kernel repository includes a comprehensive set of examples demonstrating different **multi-cloud deployment patterns**, frameworks, and integrations for **AWS, Azure, and GCP**. All examples are located in the [examples](https://github.com/yaalalabs/agent-kernel/tree/develop/examples) directory and are organized by deployment method and use case.
+The Agent Kernel repository includes a comprehensive set of examples demonstrating different **multi-cloud deployment patterns**, frameworks, and integrations for **AWS, Azure, and GCP**. All examples are located in the [examples](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples) directory and are organized by deployment method and use case.
 
 ## Directory Structure
 
@@ -184,7 +184,7 @@ Depending on the example you choose, you may need:
 
 ## Use Cases — Skills-Driven End-to-End Agents
 
-The [`use-cases/`](https://github.com/yaalalabs/agent-kernel/tree/develop/use-cases) directory contains complete agent projects built end-to-end using Agent Kernel skills and a coding assistant. Each use case starts from a `SPEC.md` describing the agent's purpose and requirements, then uses the `ak-init`, `ak-build`, `ak-add-capabilities`, `ak-cloud-deploy`, and `ak-test` skills to generate all project files.
+The [`use-cases/`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/use-cases) directory contains complete agent projects built end-to-end using Agent Kernel skills and a coding assistant. Each use case starts from a `SPEC.md` describing the agent's purpose and requirements, then uses the `ak-init`, `ak-build`, `ak-add-capabilities`, `ak-cloud-deploy`, and `ak-test` skills to generate all project files.
 
 ### Available Use Cases
 
@@ -192,7 +192,7 @@ The [`use-cases/`](https://github.com/yaalalabs/agent-kernel/tree/develop/use-ca
 
 ### How to Use the Use Cases
 
-See [`use-cases/README.md`](https://github.com/yaalalabs/agent-kernel/tree/develop/use-cases/README.md) for the full workflow — from installing Agent Kernel skills to asking a coding assistant to generate a complete project from a `SPEC.md`.
+See [`use-cases/README.md`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/use-cases/README.md) for the full workflow — from installing Agent Kernel skills to asking a coding assistant to generate a complete project from a `SPEC.md`.
 
 Unlike the `examples/` directory (which demonstrates specific deployment patterns and integrations), the `use-cases/` directory shows complete domain-specific agents that were built by a coding agent using the Agent Kernel skills pack.
 
@@ -202,6 +202,6 @@ Unlike the `examples/` directory (which demonstrates specific deployment pattern
 - Start with CLI examples for local development
 - Progress to containerized or serverless deployments for production
 - Explore multi-agent examples for complex orchestration scenarios
-- See [`use-cases/`](https://github.com/yaalalabs/agent-kernel/tree/develop/use-cases) for complete agents built with Agent Kernel skills
+- See [`use-cases/`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/use-cases) for complete agents built with Agent Kernel skills
 
 For detailed implementation guides, refer to the individual README files in each example directory.

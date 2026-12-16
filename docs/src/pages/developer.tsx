@@ -90,7 +90,7 @@ const CAPABILITIES = [
 ];
 
 const TERRAFORM = `module "serverless_agents" {
-    source    = "yaalalabs/ak-serverless/aws"
+    source    = "open-agent-kernel/ak-serverless/aws"
     providers = { aws = aws, docker = docker }
 
     prefix               = "ak-dev-quickstart"
@@ -107,8 +107,8 @@ const TERRAFORM = `module "serverless_agents" {
     }
 }`;
 
-const HELM = `helm pull oci://ghcr.io/yaalalabs/charts/agent-kernel --untar
-helm install ak oci://ghcr.io/yaalalabs/charts/agent-kernel \\
+const HELM = `helm pull oci://ghcr.io/open-agent-kernel/charts/agent-kernel --untar
+helm install ak oci://ghcr.io/open-agent-kernel/charts/agent-kernel \\
   -f agent-kernel/values-dev.yaml \\
   --set ioHandler.image.repository=<io image> \\
   --set agentRunner.image.repository=<runner image> \\
@@ -133,13 +133,13 @@ async def test_client():
 
 @pytest.mark.order(1)
 async def test_first_question(test_client):
-    await test_client.send("Who won the 1996 cricket world cup?")
-    await test_client.expect(["Sri Lanka won the 1996 cricket world cup."])
+    await test_client.send("Who won the 1996 cricket world cup?, answer with only the country name")
+    await test_client.expect(["Sri Lanka"])
 
 @pytest.mark.order(2)
 async def test_follow_up_question(test_client):
-    await test_client.send("Which country hosted the tournament?")
-    await test_client.expect(["Co-hosted by India, Pakistan and Sri Lanka."])`;
+    await test_client.send("Who captained that team? Answer with only the captain's name.")
+    await test_client.expect(["Arjuna Ranatunga"])`;
 
 export default function DeveloperPage(): JSX.Element {
   return (
@@ -158,7 +158,7 @@ export default function DeveloperPage(): JSX.Element {
             <Link to="/docs/quick-start" className="ak-btn ak-btn--primary">
               Open the quick start
             </Link>
-            <Link to="https://github.com/yaalalabs/agent-kernel" className="ak-link">
+            <Link to="https://github.com/open-agent-kernel/agent-kernel" className="ak-link">
               View on GitHub
             </Link>
           </>

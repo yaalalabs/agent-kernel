@@ -138,6 +138,20 @@ def _daytona(monkeypatch) -> str:
     return daytona.DaytonaSandboxProvider(_SandboxDaytonaConfig())._client()
 
 
+def _boxd(monkeypatch) -> str:
+    pytest.importorskip("boxd")
+    from agentkernel.core.config import _SandboxBoxdConfig
+    from agentkernel.sandbox.providers import boxd
+
+    monkeypatch.setattr(boxd, "AsyncBoxd", lambda api_key, region: api_key)
+    provider = boxd.BoxdSandboxProvider(_SandboxBoxdConfig())
+
+    async def client() -> str:
+        return await provider._client()
+
+    return asyncio.run(client())
+
+
 def _whatsapp(attribute: str) -> Callable:
     def resolve(monkeypatch) -> str:
         from agentkernel.integration.whatsapp.adapter import _WhatsAppClient
@@ -275,6 +289,7 @@ CONSUMERS = [
     Consumer("STARBURST_PASSWORD", _starburst),
     Consumer("E2B_API_KEY", _e2b),
     Consumer("DAYTONA_API_KEY", _daytona),
+    Consumer("BOXD_API_KEY", _boxd),
     *[
         Consumer(key, _whatsapp(attribute), _without(_WHATSAPP, key), f"{key}_KEY")
         for key, attribute in [
@@ -613,6 +628,7 @@ NOT_CREDENTIALS = {
 NON_LITERAL_ALLOWED = {
     ("core/util/config_yaml_util.py", "settings_cls.yaml_file_env_var"),  # config.yaml location
     ("deployment/aws/serverless/core/webhook_host.py", "name"),  # API_BASE_PATH / API_VERSION / AGENT_ENDPOINT
+    ("deployment/aws/serverless/core/protocol_host.py", "name"),  # the same three, checked by LambdaProtocolGuard
     ("trace/cloudwatch/cloudwatch.py", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"),  # collector URL
     ("trace/cloudwatch/cloudwatch.py", "OTEL_EXPORTER_OTLP_ENDPOINT"),
 }

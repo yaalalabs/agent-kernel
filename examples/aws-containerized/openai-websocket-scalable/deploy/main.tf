@@ -1,6 +1,6 @@
 # OpenAI Agents in ECS over a WebSocket API with queue-based (scalable) processing — see ../README.md.
 module "containerized_agents" {
-  source  = "yaalalabs/ak-containerized/aws"
+  source  = "open-agent-kernel/ak-containerized/aws"
   version = "0.10.2"
 
   providers = { aws = aws, docker = docker }
@@ -29,7 +29,7 @@ module "containerized_agents" {
 
   # Queue mode + WebSocket
   queue_mode     = true
-  execution_mode = "async" # see ../../openai-stream-queue-mode for the message_type = "delta" (token-by-token) variant
+  execution_mode = "websocket" # see ../../openai-stream-queue-mode for the websocket_streaming (token-by-token) variant
   ws_chat_route  = "chat"
 
   # Custom route beyond chat — registered via @AWSWebsocketAPI.register("echo"), answered directly (no queue).

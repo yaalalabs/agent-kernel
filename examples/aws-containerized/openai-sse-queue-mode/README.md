@@ -1,7 +1,7 @@
 # Open Agent Kernel running OpenAI Agents SDK based agents in AWS ECS over SSE (queue mode, streaming)
 
 This package demonstrates Open Agent Kernel's queue-based, scalable containerized architecture
-streaming over **plain HTTP with `rest_sync` + `delta`** — the agent's reply arrives as
+streaming over **plain HTTP with `rest_streaming`** — the agent's reply arrives as
 `text/event-stream` on the ordinary chat route, token by token, with no WebSocket connection and no
 client library.
 
@@ -12,12 +12,12 @@ arrive.
 
 Related examples:
 
-- `openai-dynamodb-scalable` (queue mode, `rest_sync` + `complete`) — the same two-service
+- `openai-dynamodb-scalable` (queue mode, `rest`) — the same two-service
   architecture delivering one JSON reply instead of a stream. Start there if you don't need
   streaming
-- `openai-stream-queue-mode` (queue mode, `async` + `delta`) — streams the same chunks over a
+- `openai-stream-queue-mode` (queue mode, `websocket_streaming`) — streams the same chunks over a
   WebSocket instead. Prefer it when clients are long-lived and bidirectional
-- `openai-stream` (non-queue, `async` + `delta`) — single ECS service, no Agent Runner to scale
+- `openai-stream` (non-queue, `websocket_streaming`) — single ECS service, no Agent Runner to scale
 
 ## Why Redis is mandatory here
 
@@ -84,7 +84,7 @@ every stream would die at 29 seconds and look exactly like the old buffering bug
     The deployment sets `ssm_enabled = true` and `config.yaml` selects the `aws_ssm` secret provider, so the app reads the key from SSM at startup; no secret passes through Terraform.
 
 2. **Point the example at the local module.** `deploy/main.tf` pins the published module
-   (`yaalalabs/ak-containerized/aws` `0.10.2`), which predates the streaming REST gateway and has
+   (`open-agent-kernel/ak-containerized/aws` `0.10.2`), which predates the streaming REST gateway and has
    neither `alb_idle_timeout` nor `gateway_integration_timeout`, so a plain `terraform init` against
    it fails on unknown variables. Rewrite the source to this repo's copy:
     ```bash

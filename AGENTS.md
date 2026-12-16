@@ -2,7 +2,7 @@
 
 Guidance for AI coding agents (Claude Code, Cursor, Copilot, Codex, Windsurf, etc.) working
 **on** the Open Agent Kernel codebase itself. If you're building an agent *with* OAK, see
-the [README](README.md) and [kernel.yaala.ai/docs](https://kernel.yaala.ai/docs) instead — this
+the [README](README.md) and [openagentkernel.ai/docs](https://openagentkernel.ai/docs) instead. This
 file is for contributors to this repo.
 
 ## Two skill sets — don't confuse them
@@ -11,7 +11,7 @@ This repo ships two unrelated sets of "skills," named similarly but serving oppo
 
 | Skill set | Location | Audience | Purpose |
 | --- | --- | --- | --- |
-| **Dev skills** | [.agents/skills/ak-dev-*](.agents/skills/) | You, working on this repo | Architecture, testing conventions, code quality, and step-by-step guides for adding a new framework adapter / guardrail / knowledge base / messaging integration / tracing provider / multimodal storage / sandbox provider / queue transport to OAK core |
+| **Dev skills** | [.agents/skills/ak-dev-*](.agents/skills/) | You, working on this repo | Architecture, testing conventions, code quality, the development flow from issue to pull request, and step-by-step guides for adding a new framework adapter / guardrail / knowledge base / messaging integration / tracing provider / multimodal storage / sandbox provider / queue transport to OAK core; `ak-dev-bench-*` for extending the `benchmark/` harness (fetchers, hosts, client drivers, shared-code features) |
 | **Bundled skills** | [ak-py/src/agentkernel/skills/](ak-py/src/agentkernel/skills/) (`ak-init`, `ak-build`, `ak-add-capabilities`, `ak-add-integration`, `ak-cloud-deploy`, `ak-test`) | End users of the `agentkernel` PyPI package | Shipped *inside* the package so a downstream developer's coding assistant can scaffold and extend agents built *with* OAK |
 
 If a task is about changing OAK's own source, use the dev skills under `.agents/skills/`.
@@ -44,7 +44,8 @@ ak-deployment/           Terraform modules per cloud (aws / azure / gcp) x (serv
 examples/                Runnable sample apps per framework/deployment combo
 use-cases/               End-to-end agents built from a SPEC.md using the bundled skills
 e2e/                     Messaging integration e2e harness: deployable app + Terraform + pytest suite driven against real platform accounts (see e2e/README.md)
-docs/                    Docusaurus site (kernel.yaala.ai/docs) — versioned_docs/ are frozen, don't edit old versions
+benchmark/               ak-bench benchmark harness + the benchmarked app (benchmark/app/) it deploys (see benchmark/README.md)
+docs/                    Docusaurus site (openagentkernel.ai/docs); versioned_docs/ are frozen, don't edit old versions
 .agents/skills/          Dev skills (see table above)
 ```
 
@@ -69,9 +70,8 @@ When adding or touching an adapter:
   forcing uniformity across adapters is itself an opinion the architecture avoids.
 - **No feature-forcing.** Don't require a capability the underlying framework/service doesn't
   natively support (e.g. don't invent a fake token stream when the SDK has no streaming API —
-  raise `NotImplementedError` until a real mapping exists). CrewAI and smolagents *do* stream in
-  their SDKs; their OAK adapters still raise because that wiring is not implemented yet — same
-  `NotImplementedError` shape, different reason.
+  raise `NotImplementedError` until a real mapping exists). Every built-in adapter wires its
+  framework's native streaming API; raise only when the SDK genuinely has no streaming surface.
 - **No hidden defaults that change behavior.** Config-driven, explicit choices (`AKConfig`) beat
   adapter-internal heuristics. If an adapter needs a default, make it the same default the native
   tool itself would use.
@@ -113,6 +113,21 @@ frameworks, integrations, providers, deployment targets, and capabilities; updat
 newest capabilities are listed in `docs/docs/whats-new.md` (see `ak-dev-sync-docs-from-branch`,
 *Docs-Site Landing and Features Pages*, for the change-type to entry mapping).
 
+## Development flow
+
+Every change follows one chain, and each link is a dev skill: issue (`ak-dev-create-issue`), design, spec
+and plan (`ak-dev-write-spec`), code (`ak-dev-implement-issue`), pull request (`ak-dev-raise-pr`), review
+(`ak-dev-review-pr`). `ak-dev-sdlc` holds the flow and the rules the stages share; load it to find which
+stage an issue is in and which skill runs next.
+
+- **Decisions that later changes must follow are records in `docs/adr/`.** A design reads the index
+  (`docs/adr/README.md`) and follows the records that apply, or names the record it departs from in a design decision.
+- **Every PR needs an issue.** Only PRs opened by automation are exempt. When work has none, create it with
+  `ak-dev-create-issue` before writing a spec or code.
+- **The flow runs from the issue to the PR without stopping**, unless the issue says
+  `Review stops: each step`. A person always reviews the PR, and no skill approves or merges one.
+- **Requirements and done items belong to the requester.** Change or drop one only on their word.
+
 ## Setup, build, lint, test
 
 Setup steps and how to discover the full Makefile command list are canonical in
@@ -125,7 +140,8 @@ worth knowing that aren't spelled out there:
 - Ruff runs only the pyupgrade typing rules (`list[str]`, `X | None`, `collections.abc` imports),
   not as a general linter; the rule is in `ak-dev-code-quality`.
 - `make lint-check-all` is the exact command `code-quality.yml` runs in CI — run it before
-  considering a change to `ak-py/` or `examples/` done.
+  considering a change to `ak-py/`, `examples/` or `benchmark/` done (`benchmark/` is checked
+  with ruff check + ruff format via `make lint-benchmark-check`, using its own `pyproject.toml`).
 
 For anything test-related beyond the basic `pytest` invocation (async fixtures, mocking
 frameworks/session stores, the built-in fuzzy/semantic Test framework), load
@@ -157,13 +173,16 @@ When you write or update documentation, READMEs, skills or website copy:
   first mention on a page (as "Open Agent Kernel (OAK)" where the sentence allows). Use "OAK" after
   that, in sub-headings and in diagram labels.
 - **Identifiers are not renamed.** The package is still `agentkernel`, the CLI is `ak`, classes keep
-  their `AK` prefix (`AKConfig`) and environment variables keep `AK_`. Repository paths, the
-  `yaalalabs/agent-kernel` URL and `kernel.yaala.ai` are unchanged.
+  their `AK` prefix (`AKConfig`) and environment variables keep `AK_`. Repository paths are unchanged.
+- **Where OAK lives.** The site is `https://openagentkernel.ai`, the repository is
+  `open-agent-kernel/agent-kernel`, the Helm chart is `oci://ghcr.io/open-agent-kernel/charts/agent-kernel` and the
+  Terraform modules are `open-agent-kernel/ak-*`. Use these in new text. `scripts/legacy_references.py` rejects the
+  old locations, and CI runs it on every pull request.
 - **The company is named only in legal text.** "Yaala Labs" appears in the privacy, cookie and terms
   pages, in `NOTICE`, in copyright lines (the READMEs and the website footer) and nowhere else: not in
   page metadata, sign-off lines, docs or package metadata, where the author is "Open Agent Kernel".
-  The `yaalalabs` identifiers (the GitHub organisation, the Terraform and container registries, the
-  email addresses) stay, as do released doc versions and published blog posts.
+  The `yaalalabs` identifiers that remain (`author: yaalalabs` in the bundled skills and the
+  `yaalalabs/ak-openai-demo` Docker Hub image) stay, as do the text of released doc versions and published blog posts.
 - **Quote product output exactly.** Strings the code emits still carry the old name, for example the
   OpenAPI title `Agent Kernel REST API`, trace span names such as `Agent Kernel OpenAI` and the
   `AgentKernel` service name. Code blocks and quoted output keep them as emitted.
@@ -239,5 +258,6 @@ safe to run to sanity-check a change.
 
 - Never commit without telling the user first and getting confirmation — this repo's owner has
   asked to always be told before a commit runs.
-- Don't push, force-push, or open PRs unless explicitly asked.
+- Don't push, force-push, or open PRs unless explicitly asked. Asking for `ak-dev-raise-pr` is a request to
+  push the branch and open its PR, never to force-push.
 - Never edit files under `docs/versioned_docs/` — those are frozen snapshots of past releases.

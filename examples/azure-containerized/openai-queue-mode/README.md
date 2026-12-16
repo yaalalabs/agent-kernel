@@ -35,7 +35,7 @@ namespace. Only `servicebus_contract_test.py` needs it; drop that resource if yo
 | `app_io_handler.py` | Edge entry point |
 | `app_agent_runner.py` | Agent runner entry point (the module's `agent_runner_command`) |
 | `config.yaml` | Transport (`servicebus`), response store and session store types; the module injects the addresses |
-| `app_test.py` | Two `rest_sync` turns on one session through APIM |
+| `app_test.py` | Two `rest` turns on one session through APIM |
 | `servicebus_contract_test.py` | OAK's queue transport contract against the deployed namespace |
 
 ## Prerequisites
@@ -75,7 +75,7 @@ curl -X POST "$AK_TEST_ENDPOINT" -H "Content-Type: application/json" \
 
 ## Notes
 
-- `execution.mode` is set per deployment. This example uses `rest_sync`. `rest_async` also works over the
+- `execution.mode` is set per deployment. This example uses `rest`. `rest_polling` also works over the
   same queues, but polling needs a `GET` route added through the module's `gateway_endpoints`.
 - WebSocket replies are not supported in Azure queue mode.
 - The module pins `max_receive_count` to 3 through environment variables, one below the queues' max delivery

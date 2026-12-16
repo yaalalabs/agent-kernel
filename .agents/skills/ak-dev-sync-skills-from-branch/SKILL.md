@@ -166,6 +166,7 @@ After deciding the skill impact, update the relevant files from this list.
 Potential developer-skill files:
 
 - `.agents/skills/*/SKILL.md`
+- the reference files of a skill: `.agents/skills/*/*.md` beside `SKILL.md`, and `.agents/skills/ak-dev-architecture/references/*.md`
 
 Potential user-skill files:
 
@@ -183,6 +184,8 @@ Also update other contributor docs if they explicitly enumerate developer skills
 When writing or updating skills:
 
 - prefer extending an existing skill over creating overlapping skills
+- a skill keeps its long reference material in files beside `SKILL.md`, and `SKILL.md` says when to read each. In `ak-dev-architecture`, a fact about one area goes into that area's file under `references/`; `SKILL.md` holds only the principles, the house patterns and the table of files, and a new area gets a new file and a row. In `ak-dev-testing-conventions`, a new test file gets its row in `test-files.md` and a workflow change goes into `ci-workflows.md`.
+- a developer skill's `description` says what the skill is for and when to use it, in 450 characters or fewer. It does not list what the skill covers: the skill's headings do that.
 - keep scope narrow and reusable
 - ground instructions in real code paths, examples, and current module inputs
 - use current versions and current configuration keys

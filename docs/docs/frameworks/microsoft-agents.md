@@ -62,7 +62,7 @@ from agent_framework import Agent
 from agent_framework.openai import OpenAIChatClient
 from agentkernel.maf import MAFModule
 
-client = OpenAIChatClient(model="gpt-4.1-mini")
+client = OpenAIChatClient(model="gpt-6-luna")
 
 math_agent = Agent(client, name="math", description="Specialist for math problems",
                    instructions="You solve math problems.")
@@ -142,7 +142,7 @@ def get_weather(city: str) -> str:
     return f"Weather in {city}: sunny, 25°C"
 
 agent = Agent(
-    OpenAIChatClient(model="gpt-4.1-mini"),
+    OpenAIChatClient(model="gpt-6-luna"),
     name="weather",
     description="Provides weather information.",
     instructions="You provide weather information.",
@@ -174,7 +174,7 @@ class CalendarEvent(BaseModel):
     date: str
 
 agent = Agent(
-    OpenAIChatClient(model="gpt-4.1-mini"),
+    OpenAIChatClient(model="gpt-6-luna"),
     name="extractor",
     description="Extracts calendar events from text.",
     instructions="Extract the calendar event from the text.",
@@ -189,8 +189,8 @@ content, so text-based consumers (chat integrations, logging) work unchanged. Se
 [Reply Types](../core-concepts/runner#structured-replies) for how structured replies are surfaced,
 and [Execution Hooks](../integrations/hooks#structured-replies-in-hooks) for how hooks receive them.
 
-Structured output applies to non-streaming runs (`execution.message_type: complete`, the default, and the CLI). With
-`message_type: delta` the answer is streamed as text.
+Structured output applies to non-streaming runs (`rest`, the default, and the CLI). In a streaming
+mode the answer is streamed as text.
 
 ## Streaming
 
@@ -275,7 +275,7 @@ MAF's `Agent.run` takes no `**kwargs`, so a misspelled or unknown key raises `Ty
 | `stream` | Managed by the runner based on whether `run()` or `stream()` was called. |
 | `session` | Managed by the runner based on the OAK session context. |
 
-See [examples/cli/maf-run-options](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/maf-run-options) for `options` and `function_invocation_kwargs` with progress reported by MAF's own middleware.
+See [examples/cli/maf-run-options](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/maf-run-options) for `options` and `function_invocation_kwargs` with progress reported by MAF's own middleware.
 
 ## Human in the loop
 
@@ -333,18 +333,18 @@ hosted service, such as an OAuth consent request from a hosted MCP tool, are not
 
 ## Example
 
-See [examples/cli/maf](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/maf) for a
+See [examples/cli/maf](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/maf) for a
 complete CLI example with a bound weather tool.
 
 For per-run context/state carried across turns, see
-[examples/cli/maf_context](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/maf_context):
+[examples/cli/maf_context](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/maf_context):
 a cart kept in the framework context and mutated by native MAF tools through `FunctionInvocationContext`.
 
-For per-agent native run options, see [examples/cli/maf-run-options](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/maf-run-options)
+For per-agent native run options, see [examples/cli/maf-run-options](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/maf-run-options)
 (`options` and `function_invocation_kwargs`, with a deterministic `Run stats:` line on every reply).
 
-For REST, see [examples/api/maf](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/maf), and
-[examples/api/maf-streaming](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/maf-streaming)
+For REST, see [examples/api/maf](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/maf), and
+[examples/api/maf-streaming](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/maf-streaming)
 for token streaming over Server-Sent Events.
 
 ## Supported scope

@@ -1,0 +1,58 @@
+model
+  schema 1.1
+
+# The reference model of the `openfga` authorizer: what Open Agent Kernel asks about when
+# `authorization.openfga.mapping` is left at its defaults. Load it into a store of its own
+# (`fga model write --file openfga_model.fga`, or post `openfga_model.json`, the same model as the API
+# takes it), or keep your own model and name its types and relations in `mapping`.
+#
+# OAK asks one question: may this user `read`, `write` or `admin` this `agent`, or a `tag` the agent
+# carries. The caller is `user:<subject>`. Its groups, its roles, its identity provider and
+# `access:authenticated` travel with each question as contextual tuples
+# (`user:<subject>`, member, `group:<name>`): they come from the request, so nothing writes them here.
+#
+# A grant is a tuple on an agent or a tag:
+#   user:dave                    write  agent:billing      one user
+#   group:support#member         write  agent:billing      a group the caller is in
+#   role:operator#member         admin  tag:ops            a role, on every agent tagged `ops`
+#   provider:oidc#member         read   agent:faq          anyone that provider authenticated
+#   access:authenticated#member  read   agent:faq          any authenticated caller
+#   user:*                       read   agent:faq          everyone, anonymous callers included
+#
+# An id is percent-encoded where OpenFGA cannot take it: `%`, `:`, `#`, `*`, a space and a control
+# character, so the provider `messaging:slack` is `provider:messaging%3Aslack`.
+
+type user
+
+type group
+  relations
+    define member: [user]
+
+type role
+  relations
+    define member: [user]
+
+type provider
+  relations
+    define member: [user]
+
+type access
+  relations
+    define member: [user]
+
+type tag
+  relations
+    define admin: [user, user:*, group#member, role#member, provider#member, access#member]
+    define write: [user, user:*, group#member, role#member, provider#member, access#member] or admin
+    define read: [user, user:*, group#member, role#member, provider#member, access#member] or write
+
+type agent
+  relations
+    define admin: [user, user:*, group#member, role#member, provider#member, access#member]
+    define write: [user, user:*, group#member, role#member, provider#member, access#member] or admin
+    define read: [user, user:*, group#member, role#member, provider#member, access#member] or write
+
+# Asked about only when `mapping.tool` hands tool decisions to OpenFGA: `tool:<agent>/<tool>`.
+type tool
+  relations
+    define call: [user, user:*, group#member, role#member, provider#member, access#member]

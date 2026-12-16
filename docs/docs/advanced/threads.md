@@ -48,7 +48,7 @@ sequenceDiagram
   validates the bearer token: `static` for demos, `oidc` for Auth0, Keycloak, Okta and any other OIDC
   issuer, `cognito`, `entra`, `firebase`, or your own `IdentityProvider`. See
   [Identity and Access](./identity-and-access.md).
-- **Streaming included**: with `execution.message_type: delta`, the user message is recorded before the stream
+- **Streaming included**: with a streaming `execution.mode`, the user message is recorded before the stream
   starts and the assistant message is assembled from the streamed deltas on completion.
 
 :::caution Platform scope
@@ -349,5 +349,5 @@ thread:
 
 ## Examples
 
-- [`examples/api/thread-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/thread-openai): text-only threads on the `static` identity provider, two users with their own thread lists
-- [`examples/api/multimodal/thread-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/multimodal/thread-openai): threads with image/file attachments
+- [`examples/api/thread-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/thread-openai): text-only threads on the `static` identity provider, two users with their own thread lists
+- [`examples/api/multimodal/thread-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/multimodal/thread-openai): threads with image/file attachments

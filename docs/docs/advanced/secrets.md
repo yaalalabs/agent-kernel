@@ -247,6 +247,7 @@ needs it:
 | Starburst knowledge base (no `password` argument) | `STARBURST_PASSWORD` | `/ak/<prefix>/starburst_password` |
 | E2B sandbox provider | the key named by `api_key_env` (default `E2B_API_KEY`) | `/ak/<prefix>/e2b_api_key` |
 | Daytona sandbox provider | the key named by `api_key_env` (default `DAYTONA_API_KEY`) | `/ak/<prefix>/daytona_api_key` |
+| boxd sandbox provider | the key named by `api_key_env` (default `BOXD_API_KEY`) | `/ak/<prefix>/boxd_api_key` by default; a custom `api_key_env` is lowercased (`MY_BOXD_KEY` → `/ak/<prefix>/my_boxd_key`) |
 | CLI (`--token` omitted) | `AK_CLI_TOKEN` | `/ak/<prefix>/ak_cli_token` |
 | OpenAI realtime runner (`execution.mode: realtime`) | `OPENAI_API_KEY` | `/ak/<prefix>/openai_api_key` |
 | Logfire span fetching ([evaluation](traceability.md)) | `LOGFIRE_READ_TOKEN` | `/ak/<prefix>/logfire_read_token` |
@@ -352,17 +353,17 @@ Overwrite the parameter with `aws ssm put-parameter ... --overwrite`.
 
 ## Examples
 
-- [`examples/cli/openai-secret`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/openai-secret)
+- [`examples/cli/openai-secret`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/openai-secret)
   — the `env` provider locally, with a required model key and an optional tool key.
-- [`examples/api/thread-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/thread-openai):
+- [`examples/api/thread-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/thread-openai):
   two identity credentials (`ALICE_TOKEN`, `BOB_TOKEN`) for the `static` identity provider, read from the
   environment.
-- [`examples/k8s/openai-queue-mode`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/k8s/openai-queue-mode)
+- [`examples/k8s/openai-queue-mode`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/k8s/openai-queue-mode)
   — the OpenAI key read from a mounted Kubernetes Secret by the agent runner.
-- [`examples/aws-serverless/openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai)
+- [`examples/aws-serverless/openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/openai)
   — the OpenAI key read from SSM on Lambda.
-- [`examples/aws-containerized/openai-dynamodb-scalable`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-dynamodb-scalable)
+- [`examples/aws-containerized/openai-dynamodb-scalable`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-dynamodb-scalable)
   — the OpenAI key read from SSM by the ECS agent runner.
-- [`examples/aws-serverless/slack-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/slack-openai)
+- [`examples/aws-serverless/slack-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/slack-openai)
   — a Slack integration on Lambda with the OpenAI key and both Slack secrets in SSM and none in any Lambda's
   environment. Every other AWS example reads its model key from SSM the same way.

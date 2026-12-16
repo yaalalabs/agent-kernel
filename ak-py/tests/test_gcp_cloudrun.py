@@ -15,7 +15,7 @@ import pytest
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
-from agentkernel.core.config import _ExecutionConfig, _QueuesConfig
+from agentkernel.core.config import _CredentialsConfig, _ExecutionConfig, _QueuesConfig
 from agentkernel.core.model import ExecutionMode
 from agentkernel.core.util.factory import AKConfigError
 from agentkernel.deployment.gcp import CloudRun, CloudRunAgentRunner
@@ -51,7 +51,7 @@ def test_in_memory_with_no_arguments_starts_the_single_process_pipeline(monkeypa
     assert calls == [("io_handler", {"handlers": None})]
 
 
-@pytest.mark.parametrize("mode", [None, ExecutionMode.REST_SYNC, ExecutionMode.REST_ASYNC])
+@pytest.mark.parametrize("mode", [None, ExecutionMode.REST, ExecutionMode.REST_POLLING])
 def test_a_broker_transport_starts_the_queue_mode_edge(monkeypatch, calls, mode):
     _configure(monkeypatch, "pubsub", mode)
 
@@ -88,7 +88,7 @@ def test_no_registered_routes_adds_nothing(monkeypatch, calls):
     assert [name for name, _ in calls] == ["io_handler"]
 
 
-@pytest.mark.parametrize("mode", [ExecutionMode.ASYNC, ExecutionMode.REALTIME])
+@pytest.mark.parametrize("mode", [ExecutionMode.WEBSOCKET, ExecutionMode.REALTIME])
 def test_socket_modes_are_refused_on_a_broker_transport_before_anything_starts(monkeypatch, calls, mode):
     _configure(monkeypatch, "pubsub", mode)
 
@@ -100,7 +100,7 @@ def test_socket_modes_are_refused_on_a_broker_transport_before_anything_starts(m
 
 def test_socket_modes_on_in_memory_are_left_to_io_handler(monkeypatch, calls):
     """One process holds everything there; IOHandler applies its own validator check."""
-    _configure(monkeypatch, "in_memory", ExecutionMode.ASYNC)
+    _configure(monkeypatch, "in_memory", ExecutionMode.WEBSOCKET)
 
     CloudRun.run()
 
@@ -165,13 +165,12 @@ class TestCloudRunAgentRunner:
         assert TestClient(CloudRunAgentRunner.build_app(self._Receiver())).get("/health").json() == {"status": "ok"}
 
     @staticmethod
-    def _configure_runner(monkeypatch, transport: str, mode=None, message_type=None, session_type="redis"):
+    def _configure_runner(monkeypatch, transport: str, mode=None, session_type="redis", credentials=None):
         config = SimpleNamespace(
-            execution=_ExecutionConfig(
-                mode=mode, message_type=message_type, queues=_QueuesConfig(type=transport, pubsub={}, input={"max_receive_count": 4})
-            ),
+            execution=_ExecutionConfig(mode=mode, queues=_QueuesConfig(type=transport, pubsub={}, input={"max_receive_count": 4})),
             api=SimpleNamespace(host="127.0.0.1", port=8123),
             session=SimpleNamespace(type=session_type),
+            identity=SimpleNamespace(credentials=credentials) if credentials is not None else None,
         )
         monkeypatch.setattr("agentkernel.core.config.AKConfig.get", classmethod(lambda cls: config))
 
@@ -189,9 +188,11 @@ class TestCloudRunAgentRunner:
         monkeypatch.setattr("uvicorn.run", lambda **kwargs: captured.update(server=kwargs))
         return captured
 
-    @pytest.mark.parametrize("message_type, runner_class", [(None, AgentRunner), ("delta", StreamAgentRunner)], ids=["complete", "delta-sse"])
-    def test_run_serves_the_input_queue_with_the_runner_the_mode_needs(self, monkeypatch, served, message_type, runner_class):
-        self._configure_runner(monkeypatch, "pubsub", ExecutionMode.REST_SYNC, message_type)
+    @pytest.mark.parametrize(
+        "mode, runner_class", [(ExecutionMode.REST, AgentRunner), (ExecutionMode.REST_STREAMING, StreamAgentRunner)], ids=["rest", "rest_streaming"]
+    )
+    def test_run_serves_the_input_queue_with_the_runner_the_mode_needs(self, monkeypatch, served, mode, runner_class):
+        self._configure_runner(monkeypatch, "pubsub", mode)
 
         CloudRunAgentRunner.run()
 
@@ -207,7 +208,7 @@ class TestCloudRunAgentRunner:
             CloudRunAgentRunner.run()
         assert served == {}
 
-    @pytest.mark.parametrize("mode", [ExecutionMode.ASYNC, ExecutionMode.REALTIME])
+    @pytest.mark.parametrize("mode", [ExecutionMode.WEBSOCKET, ExecutionMode.REALTIME])
     def test_run_refuses_socket_modes(self, monkeypatch, served, mode):
         self._configure_runner(monkeypatch, "pubsub", mode)
         with pytest.raises(AKConfigError, match="not individually addressable"):
@@ -218,4 +219,29 @@ class TestCloudRunAgentRunner:
         self._configure_runner(monkeypatch, "pubsub", session_type="in_memory")
         with pytest.raises(AKConfigError, match="shared session store"):
             CloudRunAgentRunner.run()
+        assert served == {}
+
+    def test_run_refuses_a_credential_store_the_accepting_service_does_not_share(self, monkeypatch, served):
+        # What AgentRunner.run() refuses for a pull consumer (#603): the service that keeps a request's credential
+        # is never the one that runs its agent here.
+        self._configure_runner(monkeypatch, "pubsub", credentials=_CredentialsConfig(store={"type": "in_memory"}))
+        with pytest.raises(AKConfigError, match="identity.credentials.store.type in_memory cannot work on the pubsub transport"):
+            CloudRunAgentRunner.run()
+        assert served == {}
+
+    def test_run_builds_the_credentials_capability_before_it_serves(self, monkeypatch, served):
+        # A runner service authenticates nobody, so nothing else builds the capability until a run first asks for a
+        # token. A block that cannot be built (here an encryption key that is not set) stops the service instead.
+        from agentkernel.identity.credential.manager import CredentialManager
+
+        block = _CredentialsConfig(store={"type": "redis", "redis": {}}, encryption_key="AK_TEST_CLOUDRUN_CREDENTIAL_KEY")
+        self._configure_runner(monkeypatch, "pubsub", credentials=block)
+        monkeypatch.delenv("AK_TEST_CLOUDRUN_CREDENTIAL_KEY", raising=False)
+        CredentialManager.reset()
+
+        try:
+            with pytest.raises(AKConfigError, match="identity.credentials.encryption_key: secret 'AK_TEST_CLOUDRUN_CREDENTIAL_KEY' not found"):
+                CloudRunAgentRunner.run()
+        finally:
+            CredentialManager.reset()
         assert served == {}

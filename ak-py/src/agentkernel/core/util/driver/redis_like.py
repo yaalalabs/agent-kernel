@@ -8,6 +8,7 @@ the client library via ``_from_url``, ``_error_class``, and ``_backend_name``.
 from __future__ import annotations
 
 import math
+import time
 from abc import abstractmethod
 from typing import Any
 from urllib.parse import urlsplit
@@ -28,6 +29,9 @@ class _RedisLikeDriver(BaseDriver):
     """
 
     _UNPARSEABLE_LOCATION = "<unparseable connection URL>"
+
+    # Longest single BLPOP; assumes the client's socket read deadline is longer than this.
+    _BLPOP_SLICE_SECONDS = 1.0
 
     # subclasses set these
     _backend_name: str = "RedisLike"
@@ -324,17 +328,27 @@ class _RedisLikeDriver(BaseDriver):
         """
         Removes and returns the first element of the list, blocking until one arrives.
 
+        The wait is issued as consecutive BLPOPs of at most ``_BLPOP_SLICE_SECONDS`` each rather
+        than one block for the whole timeout. A single long block outlives the client's socket read
+        deadline, and the expiry then surfaces as the client's timeout error instead of None. The budget is a
+        monotonic deadline, so time spent inside each command counts against it.
+
         :param key: The list key.
         :param timeout: Maximum seconds to block. Clamped above zero, because redis reads a
             timeout of 0 as "block forever", which would hang the caller past any budget.
         :return: The popped element, or None if the timeout expired first.
         """
-        self._log.debug(f"BLPOP {key}")
-        item = self.client.blpop([key], timeout=max(timeout, 0.001))
-        if item is None:
-            return None
-        value = item[1]
-        return value.decode() if isinstance(value, (bytes, bytearray)) else value
+        self._log.debug(f"BLPOP {key} within {timeout} s")
+        client = self.client
+        deadline = time.monotonic() + max(timeout, 0.001)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            item = client.blpop([key], timeout=min(remaining, self._BLPOP_SLICE_SECONDS))
+            if item is not None:
+                value = item[1]
+                return value.decode() if isinstance(value, (bytes, bytearray)) else value
 
     def llen(self, key: str) -> int:
         """

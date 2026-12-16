@@ -275,7 +275,7 @@ is outstanding is refused, naming the run to resume, because MAF would otherwise
 
 ## Streaming
 
-With `execution.message_type: delta` a pause arrives as a `run_paused` event and the stream ends
+With a streaming `execution.mode` a pause arrives as a `run_paused` event and the stream ends
 **normally** — never through `StreamChunk.error`. Any open boundary (a tool call, a message) is
 closed first, so a frontend does not render the gated call as work still in progress forever.
 
@@ -344,11 +344,11 @@ and the press goes nowhere. See [Slack](../integrations/slack.md) and
 
 ## A runnable example
 
-[`examples/api/slack/`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/slack)
+[`examples/api/slack/`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/slack)
 is the messaging version: a Pydantic AI agent with one gated tool, approved or denied from the
 channel — and, when a turn gates several calls, answered from the review form.
 
-[`examples/api/hitl/`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/hitl) runs
+[`examples/api/hitl/`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/hitl) runs
 two agents side by side — an OpenAI one that can only be approved or denied, and a LangGraph one that
 asks a multiple-choice question and then a free-text one — with a small React console for answering
 them.

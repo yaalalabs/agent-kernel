@@ -2,12 +2,10 @@
 # agent runner -> output queue -> response handler, all five components in this one process.
 # This block is optional, these are the defaults, but is spelled out here to show the knobs.
 execution:
-  # rest_sync: POST /api/v1/chat waits for the reply (also the behavior when mode is unset).
-  # rest_async: POST returns a request_id immediately; poll GET /api/v1/chat?request_id=...
-  mode: rest_sync
-  # complete (default): one reply per request. delta: under rest_sync, POST /api/v1/chat
-  # streams the reply token-by-token over SSE.
-  # message_type: complete
+  # rest: POST /api/v1/chat waits for one whole reply (also the behavior when mode is unset).
+  # rest_streaming: POST /api/v1/chat streams the reply token-by-token over SSE.
+  # rest_polling: POST returns a request_id immediately; poll GET /api/v1/chat?request_id=...
+  mode: rest
   queues:
     # in_memory is the default transport. Swapping this to a broker transport (sqs today;
     # kafka/nats upcoming) moves the agent runner into its own process/container with no
@@ -25,7 +23,7 @@ execution:
       dedup_window: 300 # seconds within which duplicate request ids are dropped
   response_store:
     # With the in_memory transport this resolves to the in-process response store; these two
-    # values budget how long a rest_sync caller waits for its reply (60 x 1s = 60s).
+    # values budget how long a rest caller waits for its reply (60 x 1s = 60s).
     retry_count: 60
     delay: 1
 

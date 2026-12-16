@@ -69,8 +69,12 @@ class Session:
         NON_VOLATILE_CACHE = "nv_cache"
         FRAMEWORK_CONTEXT = "framework_context"
         # The durable owner record (a SessionOwner as plain data), persisted with the session by
-        # every store and kept by clear(): it is identity, not conversation state.
-        OWNER = "owner"
+        # every store and kept by clear(): it is identity, not conversation state. Reserved, like
+        # the caches' `ak.` keys, so no key of the application's or a framework's can collide with it.
+        OWNER = "ak.owner"
+
+    RESERVED_PREFIX: ClassVar[str] = KeyValueCache.RESERVED_PREFIX
+    """Keys starting with it are the runtime's: `set` and `delete` refuse them (the owner record is one)."""
 
     current_session: ClassVar[contextvars.ContextVar[Self | None]] = contextvars.ContextVar("current_session", default=None)
 
@@ -92,9 +96,9 @@ class Session:
         self._lock: asyncio.Lock = asyncio.Lock()
 
         # Pre-initialize key-value caches to be used by application code
-        # which will not be part of the agent context.
-        self.set(Session.Keys.VOLATILE_CACHE.value, KeyValueCache())
-        self.set(Session.Keys.NON_VOLATILE_CACHE.value, KeyValueCache())
+        # which will not be part of the agent context. Written directly: `set` refuses the cache keys.
+        self._data[Session.Keys.VOLATILE_CACHE.value] = KeyValueCache()
+        self._data[Session.Keys.NON_VOLATILE_CACHE.value] = KeyValueCache()
 
         self._token: Any = None
 
@@ -158,20 +162,32 @@ class Session:
         Retrieves the specified session data object.
         :param key: The key of the session data object.
         :return: The matching session object associated with the key, or None
-        if there is no data object with the specified key.
+        if there is no data object with the specified key. The owner record is returned as a copy:
+        the setters refuse its key, and a read must not be a way around them.
         """
-        return self._data.get(key)
+        return self._handed_out(key, self._data.get(key))
 
     def get_all(self, durable: bool = True, volatile: bool = True) -> Iterator[tuple[str, Any]]:
         """
         Returns all session data objects.
         :param durable: Whether to include non-volatile (durable) data objects.
         :param volatile: Whether to include volatile data objects.
-        :return: Iterator over matching session object key value pairs.
+        :return: Iterator over matching session object key value pairs. The owner record is a copy, as in ``get``.
         """
         for key, value in self._data.items():
             if (durable and key != Session.Keys.VOLATILE_CACHE.value) or (volatile and key == Session.Keys.VOLATILE_CACHE.value):
-                yield key, value
+                yield key, self._handed_out(key, value)
+
+    @staticmethod
+    def _handed_out(key: str, value: Any) -> Any:
+        """
+        What a read returns for a stored entry: the entry itself, except the owner record, which is copied.
+        The record is plain data (a dict), so handing out the stored one would let a caller change who
+        owns the session by changing what it read. The caches stay live: they are written through.
+        """
+        if key == Session.Keys.OWNER.value and isinstance(value, dict):
+            return dict(value)
+        return value
 
     def get_volatile_cache(self) -> KeyValueCache:
         """
@@ -296,15 +312,28 @@ class Session:
         carry its class path into every persisted session.
         :param owner: The principal to record.
         """
-        if self.get(Session.Keys.OWNER.value) is None:
-            self.set(Session.Keys.OWNER.value, owner.model_dump())
+        # By the key, not its value: a stored record that cannot be read (null included) is not replaced.
+        if not self.has_owner_record():
+            self._data[Session.Keys.OWNER.value] = owner.model_dump()
+
+    def has_owner_record(self) -> bool:
+        """
+        Says whether the session holds an owner record at all, readable or not. ``get_owner()`` returns None
+        both for a session nobody owns and for one whose record cannot be read (a stored null included); the
+        access gate tells them apart with this, and refuses the second.
+        :return: True when the record's key is present.
+        """
+        return Session.Keys.OWNER.value in self._data
 
     def set(self, key: str, value: Any) -> Any:
         """
         Sets a session data object for the specified key.
         :param key: The key of the session data object.
         :param value: The session data object.
+        :raises ValueError: If the key is the runtime's: one starting with ``ak.`` (the owner record), or
+            one of the two caches, whose replacement would drop the runtime's keys inside them.
         """
+        self._refuse_reserved(key)
         self._data[key] = value
         return value
 
@@ -312,9 +341,41 @@ class Session:
         """
         Deletes the session data object for the specified key.
         :param key: The key of the session data object to be deleted.
+        :raises ValueError: If the key is the runtime's, as for ``set``.
         """
+        self._refuse_reserved(key)
         if key in self._data:
             del self._data[key]
+
+    @classmethod
+    def from_stored(cls, session_id: str, entries: Mapping[str, Any]) -> Self:
+        """
+        Builds a session from the entries a session store persisted, reserved or not. This is how a
+        ``SessionStore.load`` rebuilds a session: what it stored (``get_all(volatile=False)``) holds the owner
+        record and the non-volatile cache, which ``set`` refuses. A constructor, not a method of a session, so
+        nothing public writes the owner record into a session already in use. It is for session stores;
+        application code keeps to ``set``.
+
+        :param session_id: The session's id.
+        :param entries: The stored entries, by the key each was stored under. Not changed.
+        :return: The session.
+        """
+        session = cls(session_id)
+        # The owner record is copied in, as a read copies it out (the caches stay live): it is plain data, and the
+        # store's own dict kept here would let a change to it, or to another session built from the same
+        # entries, change who owns this one.
+        session._data.update({key: cls._handed_out(key, value) for key, value in entries.items()})
+        return session
+
+    @classmethod
+    def _refuse_reserved(cls, key: str) -> None:
+        """
+        Refuse a key the runtime owns, before application code writes or deletes it.
+        :param key: The key asked for.
+        :raises ValueError: If it starts with ``ak.`` or names one of the two caches.
+        """
+        if key.startswith(cls.RESERVED_PREFIX) or key in (Session.Keys.VOLATILE_CACHE.value, Session.Keys.NON_VOLATILE_CACHE.value):
+            raise ValueError(f"'{key}' is reserved: the runtime owns it; read it through the session's accessors")
 
     def clear(self) -> None:
         """

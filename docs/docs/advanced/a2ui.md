@@ -45,7 +45,7 @@ implements. One listing components your client cannot draw is worse than no cata
 emit them confidently and nothing will render. OAK cannot know what your frontend can draw,
 so the catalog is yours, and so is the prompt built from it.
 
-See [`examples/api/a2ui-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/a2ui-openai)
+See [`examples/api/a2ui-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/a2ui-openai)
 for a runnable one.
 
 ## What a client receives
@@ -75,7 +75,7 @@ it has always carried when it is not, so nothing changes for a client that has n
 |---|---|
 | REST | yes |
 | WebSocket | yes |
-| Async mode | yes |
+| WebSocket modes | yes |
 | Conversation threads | yes, live and on reload — stored history keeps the payload and its label |
 | Streaming / AG-UI | yes, with your own `on_stream_event` hook — see below |
 | MCP | yes, as `structuredContent` with the label in `_meta` |
@@ -84,7 +84,7 @@ it has always carried when it is not, so nothing changes for a client that has n
 ## Limits worth knowing before you build on it
 
 **It does not reach a streamed run.** The hook runs on `Runtime.run`, and `Runtime.stream` never
-calls one — so with `execution.message_type: delta` the config block does nothing. OAK logs a
+calls one — so with a streaming `execution.mode` the config block does nothing. OAK logs a
 warning on the first request rather than leaving you to discover it. Labelling a streamed payload
 means writing an `on_stream_event` hook, which also means holding deltas back until the message
 ends.

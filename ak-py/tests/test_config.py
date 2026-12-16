@@ -9,11 +9,14 @@ from agentkernel.core.config import (
     _A2AConfig,
     _AGUIConfig,
     _AuthorizationConfig,
+    _AuthorizerMappingConfig,
+    _AuthZENSubjectPropertiesConfig,
     _CredentialDynamoDBConfig,
     _CredentialRedisConfig,
     _CredentialsConfig,
     _CredentialStoreConfig,
     _CredentialValkeyConfig,
+    _EngineAuthorizerConfig,
     _ExchangerConfig,
     _ExecutionConfig,
     _GrantConfig,
@@ -28,11 +31,12 @@ from agentkernel.core.config import (
     _ScheduleConfig,
     _SecretConfig,
     _StaticProviderConfig,
+    _SubjectMappingConfig,
     _ThreadStoreConfig,
     _ThreadValkeyConfig,
     _ToolPolicyConfig,
 )
-from agentkernel.core.model import AccessLevel, ExecutionMode, ReplyMessageType
+from agentkernel.core.model import AccessLevel, ExecutionMode
 from agentkernel.core.util.factory import AKConfigError
 
 
@@ -166,7 +170,9 @@ def test_valkey_config_yaml_and_env_override(tmp_path, monkeypatch):
 
 
 def test_response_store_valkey_config(tmp_path, monkeypatch):
-    yaml_text = "execution:\n" "  mode: rest_async\n" "  response_store:\n" "    type: valkey\n" "    valkey:\n" "      url: valkey://example:6379\n"
+    yaml_text = (
+        "execution:\n" "  mode: rest_polling\n" "  response_store:\n" "    type: valkey\n" "    valkey:\n" "      url: valkey://example:6379\n"
+    )
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text(yaml_text)
     monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", str(cfg_path))
@@ -561,103 +567,122 @@ class TestA2UIConfig:
         assert config.a2ui.agents == ["expenses"]
 
 
-_MODES = [None, "rest_sync", "rest_async", "async", "realtime"]
-_REJECTED_PAIRS = {("rest_async", "delta"), ("realtime", "complete")}
+_MODES = ["rest", "rest_streaming", "rest_polling", "websocket", "websocket_streaming", "realtime"]
 
 
-class TestExecutionMessageType:
+class TestExecutionMode:
+    """One name per working reply mode; every removed spelling fails at load (#1045)."""
+
     @pytest.mark.parametrize("mode", _MODES)
-    @pytest.mark.parametrize("message_type", [None, "complete", "delta"])
-    def test_mode_message_type_matrix(self, mode, message_type):
-        data = {k: v for k, v in (("mode", mode), ("message_type", message_type)) if v is not None}
-        if (mode, message_type) in _REJECTED_PAIRS:
-            with pytest.raises(AKConfigError) as exc:
-                _ExecutionConfig(**data)
-            assert "execution.mode" in str(exc.value)
-            assert "execution.message_type" in str(exc.value)
-        else:
-            _ExecutionConfig(**data)
+    def test_every_name_is_accepted(self, mode):
+        assert _ExecutionConfig(mode=mode).mode.value == mode
 
     @pytest.mark.parametrize(
-        "mode, expected",
+        "mode, is_websocket, is_delta, is_sse",
         [
-            (None, ReplyMessageType.COMPLETE),
-            ("rest_sync", ReplyMessageType.COMPLETE),
-            ("rest_async", ReplyMessageType.COMPLETE),
-            ("async", ReplyMessageType.COMPLETE),
-            ("realtime", ReplyMessageType.DELTA),
+            (None, False, False, False),
+            ("rest", False, False, False),
+            ("rest_streaming", False, True, True),
+            ("rest_polling", False, False, False),
+            ("websocket", True, False, False),
+            ("websocket_streaming", True, True, False),
+            # Realtime streams, but has its own runner and delivery, so it is not a streaming mode.
+            ("realtime", False, False, False),
         ],
     )
-    def test_resolved_message_type_default(self, mode, expected):
+    def test_predicates(self, mode, is_websocket, is_delta, is_sse):
         config = _ExecutionConfig(mode=mode)
-        assert config.message_type is None
-        assert config.resolved_message_type == expected
-
-    @pytest.mark.parametrize(
-        "mode, message_type, is_websocket, is_delta, is_sse",
-        [
-            (None, None, False, False, False),
-            (None, "delta", False, True, True),
-            ("rest_sync", "complete", False, False, False),
-            ("rest_sync", "delta", False, True, True),
-            ("rest_async", "complete", False, False, False),
-            ("async", "complete", True, False, False),
-            ("async", "delta", True, True, False),
-            ("realtime", None, False, False, False),
-            ("realtime", "delta", False, False, False),
-        ],
-    )
-    def test_predicates(self, mode, message_type, is_websocket, is_delta, is_sse):
-        config = _ExecutionConfig(mode=mode, message_type=message_type)
         assert config.is_websocket is is_websocket
         assert config.is_delta is is_delta
         assert config.is_sse is is_sse
 
-    def test_rejected_pair_from_yaml_raises_ak_config_error(self, tmp_path, monkeypatch):
-        cfg_path = tmp_path / "config.yaml"
-        cfg_path.write_text("execution:\n  mode: rest_async\n  message_type: delta\n")
-        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", str(cfg_path))
-        with pytest.raises(AKConfigError):
-            AKConfig.get()
-
-    def test_env_vars_load_async_delta(self, monkeypatch):
+    def test_env_vars_load_websocket_streaming(self, monkeypatch):
         monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
-        monkeypatch.setenv("AK_EXECUTION__MODE", "async")
-        monkeypatch.setenv("AK_EXECUTION__MESSAGE_TYPE", "delta")
+        monkeypatch.setenv("AK_EXECUTION__MODE", "websocket_streaming")
         execution = AKConfig.get().execution
-        assert execution.mode == ExecutionMode.ASYNC
-        assert execution.message_type == ReplyMessageType.DELTA
+        assert execution.mode == ExecutionMode.WEBSOCKET_STREAMING
         assert execution.is_websocket and execution.is_delta
 
-    @staticmethod
-    def _assert_stream_migration(exc_info):
-        assert exc_info.type is AKConfigError
-        message = str(exc_info.value)
-        assert message == _ExecutionConfig.STREAM_MIGRATION_MESSAGE
-        assert "execution.mode: rest_sync and execution.message_type: delta" in message
-        assert "execution.mode: async and execution.message_type: delta" in message
-
-    def test_stream_mode_from_yaml_raises_migration_error(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("removed", sorted(_ExecutionConfig.REMOVED_MODES))
+    def test_every_removed_mode_from_yaml_names_its_replacement(self, removed, tmp_path, monkeypatch):
         cfg_path = tmp_path / "config.yaml"
-        cfg_path.write_text("execution:\n  mode: stream\n")
+        cfg_path.write_text(f"execution:\n  mode: {removed}\n")
         monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", str(cfg_path))
-        with pytest.raises(AKConfigError) as exc:
-            AKConfig.get()
-        self._assert_stream_migration(exc)
 
-    def test_stream_mode_from_env_raises_migration_error(self, monkeypatch):
-        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
-        monkeypatch.setenv("AK_EXECUTION__MODE", "stream")
         with pytest.raises(AKConfigError) as exc:
             AKConfig.get()
-        self._assert_stream_migration(exc)
+
+        assert removed in str(exc.value)
+        assert _ExecutionConfig.REMOVED_MODES[removed] in str(exc.value)
+
+    @pytest.mark.parametrize("removed", sorted(_ExecutionConfig.REMOVED_MODES))
+    def test_every_removed_mode_from_env_names_its_replacement(self, removed, monkeypatch):
+        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
+        monkeypatch.setenv("AK_EXECUTION__MODE", removed)
+
+        with pytest.raises(AKConfigError) as exc:
+            AKConfig.get()
+
+        assert removed in str(exc.value)
+        assert _ExecutionConfig.REMOVED_MODES[removed] in str(exc.value)
+
+    @pytest.mark.parametrize("removed, replacement", [("rest_sync", "rest_streaming"), ("async", "websocket_streaming")])
+    def test_an_ambiguous_old_name_offers_both_replacements(self, removed, replacement):
+        """`rest_sync` and `async` each meant two things; naming one would silently drop streaming."""
+        with pytest.raises(AKConfigError) as exc:
+            _ExecutionConfig(mode=removed)
+
+        assert replacement in str(exc.value)
+
+    def test_message_type_from_yaml_is_refused(self, tmp_path, monkeypatch):
+        cfg_path = tmp_path / "config.yaml"
+        cfg_path.write_text("execution:\n  mode: rest\n  message_type: delta\n")
+        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", str(cfg_path))
+
+        with pytest.raises(AKConfigError) as exc:
+            AKConfig.get()
+
+        assert str(exc.value) == _ExecutionConfig.MESSAGE_TYPE_REMOVED_MESSAGE
+
+    def test_message_type_from_the_environment_is_refused(self, monkeypatch):
+        """The load-bearing case: the model declares no such field, so only a `before` validator
+        sees the key at all. Without this check a stale AK_EXECUTION__MESSAGE_TYPE would be
+        dropped in silence and the deployment would quietly change behaviour."""
+        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
+        monkeypatch.setenv("AK_EXECUTION__MODE", "rest")
+        monkeypatch.setenv("AK_EXECUTION__MESSAGE_TYPE", "delta")
+
+        with pytest.raises(AKConfigError) as exc:
+            AKConfig.get()
+
+        assert str(exc.value) == _ExecutionConfig.MESSAGE_TYPE_REMOVED_MESSAGE
+
+    def test_an_explicitly_null_message_type_is_still_refused(self):
+        """The key's presence is what is refused: `message_type:` left empty is still a stale setting."""
+        with pytest.raises(AKConfigError):
+            _ExecutionConfig(mode="rest", message_type=None)
+
+    def test_message_type_is_reported_before_a_removed_mode(self):
+        """A config carrying both is told about the setting that no longer exists: that message
+        is the one explaining the new naming."""
+        with pytest.raises(AKConfigError) as exc:
+            _ExecutionConfig(mode="rest_sync", message_type="delta")
+
+        assert str(exc.value) == _ExecutionConfig.MESSAGE_TYPE_REMOVED_MESSAGE
+
+    def test_a_typo_is_left_to_pydantic_and_lists_every_valid_name(self):
+        """Not a removed name, so no migration message: the enum error already names the six."""
+        with pytest.raises(ValidationError) as exc:
+            _ExecutionConfig(mode="rest_syncc")
+
+        assert all(name in str(exc.value) for name in _MODES)
 
     def test_uppercase_stream_fails_as_unknown_mode(self):
         with pytest.raises(ValidationError):
             _ExecutionConfig(mode="STREAM")
 
-    def test_execution_mode_has_no_stream_member(self):
-        assert "stream" not in {m.value for m in ExecutionMode}
+    def test_execution_mode_has_no_removed_member(self):
+        assert {m.value for m in ExecutionMode}.isdisjoint(_ExecutionConfig.REMOVED_MODES)
 
 
 class TestIdentityConfig:
@@ -911,6 +936,128 @@ class TestCredentialsConfig:
 
         assert exchanger.model_extra == {"realm": "corp"}
 
+    RFC8693 = {"token_endpoint": "https://idp.example/realms/corp/protocol/openid-connect/token"}
+
+    def test_an_rfc8693_exchanger_names_its_token_endpoint_and_defaults_the_rest(self):
+        exchanger = _ExchangerConfig.model_validate({"audience": "orders-api", "type": "rfc8693", "rfc8693": self.RFC8693})
+
+        block = exchanger.rfc8693
+        assert block.token_endpoint == "https://idp.example/realms/corp/protocol/openid-connect/token"
+        # No default client: every agent that exchanges declares its own.
+        assert (block.client_id, block.client_secret_key, block.client_auth) == (None, None, "basic")
+        assert (block.subject_token_type, block.requested_token_type) == ("urn:ietf:params:oauth:token-type:access_token", None)
+        assert block.timeout == 10.0
+
+    def test_an_rfc8693_exchanger_takes_a_default_client_and_how_it_authenticates(self):
+        block = _ExchangerConfig.model_validate(
+            {
+                "audience": "orders-api",
+                "type": "RFC8693",
+                "rfc8693": {
+                    **self.RFC8693,
+                    "client_id": "oak-agents",
+                    "client_secret_key": "OAK_AGENTS_SECRET",
+                    "client_auth": "post",
+                    "subject_token_type": "urn:ietf:params:oauth:token-type:id_token",
+                    "requested_token_type": "urn:ietf:params:oauth:token-type:access_token",
+                    "timeout": 3,
+                },
+            }
+        ).rfc8693
+
+        assert (block.client_id, block.client_secret_key, block.client_auth, block.timeout) == ("oak-agents", "OAK_AGENTS_SECRET", "post", 3.0)
+        assert block.subject_token_type == "urn:ietf:params:oauth:token-type:id_token"
+        assert block.requested_token_type == "urn:ietf:params:oauth:token-type:access_token"
+
+    @pytest.mark.parametrize("entry", [{"type": "rfc8693"}, {"type": "RFC8693"}, {"type": "rfc8693", "rfc8693": None}])
+    def test_the_rfc8693_type_requires_its_block(self, entry):
+        with pytest.raises(
+            AKConfigError,
+            match=r"identity\.credentials\.exchangers\[\]: the exchanger for audience 'orders-api' is of type rfc8693 and has no rfc8693 block",
+        ):
+            _ExchangerConfig.model_validate({"audience": "orders-api", **entry})
+
+    @pytest.mark.parametrize("entry", [{}, {"type": "passthrough"}, {"type": "my_app.Exchanger"}], ids=["no-type", "passthrough", "a-dotted-path"])
+    def test_an_rfc8693_block_under_another_type_is_refused(self, entry):
+        # With no type the entry is a passthrough: the user's own token would go to the audience, with no word of it.
+        named = entry.get("type", "passthrough")
+        with pytest.raises(AKConfigError) as refused:
+            _ExchangerConfig.model_validate({"audience": "orders-api", "rfc8693": self.RFC8693, **entry})
+
+        assert str(refused.value) == (
+            f"identity.credentials.exchangers[]: the exchanger for audience 'orders-api' has an rfc8693 block and is of type {named}; "
+            "set its type to rfc8693"
+        )
+
+    def test_an_rfc8693_block_requires_the_token_endpoint(self):
+        with pytest.raises(ValueError, match=r"rfc8693\.token_endpoint"):
+            _ExchangerConfig.model_validate({"audience": "orders-api", "type": "rfc8693", "rfc8693": {}})
+
+    @pytest.mark.parametrize("key", ["client_secret", "token_url", "audience", "scopes"])
+    def test_a_key_the_rfc8693_block_does_not_take_is_rejected(self, key):
+        # `client_secret` among them: the secret is named by a key, never written into the configuration.
+        with pytest.raises(ValueError, match=rf"rfc8693\.{key}"):
+            _ExchangerConfig.model_validate({"audience": "orders-api", "type": "rfc8693", "rfc8693": {**self.RFC8693, key: "x"}})
+
+    @pytest.mark.parametrize(
+        ("client", "said"),
+        [
+            ({"client_id": "oak-agents"}, "client_id is set and client_secret_key is not"),
+            ({"client_secret_key": "OAK_AGENTS_SECRET"}, "client_secret_key is set and client_id is not"),
+        ],
+        ids=["no-secret", "no-id"],
+    )
+    def test_half_a_default_client_is_refused(self, client, said):
+        with pytest.raises(ValueError, match=f"{said}: the default client is named by both, or by neither"):
+            _ExchangerConfig.model_validate({"audience": "orders-api", "type": "rfc8693", "rfc8693": {**self.RFC8693, **client}})
+
+    @pytest.mark.parametrize("client_auth", ["jwt", "BASIC", ""])
+    def test_the_client_authenticates_by_basic_or_by_post(self, client_auth):
+        with pytest.raises(ValueError, match=r"rfc8693\.client_auth"):
+            _ExchangerConfig.model_validate({"audience": "orders-api", "type": "rfc8693", "rfc8693": {**self.RFC8693, "client_auth": client_auth}})
+
+    @pytest.mark.parametrize("timeout", [0, -3])
+    def test_an_rfc8693_timeout_is_more_than_no_time(self, timeout):
+        with pytest.raises(ValueError, match=r"rfc8693\.timeout"):
+            _ExchangerConfig.model_validate({"audience": "orders-api", "type": "rfc8693", "rfc8693": {**self.RFC8693, "timeout": timeout}})
+
+    @pytest.mark.parametrize("field", ["subject_token_type", "requested_token_type", "client_id", "client_secret_key"])
+    def test_an_rfc8693_setting_is_never_an_empty_string(self, field):
+        with pytest.raises(ValueError, match=rf"rfc8693\.{field}"):
+            _ExchangerConfig.model_validate({"audience": "orders-api", "type": "rfc8693", "rfc8693": {**self.RFC8693, field: ""}})
+
+    def test_the_exchanger_type_is_described_by_the_two_that_ship(self):
+        description = _ExchangerConfig.model_fields["type"].description
+
+        assert "passthrough" in description and "rfc8693" in description and "dotted path" in description
+
+    def test_an_rfc8693_exchanger_is_read_from_yaml_beside_a_passthrough(self, tmp_path, monkeypatch):
+        config = tmp_path / "config.yaml"
+        config.write_text(
+            "identity:\n"
+            "  provider:\n"
+            "    type: static\n"
+            "    static:\n"
+            "      principals:\n"
+            "        ALICE_TOKEN: {subject: alice}\n"
+            "  credentials:\n"
+            "    exchangers:\n"
+            "      - audience: https://api.dev.example\n"
+            "      - audience: orders-api\n"
+            "        type: rfc8693\n"
+            "        scopes: [orders.read]\n"
+            "        rfc8693:\n"
+            "          token_endpoint: https://idp.example/token\n"
+            "          client_id: oak-agents\n"
+            "          client_secret_key: OAK_AGENTS_SECRET\n"
+        )
+        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", str(config))
+
+        passthrough, exchange = AKConfig.get().identity.credentials.exchangers
+
+        assert (passthrough.type, passthrough.rfc8693) == ("passthrough", None)
+        assert (exchange.type, exchange.scopes, exchange.rfc8693.client_id) == ("rfc8693", ["orders.read"], "oak-agents")
+
     @pytest.mark.parametrize("ttl", [0, -5])
     def test_the_inbound_ttl_is_a_positive_number_of_seconds(self, ttl):
         with pytest.raises(ValueError, match="inbound_ttl"):
@@ -968,7 +1115,7 @@ class TestAuthorizationConfig:
 
         assert (authorization.type, authorization.static.grants, authorization.static.tools) == ("static", [], [])
 
-    @pytest.mark.parametrize("name", ["casbin", "acme.authz.PolicyServer"])
+    @pytest.mark.parametrize("name", ["cedar", "acme.authz.PolicyServer"])
     def test_another_type_needs_no_static_section(self, name):
         assert _AuthorizationConfig(type=name).static is None
 
@@ -1004,7 +1151,10 @@ class TestAuthorizationConfig:
     @pytest.mark.parametrize("key", ["grants", "tools", "statc"])
     def test_a_key_the_block_does_not_take_is_rejected_for_a_built_in_backend(self, key):
         # A policy written beside `type`, or under a misspelt `static`, would otherwise be dropped without a word.
-        with pytest.raises(AKConfigError, match=rf"authorization\.{key} is not a setting of the authorization block; it takes type and static"):
+        with pytest.raises(
+            AKConfigError,
+            match=rf"authorization\.{key} is not a setting of the authorization block; it takes type, static, casbin, openfga and authzen",
+        ):
             _AuthorizationConfig.model_validate({"type": "static", "static": {}, key: []})
 
     def test_grants_written_beside_the_type_are_named_before_the_missing_section(self):
@@ -1038,6 +1188,363 @@ class TestAuthorizationConfig:
         [grant] = AKConfig.get().authorization.static.grants
 
         assert (grant.subjects, grant.agents, grant.level) == (["*"], ["faq"], AccessLevel.READ)
+
+    def test_an_engine_section_takes_the_tool_policy_and_a_mapping_that_is_oaks_names_by_default(self):
+        # What every policy engine's section shares (spec 10.2a): with no `mapping`, an engine is asked in OAK's names.
+        section = _EngineAuthorizerConfig()
+
+        assert section.tools == []
+        assert section.mapping.subject.model_dump() == {
+            "everyone": "*",
+            "authenticated": "authenticated",
+            "user": "user:{subject}",
+            "group": "group:{name}",
+            "role": "role:{name}",
+            "provider": "provider:{name}",
+        }
+        assert section.mapping.resource.model_dump() == {"agent": "agent:{id}", "tag": "tag:{name}"}
+        assert section.mapping.levels.model_dump() == {"read": "read", "write": "write", "admin": "admin"}
+        assert section.mapping.tool is None
+
+    def test_a_tool_mapping_takes_its_defaults_once_it_is_present(self):
+        mapping = _AuthorizerMappingConfig.model_validate({"tool": {}})
+
+        assert mapping.tool.model_dump() == {"resource": "tool:{agent}/{tool}", "action": "call", "names": {}}
+
+    def test_a_name_of_the_mapping_may_be_null(self):
+        # Null is how a mapping says the engine has no such thing: the form is never sent, the level never asked.
+        mapping = _AuthorizerMappingConfig.model_validate(
+            {"subject": {"everyone": None, "provider": None}, "resource": {"tag": None}, "levels": {"read": None}}
+        )
+
+        assert (mapping.subject.everyone, mapping.subject.provider, mapping.resource.tag, mapping.levels.read) == (None, None, None, None)
+        assert mapping.subject.user == "user:{subject}"
+
+    def test_an_agent_resource_cannot_be_null(self):
+        with pytest.raises(ValueError, match="agent"):
+            _AuthorizerMappingConfig.model_validate({"resource": {"agent": None}})
+
+    @pytest.mark.parametrize("selected", ["casbin", "static"])
+    def test_a_tool_policy_beside_a_tool_mapping_is_refused_naming_its_section(self, selected):
+        # Two deciders for a tool: the deny list would be dropped without a word once the engine is asked. The
+        # error names the section, whether or not `type` selects it: a load that fails must say where to look.
+        both = {"policy": "policy.csv", "tools": [{"agent": "billing", "deny": ["purge"]}], "mapping": {"tool": {}}}
+
+        with pytest.raises(AKConfigError) as refused:
+            _AuthorizationConfig.model_validate({"type": selected, "static": {}, "casbin": both})
+
+        assert str(refused.value) == "authorization.casbin.tools and authorization.casbin.mapping.tool both decide tools; keep one"
+
+    def test_an_empty_tool_policy_beside_a_tool_mapping_is_accepted(self):
+        section = _EngineAuthorizerConfig.model_validate({"tools": [], "mapping": {"tool": {"names": {"refund": "payments.refund"}}}})
+
+        assert section.mapping.tool.names == {"refund": "payments.refund"}
+
+    @pytest.mark.parametrize(
+        ("mapping", "where"),
+        [
+            ({"subjects": {}}, "subjects"),
+            ({"subject": {"team": "team:{name}"}}, "subject.team"),
+            ({"resource": {"tool": "tool:{tool}"}}, "resource.tool"),
+            ({"levels": {"owner": "owner"}}, "levels.owner"),
+            ({"tool": {"name": {}}}, "tool.name"),
+        ],
+    )
+    def test_a_misspelt_key_of_the_mapping_is_rejected(self, mapping, where):
+        with pytest.raises(ValueError, match=rf"mapping\.{where}"):
+            _EngineAuthorizerConfig.model_validate({"mapping": mapping})
+
+    def test_a_mapping_under_the_static_section_is_refused(self):
+        # The static backend holds its policy in OAK's own terms: there is no other system's names to map to.
+        with pytest.raises(ValueError, match=r"static\.mapping"):
+            _AuthorizationConfig.model_validate({"static": {"mapping": {}}})
+
+    @pytest.mark.parametrize("block", [{"type": "casbin"}, {"type": "Casbin"}, {"type": "casbin", "casbin": None}, {"type": "casbin", "static": {}}])
+    def test_the_casbin_type_requires_its_section(self, block):
+        with pytest.raises(AKConfigError, match=r"authorization\.type casbin requires the authorization\.casbin block"):
+            _AuthorizationConfig.model_validate(block)
+
+    def test_a_casbin_section_names_its_policy_file_and_takes_the_packaged_model_by_default(self):
+        casbin = _AuthorizationConfig.model_validate({"type": "casbin", "casbin": {"policy": "/etc/ak/policy.csv"}}).casbin
+
+        assert (casbin.policy, casbin.model, casbin.tools) == ("/etc/ak/policy.csv", None, [])
+        assert casbin.mapping.subject.user == "user:{subject}" and casbin.mapping.tool is None
+
+    def test_a_casbin_section_takes_a_model_a_tool_policy_and_a_mapping(self):
+        casbin = _AuthorizationConfig.model_validate(
+            {
+                "type": "casbin",
+                "casbin": {
+                    "model": "model.conf",
+                    "policy": "policy.csv",
+                    "tools": [{"agent": "billing", "deny": ["purge"]}],
+                    "mapping": {"subject": {"group": "team:{name}"}, "levels": {"read": "viewer"}},
+                },
+            }
+        ).casbin
+
+        assert (casbin.model, casbin.tools[0].deny) == ("model.conf", ["purge"])
+        assert (casbin.mapping.subject.group, casbin.mapping.levels.read) == ("team:{name}", "viewer")
+
+    def test_a_casbin_section_requires_its_policy(self):
+        with pytest.raises(ValueError, match=r"casbin\.policy"):
+            _AuthorizationConfig.model_validate({"type": "casbin", "casbin": {}})
+
+    @pytest.mark.parametrize("key", ["polcy", "grants", "enforcer"])
+    def test_a_key_the_casbin_section_does_not_take_is_rejected(self, key):
+        with pytest.raises(ValueError, match=rf"casbin\.{key}"):
+            _AuthorizationConfig.model_validate({"type": "casbin", "casbin": {"policy": "policy.csv", key: []}})
+
+    def test_the_casbin_section_refuses_a_tool_policy_beside_a_tool_mapping(self):
+        with pytest.raises(
+            AKConfigError, match=r"^authorization\.casbin\.tools and authorization\.casbin\.mapping\.tool both decide tools; keep one$"
+        ):
+            _AuthorizationConfig.model_validate(
+                {"type": "casbin", "casbin": {"policy": "policy.csv", "tools": [{"agent": "billing"}], "mapping": {"tool": {}}}}
+            )
+
+    def test_a_section_of_a_backend_that_is_not_selected_is_left_alone(self):
+        # Kept beside the active one while a deployment moves from one backend to the other.
+        authorization = _AuthorizationConfig.model_validate({"type": "static", "static": {}, "casbin": {"policy": "policy.csv"}})
+
+        assert authorization.type == "static" and authorization.casbin.policy == "policy.csv"
+
+    def test_the_casbin_section_is_read_from_the_environment(self, monkeypatch):
+        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
+        monkeypatch.setenv("AK_AUTHORIZATION__TYPE", "casbin")
+        monkeypatch.setenv("AK_AUTHORIZATION__CASBIN__POLICY", "/etc/ak/policy.csv")
+        monkeypatch.setenv("AK_AUTHORIZATION__CASBIN__MAPPING__LEVELS__READ", "viewer")
+
+        authorization = AKConfig.get().authorization
+
+        assert (authorization.type, authorization.casbin.policy, authorization.casbin.mapping.levels.read) == (
+            "casbin",
+            "/etc/ak/policy.csv",
+            "viewer",
+        )
+
+    OPENFGA = {"api_url": "http://openfga:8080", "store_id": "01JDF0T9Z8Q5X8V4N7K2M6R3WY"}
+
+    @pytest.mark.parametrize(
+        "block", [{"type": "openfga"}, {"type": "OpenFGA"}, {"type": "openfga", "openfga": None}, {"type": "openfga", "static": {}}]
+    )
+    def test_the_openfga_type_requires_its_section(self, block):
+        with pytest.raises(AKConfigError, match=r"authorization\.type openfga requires the authorization\.openfga block"):
+            _AuthorizationConfig.model_validate(block)
+
+    def test_an_openfga_section_names_the_server_and_the_store_and_defaults_the_rest(self):
+        openfga = _AuthorizationConfig.model_validate({"type": "openfga", "openfga": self.OPENFGA}).openfga
+
+        assert (openfga.api_url, openfga.store_id) == ("http://openfga:8080", "01JDF0T9Z8Q5X8V4N7K2M6R3WY")
+        assert (openfga.authorization_model_id, openfga.api_token_key) == (None, None)  # the store's latest model, no token
+        assert (openfga.timeout, openfga.membership_relation, openfga.tools) == (5.0, "member", [])
+        assert openfga.mapping.tool is None
+
+    def test_the_openfga_mapping_changes_the_two_defaults_openfga_cannot_take(self):
+        subject = _AuthorizationConfig.model_validate({"type": "openfga", "openfga": self.OPENFGA}).openfga.mapping.subject
+
+        # OpenFGA names an object by type and id, and reaches everyone through a public tuple of its own.
+        assert (subject.everyone, subject.authenticated) == (None, "access:authenticated")
+        assert subject.model_dump(exclude={"everyone", "authenticated"}) == _SubjectMappingConfig().model_dump(exclude={"everyone", "authenticated"})
+
+    def test_an_openfga_section_takes_a_model_id_a_token_a_tool_policy_and_a_mapping(self):
+        openfga = _AuthorizationConfig.model_validate(
+            {
+                "type": "openfga",
+                "openfga": {
+                    **self.OPENFGA,
+                    "authorization_model_id": "01JDF0T9Z8Q5X8V4N7K2M6R3WZ",
+                    "api_token_key": "OPENFGA_API_TOKEN",
+                    "timeout": 2,
+                    "membership_relation": "belongs",
+                    "tools": [{"agent": "billing", "deny": ["purge"]}],
+                    "mapping": {"subject": {"group": "team:{name}", "everyone": "segment:all"}, "levels": {"read": "viewer"}},
+                },
+            }
+        ).openfga
+
+        assert (openfga.authorization_model_id, openfga.api_token_key) == ("01JDF0T9Z8Q5X8V4N7K2M6R3WZ", "OPENFGA_API_TOKEN")
+        assert (openfga.timeout, openfga.membership_relation, openfga.tools[0].deny) == (2.0, "belongs", ["purge"])
+        assert (openfga.mapping.subject.group, openfga.mapping.subject.everyone, openfga.mapping.levels.read) == (
+            "team:{name}",
+            "segment:all",
+            "viewer",
+        )
+        assert openfga.mapping.subject.authenticated == "access:authenticated"  # a default the section did not replace
+
+    @pytest.mark.parametrize("missing", ["api_url", "store_id"])
+    def test_an_openfga_section_requires_the_server_and_the_store(self, missing):
+        section = {key: value for key, value in self.OPENFGA.items() if key != missing}
+
+        with pytest.raises(ValueError, match=rf"openfga\.{missing}"):
+            _AuthorizationConfig.model_validate({"type": "openfga", "openfga": section})
+
+    @pytest.mark.parametrize("key", ["store", "api_token", "grants", "model"])
+    def test_a_key_the_openfga_section_does_not_take_is_rejected(self, key):
+        # `api_token` among them: the token is named by a secret, never written into the configuration.
+        with pytest.raises(ValueError, match=rf"openfga\.{key}"):
+            _AuthorizationConfig.model_validate({"type": "openfga", "openfga": {**self.OPENFGA, key: "x"}})
+
+    @pytest.mark.parametrize("timeout", [0, 0.1, -3])
+    def test_an_openfga_timeout_is_more_than_a_tenth_of_a_second(self, timeout):
+        with pytest.raises(ValueError, match=r"openfga\.timeout"):
+            _AuthorizationConfig.model_validate({"type": "openfga", "openfga": {**self.OPENFGA, "timeout": timeout}})
+
+    def test_the_openfga_section_refuses_a_tool_policy_beside_a_tool_mapping(self):
+        with pytest.raises(
+            AKConfigError, match=r"^authorization\.openfga\.tools and authorization\.openfga\.mapping\.tool both decide tools; keep one$"
+        ):
+            _AuthorizationConfig.model_validate(
+                {"type": "openfga", "openfga": {**self.OPENFGA, "tools": [{"agent": "billing"}], "mapping": {"tool": {}}}}
+            )
+
+    def test_a_key_the_openfga_mapping_does_not_take_is_rejected(self):
+        with pytest.raises(ValueError, match=r"openfga\.mapping\.subject\.groups"):
+            _AuthorizationConfig.model_validate({"type": "openfga", "openfga": {**self.OPENFGA, "mapping": {"subject": {"groups": "team:{name}"}}}})
+
+    def test_the_openfga_section_is_read_from_the_environment(self, monkeypatch):
+        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
+        monkeypatch.setenv("AK_AUTHORIZATION__TYPE", "openfga")
+        monkeypatch.setenv("AK_AUTHORIZATION__OPENFGA__API_URL", "http://openfga:8080")
+        monkeypatch.setenv("AK_AUTHORIZATION__OPENFGA__STORE_ID", "01JDF0T9Z8Q5X8V4N7K2M6R3WY")
+        monkeypatch.setenv("AK_AUTHORIZATION__OPENFGA__MAPPING__LEVELS__READ", "viewer")
+
+        authorization = AKConfig.get().authorization
+
+        assert (authorization.type, authorization.openfga.store_id, authorization.openfga.mapping.levels.read) == (
+            "openfga",
+            "01JDF0T9Z8Q5X8V4N7K2M6R3WY",
+            "viewer",
+        )
+        assert authorization.openfga.mapping.subject.everyone is None
+
+    def test_the_type_is_described_by_every_built_in_and_the_name_still_reserved(self):
+        # The description is what the generated configuration reference shows.
+        description = _AuthorizationConfig.model_fields["type"].description
+
+        assert all(f" {name}," in description for name in _AuthorizationConfig._SECTIONS)
+        assert "cedar is a reserved name, not shipped yet" in description
+
+    AUTHZEN = {"pdp_url": "https://pdp.internal"}
+
+    @pytest.mark.parametrize(
+        "block", [{"type": "authzen"}, {"type": "AuthZEN"}, {"type": "authzen", "authzen": None}, {"type": "authzen", "static": {}}]
+    )
+    def test_the_authzen_type_requires_its_section(self, block):
+        with pytest.raises(AKConfigError, match=r"authorization\.type authzen requires the authorization\.authzen block"):
+            _AuthorizationConfig.model_validate(block)
+
+    def test_an_authzen_section_names_the_decision_point_and_defaults_the_rest(self):
+        authzen = _AuthorizationConfig.model_validate({"type": "authzen", "authzen": self.AUTHZEN}).authzen
+
+        assert (authzen.pdp_url, authzen.token_key) == ("https://pdp.internal", None)  # no token is sent
+        assert (authzen.timeout, authzen.batch_size, authzen.tools) == (5.0, 50, [])
+        assert authzen.mapping.tool is None
+        # Its names are Open Agent Kernel's own: a decision point takes any string for a name a caller goes by.
+        assert authzen.mapping.model_dump() == _AuthorizerMappingConfig().model_dump()
+
+    def test_the_subject_properties_default_to_the_names_of_the_facts(self):
+        properties = _AuthorizationConfig.model_validate({"type": "authzen", "authzen": self.AUTHZEN}).authzen.subject_properties
+
+        assert properties.model_dump() == {
+            "subjects": "subjects",
+            "groups": "groups",
+            "roles": "roles",
+            "provider": "provider",
+            "namespace": "namespace",
+            "anonymous": "anonymous",
+        }
+
+    def test_an_authzen_section_takes_a_token_a_batch_size_property_names_a_tool_policy_and_a_mapping(self):
+        authzen = _AuthorizationConfig.model_validate(
+            {
+                "type": "authzen",
+                "authzen": {
+                    **self.AUTHZEN,
+                    "token_key": "PDP_TOKEN",
+                    "timeout": 2,
+                    "batch_size": 20,
+                    "subject_properties": {"roles": "cerbos.roles", "subjects": None},
+                    "tools": [{"agent": "billing", "deny": ["purge"]}],
+                    "mapping": {"subject": {"user": "employee:{subject}"}, "levels": {"read": "view"}},
+                },
+            }
+        ).authzen
+
+        assert (authzen.token_key, authzen.timeout, authzen.batch_size) == ("PDP_TOKEN", 2.0, 20)
+        assert (authzen.subject_properties.roles, authzen.subject_properties.subjects) == ("cerbos.roles", None)
+        assert authzen.subject_properties.groups == "groups"  # a default the section did not replace
+        assert (authzen.tools[0].deny, authzen.mapping.subject.user, authzen.mapping.levels.read) == (["purge"], "employee:{subject}", "view")
+
+    def test_an_authzen_section_requires_the_decision_point(self):
+        with pytest.raises(ValueError, match=r"authzen\.pdp_url"):
+            _AuthorizationConfig.model_validate({"type": "authzen", "authzen": {}})
+
+    @pytest.mark.parametrize("key", ["url", "token", "grants", "properties"])
+    def test_a_key_the_authzen_section_does_not_take_is_rejected(self, key):
+        # `token` among them: the token is named by a secret, never written into the configuration.
+        with pytest.raises(ValueError, match=rf"authzen\.{key}"):
+            _AuthorizationConfig.model_validate({"type": "authzen", "authzen": {**self.AUTHZEN, key: "x"}})
+
+    @pytest.mark.parametrize("timeout", [0, -3])
+    def test_an_authzen_timeout_is_more_than_no_time(self, timeout):
+        with pytest.raises(ValueError, match=r"authzen\.timeout"):
+            _AuthorizationConfig.model_validate({"type": "authzen", "authzen": {**self.AUTHZEN, "timeout": timeout}})
+
+    @pytest.mark.parametrize("batch_size", [0, -1, 2.5])
+    def test_an_authzen_batch_size_is_a_whole_number_of_at_least_one(self, batch_size):
+        with pytest.raises(ValueError, match=r"authzen\.batch_size"):
+            _AuthorizationConfig.model_validate({"type": "authzen", "authzen": {**self.AUTHZEN, "batch_size": batch_size}})
+
+    def test_a_subject_property_the_section_does_not_have_is_rejected(self):
+        with pytest.raises(ValueError, match=r"authzen\.subject_properties\.department"):
+            _AuthorizationConfig.model_validate({"type": "authzen", "authzen": {**self.AUTHZEN, "subject_properties": {"department": "dept"}}})
+
+    def test_a_subject_property_with_an_empty_name_is_rejected(self):
+        with pytest.raises(ValueError, match=r"authzen\.subject_properties\.roles"):
+            _AuthorizationConfig.model_validate({"type": "authzen", "authzen": {**self.AUTHZEN, "subject_properties": {"roles": ""}}})
+
+    def test_two_subject_properties_under_one_name_are_rejected(self):
+        with pytest.raises(ValueError, match=r"groups and roles would both be sent as 'memberOf': a property holds one of them"):
+            _AuthorizationConfig.model_validate(
+                {"type": "authzen", "authzen": {**self.AUTHZEN, "subject_properties": {"groups": "memberOf", "roles": "memberOf"}}}
+            )
+
+    def test_subject_properties_left_out_may_be_several(self):
+        properties = _AuthZENSubjectPropertiesConfig.model_validate({"groups": None, "roles": None, "namespace": None})
+
+        assert (properties.groups, properties.roles, properties.namespace, properties.provider) == (None, None, None, "provider")
+
+    def test_the_authzen_section_refuses_a_tool_policy_beside_a_tool_mapping(self):
+        with pytest.raises(
+            AKConfigError, match=r"^authorization\.authzen\.tools and authorization\.authzen\.mapping\.tool both decide tools; keep one$"
+        ):
+            _AuthorizationConfig.model_validate(
+                {"type": "authzen", "authzen": {**self.AUTHZEN, "tools": [{"agent": "billing"}], "mapping": {"tool": {}}}}
+            )
+
+    def test_a_key_the_authzen_mapping_does_not_take_is_rejected(self):
+        with pytest.raises(ValueError, match=r"authzen\.mapping\.subject\.groups"):
+            _AuthorizationConfig.model_validate({"type": "authzen", "authzen": {**self.AUTHZEN, "mapping": {"subject": {"groups": "team:{name}"}}}})
+
+    def test_a_section_of_a_backend_that_is_not_selected_is_left_alone_beside_authzen(self):
+        # A deployment moving from one backend to the other keeps both sections for a while.
+        authorization = _AuthorizationConfig.model_validate({"type": "static", "static": {}, "authzen": self.AUTHZEN})
+
+        assert (authorization.type, authorization.authzen.pdp_url) == ("static", "https://pdp.internal")
+
+    def test_the_authzen_section_is_read_from_the_environment(self, monkeypatch):
+        monkeypatch.setenv("AK_CONFIG_PATH_OVERRIDE", "/nonexistent/config.yaml")
+        monkeypatch.setenv("AK_AUTHORIZATION__TYPE", "authzen")
+        monkeypatch.setenv("AK_AUTHORIZATION__AUTHZEN__PDP_URL", "https://pdp.internal")
+        monkeypatch.setenv("AK_AUTHORIZATION__AUTHZEN__BATCH_SIZE", "25")
+        monkeypatch.setenv("AK_AUTHORIZATION__AUTHZEN__SUBJECT_PROPERTIES__ROLES", "cerbos.roles")
+        monkeypatch.setenv("AK_AUTHORIZATION__AUTHZEN__MAPPING__LEVELS__READ", "view")
+
+        authorization = AKConfig.get().authorization
+
+        assert (authorization.type, authorization.authzen.pdp_url, authorization.authzen.batch_size) == ("authzen", "https://pdp.internal", 25)
+        assert (authorization.authzen.subject_properties.roles, authorization.authzen.mapping.levels.read) == ("cerbos.roles", "view")
 
 
 class TestRemovedAgentLists:

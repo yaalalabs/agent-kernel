@@ -2,7 +2,7 @@
 # Serverless Agents Deployment — scheduled and recurring chats
 # ---------------------------------------------------------------------------
 module "serverless_agents" {
-  source  = "yaalalabs/ak-serverless/aws"
+  source  = "open-agent-kernel/ak-serverless/aws"
   version = "0.10.2"
 
   providers            = { aws = aws, docker = docker }
@@ -16,7 +16,7 @@ module "serverless_agents" {
   # ---- Queue Mode ----
   # Mandatory for scheduling: EventBridge Scheduler delivers each occurrence to the Input Queue.
   queue_mode     = true
-  execution_mode = "rest_sync"
+  execution_mode = "rest"
 
   # ---- Stores ----
   create_dynamodb_memory_table   = true

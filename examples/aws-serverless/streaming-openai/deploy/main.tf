@@ -1,5 +1,5 @@
 module "serverless_agents" {
-  source  = "yaalalabs/ak-serverless/aws"
+  source  = "open-agent-kernel/ak-serverless/aws"
   version = "0.10.2"
 
   providers = { aws = aws, docker = docker }
@@ -9,10 +9,9 @@ module "serverless_agents" {
   region               = var.region
   is_production        = var.is_production
 
-  # async + delta delivers each token chunk directly via WebSocket
+  # websocket_streaming delivers each token chunk directly via WebSocket
   queue_mode     = true
-  execution_mode = "async"
-  message_type   = "delta"
+  execution_mode = "websocket_streaming"
 
   # Memory DB Config
   create_redis_cluster = true

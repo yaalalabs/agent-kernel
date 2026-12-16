@@ -90,7 +90,7 @@ permanently failed record can only be preserved if its DLQ already exists.
 uv run pytest -s
 ```
 
-The suite brings the stack up, starts both processes, exercises `rest_sync` including a
+The suite brings the stack up, starts both processes, exercises `rest` including a
 multi-turn session, checks that both topics carry traffic with the `request_id` header, and then
 feeds the runner a record it cannot parse to prove the retry and dead-letter path works against a
 real broker: retried up to `max_receive_count`, routed to `agent-input.dlq` with an `ak-error`
@@ -122,4 +122,4 @@ header, then committed so it stops blocking its partition. It skips itself when 
 This stack is deliberately not production shaped: one broker, replication factor 1, ephemeral
 storage. A real deployment runs three brokers with replication factor 3 and
 `min.insync.replicas: 2`. See the
-[Queue Mode Guide](https://kernel.yaala.ai/docs/advanced/queue-mode-guide) for the full picture.
+[Queue Mode Guide](https://openagentkernel.ai/docs/advanced/queue-mode-guide) for the full picture.

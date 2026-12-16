@@ -10,7 +10,7 @@ Each sandbox is its own container, created from the configured `image` (default
 `python:3.12-slim`) and kept alive with `sleep infinity`. Executions are `exec` calls
 inside it (`run_code` execs the interpreter `docker.language_runtimes` names for the language,
 default `python -c`; the `default` profile here adds `bash: [bash, -c]`, so `run_code` also takes
-`bash` code; see [Language runtimes](https://kernel.yaala.ai/docs/advanced/sandbox#language-runtimes)), files live under `/workspace`, and `install_packages` runs the installer configured in
+`bash` code; see [Language runtimes](https://openagentkernel.ai/docs/advanced/sandbox#language-runtimes)), files live under `/workspace`, and `install_packages` runs the installer configured in
 `docker.package_installers` (default `pip install`) in the container, on a profile whose policy
 permits it (`policy.package_install`; installs are denied by default). Closing a session leaves the container running so the sandbox can be
 reattached later; destroying the session force-removes it. An idle-expired sandbox

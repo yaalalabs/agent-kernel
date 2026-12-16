@@ -27,13 +27,13 @@ Python script that performs three key tasks:
 1. **Injects backend.tf files**: Generates `backend.tf` from the template with project-specific values and injects it into each project's deploy directory
 
 2. **Modifies main.tf for local development**: Replaces Terraform registry module sources with local relative paths in example projects
-   - Replaces `yaalalabs/ak-serverless/{aws,azurerm,google}` with the matching `ak-deployment/ak-{aws,azure,gcp}/serverless`
-   - Replaces `yaalalabs/ak-containerized/{aws,azurerm,google}` with the matching `ak-deployment/ak-{aws,azure,gcp}/containerized`
+   - Replaces `open-agent-kernel/ak-serverless/{aws,azurerm,google}` with the matching `ak-deployment/ak-{aws,azure,gcp}/serverless`
+   - Replaces `open-agent-kernel/ak-containerized/{aws,azurerm,google}` with the matching `ak-deployment/ak-{aws,azure,gcp}/containerized`
    - Comments out `version` lines since they're not needed for local modules
 
 3. **Modifies Terraform files for local development**: Replaces Terraform registry module sources with local relative paths in all `.tf` files under the deployment trees and example projects
   - Scans `ak-deployment/ak-aws`, `ak-deployment/ak-azure`, `ak-deployment/ak-gcp`, and `examples` recursively
-  - Replaces `yaalalabs/ak-common/{aws,azurerm,google}//modules/*` with local relative paths
+  - Replaces `open-agent-kernel/ak-common/{aws,azurerm,google}//modules/*` with local relative paths
   - Handles nested module directories as well as top-level `state.tf` files
   - Comments out `version` lines for local module references
 
@@ -122,7 +122,7 @@ terraform {
 **Before:**
 ```hcl
 module "serverless_agents" {
-  source = "yaalalabs/ak-serverless/aws"
+  source = "open-agent-kernel/ak-serverless/aws"
   version = "0.8.1"
   ...
 }

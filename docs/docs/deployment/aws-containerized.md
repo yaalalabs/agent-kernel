@@ -11,11 +11,11 @@ Three topologies are supported:
 | Mode | Containers | Selected by | Best for |
 |------|-----------|-------------|----------|
 | **Simple REST** | One (runs `RESTAPI`) | `queue_mode = false` (default) in Terraform; app entrypoint `RESTAPI.run` | Moderate traffic, simplest setup |
-| **Scalable queue mode** | Two (IO container + Agent Runner service) | `queue_mode = true`, `execution_mode = "rest_sync"` or `"rest_async"` in Terraform; entrypoints `IOHandler.run` + `AgentRunner.run` (both `from agentkernel.pipeline`); `execution.queues.*` config | High throughput, long-running agents, backpressure control |
-| **WebSocket mode** | One (direct) or two (queue, same split as above) | `execution_mode = "async"` in Terraform (`message_type = "delta"` for chunks) | Real-time, bidirectional, connection-based interactions |
+| **Scalable queue mode** | Two (IO container + Agent Runner service) | `queue_mode = true`, `execution_mode = "rest"` or `"rest_polling"` in Terraform; entrypoints `IOHandler.run` + `AgentRunner.run` (both `from agentkernel.pipeline`); `execution.queues.*` config | High throughput, long-running agents, backpressure control |
+| **WebSocket mode** | One (direct) or two (queue, same split as above) | `execution_mode = "websocket"` in Terraform (`"websocket_streaming"` for chunks) | Real-time, bidirectional, connection-based interactions |
 
 :::note Protocol support
-ECS containers serve JSON REST by default. **SSE event streaming** (`execution.mode: rest_sync` with `execution.message_type: delta`) is available in the **Simple REST** topology (single container running `RESTAPI`) with streaming-capable frameworks. It is also available in **queue mode**, where the gateway is a REST API with `responseTransferMode: STREAM` rather than an HTTP API that buffers; queue-mode SSE needs a Redis or Valkey response store, because DynamoDB cannot stream chunks. **WebSocket mode** is also available on ECS via a WebSocket API Gateway (see [WebSocket Mode](#websocket-mode) below) as `execution_mode = "async"` with either `message_type = "complete"` (one `CHAT_RESPONSE` push per reply, the default) or `message_type = "delta"` (one `STREAM_CHUNK` push per stream event). `execution_mode = "stream"` was removed and fails at `terraform plan`; use `execution_mode = "async"` with `message_type = "delta"`.
+ECS containers serve JSON REST by default. **SSE event streaming** (`execution.mode: rest_streaming`) is available in the **Simple REST** topology (single container running `RESTAPI`) with streaming-capable frameworks. It is also available in **queue mode**, where the gateway is a REST API with `responseTransferMode: STREAM` rather than an HTTP API that buffers; queue-mode SSE needs a Redis or Valkey response store, because DynamoDB cannot stream chunks. **WebSocket mode** is also available on ECS via a WebSocket API Gateway (see [WebSocket Mode](#websocket-mode) below) as `execution_mode = "websocket"` (one `CHAT_RESPONSE` push per reply) or `execution_mode = "websocket_streaming"` (one `STREAM_CHUNK` push per stream event). `execution_mode = "stream"` was removed and fails at `terraform plan`; use `execution_mode = "websocket_streaming"`.
 :::
 
 ## Simple REST Architecture
@@ -64,7 +64,7 @@ if __name__ == "__main__":
 
 ## Deployment
 
-Refer to [example ECS implementation](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/crewai) which leverages OAK's [terraform module](https://registry.terraform.io/modules/yaalalabs/ak-containerized/aws) for ECS deployment.
+Refer to [example ECS implementation](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/crewai) which leverages OAK's [terraform module](https://registry.terraform.io/modules/open-agent-kernel/ak-containerized/aws) for ECS deployment.
 
 The module is provider-agnostic: it does not configure the `aws`/`docker` providers itself, so your root `main.tf` must configure them and pass them into the module explicitly:
 
@@ -86,7 +86,7 @@ provider "docker" {
 }
 
 module "containerized_agents" {
-  source    = "yaalalabs/ak-containerized/aws"
+  source    = "open-agent-kernel/ak-containerized/aws"
   version   = "0.8.1"
   providers = { aws = aws, docker = docker }
 
@@ -94,7 +94,7 @@ module "containerized_agents" {
 }
 ```
 
-See the [ak-aws/containerized module docs](https://github.com/yaalalabs/agent-kernel/tree/develop/ak-deployment/ak-aws/containerized#providers) for details.
+See the [ak-aws/containerized module docs](https://github.com/open-agent-kernel/agent-kernel/tree/develop/ak-deployment/ak-aws/containerized#providers) for details.
 
 ## Scalable Queue Mode
 
@@ -168,8 +168,8 @@ graph TB
 `IOHandler.run()` starts two peer tasks via `ThreadRunner`:
 
 - **`rest-api` thread**: FastAPI/uvicorn serving the shared pipeline `RequestHandler` (`/api/v1/agents`, `/api/v1/chat`).
-  - `POST /api/v1/chat`: validates `session_id` + `prompt`, generates a `request_id` (UUID), and enqueues to the Input Queue with `MessageGroupId = session_id` and `MessageDeduplicationId = request_id`. In `rest_sync` mode it then polls the response store for that `request_id` and returns the reply on the same connection (504 if it never arrives); in `rest_async` mode it returns `{"status": "ACCEPTED", "request_id": ...}` immediately.
-  - `GET /api/v1/chat?request_id=...&session_id=...` (`rest_async` only, 404 otherwise): reads the response store by `request_id` and returns the body, or a `NOT_FOUND` error if nothing has been written yet; `session_id` is optional and used only for logging, not validated against the stored reply.
+  - `POST /api/v1/chat`: validates `session_id` + `prompt`, generates a `request_id` (UUID), and enqueues to the Input Queue with `MessageGroupId = session_id` and `MessageDeduplicationId = request_id`. In `rest` mode it then polls the response store for that `request_id` and returns the reply on the same connection (504 if it never arrives); in `rest_polling` mode it returns `{"status": "ACCEPTED", "request_id": ...}` immediately.
+  - `GET /api/v1/chat?request_id=...&session_id=...` (`rest_polling` only, 404 otherwise): reads the response store by `request_id` and returns the body, or a `NOT_FOUND` error if nothing has been written yet; `session_id` is optional and used only for logging, not validated against the stored reply.
   - The IO container registers **no agents**; agent validation and execution happen only in the Agent Runner.
 - **`response-handler` thread**: `ResponseHandler` spawns `execution.queues.output.no_of_consumers` (default **2**) long-poll threads on the Output Queue, each writing `{session_id, request_id, body}` records to the response store. On permanent failure (message exceeded `max_receive_count`), it writes an error record to the store so the waiting HTTP caller gets an error instead of hanging.
 
@@ -193,7 +193,7 @@ mode refuses to start without it.
 
 ### Container 2: Agent Runner (`AgentRunner`)
 
-The shared pipeline `AgentRunner` (it dispatches to `StreamAgentRunner` for `message_type: delta` and to `RealtimeAgentRunner` for `realtime`) runs `execution.queues.input.no_of_consumers` (default **5**) independent threads, each polling the Input Queue in a blocking loop, executing the agent through the full `Runtime.run()` pipeline (hooks, guardrails, session persistence), and putting the result on the Output Queue with the same `request_id`. On permanent failure it forwards an error body to the Output Queue so the client still receives a response.
+The shared pipeline `AgentRunner` (it dispatches to `StreamAgentRunner` for the streaming modes and to `RealtimeAgentRunner` for `realtime`) runs `execution.queues.input.no_of_consumers` (default **5**) independent threads, each polling the Input Queue in a blocking loop, executing the agent through the full `Runtime.run()` pipeline (hooks, guardrails, session persistence), and putting the result on the Output Queue with the same `request_id`. On permanent failure it forwards an error body to the Output Queue so the client still receives a response.
 
 **Entrypoint (`app_agent_runner.py`)**:
 
@@ -232,11 +232,11 @@ commands, SQS message shapes and attributes are unchanged, so rolling deploys wo
 
 ### Terraform
 
-Enable queue mode in the `yaalalabs/ak-containerized/aws` module:
+Enable queue mode in the `open-agent-kernel/ak-containerized/aws` module:
 
 ```hcl
 queue_mode     = true
-execution_mode = "rest_sync"   # or "rest_async"
+execution_mode = "rest"   # or "rest_polling"
 
 rest_service = {
   package_path  = "../dist-rest-service"
@@ -267,7 +267,7 @@ scaling_config = {
 }
 ```
 
-For the full example see [examples/aws-containerized/openai-dynamodb-scalable](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-dynamodb-scalable).
+For the full example see [examples/aws-containerized/openai-dynamodb-scalable](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-dynamodb-scalable).
 
 For queue mode internals see [Queue Mode Guide](../advanced/queue-mode-guide.md).
 
@@ -316,7 +316,7 @@ Two further consequences worth knowing:
   management routes (amend and cancel reach Scheduler), and the agent runner hosts the
   `create_schedule` / `update_schedule` / `delete_schedule` agent tools.
 
-For the full example see [examples/aws-containerized/openai-schedule](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-schedule),
+For the full example see [examples/aws-containerized/openai-schedule](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-schedule),
 and for the application side see the [Scheduling guide](../advanced/scheduling.md).
 
 ## Secret Resolution (SSM Parameter Store)
@@ -354,13 +354,13 @@ aws ssm put-parameter --name "/ak/<prefix>/openai_api_key" \
 Do not also inject the key as an environment variable: a set, non-empty environment variable always wins
 over SSM.
 
-For the full example see [examples/aws-containerized/openai-dynamodb-scalable](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-dynamodb-scalable),
+For the full example see [examples/aws-containerized/openai-dynamodb-scalable](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-dynamodb-scalable),
 and for the application side (resolution order, caching, rotation) see the
 [Secret Resolution guide](../advanced/secrets.md).
 
 ## WebSocket Mode
 
-Set `execution_mode = "async"` to front the ECS service with a **WebSocket API Gateway**
+Set `execution_mode = "websocket"` to front the ECS service with a **WebSocket API Gateway**
 instead of (or alongside) the REST API. Since WebSocket API Gateway only supports a
 **VPC Link V1** integration, and V1 requires a Network Load Balancer target, the
 `rest-service` module adds an internal NLB in front of the existing ALB whenever WebSocket
@@ -440,7 +440,7 @@ endpoint; the container never reads it from config, so renaming it needs no Pyth
 
 ```hcl
 module "containerized_agents" {
-  source  = "yaalalabs/ak-containerized/aws"
+  source  = "open-agent-kernel/ak-containerized/aws"
   version = "0.8.1"
 
   # ... prefix / region / vpc_id / private_subnet_ids ...
@@ -454,9 +454,8 @@ module "containerized_agents" {
   }
 
   queue_mode     = false          # or true for the two-container queue variant
-  execution_mode = "async"
-  message_type   = "complete"     # "delta" delivers the reply as STREAM_CHUNK messages instead
-  ws_chat_route  = "chat"         # optional, defaults to "chat"
+  execution_mode = "websocket"
+    ws_chat_route  = "chat"         # optional, defaults to "chat"
   ws_routes = [                   # every @AWSWebsocketAPI.register(...) route, declared here too
     { route = "status" },
   ]
@@ -472,13 +471,13 @@ internal NLB + VPC Link V1, a DynamoDB connections table (hash `user_id`, the pr
 (`execute-api:ManageConnections` + connections-table CRUD/Query). The DynamoDB response store
 is simply never created in WebSocket mode: replies are always pushed over the connection
 instead of stored. `gateway_endpoints` specifically has a Terraform validation rule rejecting
-it in `async` mode.
+it in the websocket modes.
 
-For the full examples see [examples/aws-containerized/openai-websocket](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-websocket)
-(direct mode, async), [examples/aws-containerized/openai-websocket-scalable](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-websocket-scalable)
-(queue mode, async), [examples/aws-containerized/openai-stream](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-stream)
-(direct mode, async + delta), and [examples/aws-containerized/openai-stream-queue-mode](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-stream-queue-mode)
-(queue mode, async + delta).
+For the full examples see [examples/aws-containerized/openai-websocket](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-websocket)
+(direct mode, `websocket`), [examples/aws-containerized/openai-websocket-scalable](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-websocket-scalable)
+(queue mode, `websocket`), [examples/aws-containerized/openai-stream](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-stream)
+(direct mode, websocket_streaming), and [examples/aws-containerized/openai-stream-queue-mode](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-stream-queue-mode)
+(queue mode, websocket_streaming).
 
 ## Advantages
 
@@ -708,7 +707,7 @@ OAK provides a health endpoint:
 
 ## Application Endpoints
 
-Users can expose their own API endpoints alongside the OAK endpoints without having to do any custom implementation. Refer to [example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/crewai).
+Users can expose their own API endpoints alongside the OAK endpoints without having to do any custom implementation. Refer to [example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/crewai).
 
 ## Authentication
 
@@ -732,7 +731,7 @@ Terraform passes that value to the REST service task from a sensitive variable:
 
 ```hcl
 module "container_app" {
-  source = "yaalalabs/ak-containerized/aws"
+  source = "open-agent-kernel/ak-containerized/aws"
 
   # ... other configuration ...
 
@@ -768,7 +767,7 @@ curl -X POST "$AGENT_INVOKE_URL" \
 
 ### Example Implementation
 
-See [examples/aws-containerized/crewai-auth](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/crewai-auth) for a complete authentication example.
+See [examples/aws-containerized/crewai-auth](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/crewai-auth) for a complete authentication example.
 
 
 ## Upgrading to the streaming REST gateway
@@ -831,11 +830,11 @@ Also worth knowing on the first apply:
 
 ## Example Deployment
 
-See [examples/aws-containerized](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized), including
-[openai-websocket](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-websocket),
-[openai-websocket-scalable](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-websocket-scalable),
-[openai-stream](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-stream),
-and [openai-stream-queue-mode](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-stream-queue-mode)
+See [examples/aws-containerized](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized), including
+[openai-websocket](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-websocket),
+[openai-websocket-scalable](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-websocket-scalable),
+[openai-stream](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-stream),
+and [openai-stream-queue-mode](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-stream-queue-mode)
 for WebSocket mode, and
-[openai-schedule](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-schedule)
+[openai-schedule](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-schedule)
 for deferred and recurring chats on EventBridge Scheduler.

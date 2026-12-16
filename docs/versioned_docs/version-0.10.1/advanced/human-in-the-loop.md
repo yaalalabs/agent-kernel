@@ -343,11 +343,11 @@ and the press goes nowhere. See [Slack](../integrations/slack.md) and
 
 ## A runnable example
 
-[`examples/api/slack/`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/slack)
+[`examples/api/slack/`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/slack)
 is the messaging version: a Pydantic AI agent with one gated tool, approved or denied from the
 channel — and, when a turn gates several calls, answered from the review form.
 
-[`examples/api/hitl/`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/hitl) runs
+[`examples/api/hitl/`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/hitl) runs
 two agents side by side — an OpenAI one that can only be approved or denied, and a LangGraph one that
 asks a multiple-choice question and then a free-text one — with a small React console for answering
 them.

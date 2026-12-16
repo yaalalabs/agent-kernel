@@ -335,7 +335,7 @@ def my_tool(query: str) -> str:
 **Fixes:**
 1. Check guardrail config — ensure `config_path` points to a valid JSON file
 2. Review guardrail rules — thresholds may be too strict
-3. Check the guardrail model — ensure `model` field is correct
+3. Check the check models — ensure each LLM-based check in the guardrail JSON names a model your key can use
 4. Disable temporarily to isolate: set `enabled: false` in config
 
 #### Issue: Import errors for framework packages

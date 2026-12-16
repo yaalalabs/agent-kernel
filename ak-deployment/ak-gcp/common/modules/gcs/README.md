@@ -28,7 +28,7 @@ Perfect for storing Cloud Function source code (zip deployments), application da
 ```hcl
 module "storage" {
   source = "../common/modules/gcs"
-  # source = "yaalalabs/ak-common/google//modules/gcs"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/gcs"  # uncomment for registry
 
   project_id    = "my-gcp-project"
   region        = "us-central1"
@@ -47,7 +47,7 @@ resource "google_kms_crypto_key" "bucket_key" {
 
 module "storage" {
   source = "../common/modules/gcs"
-  # source = "yaalalabs/ak-common/google//modules/gcs"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/gcs"  # uncomment for registry
 
   project_id    = var.project_id
   region        = var.region
@@ -67,7 +67,7 @@ module "storage" {
 ```hcl
 module "source_storage" {
   source = "../common/modules/gcs"
-  # source = "yaalalabs/ak-common/google//modules/gcs"  # uncomment for registry
+  # source = "open-agent-kernel/ak-common/google//modules/gcs"  # uncomment for registry
 
   project_id    = var.project_id
   region        = var.region

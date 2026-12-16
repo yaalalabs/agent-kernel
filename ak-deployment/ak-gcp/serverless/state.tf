@@ -88,7 +88,7 @@ locals {
     overwrite_path = "/api/v1/chat-multipart"
   }
 
-  # rest_async polling in queue mode: GET on the chat path reads a stored reply.
+  # rest_polling in queue mode: GET on the chat path reads a stored reply.
   poll_gateway_endpoint = {
     path           = local.default_endpoint_path
     method         = "GET"
@@ -96,13 +96,13 @@ locals {
   }
 
   # The multipart route is served in every mode (in queue mode the edge saves uploads and queues
-  # only their ids, #871); queue mode adds the poll route for rest_async.
+  # only their ids, #871); queue mode adds the poll route for rest_polling.
   default_gateway_map = merge(
     {
       "${upper(local.default_gateway_endpoint.method)} ${local.default_gateway_endpoint.path}"     = local.default_gateway_endpoint
       "${upper(local.multipart_gateway_endpoint.method)} ${local.multipart_gateway_endpoint.path}" = local.multipart_gateway_endpoint
     },
-    var.queue_mode && var.execution_mode == "rest_async" ? {
+    var.queue_mode && var.execution_mode == "rest_polling" ? {
       "GET ${local.poll_gateway_endpoint.path}" = local.poll_gateway_endpoint
     } : {},
   )
@@ -136,7 +136,7 @@ locals {
 
 # VPC — only create if no network_id provided
 module "vpc" {
-  source = "yaalalabs/ak-common/google//modules/vpc"
+  source = "open-agent-kernel/ak-common/google//modules/vpc"
   count = var.network_id == null ? 1 : 0
 
   project_id          = var.project_id
@@ -148,7 +148,7 @@ module "vpc" {
 
 # Docker image — build and push to Artifact Registry, then deploy to Cloud Run
 module "docker_image" {
-  source = "yaalalabs/ak-common/google//modules/artifact-registry"
+  source = "open-agent-kernel/ak-common/google//modules/artifact-registry"
 
   project_id    = var.project_id
   region        = var.region
@@ -166,7 +166,7 @@ resource "time_sleep" "wait_for_network" {
 
 # Redis — optional session cache
 module "redis" {
-  source = "yaalalabs/ak-common/google//modules/memorystore"
+  source = "open-agent-kernel/ak-common/google//modules/memorystore"
   count = local.create_redis ? 1 : 0
 
   project_id    = var.project_id
@@ -180,7 +180,7 @@ module "redis" {
 
 # Firestore — optional session storage (GCP equivalent of DynamoDB)
 module "firestore" {
-  source = "yaalalabs/ak-common/google//modules/firestore"
+  source = "open-agent-kernel/ak-common/google//modules/firestore"
   count = var.create_firestore_database ? 1 : 0
 
   project_id    = var.project_id

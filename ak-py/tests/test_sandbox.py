@@ -18,6 +18,7 @@ from agentkernel.core.config import (
     AKConfig,
     _ExecutionBrokerConfig,
     _GuardrailConfig,
+    _SandboxBoxdConfig,
     _SandboxConfig,
     _SandboxDaytonaConfig,
     _SandboxDockerConfig,
@@ -396,7 +397,7 @@ def test_config_provider_package_installers_replace_default():
     assert cfg.package_installers == {"node": ["npm", "install"]}  # not merged with the python default
 
 
-@pytest.mark.parametrize("model", [_SandboxDockerConfig, _SandboxKubernetesConfig])
+@pytest.mark.parametrize("model", [_SandboxDockerConfig, _SandboxKubernetesConfig, _SandboxBoxdConfig])
 def test_config_provider_language_runtimes_defaults(model):
     assert model().language_runtimes == {"python": ["python", "-c"]}
 
@@ -885,6 +886,40 @@ def test_factory_builtin_daytona_missing_extra_raises_import_error(monkeypatch):
     with pytest.raises(ImportError) as exc_info:
         SandboxProviderFactory.get("default")
     assert "agentkernel[daytona]" in str(exc_info.value)
+
+
+def test_factory_builtin_boxd_missing_extra_raises_import_error(monkeypatch):
+    cfg = _sandbox_cfg(profiles={"default": _SandboxProfileConfig(type="boxd", boxd=_SandboxBoxdConfig())})
+    _install_sandbox_cfg(monkeypatch, cfg)
+    monkeypatch.delitem(sys.modules, "agentkernel.sandbox.providers.boxd", raising=False)
+    monkeypatch.setitem(sys.modules, "boxd", None)
+    with pytest.raises(ImportError) as exc_info:
+        SandboxProviderFactory.get("default")
+    assert "agentkernel[boxd]" in str(exc_info.value)
+
+
+def test_factory_builtin_boxd_resolves_with_idle_timeout(monkeypatch):
+    pytest.importorskip("boxd")
+    from agentkernel.sandbox.providers.boxd import BoxdSandboxProvider
+
+    cfg = _sandbox_cfg(profiles={"default": _SandboxProfileConfig(type="boxd", idle_timeout=600, boxd=_SandboxBoxdConfig(region="fra"))})
+    _install_sandbox_cfg(monkeypatch, cfg)
+    provider = SandboxProviderFactory.get("default")
+    assert isinstance(provider, BoxdSandboxProvider)
+    assert provider._idle_timeout == 600 and provider._region == "fra"
+    assert provider.capabilities.isolation.value == "micro_vm"
+
+
+def test_config_boxd_default_installer_targets_the_user_site():
+    # Ubuntu's system Python refuses a plain `pip install` (PEP 668); declaring installers still replaces the default.
+    assert _SandboxBoxdConfig().package_installers == {"python": ["pip", "install", "--user", "--break-system-packages"]}
+    assert _SandboxBoxdConfig(package_installers={"node": ["npm", "install"]}).package_installers == {"node": ["npm", "install"]}
+
+
+def test_config_boxd_single_backend_sugar():
+    sb = _SandboxConfig(type="boxd", boxd=_SandboxBoxdConfig(org="acme"))
+    assert sb.profiles["default"].type == "boxd"
+    assert sb.profiles["default"].boxd.org == "acme"
 
 
 def test_factory_builtin_missing_config_block_raises(monkeypatch):

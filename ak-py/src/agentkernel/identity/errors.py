@@ -19,3 +19,11 @@ class CredentialError(Exception):
 
     The message never carries a credential or a key. A tool turns it into an error result for the model.
     """
+
+
+class AuthorizerError(Exception):
+    """A policy engine could not answer: it is unreachable, timed out, or answered with something unusable.
+
+    The message names the engine and the kind of failure, never a token or a policy. Nothing is approved on
+    one: the access gate does not catch it, so a run does not start and a listing fails.
+    """

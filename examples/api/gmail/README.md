@@ -292,4 +292,4 @@ This integration uses:
 
 - [Gmail API Documentation](https://developers.google.com/gmail/api)
 - [OAuth2 for Desktop Apps](https://developers.google.com/identity/protocols/oauth2#installed)
-- [OAK Documentation](https://github.com/yaalalabs/agent-kernel)
+- [OAK Documentation](https://github.com/open-agent-kernel/agent-kernel)

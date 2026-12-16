@@ -302,7 +302,7 @@ class RestHandler(AgentRESTRequestHandler):
         return body
 
     async def enqueue_and_wait(self, body: ChatRunRequest, request: Request):
-        """Enqueue request; REST_SYNC waits for the response, REST_ASYNC returns request_id immediately."""
+        """Enqueue request; rest waits for the response, rest_polling returns request_id immediately."""
         # The surface decides who is calling: a principal the client put in the body is overwritten
         # with the one the identity dependency RESTAPI installs put on the request (the anonymous
         # principal without an identity block). The default covers a router mounted on a bare app.
@@ -330,7 +330,7 @@ class RestHandler(AgentRESTRequestHandler):
         :param admitted: True when the caller has already asked whether the agent is available to the
             request's principal (``RequestHandler.run_chat`` asks before it saves any file), so the
             registry is read once for a request.
-        :return: The reply (REST_SYNC) or the acknowledgement carrying the request id (REST_ASYNC).
+        :return: The reply (rest) or the acknowledgement carrying the request id (rest_polling).
         :raises HTTPException: For a request this route refuses, a wait that timed out, or a failed run.
         """
         from ..identity.credential.manager import CredentialManager
@@ -362,7 +362,7 @@ class RestHandler(AgentRESTRequestHandler):
             self._log.info(f"Enqueued: MessageId={queue_result.get('MessageId')}, request_id={request_id}")
 
             mode = self._effective_mode()
-            if mode == ExecutionMode.REST_SYNC:
+            if mode == ExecutionMode.REST:
                 # Wait for the response in the response store.
                 self._log.log(TRACE, "[%s] request_id=%s", TraceStage.RESPONSE_POLL_START, request_id)
                 self._log.info(f"Waiting: polling response store for request_id={request_id}")
@@ -384,7 +384,7 @@ class RestHandler(AgentRESTRequestHandler):
 
                 return self._build_sync_response(response)
 
-            elif mode == ExecutionMode.REST_ASYNC:
+            elif mode == ExecutionMode.REST_POLLING:
                 # Return request_id for later polling.
                 return {"status": "ACCEPTED", "request_id": request_id, "session_id": body.session_id}
 
@@ -399,14 +399,14 @@ class RestHandler(AgentRESTRequestHandler):
 
     async def poll_response(self, request_id: str | None = None, session_id: str | None = None):
         """
-        Poll for response (REST_ASYNC mode only).
+        Poll for response (rest_polling mode only).
 
         :param request_id: Specific request to poll for (query parameter)
         :param session_id: Optional session identifier (query parameter, used for logging/errors)
         """
         try:
-            if self._effective_mode() != ExecutionMode.REST_ASYNC:
-                raise HTTPException(status_code=404, detail="GET endpoint only available in REST_ASYNC mode")
+            if self._effective_mode() != ExecutionMode.REST_POLLING:
+                raise HTTPException(status_code=404, detail="GET endpoint only available in rest_polling mode")
 
             if not request_id:
                 raise HTTPException(status_code=400, detail={"error": "request_id is required", "session_id": session_id})
@@ -497,8 +497,8 @@ class RequestHandler(RestHandler):
         return True
 
     def _effective_mode(self) -> ExecutionMode:
-        # Unset mode runs as REST_SYNC through the pipeline (spec §12 change 5).
-        return self._config.execution.mode or ExecutionMode.REST_SYNC
+        # Unset mode runs as rest through the pipeline (spec §12 change 5).
+        return self._config.execution.mode or ExecutionMode.REST
 
     # -- routes ----------------------------------------------------------------------------
 
@@ -513,7 +513,7 @@ class RequestHandler(RestHandler):
         return router
 
     async def run_chat(self, body: ChatRunRequest, request: Request):
-        """POST /api/v1/chat: enqueue; SSE stream for rest_sync + delta, JSON otherwise."""
+        """POST /api/v1/chat: enqueue; SSE stream for rest_streaming, JSON otherwise."""
         # The surface assigns the principal and names itself; a client value is overwritten (see enqueue_and_wait).
         body.principal = getattr(request.state, "principal", None)
         request_id = self._receive_request()
@@ -665,13 +665,16 @@ class RequestHandler(RestHandler):
         if self._config.execution.is_websocket:
             raise HTTPException(
                 status_code=400,
-                detail={"error": "ASYNC mode delivers responses over the WebSocket route: connect to /ws instead", "session_id": body.session_id},
+                detail={
+                    "error": "the websocket modes deliver responses over the WebSocket route: connect to /ws instead",
+                    "session_id": body.session_id,
+                },
             )
         if self._config.execution.is_sse and not self._store_can_serve_sse():
             raise HTTPException(
                 status_code=400,
                 detail={
-                    "error": "SSE (execution.mode rest_sync with message_type delta) needs a response store that can stream "
+                    "error": "SSE (execution.mode rest_streaming) needs a response store that can stream "
                     "chunks and is shared with the response handler; this topology's store cannot",
                     "session_id": body.session_id,
                 },

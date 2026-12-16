@@ -105,19 +105,19 @@ broker (SQS on AWS; Pub/Sub on GCP; Kafka/NATS on-prem or Kubernetes via the
 [Helm chart](./onprem-kubernetes)) purely by configuration. See the
 [Queue Mode Guide](../advanced/queue-mode-guide#running-queue-mode-locally-in_memory) for the
 config knobs and
-[`examples/api/openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/openai)
+[`examples/api/openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/openai)
 for curl walkthroughs of all three modes.
 
-### Async REST locally
+### Polling locally
 
-Set `execution.mode: rest_async` (or `AK_EXECUTION__MODE=rest_async`) for accept-then-poll:
+Set `execution.mode: rest_polling` (or `AK_EXECUTION__MODE=rest_polling`) for accept-then-poll:
 `POST /api/v1/chat` returns a `request_id` immediately, and
 `GET /api/v1/chat?request_id=...` retrieves the reply once (subsequent polls return 404).
 Previously an AWS-only mode, now identical locally.
 
 ### Streaming locally
 
-Set `execution.message_type: delta` in `config.yaml` (or `AK_EXECUTION__MESSAGE_TYPE=delta`), with `execution.mode` unset or `rest_sync`, and the same endpoint returns a Server-Sent Events stream of token chunks, handy for testing streaming UIs locally. See [REST API: Streaming](../api/rest-api#streaming).
+Set `execution.mode: rest_streaming` in `config.yaml` (or `AK_EXECUTION__MODE=rest_streaming`), and the same endpoint returns a Server-Sent Events stream of token chunks, handy for testing streaming UIs locally. See [REST API: Streaming](../api/rest-api#streaming).
 
 ## Configuration
 

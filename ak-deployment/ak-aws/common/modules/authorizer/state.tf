@@ -1,6 +1,6 @@
 module "authorizer_source_storage" {
   count                = (var.authorizer_info.package_type == "S3Zip") ? 1 : 0
-  source               = "yaalalabs/ak-common/aws//modules/s3"
+  source               = "open-agent-kernel/ak-common/aws//modules/s3"
   version              = "0.10.2"
   region               = var.region
   prefix               = var.prefix
@@ -11,7 +11,7 @@ module "authorizer_source_storage" {
 
 module "authorizer_source_package" {
   count            = (var.authorizer_info.package_type == "S3Zip") ? 1 : 0
-  source           = "yaalalabs/ak-common/aws//modules/lambda-package"
+  source           = "open-agent-kernel/ak-common/aws//modules/lambda-package"
   version          = "0.10.2"
   prefix           = "${var.prefix}-${var.authorizer_info.function_name}"
   region           = var.region
@@ -22,7 +22,7 @@ module "authorizer_source_package" {
 
 module "authorizer_docker_image" {
   count         = (var.authorizer_info.package_type == "Image") ? 1 : 0
-  source        = "yaalalabs/ak-common/aws//modules/ecr"
+  source        = "open-agent-kernel/ak-common/aws//modules/ecr"
   version       = "0.10.2"
   prefix        = "${var.prefix}-${var.authorizer_info.function_name}"
   source_path   = var.authorizer_info.package_path

@@ -352,17 +352,17 @@ Overwrite the parameter with `aws ssm put-parameter ... --overwrite`.
 
 ## Examples
 
-- [`examples/cli/openai-secret`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/openai-secret)
+- [`examples/cli/openai-secret`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/openai-secret)
   — the `env` provider locally, with a required model key and an optional tool key.
-- [`examples/api/thread-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/api/thread-openai):
+- [`examples/api/thread-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/api/thread-openai):
   two identity credentials (`ALICE_TOKEN`, `BOB_TOKEN`) for the `static` identity provider, read from the
   environment.
-- [`examples/k8s/openai-queue-mode`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/k8s/openai-queue-mode)
+- [`examples/k8s/openai-queue-mode`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/k8s/openai-queue-mode)
   — the OpenAI key read from a mounted Kubernetes Secret by the agent runner.
-- [`examples/aws-serverless/openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/openai)
+- [`examples/aws-serverless/openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/openai)
   — the OpenAI key read from SSM on Lambda.
-- [`examples/aws-containerized/openai-dynamodb-scalable`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-containerized/openai-dynamodb-scalable)
+- [`examples/aws-containerized/openai-dynamodb-scalable`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-containerized/openai-dynamodb-scalable)
   — the OpenAI key read from SSM by the ECS agent runner.
-- [`examples/aws-serverless/slack-openai`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/aws-serverless/slack-openai)
+- [`examples/aws-serverless/slack-openai`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/aws-serverless/slack-openai)
   — a Slack integration on Lambda with the OpenAI key and both Slack secrets in SSM and none in any Lambda's
   environment. Every other AWS example reads its model key from SSM the same way.

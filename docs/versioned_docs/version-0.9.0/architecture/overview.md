@@ -311,7 +311,7 @@ This one design choice provides several guarantees at once:
 ### How it works under the hood
 
 Chat execution is built on one logical pipeline
-([#495](https://github.com/yaalalabs/agent-kernel/issues/495)): every chat request travels five
+([#495](https://github.com/open-agent-kernel/agent-kernel/issues/495)): every chat request travels five
 components, with the queue transport and the process topology selected purely by configuration.
 
 ```mermaid

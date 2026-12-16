@@ -157,7 +157,9 @@ uv add "agentkernel[langfuse]"    # Langfuse tracing
 uv add "agentkernel[openllmetry]" # OpenLLMetry tracing
 uv add "agentkernel[logfire]"     # Pydantic Logfire tracing
 uv add "agentkernel[cloudwatch]"  # AWS CloudWatch (X-Ray) tracing
-uv add "agentkernel[auth]"        # JWT auth helpers
+uv add "agentkernel[auth]"        # Identity providers that validate JWTs (oidc, cognito, entra, firebase), the authzen authorizer, rfc8693 token exchange
+uv add "agentkernel[casbin]"      # Authorization from a Casbin policy file
+uv add "agentkernel[openfga]"     # Authorization from an OpenFGA store
 ```
 
 Messaging integrations each have their own extra: `slack`, `whatsapp`, `messenger`, `instagram`, `telegram`, `teams`, `gmail`. Knowledge base backends: `chromadb`, `neo4j`, `trino`. Open Knowledge Format bundles need no extra - `pyyaml` is a core dependency - unless the bundle is served from S3, which uses the `aws` extra.
@@ -231,7 +233,7 @@ If you want to contribute to OAK or modify the source code:
 
 ```bash
 # Clone the repository
-git clone https://github.com/yaalalabs/agent-kernel.git
+git clone https://github.com/open-agent-kernel/agent-kernel.git
 cd agent-kernel/ak-py
 
 # Install in development mode
@@ -322,7 +324,7 @@ Now that you have OAK installed, proceed to the [Quick Start Guide](./quick-star
 
 If you encounter installation issues:
 
-1. Check the [GitHub Issues](https://github.com/yaalalabs/agent-kernel/issues)
+1. Check the [GitHub Issues](https://github.com/open-agent-kernel/agent-kernel/issues)
 2. Search for existing solutions
 3. Open a new issue with your error details
 

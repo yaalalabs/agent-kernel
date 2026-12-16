@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.12,<3.14"
 license = { text = "Apache-2.0" }
 authors = [
-    { name = "Open Agent Kernel", email = "agentkernel@yaalalabs.com" }
+    { name = "Open Agent Kernel", email = "hello@openagentkernel.ai" }
 ]
 dependencies = [
     "pydantic>=2.11.7,<3.0.0",
@@ -20,17 +20,23 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://kernel.yaala.ai"
-Documentation = "https://kernel.yaala.ai/docs"
-Repository = "https://github.com/yaalalabs/agent-kernel"
-Changelog = "https://github.com/yaalalabs/agent-kernel/blob/develop/CHANGELOG.md"
-Issues = "https://github.com/yaalalabs/agent-kernel/issues"
+Homepage = "https://openagentkernel.ai"
+Documentation = "https://openagentkernel.ai/docs"
+Repository = "https://github.com/open-agent-kernel/agent-kernel"
+Changelog = "https://github.com/open-agent-kernel/agent-kernel/blob/develop/CHANGELOG.md"
+Issues = "https://github.com/open-agent-kernel/agent-kernel/issues"
 
 [project.optional-dependencies]
 auth = [
     "PyJWT>=2.15.0,<3.0.0",
     "cryptography>=42.0,<51.0.0",
     "httpx>=0.27.0,<0.29.0",
+]
+casbin = [
+    "casbin>=1.43.0,<2.0.0",
+]
+openfga = [
+    "openfga-sdk>=0.10.6,<0.11.0",
 ]
 langfuse = [
     "langfuse>=4.2.0,<5.0.0",
@@ -232,6 +238,9 @@ daytona = [
 ]
 kubernetes = [
     "kubernetes>=29.0.0,<37.0.0",
+]
+boxd = [
+    "boxd>=0.3.7,<0.4.0",
 ]
 opik = [
     "opik>=1.10.0,<3.0.0",

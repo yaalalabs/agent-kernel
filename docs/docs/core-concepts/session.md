@@ -391,6 +391,13 @@ openai_session = session.get("openai_assistant_session")
 - Session keys are framework-specific
 - Multiple agents can share the same session
 - Session data is automatically persisted to the configured backend
+- Some keys belong to the runtime: any key starting with `ak.` (the session's owner record is
+  `ak.owner`) and the two caches, `v_cache` and `nv_cache`. `session.set` and `session.delete` refuse
+  them with a `ValueError`; read them through `get_owner()`, `get_volatile_cache()` and
+  `get_non_volatile_cache()`, and keep your own data under keys of your own
+- A session store of your own (a `SessionStore` subclass named by its dotted path in `session.type`)
+  persists what `session.get_all(volatile=False)` yields, which includes those keys, and rebuilds a
+  session in `load` with `Session.from_stored(session_id, entries)`, the one call that accepts them
 
 ### Accessing the current framework session {#framework-session-access}
 
@@ -412,7 +419,7 @@ openai_session = session.get_framework_session()
   no agent running (`Agent.current()` is `None`) raises `RuntimeError`, since there'd be no
   framework key to resolve.
 
-See [`examples/cli/session-context`](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/session-context)
+See [`examples/cli/session-context`](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/session-context)
 for a complete example (`HistoryTrimHook`) that uses it from a post-hook to cap the OpenAI Agents
 SDK's native conversation history as a session grows.
 
@@ -477,13 +484,13 @@ since the write would persist even when the run fails.
 Each framework's native handle:
 
 - **OpenAI**: mutate `wrapper.context` from a tool taking `RunContextWrapper`
-  ([example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/openai_context))
+  ([example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/openai_context))
 - **Pydantic AI**: mutate `ctx.deps` from a native tool taking `RunContext`
-  ([example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/pydanticai_context))
+  ([example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/pydanticai_context))
 - **Microsoft Agent Framework**: mutate `ctx.session.state["ak_context"]` from a native tool taking `FunctionInvocationContext`
-  ([example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/maf_context))
+  ([example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/maf_context))
 - **LangGraph**: return an update for a declared state channel
-  ([example](https://github.com/yaalalabs/agent-kernel/tree/develop/examples/cli/langgraph_context))
+  ([example](https://github.com/open-agent-kernel/agent-kernel/tree/develop/examples/cli/langgraph_context))
 - **Google ADK**: write to `tool_context.state`
 - **Smolagents**: write to a **pre-seeded** key in `agent.state`
 - **CrewAI**: no injection and so no native handle; use

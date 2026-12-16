@@ -1,0 +1,27 @@
+# Who may call. The static provider maps one credential to one principal. The credential VALUES are not
+# written here: each key names a secret resolved when the app starts (an environment variable by default),
+# so export ALICE_TOKEN and BOB_TOKEN before `python app.py` and send that value as the bearer token.
+identity:
+  provider:
+    type: static
+    static:
+      principals:
+        ALICE_TOKEN:
+          subject: alice
+          groups: [support]
+        BOB_TOKEN:
+          subject: bob
+          groups: [finance]
+
+# What each caller may do: OpenFGA decides, from tuples in a store. The store's id and its model's id are
+# not written here: seed.py creates the store and prints them as the environment variables
+# AK_AUTHORIZATION__OPENFGA__STORE_ID and AK_AUTHORIZATION__OPENFGA__AUTHORIZATION_MODEL_ID.
+authorization:
+  type: openfga
+  openfga:
+    api_url: http://localhost:8089
+    # The tool policy is Open Agent Kernel's, the same under every authorizer: `refund` is offered at the
+    # admin level only, and any other tool at read.
+    tools:
+      - agent: triage
+        tiers: {refund: admin}
