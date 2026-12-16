@@ -92,6 +92,7 @@ dependencies = [
 a2a = [
     { name = "a2a-sdk", extra = ["http-server"] },
     { name = "fastapi" },
+    { name = "python-multipart" },
     { name = "uvicorn" },
 ]
 adk = [
@@ -106,6 +107,7 @@ api = [
     { name = "fastapi" },
     { name = "gunicorn" },
     { name = "httpx" },
+    { name = "python-multipart" },
     { name = "uvicorn" },
 ]
 auth = [
@@ -392,6 +394,8 @@ requires-dist = [
     { name = "pytest-cov", marker = "extra == 'test'", specifier = ">=6.2.1,<8.0.0" },
     { name = "pytest-html", marker = "extra == 'test'", specifier = ">=4.1.1,<5.0.0" },
     { name = "pytest-order", marker = "extra == 'test'", specifier = ">=1.3.0,<2.0.0" },
+    { name = "python-multipart", marker = "extra == 'a2a'", specifier = ">=0.0.12,<0.1.0" },
+    { name = "python-multipart", marker = "extra == 'api'", specifier = ">=0.0.12,<0.1.0" },
     { name = "python-multipart", marker = "extra == 'multimodal'", specifier = ">=0.0.12,<0.1.0" },
     { name = "pyyaml", specifier = ">=6.0.2,<7.0.0" },
     { name = "redis", marker = "extra == 'redis'", specifier = ">=7.1.0,<9.0.0" },
