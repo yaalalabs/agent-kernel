@@ -237,7 +237,7 @@ is missing. A bring-your-own provider needs none of this — a dotted-path `type
 
 ### 5. Add the Config Block
 
-In `ak-py/src/agentkernel/core/config/sandbox.py`, add a `_Sandbox<Provider>Config` Pydantic model and
+In `ak-py/src/agentkernel/core/config/sandbox.py` (re-export a new model from `core/config/__init__.py`), add a `_Sandbox<Provider>Config` Pydantic model and
 wire it as an `Optional` field on **both** `_SandboxProfileConfig` and `_SandboxConfig` (the
 latter for single-backend sugar), mirroring `_SandboxDockerConfig`:
 

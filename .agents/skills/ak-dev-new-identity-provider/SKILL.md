@@ -121,7 +121,7 @@ constant time (`hmac.compare_digest`), and resolve any secret the provider needs
 
 ### 2. Configuration
 
-In `ak-py/src/agentkernel/core/config/identity.py`:
+In `ak-py/src/agentkernel/core/config/identity.py` (re-export a new model from `core/config/__init__.py`):
 
 - Reuse the shared fields of `_IdentityProviderConfig` (`issuer`, `audience`, `jwks_uri`,
   `algorithms`, `leeway`, `required_claims`, `claims`) before adding any. A provider whose issuer

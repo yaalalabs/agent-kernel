@@ -125,7 +125,7 @@ if key == "vault":
   from it instead of adding a per-provider path field. Region and credentials come from the SDK's
   own environment defaults (the `boto3.client("ssm")` precedent), not from new fields.
 - Only if the backend truly needs settings `prefix` can't express (e.g. a Vault address or mount),
-  add a `_Secret<Backend>Config` model under `_SecretProviderConfig` in `core/config/secret.py`, with
+  add a `_Secret<Backend>Config` model under `_SecretProviderConfig` in `core/config/secret.py` (re-export a new model from `core/config/__init__.py`), with
   `Field(description=...)` on every field. Update the `type` field's description to list the new
   short name.
 - There is no `enabled` flag: selecting the provider type is the opt-in.

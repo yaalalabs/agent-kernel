@@ -32,7 +32,7 @@ def reset_config():
 
 
 def test_schema_matches_snapshot():
-    assert _schema() == json.loads(SCHEMA_SNAPSHOT.read_text())
+    assert _schema() == json.loads(SCHEMA_SNAPSHOT.read_text()), "if intended, regenerate: cd ak-py && uv run python tests/test_config_layout.py"
 
 
 def test_every_frozen_name_still_importable():

@@ -1,4 +1,4 @@
-"""The ``authorization`` section: the static, Casbin, OpenFGA and AuthZEN authorizers and their mappings."""
+"""The ``authorization`` section: the tiered, static, Casbin, OpenFGA and AuthZEN authorizers and their mappings."""
 
 from typing import ClassVar
 
