@@ -6,9 +6,9 @@ from typing import Any, ClassVar, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .model import AccessLevel, AgentIdentitySpec, AgentSurface, ExecutionMode
-from .util.config_yaml_util import YamlBaseSettingsModified
-from .util.factory import AKConfigError
+from ..model import AccessLevel, AgentIdentitySpec, AgentSurface, ExecutionMode
+from ..util.config_yaml_util import YamlBaseSettingsModified
+from ..util.factory import AKConfigError
 
 
 def _get_ak_version() -> str:
@@ -2375,7 +2375,7 @@ class AKConfig(YamlBaseSettingsModified):
                     # re-enters get() and must see the instance
                     cls._instance = AKConfig()
                     try:
-                        from .logger import AKLogger
+                        from ..logger import AKLogger
 
                         AKLogger.configure_from_config()
                     except Exception:
