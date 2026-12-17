@@ -46,7 +46,7 @@ Read the committed changes since the merge base and the staged and unstaged chan
 a user would see:
 
 - public classes, functions, exports and import paths in `ak-py/src/agentkernel/`
-- `AKConfig` fields in `ak-py/src/agentkernel/core/config.py`: added, renamed, removed, changed
+- `AKConfig` fields in `ak-py/src/agentkernel/core/config/` (the package): added, renamed, removed, changed
   defaults; `AK_*` environment variables
 - REST/A2A/MCP/AG-UI request and response fields, status codes, CLI flags
 - optional-dependency extras and dependency bounds in `ak-py/pyproject.toml`

@@ -93,7 +93,7 @@ Rules learned from the shipped transports:
 
 ## Step 2: Configuration
 
-In `ak-py/src/agentkernel/core/config.py`:
+In `ak-py/src/agentkernel/core/config/execution.py` (re-export a new model from `core/config/__init__.py`):
 
 - Add a `_<Name>QueueConfig` model with the broker's connection and tuning fields (mirror
   `_NatsQueueConfig`; every field needs a real description, since they become user docs).

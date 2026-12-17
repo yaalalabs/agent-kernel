@@ -86,7 +86,7 @@ already receive survives to a frontend instead of being discarded at the text-on
   disabled for that agent, `AGUIRequestHandler._warn_if_unreadable` logs a warning naming the config
   key to set — the value is still stored on the session, just unreachable by any tool
 
-### Configuration (`_AGUIConfig` in `config.py`)
+### Configuration (`_AGUIConfig` in `core/config/surfaces.py`)
 
 ```yaml
 agui:

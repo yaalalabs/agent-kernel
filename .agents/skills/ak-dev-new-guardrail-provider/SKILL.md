@@ -211,14 +211,14 @@ provider you want addressable by a short name.
 
 ### 6. Add Configuration
 
-Update the guardrail config in `ak-py/src/agentkernel/core/config.py`:
+Update the guardrail config in `ak-py/src/agentkernel/core/config/observability.py`:
 
 The existing `_GuardrailParamConfig.type` is a free-form string (no regex pattern) described as
 "a built-in short name (openai, bedrock, walledai) or a dotted path to an InputGuardrail/OutputGuardrail
 subclass" — do not add a `pattern=` constraint back, since that would break the bring-your-own path.
 Its only fields are `enabled`, `type`, `pii`, `config_path`, `model`, `id`, and `version` — there is
 no `api_key` field. Secrets come from environment variables (e.g., Walled AI reads `WALLED_API_KEY`).
-If your provider needs new config fields, add them to `_GuardrailParamConfig` in `core/config.py`:
+If your provider needs new config fields, add them to `_GuardrailParamConfig` in `core/config/observability.py`:
 
 ```yaml
 # config.yaml

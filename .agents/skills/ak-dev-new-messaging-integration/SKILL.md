@@ -238,7 +238,7 @@ attributes and `WebhookRouteMatcher.for_integrations(...)` both read, and
 
 ### 8. Add Configuration
 
-Add a config section to `ak-py/src/agentkernel/core/config.py`, following the existing idiom (`Field` with empty-string defaults). Every platform block carries an `outbound_adapter` override:
+Add a config section to `ak-py/src/agentkernel/core/config/messaging.py`, with its field on `AKConfig` and a re-export in `core/config/__init__.py`, following the existing idiom (`Field` with empty-string defaults). Every platform block carries an `outbound_adapter` override:
 
 ```python
 class _<Platform>Config(BaseModel):
@@ -348,7 +348,7 @@ Then the features page: the **Messaging channels** capability under Connect in `
 - [ ] Registered in `IntegrationAdapterFactory._BUILTIN_NAMES` and `_builtin`
 - [ ] A `WebhookRoute` in `integration/adapter/routes.py::BUILTIN_WEBHOOK_ROUTES`, with the adapter's paths read from it
 - [ ] `missing_verification_settings()` overridden if `verify` skips its check for an unset secret
-- [ ] Configuration class in `config.py`, including `outbound_adapter`
+- [ ] Configuration class in `core/config/messaging.py`, including `outbound_adapter`, re-exported from `core/config/__init__.py`
 - [ ] Optional dependency group in `pyproject.toml`
 - [ ] Example in `examples/api/<platform>/` mounting through `IOHandler.run`
 - [ ] `IntegrationAdapterContract` subclass plus the per-platform test file

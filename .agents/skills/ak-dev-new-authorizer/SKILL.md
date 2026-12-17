@@ -257,7 +257,7 @@ policy. A bring-your-own authorizer may subclass `Authorizer` directly and decid
 
 ### 2. Configuration
 
-In `ak-py/src/agentkernel/core/config.py`:
+In `ak-py/src/agentkernel/core/config/authorization.py` (re-export a new model from `core/config/__init__.py`):
 
 - Add a `_<Name>AuthorizerConfig(_EngineAuthorizerConfig)` (which brings `tools`, `mapping` and the
   refusal of the two deciding tools together) with the engine's settings, every field with a real
@@ -393,7 +393,7 @@ dependency with.
 - [ ] `identity/authz/<name>.py`: an `EngineAuthorizer` with `name`, `_allowed` (and `_allowed_many` for a batch API) and nothing of the level walk, the subjects or the tags re-implemented; `require_typed` called when names are split; a native `visible_agents` equals the walk and `capabilities` says so
 - [ ] `from_config` builds from the block; the constructor raises `AKConfigError` on unusable settings; no client bound to an event loop
 - [ ] `validate` raises for what cannot work for a hosted agent and returns findings for what matches nothing yet
-- [ ] Config: `_<Name>AuthorizerConfig(_EngineAuthorizerConfig)` and its field on `_AuthorizationConfig`, `_check_authorizer_settings` and the `type` description updated (`core/config.py`)
+- [ ] Config: `_<Name>AuthorizerConfig(_EngineAuthorizerConfig)` and its field on `_AuthorizationConfig`, `_check_authorizer_settings` and the `type` description updated (`core/config/authorization.py`)
 - [ ] Factory branch behind `require_extra(...)`, name moved from `_RESERVED_ENGINES` to `_BUILTIN_AUTHORIZERS`, lazy export in `identity/__init__.py`
 - [ ] `AuthorizerContract` twice on a fake engine loaded through `policy_rows` (OAK's names, and every name remapped), `EngineToolContract`, backend-specific tests (each `AuthorizerError`), factory and config tests
 - [ ] For an engine that is a service: the fake refuses what the service refuses, and `...Live` classes run the contracts against a real one behind an `AK_TEST_<ENGINE>_URL` variable

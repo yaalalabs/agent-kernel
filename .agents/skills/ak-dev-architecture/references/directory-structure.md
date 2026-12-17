@@ -9,7 +9,10 @@ ak-py/src/agentkernel/
 │   ├── module.py            # Module
 │   ├── runtime.py           # Runtime, GlobalRuntime
 │   ├── service.py           # AgentService
-│   ├── config.py            # AKConfig
+│   ├── config/              # AKConfig (__init__.py) and one module per section, re-exported from __init__.py
+│   │   ├── backends.py      # Shared Redis/Valkey/DynamoDB/CosmosDB/Firestore models the store models subclass
+│   │   ├── session.py, surfaces.py, messaging.py, multimodal.py, thread.py, schedule.py, okf.py
+│   │   └── observability.py, execution.py, sandbox.py, secret.py, identity.py, authorization.py, registry.py
 │   ├── model.py             # Request/Reply models
 │   ├── tool.py              # ToolContext, ToolBuilder
 │   ├── hooks.py             # PreHook, PostHook

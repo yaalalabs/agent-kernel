@@ -68,7 +68,7 @@ from a mocked `AKConfig`; tests of the manager itself reset it in their own fixt
   `seed`; `reads_environment` flag). Not re-exported from `agentkernel.secret` so the package stays
   pytest-free.
 
-### Configuration (`_SecretConfig` in `config.py`)
+### Configuration (`_SecretConfig` in `core/config/secret.py`)
 
 ```yaml
 secret:

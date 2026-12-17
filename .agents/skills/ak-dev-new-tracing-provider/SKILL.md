@@ -314,7 +314,7 @@ addressable by a short name.
 
 ### 8. Add Configuration
 
-The existing `_TraceConfig.type` in `config.py` is a free-form string (no regex pattern) described
+The existing `_TraceConfig.type` in `core/config/observability.py` is a free-form string (no regex pattern) described
 as "a built-in short name (langfuse, openllmetry, logfire, cloudwatch) or a dotted path to a BaseTrace subclass" — do
 not add a `pattern=` constraint, since that would break the bring-your-own path. Your provider
 needs to respond to `type: "<provider>"`:
