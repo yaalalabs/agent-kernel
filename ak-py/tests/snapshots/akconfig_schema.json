@@ -1,0 +1,5405 @@
+{
+  "$defs": {
+    "AccessLevel": {
+      "description": "The capability tier a principal drives an agent at: ``read`` < ``write`` < ``admin``.\n\nLevels are cumulative, so a principal granted ``write`` may use every tool tiered ``read`` or\n``write``. The order is defined over the three members only: comparing a level with a plain\nstring is refused rather than falling back to alphabetical order, which would put ``admin``\nbelow ``read``.",
+      "enum": [
+        "read",
+        "write",
+        "admin"
+      ],
+      "title": "AccessLevel",
+      "type": "string"
+    },
+    "AgentIdentitySpec": {
+      "description": "How an agent identifies itself when it acts as a principal.\n\nsubject: str | None : the agent's own subject; defaults to the descriptor id at build time\nclient_id, client_secret_key: str | None : the client credential the agent exchanges tokens\n    with, the secret named by key and resolved through the secret capability",
+      "properties": {
+        "client_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Client Id"
+        },
+        "client_secret_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Client Secret Key"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subject"
+        }
+      },
+      "title": "AgentIdentitySpec",
+      "type": "object"
+    },
+    "ExecutionMode": {
+      "description": "How a request is invoked, which fixes both the transport its reply travels on and how much\nof the reply each message carries.\n\nThe mode is a process-level configuration value (``execution.mode``), read wherever a\ncomponent must branch on it; it is never carried on a request.\n\n- ``REST``: over REST, one JSON reply the caller waits for.\n- ``REST_STREAMING``: over REST as SSE, one message per chunk.\n- ``REST_POLLING``: over REST, submit then poll for the one stored reply.\n- ``WEBSOCKET``: over WebSocket, one message with the whole reply.\n- ``WEBSOCKET_STREAMING``: over WebSocket, one message per chunk.\n- ``REALTIME``: a persistent model socket (voice) through an integration gateway.\n\nOne name per working combination: the pairs no transport can deliver (polling a stream, a\nrealtime call that does not stream) have no name, so they cannot be configured.",
+      "enum": [
+        "rest",
+        "rest_streaming",
+        "rest_polling",
+        "websocket",
+        "websocket_streaming",
+        "realtime"
+      ],
+      "title": "ExecutionMode",
+      "type": "string"
+    },
+    "_A2AConfig": {
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "Enable A2A",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "task_store_type": {
+          "default": "in_memory",
+          "pattern": "^(in_memory|redis)$",
+          "title": "Task Store Type",
+          "type": "string"
+        },
+        "url": {
+          "default": "http://localhost:8000/a2a",
+          "description": "A2A URL",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "title": "_A2AConfig",
+      "type": "object"
+    },
+    "_A2UIConfig": {
+      "description": "Scopes the A2UI labelling capability. Two keys, because the capability does two things:\ndecide whether to run at all, and decide which agents it runs for.",
+      "properties": {
+        "agents": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent names whose JSON replies are labelled as A2UI; omitted = all agents",
+          "title": "Agents"
+        },
+        "enabled": {
+          "default": false,
+          "description": "Enable the A2UI capability; when False no hook runs and no reply is labelled",
+          "title": "Enabled",
+          "type": "boolean"
+        }
+      },
+      "title": "_A2UIConfig",
+      "type": "object"
+    },
+    "_AGUIClientContextConfig": {
+      "description": "Opt-in for the read-only AG-UI client-context tools (forwarded props and context).",
+      "properties": {
+        "agents": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent names the tools attach to; omitted = all agents",
+          "title": "Agents"
+        },
+        "enabled": {
+          "default": false,
+          "description": "Expose the read-only AG-UI client-context tools (forwarded props and context) to agents",
+          "title": "Enabled",
+          "type": "boolean"
+        }
+      },
+      "title": "_AGUIClientContextConfig",
+      "type": "object"
+    },
+    "_AGUIConfig": {
+      "description": "Parameterizes a mounted AGUIRequestHandler. Mounting the handler is what enables AG-UI;\nthis block never switches the surface on. The two nested blocks do switch on agent-facing tools.",
+      "properties": {
+        "client_context": {
+          "$ref": "#/$defs/_AGUIClientContextConfig"
+        },
+        "default_agent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent served on the bare prefix route",
+          "title": "Default Agent"
+        },
+        "prefix": {
+          "default": "/agui",
+          "description": "Route prefix for the AG-UI surface",
+          "title": "Prefix",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/_AGUIStateConfig"
+        }
+      },
+      "title": "_AGUIConfig",
+      "type": "object"
+    },
+    "_AGUIStateConfig": {
+      "description": "Opt-in for the AG-UI shared-state tools (`get_agui_state` / `update_agui_state`).",
+      "properties": {
+        "agents": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent names the tools attach to; omitted = all agents",
+          "title": "Agents"
+        },
+        "enabled": {
+          "default": false,
+          "description": "Expose the AG-UI state tools to agents",
+          "title": "Enabled",
+          "type": "boolean"
+        }
+      },
+      "title": "_AGUIStateConfig",
+      "type": "object"
+    },
+    "_APIConfig": {
+      "properties": {
+        "custom_router_prefix": {
+          "default": "/custom",
+          "description": "Custom router prefix",
+          "title": "Custom Router Prefix",
+          "type": "string"
+        },
+        "enabled_routes": {
+          "$ref": "#/$defs/_RoutesConfig",
+          "description": "API route flags"
+        },
+        "host": {
+          "default": "0.0.0.0",
+          "description": "API host",
+          "title": "Host",
+          "type": "string"
+        },
+        "max_file_size": {
+          "default": 10485760,
+          "description": "Maximum file size in bytes (default: 10 MB)",
+          "title": "Max File Size",
+          "type": "integer"
+        },
+        "port": {
+          "default": 8000,
+          "description": "API port",
+          "title": "Port",
+          "type": "integer"
+        }
+      },
+      "title": "_APIConfig",
+      "type": "object"
+    },
+    "_AuthZENAuthorizerConfig": {
+      "additionalProperties": false,
+      "description": "Settings of the `authzen` authorizer: the decision point it asks, and the names that decision point's policy uses (#603, spec 10.5).",
+      "properties": {
+        "batch_size": {
+          "default": 50,
+          "description": "The most evaluations one request carries. A decision that needs more (a catalog listing over many agents) is asked in several requests. A decision point limits a request in its own way, which nothing here can read",
+          "minimum": 1,
+          "title": "Batch Size",
+          "type": "integer"
+        },
+        "mapping": {
+          "$ref": "#/$defs/_AuthorizerMappingConfig",
+          "description": "The names the engine knows subjects, resources, levels and tools by"
+        },
+        "pdp_url": {
+          "description": "Base address of the policy decision point, such as https://pdp.internal: the Authorization API 1.0 is asked under it, at /access/v1/evaluation and /access/v1/evaluations",
+          "title": "Pdp Url",
+          "type": "string"
+        },
+        "subject_properties": {
+          "$ref": "#/$defs/_AuthZENSubjectPropertiesConfig",
+          "description": "The name each fact about the caller is sent under, as a property of the subject; null leaves a fact out"
+        },
+        "timeout": {
+          "default": 5.0,
+          "description": "Seconds to wait for the decision point to answer one request",
+          "exclusiveMinimum": 0,
+          "title": "Timeout",
+          "type": "number"
+        },
+        "token_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Name of the secret holding the token sent with each request as a bearer token, resolved through SecretManager (the environment, then the configured secret provider). Omitted, no token is sent",
+          "title": "Token Key"
+        },
+        "tools": {
+          "description": "The tool policy, one entry per agent: tiers, an allow-list and a deny list",
+          "items": {
+            "$ref": "#/$defs/_ToolPolicyConfig"
+          },
+          "title": "Tools",
+          "type": "array"
+        }
+      },
+      "required": [
+        "pdp_url"
+      ],
+      "title": "_AuthZENAuthorizerConfig",
+      "type": "object"
+    },
+    "_AuthZENSubjectPropertiesConfig": {
+      "additionalProperties": false,
+      "description": "The name each fact about a caller is sent under, as a property of an AuthZEN subject (#603, spec 10.5).\n\nA decision point decides on attributes, and its policy has names of its own for them (Cerbos reads a\ncaller's roles from ``cerbos.roles``). The defaults are the facts' own names. Null leaves a fact out. New\nfields because the names are facts about an external system: nothing already configured can stand in for\nthem. Unknown keys are refused: a misspelt fact would keep its default name without a word.",
+      "properties": {
+        "anonymous": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "anonymous",
+          "description": "The property saying whether nothing authenticated the caller, a boolean. Null never sends it",
+          "title": "Anonymous"
+        },
+        "groups": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "groups",
+          "description": "The property holding the groups the caller is in, as its provider reported them. Null never sends it",
+          "title": "Groups"
+        },
+        "namespace": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "namespace",
+          "description": "The property holding the scope the caller's subject is unique within (an OIDC issuer, a Slack team id). Left out for an anonymous caller, which has none. Null never sends it",
+          "title": "Namespace"
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "provider",
+          "description": "The property holding the identity provider that vouched for the caller, such as oidc or messaging:slack. Null never sends it",
+          "title": "Provider"
+        },
+        "roles": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "roles",
+          "description": "The property holding the roles the configured role mapper gave the caller. Null never sends it",
+          "title": "Roles"
+        },
+        "subjects": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "subjects",
+          "description": "The property holding every name the caller goes by, in the names of the mapping (user:alice, group:support, ...): what a policy written like static grants matches on. Null never sends it",
+          "title": "Subjects"
+        }
+      },
+      "title": "_AuthZENSubjectPropertiesConfig",
+      "type": "object"
+    },
+    "_AuthorizationConfig": {
+      "additionalProperties": true,
+      "description": "Authorization capability: which authorizer decides, and each built-in backend's settings. Presence enables it.\n\nA built-in backend keeps its settings in a section named after it (``static``, ``casbin``, ``openfga``, ``authzen``),\nand the block refuses any other key for one: a policy written beside ``type``, or under a misspelt section, would be\ndropped without a word. A bring-your-own authorizer (a dotted-path type) reads the settings of its own\nfrom ``model_extra``, and owns its policy.",
+      "properties": {
+        "authzen": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_AuthZENAuthorizerConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Settings of the authzen authorizer: the decision point it asks, its tool policy and the names the decision point's policy uses"
+        },
+        "casbin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_CasbinAuthorizerConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Settings of the casbin authorizer: its model and policy files, its tool policy and the names its policy uses"
+        },
+        "openfga": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_OpenFGAAuthorizerConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Settings of the openfga authorizer: the store it asks, its tool policy and the names the store's model uses"
+        },
+        "static": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_StaticAuthorizerConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Settings of the static authorizer: its grants and tool policy"
+        },
+        "type": {
+          "default": "static",
+          "description": "Authorizer: static, casbin, openfga, authzen, or a dotted path to an Authorizer subclass. cedar is a reserved name, not shipped yet",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "_AuthorizationConfig",
+      "type": "object"
+    },
+    "_AuthorizerMappingConfig": {
+      "additionalProperties": false,
+      "description": "The names a policy engine knows subjects, resources, levels and tools by (#603, spec 10.2a).\n\nThe defaults are Open Agent Kernel's own, so an engine loaded with a policy written for OAK needs no mapping.\nNew fields because the names are facts about an external system: nothing already configured can stand in\nfor them. Their reader is ``AuthorizerMapping``.",
+      "properties": {
+        "levels": {
+          "$ref": "#/$defs/_LevelMappingConfig",
+          "description": "What the engine calls the read, write and admin levels"
+        },
+        "resource": {
+          "$ref": "#/$defs/_ResourceMappingConfig",
+          "description": "How the engine names an agent and a tag"
+        },
+        "subject": {
+          "$ref": "#/$defs/_SubjectMappingConfig",
+          "description": "How the engine names who is asking"
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_ToolMappingConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Present, the engine decides each tool call itself and is asked about a tool under these names. Absent, the engine answers levels and the section's tools policy decides tools"
+        }
+      },
+      "title": "_AuthorizerMappingConfig",
+      "type": "object"
+    },
+    "_CasbinAuthorizerConfig": {
+      "additionalProperties": false,
+      "description": "Settings of the `casbin` authorizer: a Casbin model and policy file, read once when the process starts (#603, spec 10.3).",
+      "properties": {
+        "mapping": {
+          "$ref": "#/$defs/_AuthorizerMappingConfig",
+          "description": "The names the engine knows subjects, resources, levels and tools by"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a Casbin model file, for a policy with rules of its own shape; its request must be (subject, resource, action). Omitted, the model Open Agent Kernel packages: `p, <subject>, <resource>, <action>` rules, and `g, <subject>, <subject>` to give one subject what another holds",
+          "title": "Model"
+        },
+        "policy": {
+          "description": "Path to the Casbin policy file (CSV rules), read once at startup. A relative path is read from the working directory",
+          "title": "Policy",
+          "type": "string"
+        },
+        "tools": {
+          "description": "The tool policy, one entry per agent: tiers, an allow-list and a deny list",
+          "items": {
+            "$ref": "#/$defs/_ToolPolicyConfig"
+          },
+          "title": "Tools",
+          "type": "array"
+        }
+      },
+      "required": [
+        "policy"
+      ],
+      "title": "_CasbinAuthorizerConfig",
+      "type": "object"
+    },
+    "_ClaimPathsConfig": {
+      "description": "Where the OIDC-family providers read the subject and the groups in a validated token.",
+      "properties": {
+        "groups": {
+          "default": "groups",
+          "description": "Claim path of the group list: a claim name, dotted segments into a nested claim (realm_access.roles), or a namespaced name containing dots such as Auth0's https://acme.com/roles, tried whole first; a missing claim yields no groups",
+          "title": "Groups",
+          "type": "string"
+        },
+        "subject": {
+          "default": "sub",
+          "description": "Claim path of the subject (a claim name, or dotted segments into a nested claim); a token without it is refused",
+          "title": "Subject",
+          "type": "string"
+        }
+      },
+      "title": "_ClaimPathsConfig",
+      "type": "object"
+    },
+    "_CognitoProviderConfig": {
+      "description": "Settings of the `cognito` provider.",
+      "properties": {
+        "region": {
+          "description": "AWS region of the user pool, e.g. eu-west-1",
+          "title": "Region",
+          "type": "string"
+        },
+        "token_use": {
+          "default": "access",
+          "description": "Required token_use claim: access or id",
+          "enum": [
+            "access",
+            "id"
+          ],
+          "title": "Token Use",
+          "type": "string"
+        },
+        "user_pool_id": {
+          "description": "Cognito user pool id; the issuer is derived from region and pool",
+          "title": "User Pool Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "region",
+        "user_pool_id"
+      ],
+      "title": "_CognitoProviderConfig",
+      "type": "object"
+    },
+    "_CosmosDBConfig": {
+      "properties": {
+        "connection_string": {
+          "description": "Cosmos DB connection string. Can be found in Azure Portal under Keys section",
+          "title": "Connection String",
+          "type": "string"
+        },
+        "table_name": {
+          "description": "Cosmos DB table name for session storage. Table uses PartitionKey (session_id) and RowKey (key)",
+          "title": "Table Name",
+          "type": "string"
+        },
+        "ttl": {
+          "default": 604800,
+          "description": "Session TTL in seconds (0 disables). Used for manual TTL management in Cosmos DB Table API.",
+          "title": "Ttl",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "connection_string",
+        "table_name"
+      ],
+      "title": "_CosmosDBConfig",
+      "type": "object"
+    },
+    "_CredentialDynamoDBConfig": {
+      "properties": {
+        "table_name": {
+          "default": "ak-credentials",
+          "description": "DynamoDB table name for the credential store. Table should have a partition key named 'credential_key' (S), no sort key, and TTL enabled on the 'expiry_time' attribute",
+          "title": "Table Name",
+          "type": "string"
+        },
+        "ttl": {
+          "default": 0,
+          "description": "Not supported for the credential store: each entry expires with its token. Must stay 0",
+          "title": "Ttl",
+          "type": "integer"
+        }
+      },
+      "title": "_CredentialDynamoDBConfig",
+      "type": "object"
+    },
+    "_CredentialRedisConfig": {
+      "properties": {
+        "prefix": {
+          "default": "ak:cred:",
+          "description": "Key prefix for Redis credential storage",
+          "title": "Prefix",
+          "type": "string"
+        },
+        "ttl": {
+          "default": 0,
+          "description": "Not supported for the credential store: each entry expires with its token. Must stay 0",
+          "title": "Ttl",
+          "type": "integer"
+        },
+        "url": {
+          "default": "redis://localhost:6379",
+          "description": "Redis connection URL. Use rediss:// for SSL",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "title": "_CredentialRedisConfig",
+      "type": "object"
+    },
+    "_CredentialStoreConfig": {
+      "additionalProperties": true,
+      "description": "Where credentials are kept between the surface that receives them and the run that uses them.",
+      "properties": {
+        "dynamodb": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_CredentialDynamoDBConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "redis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_CredentialRedisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "type": {
+          "default": "in_memory",
+          "description": "Credential store backend: a built-in short name (in_memory, redis, valkey, dynamodb) or a dotted path to a CredentialStore subclass",
+          "title": "Type",
+          "type": "string"
+        },
+        "valkey": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_CredentialValkeyConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "_CredentialStoreConfig",
+      "type": "object"
+    },
+    "_CredentialValkeyConfig": {
+      "properties": {
+        "prefix": {
+          "default": "ak:cred:",
+          "description": "Key prefix for Valkey credential storage",
+          "title": "Prefix",
+          "type": "string"
+        },
+        "ttl": {
+          "default": 0,
+          "description": "Not supported for the credential store: each entry expires with its token. Must stay 0",
+          "title": "Ttl",
+          "type": "integer"
+        },
+        "url": {
+          "default": "valkey://localhost:6379",
+          "description": "Valkey connection URL. Use valkeys:// for SSL",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "title": "_CredentialValkeyConfig",
+      "type": "object"
+    },
+    "_CredentialsConfig": {
+      "additionalProperties": false,
+      "description": "Credentials capability: the inbound credential of a run, kept encrypted for the run's tools. Presence enables it.\n\nUnknown keys are refused: a misspelt ``encryption_key`` silently ignored would keep credentials in plaintext.",
+      "properties": {
+        "encryption_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Secret key name (resolved through the secret capability) of the base64url-encoded 32-byte AES-GCM key credentials are encrypted with. Required by every store but in_memory",
+          "title": "Encryption Key"
+        },
+        "exchangers": {
+          "description": "Token exchangers, one per downstream audience",
+          "items": {
+            "$ref": "#/$defs/_ExchangerConfig"
+          },
+          "title": "Exchangers",
+          "type": "array"
+        },
+        "inbound_ttl": {
+          "default": 300,
+          "description": "Seconds an inbound credential is kept for its run, at most; one that expires sooner is kept until it expires",
+          "exclusiveMinimum": 0,
+          "title": "Inbound Ttl",
+          "type": "integer"
+        },
+        "store": {
+          "$ref": "#/$defs/_CredentialStoreConfig",
+          "description": "Where credentials are kept"
+        }
+      },
+      "title": "_CredentialsConfig",
+      "type": "object"
+    },
+    "_DynamoDBConfig": {
+      "properties": {
+        "table_name": {
+          "description": "DynamoDB table name for session storage. Table should have a partition key named 'session_id' and a sort key named 'key'",
+          "title": "Table Name",
+          "type": "string"
+        },
+        "ttl": {
+          "default": 604800,
+          "description": "DynamoDB item TTL in seconds (0 disables). Used to compute UNIX epoch 'expiry_time' attribute written per item.",
+          "title": "Ttl",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "table_name"
+      ],
+      "title": "_DynamoDBConfig",
+      "type": "object"
+    },
+    "_EntraProviderConfig": {
+      "description": "Settings of the `entra` provider.",
+      "properties": {
+        "tenant_id": {
+          "description": "Entra ID tenant; the issuer is derived from it and the tid claim must match",
+          "title": "Tenant Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tenant_id"
+      ],
+      "title": "_EntraProviderConfig",
+      "type": "object"
+    },
+    "_ExchangerConfig": {
+      "additionalProperties": true,
+      "description": "One token exchanger: how the inbound credential becomes a token for one downstream audience.",
+      "properties": {
+        "audience": {
+          "description": "The downstream audience this exchanger issues tokens for, matched exactly",
+          "title": "Audience",
+          "type": "string"
+        },
+        "rfc8693": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_RFC8693ExchangerConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Settings of an rfc8693 exchanger: its token endpoint and its default client. Required by that type, refused by any other"
+        },
+        "scopes": {
+          "description": "Scopes requested for the audience when a tool names none",
+          "items": {
+            "type": "string"
+          },
+          "title": "Scopes",
+          "type": "array"
+        },
+        "type": {
+          "default": "passthrough",
+          "description": "Exchanger: passthrough (forwards the inbound token unchanged; development only), rfc8693 (OAuth 2.0 Token Exchange at a token endpoint, made as the run's agent), or a dotted path to a TokenExchanger subclass",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "audience"
+      ],
+      "title": "_ExchangerConfig",
+      "type": "object"
+    },
+    "_ExecutionBrokerConfig": {
+      "properties": {
+        "flavor": {
+          "default": "thread",
+          "description": "Broker flavor: 'embedded' | 'thread' (in-process) | 'queue' (transport-backed, #503) | a dotted path to an ExecutionBroker subclass",
+          "title": "Flavor",
+          "type": "string"
+        },
+        "inline_payload_max_bytes": {
+          "default": 131072,
+          "description": "On the 'queue' flavor: requests larger than this are rejected at submit, and result output beyond it is truncated with a notice",
+          "title": "Inline Payload Max Bytes",
+          "type": "integer"
+        },
+        "queue": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_QueuesConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Sandbox broker queues for the 'queue' flavor; reuses the execution.queues shape (input carries execution requests to the worker, output carries completions back to the response store)"
+        },
+        "response_store": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_ResponseStoreConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Response storage for the 'queue' flavor (required by it); reuses the execution response store model. Its ttl fields are overridden by response_ttl, and retry_count/delay are unused (queue-flavor waits are deadline-driven)"
+        },
+        "response_ttl": {
+          "default": 86400,
+          "description": "TTL in seconds for stored task completions and broker-side session-inventory records",
+          "title": "Response Ttl",
+          "type": "integer"
+        },
+        "sweep_interval": {
+          "default": 300,
+          "description": "Interval in seconds between broker-side idle-session sweeps",
+          "title": "Sweep Interval",
+          "type": "integer"
+        },
+        "wait_poll_interval": {
+          "default": 0.5,
+          "description": "Seconds between response-store polls while a 'queue'-flavor caller waits synchronously",
+          "title": "Wait Poll Interval",
+          "type": "number"
+        },
+        "wait_timeout": {
+          "default": 60.0,
+          "description": "Max seconds a synchronous wait blocks before promotion to a task (0 = always promote); on the 'queue' flavor this also bounds waits submitted without an explicit wait",
+          "title": "Wait Timeout",
+          "type": "number"
+        },
+        "worker_timeout_ceiling": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Max effective execution timeout (s) the provisioned worker supports; terraform output \u2014 840 in serverless mode, null in server_based. None = no ceiling.",
+          "title": "Worker Timeout Ceiling"
+        }
+      },
+      "title": "_ExecutionBrokerConfig",
+      "type": "object"
+    },
+    "_ExecutionConfig": {
+      "properties": {
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExecutionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Invocation mode, one name per working reply mode: rest (REST, wait for one JSON reply), rest_streaming (REST, SSE chunks), rest_polling (REST, submit then poll), websocket (one WebSocket message per reply), websocket_streaming (one WebSocket message per chunk), realtime (persistent realtime sockets, e.g. the LiveKit voice edge). Unset runs as rest."
+        },
+        "queues": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_QueuesConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Queue transport and queue settings for queue-based execution"
+        },
+        "realtime": {
+          "$ref": "#/$defs/_RealtimeConfig",
+          "description": "Realtime execution playback pacing (used only when execution.mode is realtime)"
+        },
+        "response_store": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_ResponseStoreConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Response storage for the queue-backed REST modes (rest, rest_streaming, rest_polling); the websocket modes push replies and do not use it"
+        }
+      },
+      "title": "_ExecutionConfig",
+      "type": "object"
+    },
+    "_FirebaseProviderConfig": {
+      "description": "Settings of the `firebase` provider.",
+      "properties": {
+        "project_id": {
+          "description": "Firebase project id; the issuer and audience are derived from it",
+          "title": "Project Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id"
+      ],
+      "title": "_FirebaseProviderConfig",
+      "type": "object"
+    },
+    "_FirestoreConfig": {
+      "properties": {
+        "collection_name": {
+          "default": "ak_sessions",
+          "description": "Firestore collection name for session storage. Each document ID is a session_id.",
+          "title": "Collection Name",
+          "type": "string"
+        },
+        "database_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Firestore database ID. If null, defaults to '(default)' database for backward compatibility.",
+          "title": "Database Id"
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "GCP project ID. If null, inferred from Application Default Credentials.",
+          "title": "Project Id"
+        },
+        "ttl": {
+          "default": 604800,
+          "description": "Session TTL in seconds (0 disables). Sets an 'expiry_time' field on each document. Requires a Firestore TTL policy configured on the collection pointing to 'expiry_time'.",
+          "title": "Ttl",
+          "type": "integer"
+        }
+      },
+      "title": "_FirestoreConfig",
+      "type": "object"
+    },
+    "_GmailConfig": {
+      "properties": {
+        "agent": {
+          "default": "",
+          "description": "Default agent to use for Gmail",
+          "title": "Agent",
+          "type": "string"
+        },
+        "client_id": {
+          "default": "",
+          "description": "Gmail OAuth2 client ID. When empty, resolved through SecretManager under client_id_key (the environment, then the configured secret provider)",
+          "title": "Client Id",
+          "type": "string"
+        },
+        "client_id_key": {
+          "default": "AK_GMAIL__CLIENT_ID",
+          "description": "Secret key (an environment-variable-style name) holding the Gmail OAuth2 client ID when client_id is empty, resolved through SecretManager: the environment first, then the configured secret provider",
+          "title": "Client Id Key",
+          "type": "string"
+        },
+        "client_secret": {
+          "default": "",
+          "description": "Gmail OAuth2 client secret. When empty, resolved through SecretManager under client_secret_key (the environment, then the configured secret provider)",
+          "title": "Client Secret",
+          "type": "string"
+        },
+        "client_secret_key": {
+          "default": "AK_GMAIL__CLIENT_SECRET",
+          "description": "Secret key (an environment-variable-style name) holding the Gmail OAuth2 client secret when client_secret is empty, resolved through SecretManager: the environment first, then the configured secret provider",
+          "title": "Client Secret Key",
+          "type": "string"
+        },
+        "label_filter": {
+          "default": "INBOX",
+          "description": "Gmail label to monitor (e.g., INBOX, UNREAD)",
+          "title": "Label Filter",
+          "type": "string"
+        },
+        "outbound_adapter": {
+          "default": "",
+          "description": "Dotted path to an OutboundAdapter subclass replacing the built-in Gmail outbound adapter",
+          "title": "Outbound Adapter",
+          "type": "string"
+        },
+        "poll_interval": {
+          "default": 30,
+          "description": "Email polling interval in seconds",
+          "title": "Poll Interval",
+          "type": "integer"
+        },
+        "token_file": {
+          "default": "token.pickle",
+          "description": "Path to store OAuth2 token",
+          "title": "Token File",
+          "type": "string"
+        }
+      },
+      "title": "_GmailConfig",
+      "type": "object"
+    },
+    "_GrantConfig": {
+      "additionalProperties": false,
+      "description": "One grant of the static authorizer: every subject it names holds ``level`` on every agent it names.\n\nUnknown keys are refused: ``agent:`` written for ``agents:`` has to fail where it is written.",
+      "properties": {
+        "agents": {
+          "description": "The agents the grant applies to, one entry or a list: an agent id, '*' (every agent), or 'tag:<name>' (the agents carrying the tag)",
+          "items": {
+            "type": "string"
+          },
+          "title": "Agents",
+          "type": "array"
+        },
+        "level": {
+          "$ref": "#/$defs/AccessLevel",
+          "description": "The access level granted: read, write or admin. A principal holds the highest level its grants give"
+        },
+        "subjects": {
+          "description": "Who the grant applies to, one entry or a list: '*' (everyone, anonymous callers included), 'authenticated', 'user:<subject>', 'group:<name>', 'role:<name>', or 'provider:<name>' (a name ending in ':' matches by prefix, so 'provider:messaging:' is every messaging sender)",
+          "items": {
+            "type": "string"
+          },
+          "title": "Subjects",
+          "type": "array"
+        }
+      },
+      "required": [
+        "subjects",
+        "agents",
+        "level"
+      ],
+      "title": "_GrantConfig",
+      "type": "object"
+    },
+    "_GuardrailConfig": {
+      "properties": {
+        "input": {
+          "$ref": "#/$defs/_GuardrailParamConfig",
+          "description": "Input Guardrail configuration"
+        },
+        "output": {
+          "$ref": "#/$defs/_GuardrailParamConfig",
+          "description": "Output Guardrail configuration"
+        }
+      },
+      "title": "_GuardrailConfig",
+      "type": "object"
+    },
+    "_GuardrailParamConfig": {
+      "properties": {
+        "config_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to guardrail configuration file (OpenAI only)",
+          "title": "Config Path"
+        },
+        "enabled": {
+          "default": false,
+          "description": "Enable Guardrail",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "AWS Bedrock guardrail ID (Bedrock only)",
+          "title": "Id"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "gpt-6-luna",
+          "description": "Not used by the built-in OpenAI guardrail, whose checks take their models from the config_path file; left for custom guardrails",
+          "title": "Model"
+        },
+        "pii": {
+          "default": true,
+          "description": "Enable PII redaction/unmasking (WalledAI only)",
+          "title": "Pii",
+          "type": "boolean"
+        },
+        "type": {
+          "default": "openai",
+          "description": "Guardrail backend: a built-in short name (openai, bedrock, walledai) or a dotted path to an InputGuardrail/OutputGuardrail subclass",
+          "title": "Type",
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "DRAFT",
+          "description": "AWS Bedrock guardrail version (Bedrock only)",
+          "title": "Version"
+        }
+      },
+      "title": "_GuardrailParamConfig",
+      "type": "object"
+    },
+    "_IdentityConfig": {
+      "description": "Identity capability: the provider that authenticates callers and the role mapper. Presence enables it.",
+      "properties": {
+        "credentials": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_CredentialsConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Keeps the inbound credential of a run, encrypted, for the run's tools; absent keeps none"
+        },
+        "provider": {
+          "$ref": "#/$defs/_IdentityProviderConfig",
+          "description": "The identity provider and its settings"
+        },
+        "role_mapper": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_RoleMapperConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Derives Principal.roles from the provider's facts; absent means no roles"
+        }
+      },
+      "title": "_IdentityConfig",
+      "type": "object"
+    },
+    "_IdentityProviderConfig": {
+      "additionalProperties": true,
+      "description": "Which identity provider authenticates inbound credentials, and its settings.",
+      "properties": {
+        "algorithms": {
+          "description": "Allowed signing algorithms; symmetric ones are refused",
+          "items": {
+            "type": "string"
+          },
+          "title": "Algorithms",
+          "type": "array"
+        },
+        "audience": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Audience a token must carry; required by oidc",
+          "title": "Audience"
+        },
+        "claims": {
+          "$ref": "#/$defs/_ClaimPathsConfig",
+          "description": "Claim paths of the subject and the groups"
+        },
+        "cognito": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_CognitoProviderConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Settings of the cognito provider"
+        },
+        "entra": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_EntraProviderConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Settings of the entra provider"
+        },
+        "firebase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_FirebaseProviderConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Settings of the firebase provider"
+        },
+        "issuer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "OIDC issuer URL; required by oidc, derived by the other built-ins",
+          "title": "Issuer"
+        },
+        "jwks_uri": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "JWK set URL; omitted, it is discovered from the issuer",
+          "title": "Jwks Uri"
+        },
+        "leeway": {
+          "default": 30,
+          "description": "Clock skew in seconds tolerated on exp and nbf",
+          "minimum": 0,
+          "title": "Leeway",
+          "type": "integer"
+        },
+        "required_claims": {
+          "description": "Claims a token must carry beyond the standard set",
+          "items": {
+            "type": "string"
+          },
+          "title": "Required Claims",
+          "type": "array"
+        },
+        "static": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_StaticProviderConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Settings of the static provider"
+        },
+        "type": {
+          "default": "oidc",
+          "description": "Identity provider: oidc, cognito, entra, firebase, static, or a dotted path to an IdentityProvider subclass",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "_IdentityProviderConfig",
+      "type": "object"
+    },
+    "_InMemoryQueueConfig": {
+      "properties": {
+        "ack_wait": {
+          "default": 300.0,
+          "description": "Seconds an unacknowledged in-memory message stays invisible before redelivery. Redelivery rescues stuck worker threads; keep this above your longest expected agent run or a slow run will be executed again.",
+          "title": "Ack Wait",
+          "type": "number"
+        },
+        "dedup_window": {
+          "default": 300.0,
+          "description": "Seconds within which a repeated message_deduplication_id is dropped",
+          "title": "Dedup Window",
+          "type": "number"
+        }
+      },
+      "title": "_InMemoryQueueConfig",
+      "type": "object"
+    },
+    "_InputQueueConfig": {
+      "properties": {
+        "max_receive_count": {
+          "default": 3,
+          "description": "Maximum number of times a message can be received from input queue before being treated as permanently failed",
+          "title": "Max Receive Count",
+          "type": "integer"
+        },
+        "no_of_consumers": {
+          "default": 5,
+          "description": "Number of independent consumer threads that each poll the input queue in a continuous loop. Used by the in-process pipeline (agent-runner worker threads) and by ECS containerized deployments; not used in serverless (Lambda) mode, which has no consumer threads. Override via env var AK_EXECUTION__QUEUES__INPUT__NO_OF_CONSUMERS.",
+          "title": "No Of Consumers",
+          "type": "integer"
+        },
+        "url": {
+          "default": null,
+          "description": "Input queue URL (sqs: queue URL; servicebus: https://<namespace>.servicebus.windows.net/<queue>)",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "title": "_InputQueueConfig",
+      "type": "object"
+    },
+    "_InstagramConfig": {
+      "properties": {
+        "access_token": {
+          "default": "",
+          "description": "Instagram Business access token. When empty, resolved through SecretManager under access_token_key (the environment, then the configured secret provider)",
+          "title": "Access Token",
+          "type": "string"
+        },
+        "access_token_key": {
+          "default": "AK_INSTAGRAM__ACCESS_TOKEN",
+          "description": "Secret key (an environment-variable-style name) holding the Instagram Business access token when access_token is empty, resolved through SecretManager: the environment first, then the configured secret provider",
+          "title": "Access Token Key",
+          "type": "string"
+        },
+        "agent": {
+          "default": "",
+          "description": "Default agent to use for Instagram interactions",
+          "title": "Agent",
+          "type": "string"
+        },
+        "api_version": {
+          "default": "v21.0",
+          "description": "Instagram Graph API version",
+          "title": "Api Version",
+          "type": "string"
+        },
+        "app_secret": {
+          "default": "",
+          "description": "Instagram app secret for signature verification. When empty, resolved through SecretManager under app_secret_key (the environment, then the configured secret provider)",
+          "title": "App Secret",
+          "type": "string"
+        },
+        "app_secret_key": {
+          "default": "AK_INSTAGRAM__APP_SECRET",
+          "description": "Secret key (an environment-variable-style name) holding the Instagram app secret when app_secret is empty, resolved through SecretManager: the environment first, then the configured secret provider",
+          "title": "App Secret Key",
+          "type": "string"
+        },
+        "instagram_account_id": {
+          "default": "",
+          "description": "Instagram Business Account ID (IGSID)",
+          "title": "Instagram Account Id",
+          "type": "string"
+        },
+        "outbound_adapter": {
+          "default": "",
+          "description": "Dotted path to an OutboundAdapter subclass replacing the built-in Instagram outbound adapter",
+          "title": "Outbound Adapter",
+          "type": "string"
+        },
+        "verify_token": {
+          "default": "",
+          "description": "Instagram webhook verify token. When empty, resolved through SecretManager under verify_token_key (the environment, then the configured secret provider)",
+          "title": "Verify Token",
+          "type": "string"
+        },
+        "verify_token_key": {
+          "default": "AK_INSTAGRAM__VERIFY_TOKEN",
+          "description": "Secret key (an environment-variable-style name) holding the Instagram webhook verify token when verify_token is empty, resolved through SecretManager: the environment first, then the configured secret provider",
+          "title": "Verify Token Key",
+          "type": "string"
+        }
+      },
+      "title": "_InstagramConfig",
+      "type": "object"
+    },
+    "_KafkaQueueConfig": {
+      "properties": {
+        "bootstrap_servers": {
+          "default": "localhost:9092",
+          "description": "Kafka bootstrap servers (host:port, comma-separated)",
+          "title": "Bootstrap Servers",
+          "type": "string"
+        },
+        "client_config": {
+          "additionalProperties": true,
+          "description": "Passthrough settings merged into the confluent-kafka producer and consumer configs (SASL, TLS, tuning)",
+          "title": "Client Config",
+          "type": "object"
+        },
+        "delivery_timeout": {
+          "default": 30.0,
+          "description": "Seconds to wait for the broker to confirm a produced message before failing the send",
+          "title": "Delivery Timeout",
+          "type": "number"
+        },
+        "dlq_suffix": {
+          "default": ".dlq",
+          "description": "Suffix appended to a topic name for its dead-letter topic, where permanently failed records are routed",
+          "title": "Dlq Suffix",
+          "type": "string"
+        },
+        "group_id": {
+          "default": "agent-kernel",
+          "description": "Consumer group id prefix; the input and output consumers append their queue name to it",
+          "title": "Group Id",
+          "type": "string"
+        },
+        "input_topic": {
+          "default": "agent-input",
+          "description": "Topic carrying chat requests",
+          "title": "Input Topic",
+          "type": "string"
+        },
+        "metadata_timeout": {
+          "default": 5.0,
+          "description": "Seconds to wait for topic metadata during the startup partition-capacity check (the check is skipped on timeout)",
+          "title": "Metadata Timeout",
+          "type": "number"
+        },
+        "output_topic": {
+          "default": "agent-output",
+          "description": "Topic carrying agent replies",
+          "title": "Output Topic",
+          "type": "string"
+        },
+        "retry_backoff": {
+          "default": 2.0,
+          "description": "Seconds to wait before an in-process retry of a failed record",
+          "title": "Retry Backoff",
+          "type": "number"
+        }
+      },
+      "title": "_KafkaQueueConfig",
+      "type": "object"
+    },
+    "_LevelMappingConfig": {
+      "additionalProperties": false,
+      "description": "What a policy engine calls each access level: the action, relation or permission asked about (#603, spec 10.2a).",
+      "properties": {
+        "admin": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "admin",
+          "description": "The engine's name for the admin level. Null when the engine has none, and it is never asked",
+          "title": "Admin"
+        },
+        "read": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "read",
+          "description": "The engine's name for the read level. Null when the engine has none, and it is never asked",
+          "title": "Read"
+        },
+        "write": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "write",
+          "description": "The engine's name for the write level. Null when the engine has none, and it is never asked",
+          "title": "Write"
+        }
+      },
+      "title": "_LevelMappingConfig",
+      "type": "object"
+    },
+    "_LiveKitConfig": {
+      "description": "LiveKit realtime voice edge settings.\n\nBound like every other block, from YAML or ``AK_LIVEKIT__<FIELD>`` env vars (e.g.\n``AK_LIVEKIT__URL``, ``AK_LIVEKIT__API_KEY``, ``AK_LIVEKIT__API_SECRET``).",
+      "properties": {
+        "agent": {
+          "default": "",
+          "description": "Default agent to use for LiveKit interactions",
+          "title": "Agent",
+          "type": "string"
+        },
+        "api_key": {
+          "default": "",
+          "description": "LiveKit API Key. When empty, resolved through SecretManager as AK_LIVEKIT__API_KEY (the environment, then the configured secret provider)",
+          "title": "Api Key",
+          "type": "string"
+        },
+        "api_secret": {
+          "default": "",
+          "description": "LiveKit API Secret. When empty, resolved through SecretManager as AK_LIVEKIT__API_SECRET (the environment, then the configured secret provider)",
+          "title": "Api Secret",
+          "type": "string"
+        },
+        "url": {
+          "default": "",
+          "description": "LiveKit server WebSocket URL",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "title": "_LiveKitConfig",
+      "type": "object"
+    },
+    "_LogLevelConfig": {
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "pattern": "^(TRACE|INFO|DEBUG|ERROR|WARNING|CRITICAL)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Log level. Options: TRACE, DEBUG, INFO, WARNING, ERROR, CRITICAL",
+          "title": "Level"
+        }
+      },
+      "title": "_LogLevelConfig",
+      "type": "object"
+    },
+    "_LoggingConfig": {
+      "properties": {
+        "ak": {
+          "$ref": "#/$defs/_LogLevelConfig",
+          "description": "Agent Kernel logging configuration"
+        },
+        "system": {
+          "$ref": "#/$defs/_LogLevelConfig",
+          "description": "System logging configuration"
+        }
+      },
+      "title": "_LoggingConfig",
+      "type": "object"
+    },
+    "_MCPConfig": {
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "Enable MCP",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "expose_agents": {
+          "default": false,
+          "description": "Expose agents as MCP tools",
+          "title": "Expose Agents",
+          "type": "boolean"
+        },
+        "stateless_http": {
+          "default": false,
+          "description": "Serve older (2025-11-25) MCP clients statelessly: each request is independent (no Mcp-Session-Id), so any replica can answer it. Set it when more than one replica serves /mcp. 2026-07-28 clients are always stateless and are not affected. Trade-off for older clients: server-side session features (sampling, mid-call notifications) are unavailable.",
+          "title": "Stateless Http",
+          "type": "boolean"
+        },
+        "url": {
+          "default": "http://localhost:8000/mcp",
+          "description": "Public URL of the MCP endpoint; with an OpenID identity provider it is the protected resource the RFC 9728 metadata names",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "title": "_MCPConfig",
+      "type": "object"
+    },
+    "_MessengerConfig": {
+      "properties": {
+        "access_token": {
+          "default": "",
+          "description": "Facebook Page access token. When empty, resolved through SecretManager under access_token_key (the environment, then the configured secret provider)",
+          "title": "Access Token",
+          "type": "string"
+        },
+        "access_token_key": {
+          "default": "AK_MESSENGER__ACCESS_TOKEN",
+          "description": "Secret key (an environment-variable-style name) holding the Facebook Page access token when access_token is empty, resolved through SecretManager: the environment first, then the configured secret provider",
+          "title": "Access Token Key",
+          "type": "string"
+        },
+        "agent": {
+          "default": "",
+          "description": "Default agent to use for Facebook Messenger interactions",
+          "title": "Agent",
+          "type": "string"
+        },
+        "api_version": {
+          "default": "v24.0",
+          "description": "Facebook Graph API version",
+          "title": "Api Version",
+          "type": "string"
+        },
+        "app_secret": {
+          "default": "",
+          "description": "Facebook app secret for signature verification. When empty, resolved through SecretManager under app_secret_key (the environment, then the configured secret provider)",
+          "title": "App Secret",
+          "type": "string"
+        },
+        "app_secret_key": {
+          "default": "AK_MESSENGER__APP_SECRET",
+          "description": "Secret key (an environment-variable-style name) holding the Facebook app secret when app_secret is empty, resolved through SecretManager: the environment first, then the configured secret provider",
+          "title": "App Secret Key",
+          "type": "string"
+        },
+        "outbound_adapter": {
+          "default": "",
+          "description": "Dotted path to an OutboundAdapter subclass replacing the built-in Facebook Messenger outbound adapter",
+          "title": "Outbound Adapter",
+          "type": "string"
+        },
+        "verify_token": {
+          "default": "",
+          "description": "Facebook Messenger webhook verify token. When empty, resolved through SecretManager under verify_token_key (the environment, then the configured secret provider)",
+          "title": "Verify Token",
+          "type": "string"
+        },
+        "verify_token_key": {
+          "default": "AK_MESSENGER__VERIFY_TOKEN",
+          "description": "Secret key (an environment-variable-style name) holding the Messenger webhook verify token when verify_token is empty, resolved through SecretManager: the environment first, then the configured secret provider",
+          "title": "Verify Token Key",
+          "type": "string"
+        }
+      },
+      "title": "_MessengerConfig",
+      "type": "object"
+    },
+    "_MultimodalConfig": {
+      "description": "Configuration for multimodal attachment memory.",
+      "properties": {
+        "agents": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent names the multimodal tools and system-prompt guidance attach to; omitted = all agents",
+          "title": "Agents"
+        },
+        "analysis_model": {
+          "default": "gpt-6-luna",
+          "description": "LiteLLM model used by the analyze_attachments tool when the agent requests a full analysis of an attachment; a remote image is handed to it as a fetchable image URL, so the model must be able to fetch that address, while other remote attachment types are only named by their address",
+          "title": "Analysis Model",
+          "type": "string"
+        },
+        "description_max_length": {
+          "default": 200,
+          "description": "Maximum length of attachment description text",
+          "title": "Description Max Length",
+          "type": "integer"
+        },
+        "description_model": {
+          "default": "gpt-6-luna",
+          "description": "LiteLLM model used to generate brief descriptions when an attachment is first received (called by the pre-hook)",
+          "title": "Description Model",
+          "type": "string"
+        },
+        "dynamodb": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_MultimodalStorageDynamoDBConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "enabled": {
+          "default": false,
+          "description": "Enable multimodal memory for images and files.",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "max_attachments": {
+          "default": 20,
+          "description": "Maximum number of attachments to keep per session",
+          "title": "Max Attachments",
+          "type": "integer"
+        },
+        "redis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_MultimodalStorageRedisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "storage_type": {
+          "default": "in_memory",
+          "description": "Storage backend for multimodal attachments: a built-in short name (session_cache, in_memory, redis, dynamodb) or a dotted path to an AttachmentStore subclass",
+          "title": "Storage Type",
+          "type": "string"
+        }
+      },
+      "title": "_MultimodalConfig",
+      "type": "object"
+    },
+    "_MultimodalStorageDynamoDBConfig": {
+      "properties": {
+        "table_name": {
+          "default": "ak-attachments",
+          "description": "DynamoDB table name for attachment storage",
+          "title": "Table Name",
+          "type": "string"
+        },
+        "ttl": {
+          "default": 604800,
+          "description": "Attachment TTL in seconds (0 disables)",
+          "title": "Ttl",
+          "type": "integer"
+        }
+      },
+      "title": "_MultimodalStorageDynamoDBConfig",
+      "type": "object"
+    },
+    "_MultimodalStorageRedisConfig": {
+      "properties": {
+        "prefix": {
+          "default": "ak:attachments:",
+          "description": "Key prefix for attachment keys",
+          "title": "Prefix",
+          "type": "string"
+        },
+        "ttl": {
+          "default": 604800,
+          "description": "Attachment TTL in seconds",
+          "title": "Ttl",
+          "type": "integer"
+        },
+        "url": {
+          "default": "redis://localhost:6379",
+          "description": "Redis connection URL. Use rediss:// for SSL",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "title": "_MultimodalStorageRedisConfig",
+      "type": "object"
+    },
+    "_NatsQueueConfig": {
+      "properties": {
+        "ack_wait": {
+          "default": 300.0,
+          "description": "Seconds the server waits for an acknowledgement before redelivering. Must exceed your longest agent turn: a turn that outlives it is redelivered and executed a second time.",
+          "title": "Ack Wait",
+          "type": "number"
+        },
+        "auto_provision": {
+          "default": false,
+          "description": "Create the streams and per-partition consumers at startup if missing. Convenient for local and dev clusters; leave false in production, where the objects are managed declaratively (NACK CRs) and a missing object should fail loudly instead of being created with defaults.",
+          "title": "Auto Provision",
+          "type": "boolean"
+        },
+        "duplicate_window": {
+          "default": 300.0,
+          "description": "Seconds within which a repeated dedup id is dropped by the stream (SQS parity)",
+          "title": "Duplicate Window",
+          "type": "number"
+        },
+        "input_stream": {
+          "default": "AGENT_REQUESTS",
+          "description": "JetStream stream carrying chat requests",
+          "title": "Input Stream",
+          "type": "string"
+        },
+        "input_subject_prefix": {
+          "default": "chat.req",
+          "description": "Subject prefix for chat requests",
+          "title": "Input Subject Prefix",
+          "type": "string"
+        },
+        "max_age": {
+          "default": 86400.0,
+          "description": "Seconds before an unconsumed message is discarded. A safety net: work-queue messages are otherwise kept forever",
+          "title": "Max Age",
+          "type": "number"
+        },
+        "output_stream": {
+          "default": "AGENT_REPLIES",
+          "description": "JetStream stream carrying agent replies",
+          "title": "Output Stream",
+          "type": "string"
+        },
+        "output_subject_prefix": {
+          "default": "chat.out",
+          "description": "Subject prefix for agent replies",
+          "title": "Output Subject Prefix",
+          "type": "string"
+        },
+        "partitions": {
+          "default": 32,
+          "description": "Number of partition subjects per stream, each served by its own durable consumer. Sessions hash to a partition, so this caps how many messages can be in flight at once: keep it at or above no_of_consumers x replicas. Changing it re-maps sessions, so size it up front (idle partitions cost almost nothing).",
+          "title": "Partitions",
+          "type": "integer"
+        },
+        "request_timeout": {
+          "default": 10.0,
+          "description": "Seconds to wait for a NATS request (publish, ack, management call) to complete",
+          "title": "Request Timeout",
+          "type": "number"
+        },
+        "retry_backoff": {
+          "default": 2.0,
+          "description": "Seconds to delay a redelivery after a failed message (nak delay)",
+          "title": "Retry Backoff",
+          "type": "number"
+        },
+        "url": {
+          "default": "nats://localhost:4222",
+          "description": "NATS server URL (comma-separated for a cluster)",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "title": "_NatsQueueConfig",
+      "type": "object"
+    },
+    "_OKFConfig": {
+      "description": "Configuration for the Open Knowledge Format capability.\n\nThe presence of the block is the enablement signal; naming an agent in a role is the\ndeliberate opt-in, and the block does nothing without at least one.",
+      "properties": {
+        "databases": {
+          "additionalProperties": {
+            "$ref": "#/$defs/_OKFDatabaseConfig"
+          },
+          "description": "OKF bundles keyed by backend name; the key is what agents pass as the 'backend' argument to the knowledge-base tools",
+          "title": "Databases",
+          "type": "object"
+        }
+      },
+      "title": "_OKFConfig",
+      "type": "object"
+    },
+    "_OKFDatabaseConfig": {
+      "description": "One Open Knowledge Format bundle and the agents that may reach it.\n\nPermission is per (agent, database): an agent may produce into one bundle and only consume\nanother, and both hold at once.\n\nThe three role lists default to None rather than an empty list, so an omitted role reads as\n\"not declared\" rather than \"declared empty\". At least one of them must name an agent; that\nrule is enforced in OKFRoleRegistry.from_config rather than here, because a field validator\ncannot see which database key it belongs to and so could not name it in the error.",
+      "properties": {
+        "consumer": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent names granted read access to this bundle",
+          "title": "Consumer"
+        },
+        "curator": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent names granted read and write access, instructed to review and maintain existing knowledge in this bundle",
+          "title": "Curator"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Human-readable description of this bundle, surfaced to the agent in its instructions and through get_schemas",
+          "title": "Description"
+        },
+        "producer": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent names granted read and write access, instructed to add new knowledge to this bundle",
+          "title": "Producer"
+        },
+        "refresh_seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 300.0,
+          "description": "How stale the bundle manifest may get before the next operation re-walks the store; null disables automatic refresh",
+          "title": "Refresh Seconds"
+        },
+        "type": {
+          "description": "Document store for this bundle: 'local', 's3', or a dotted path to a DocumentStore subclass",
+          "title": "Type",
+          "type": "string"
+        },
+        "uri": {
+          "description": "Bundle location passed to the resolved store: a filesystem path, an s3://bucket/prefix URI, or the store's own location string",
+          "title": "Uri",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "uri"
+      ],
+      "title": "_OKFDatabaseConfig",
+      "type": "object"
+    },
+    "_OpenFGAAuthorizerConfig": {
+      "additionalProperties": false,
+      "description": "Settings of the `openfga` authorizer: the store it asks, and the names that store's model uses (#603, spec 10.4).",
+      "properties": {
+        "api_token_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Name of the secret holding the API token sent with each request, resolved through SecretManager (the environment, then the configured secret provider). Omitted, no token is sent",
+          "title": "Api Token Key"
+        },
+        "api_url": {
+          "description": "Address of the OpenFGA HTTP API, such as http://openfga:8080",
+          "title": "Api Url",
+          "type": "string"
+        },
+        "authorization_model_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of the authorization model to ask. Omitted, the store's latest: a model written later is used as soon as it is written",
+          "title": "Authorization Model Id"
+        },
+        "mapping": {
+          "$ref": "#/$defs/_OpenFGAMappingConfig",
+          "description": "The names the store's model knows subjects, resources, levels and tools by"
+        },
+        "membership_relation": {
+          "default": "member",
+          "description": "The relation between a caller and each group, role, provider and other object it is a member of. The caller's memberships are sent with each question under it, and never written to the store",
+          "title": "Membership Relation",
+          "type": "string"
+        },
+        "store_id": {
+          "description": "Id of the OpenFGA store that holds the policy",
+          "title": "Store Id",
+          "type": "string"
+        },
+        "timeout": {
+          "default": 5.0,
+          "description": "Seconds to wait for OpenFGA to answer one request; more than 0.1. A request is not retried",
+          "exclusiveMinimum": 0.1,
+          "title": "Timeout",
+          "type": "number"
+        },
+        "tools": {
+          "description": "The tool policy, one entry per agent: tiers, an allow-list and a deny list",
+          "items": {
+            "$ref": "#/$defs/_ToolPolicyConfig"
+          },
+          "title": "Tools",
+          "type": "array"
+        }
+      },
+      "required": [
+        "api_url",
+        "store_id"
+      ],
+      "title": "_OpenFGAAuthorizerConfig",
+      "type": "object"
+    },
+    "_OpenFGAMappingConfig": {
+      "additionalProperties": false,
+      "description": "The names an OpenFGA model knows subjects, resources, levels and tools by, each object a type:id (#603, spec 10.4).",
+      "properties": {
+        "levels": {
+          "$ref": "#/$defs/_LevelMappingConfig",
+          "description": "What the engine calls the read, write and admin levels"
+        },
+        "resource": {
+          "$ref": "#/$defs/_ResourceMappingConfig",
+          "description": "How the engine names an agent and a tag"
+        },
+        "subject": {
+          "$ref": "#/$defs/_OpenFGASubjectMappingConfig",
+          "description": "How the model names who is asking: the user, and each object the caller is a member of"
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_ToolMappingConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Present, the engine decides each tool call itself and is asked about a tool under these names. Absent, the engine answers levels and the section's tools policy decides tools"
+        }
+      },
+      "title": "_OpenFGAMappingConfig",
+      "type": "object"
+    },
+    "_OpenFGASubjectMappingConfig": {
+      "additionalProperties": false,
+      "description": "How OpenFGA names who is asking: the two defaults it cannot take as they are, and nothing else (#603, spec 10.4).",
+      "properties": {
+        "authenticated": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "access:authenticated",
+          "description": "The object any caller a provider or a messaging platform identified is a member of, as type:id. Takes no placeholder. Null never sends it",
+          "title": "Authenticated"
+        },
+        "everyone": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The object everyone is a member of, as type:id. Takes no placeholder. Null, the default, sends nothing: a model grants everyone with a public tuple of its own (user:*), which every question already reaches",
+          "title": "Everyone"
+        },
+        "group": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "group:{name}",
+          "description": "The engine's name for a group the caller is in. Placeholder: {name}. Null never sends groups",
+          "title": "Group"
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "provider:{name}",
+          "description": "The engine's name for the identity provider that vouched for the caller. Placeholder: {name}. Null never sends it",
+          "title": "Provider"
+        },
+        "role": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "role:{name}",
+          "description": "The engine's name for a role the caller holds. Placeholder: {name}. Null never sends roles",
+          "title": "Role"
+        },
+        "user": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "user:{subject}",
+          "description": "The engine's name for a user an identity provider authenticated. Placeholders: {subject}, {namespace} and {provider}. Never sent for a messaging or realtime sender. Null never sends it",
+          "title": "User"
+        }
+      },
+      "title": "_OpenFGASubjectMappingConfig",
+      "type": "object"
+    },
+    "_OutputQueueConfig": {
+      "properties": {
+        "max_receive_count": {
+          "default": 3,
+          "description": "Maximum number of times a message can be received from output queue before being treated as permanently failed",
+          "title": "Max Receive Count",
+          "type": "integer"
+        },
+        "no_of_consumers": {
+          "default": 2,
+          "description": "Number of independent consumer threads that each poll the output queue in a continuous loop. Used by the in-process pipeline (response-handler worker threads) and by ECS containerized deployments; not used in serverless (Lambda) mode, which has no consumer threads. Override via env var AK_EXECUTION__QUEUES__OUTPUT__NO_OF_CONSUMERS.",
+          "title": "No Of Consumers",
+          "type": "integer"
+        },
+        "url": {
+          "default": null,
+          "description": "Output queue URL (sqs: queue URL; servicebus: https://<namespace>.servicebus.windows.net/<queue>)",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "title": "_OutputQueueConfig",
+      "type": "object"
+    },
+    "_PubSubQueueConfig": {
+      "properties": {
+        "ack_wait": {
+          "default": 300.0,
+          "description": "Seconds a fetched message stays leased before Pub/Sub redelivers it. Must exceed your longest agent turn: a turn that outlives it is redelivered and executed a second time.",
+          "title": "Ack Wait",
+          "type": "number"
+        },
+        "auto_provision": {
+          "default": false,
+          "description": "Create the topics, dead-letter topics and subscriptions at startup if missing. For the emulator and dev only; leave false in production, where Terraform owns them and a missing object should fail loudly.",
+          "title": "Auto Provision",
+          "type": "boolean"
+        },
+        "dlq_suffix": {
+          "default": "-dlq",
+          "description": "Suffix appended to a topic name for its dead-letter topic, where permanently failed messages are copied",
+          "title": "Dlq Suffix",
+          "type": "string"
+        },
+        "input_subscription": {
+          "default": "agent-input",
+          "description": "Subscription the agent runner pulls chat requests from. Must have message ordering enabled",
+          "title": "Input Subscription",
+          "type": "string"
+        },
+        "input_topic": {
+          "default": "agent-input",
+          "description": "Topic carrying chat requests",
+          "title": "Input Topic",
+          "type": "string"
+        },
+        "output_subscription": {
+          "default": "agent-output",
+          "description": "Subscription the response handler pulls replies from. Must have message ordering enabled",
+          "title": "Output Subscription",
+          "type": "string"
+        },
+        "output_topic": {
+          "default": "agent-output",
+          "description": "Topic carrying agent replies",
+          "title": "Output Topic",
+          "type": "string"
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "GCP project that owns the topics and subscriptions. Unset uses the project of Application Default Credentials",
+          "title": "Project Id"
+        },
+        "request_timeout": {
+          "default": 10.0,
+          "description": "Seconds to wait for a Pub/Sub call (publish, ack, admin) to complete",
+          "title": "Request Timeout",
+          "type": "number"
+        }
+      },
+      "title": "_PubSubQueueConfig",
+      "type": "object"
+    },
+    "_QueuesConfig": {
+      "properties": {
+        "batch_size": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "NOT used in serverless deploymentsMax number of messages fetched per SQS receive call, common to input and output queues. Only used by ECS containerized deployments \u2014 never set for serverless (Lambda) mode, which controls batch size via the Event Source Mapping instead. Controlled by the Terraform deployment via env var AK_EXECUTION__QUEUES__BATCH_SIZE \u2014 do not set in config.yaml.",
+          "title": "Batch Size"
+        },
+        "in_memory": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_InMemoryQueueConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "in_memory transport settings"
+        },
+        "input": {
+          "$ref": "#/$defs/_InputQueueConfig",
+          "description": "Input queue configuration for queue execution mode"
+        },
+        "kafka": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_KafkaQueueConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "kafka transport settings"
+        },
+        "nats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_NatsQueueConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "nats transport settings"
+        },
+        "output": {
+          "$ref": "#/$defs/_OutputQueueConfig",
+          "description": "Output queue configuration for queue execution mode"
+        },
+        "pubsub": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_PubSubQueueConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "pubsub (Google Cloud Pub/Sub) transport settings"
+        },
+        "servicebus": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_ServiceBusQueueConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "servicebus transport settings"
+        },
+        "type": {
+          "description": "Queue transport: in_memory | sqs | kafka | nats | pubsub | servicebus, or a dotted path to a QueueTransport subclass. Mandatory whenever this block is declared: the transport decides the deployment topology, so it is declared by the application rather than inferred from whichever queue coordinates a deployment happens to inject. Omitting the whole block leaves the single-process 'in_memory' transport.",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "_QueuesConfig",
+      "type": "object"
+    },
+    "_RFC8693ExchangerConfig": {
+      "additionalProperties": false,
+      "description": "Settings of an `rfc8693` token exchanger: the token endpoint it asks, and the client it asks as (#603, spec 10.7).\n\nAn exchange is made as the agent of the run: the client its descriptor's ``identity`` declares. The client named\nhere is the default, for an agent that declares none. Unknown keys are refused: a client secret written here\nunder a name of its own would otherwise sit in the configuration unread.",
+      "properties": {
+        "client_auth": {
+          "default": "basic",
+          "description": "How the client authenticates at the token endpoint: basic (HTTP Basic, which every authorization server supports) or post (client_id and client_secret in the request body)",
+          "enum": [
+            "basic",
+            "post"
+          ],
+          "title": "Client Auth",
+          "type": "string"
+        },
+        "client_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Client id an exchange is made as for an agent whose descriptor declares no client of its own (identity.client_id). Omitted, such an agent gets no token",
+          "title": "Client Id"
+        },
+        "client_secret_key": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Name of the secret holding that client's secret, resolved through SecretManager (the environment, then the configured secret provider). Set with client_id, or not at all",
+          "title": "Client Secret Key"
+        },
+        "requested_token_type": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The RFC 8693 token type identifier of the token asked for. Omitted, the authorization server's default, an access token",
+          "title": "Requested Token Type"
+        },
+        "subject_token_type": {
+          "default": "urn:ietf:params:oauth:token-type:access_token",
+          "description": "What the run's inbound credential is, as an RFC 8693 token type identifier. An access token unless the surface is handed something else",
+          "minLength": 1,
+          "title": "Subject Token Type",
+          "type": "string"
+        },
+        "timeout": {
+          "default": 10.0,
+          "description": "Seconds to wait for the token endpoint to answer one exchange",
+          "exclusiveMinimum": 0,
+          "title": "Timeout",
+          "type": "number"
+        },
+        "token_endpoint": {
+          "description": "Address of the authorization server's token endpoint, such as https://idp.example/realms/corp/protocol/openid-connect/token",
+          "title": "Token Endpoint",
+          "type": "string"
+        }
+      },
+      "required": [
+        "token_endpoint"
+      ],
+      "title": "_RFC8693ExchangerConfig",
+      "type": "object"
+    },
+    "_RealtimeConfig": {
+      "description": "Realtime-mode playback pacing.\n\nOutbound model audio is paced so the edge holds ``playback_lead_ms`` of audio ahead of\nwall-clock. A larger lead absorbs the per-chunk latency and jitter of a store-and-forward\nbroker (SQS adds more than Kafka/NATS), trading a little added latency for smoother playback;\na small lead is right for a low-latency transport. Only read when ``execution.mode`` is\n``realtime``.",
+      "properties": {
+        "input_batch_ms": {
+          "default": 100,
+          "description": "Mic audio batched into this many milliseconds per input-queue message; 0 passes every frame through (lowest input latency, many more messages)",
+          "minimum": 0,
+          "title": "Input Batch Ms",
+          "type": "integer"
+        },
+        "playback_lead_ms": {
+          "default": 50,
+          "description": "Audio buffered ahead of playback at the edge, in milliseconds (higher = smoother over higher-latency transports)",
+          "minimum": 0,
+          "title": "Playback Lead Ms",
+          "type": "integer"
+        }
+      },
+      "title": "_RealtimeConfig",
+      "type": "object"
+    },
+    "_RedisConfig": {
+      "properties": {
+        "prefix": {
+          "default": "ak:sessions:",
+          "description": "Key prefix for Redis session storage",
+          "title": "Prefix",
+          "type": "string"
+        },
+        "ttl": {
+          "default": 604800,
+          "description": "Redis saved value TTL in seconds",
+          "title": "Ttl",
+          "type": "integer"
+        },
+        "url": {
+          "default": "redis://localhost:6379",
+          "description": "Redis connection URL. Use rediss:// for SSL",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "title": "_RedisConfig",
+      "type": "object"
+    },
+    "_RegistryAgentOverlayConfig": {
+      "additionalProperties": false,
+      "description": "The catalog fields a deployment sets for one agent, over what the agent's code declares.\n\nEvery field is optional; one left out keeps the value the adapter or `Module.describe` gave it.\nUnknown keys are refused rather than ignored: a misspelt `surfaces` or `visibility` would\notherwise leave an agent more exposed than the configuration reads.",
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Catalog text for people and other agents; never the agent's instructions",
+          "title": "Description"
+        },
+        "identity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentIdentitySpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How the agent identifies itself when it acts as a principal"
+        },
+        "owner": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The subject that owns the agent",
+          "title": "Owner"
+        },
+        "surfaces": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "rest",
+                  "a2a",
+                  "mcp",
+                  "agui"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The protocol surfaces the agent is served on (rest, a2a, mcp, agui); [] is no surface. Omitted keeps what the agent's code declared with Module.describe, which is every surface when it declared none",
+          "title": "Surfaces"
+        },
+        "tags": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Free-form labels; a grant's 'tag:<name>' selects the agents carrying one",
+          "title": "Tags"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The agent's version, as its catalog entry and A2A card report it",
+          "title": "Version"
+        },
+        "visibility": {
+          "anyOf": [
+            {
+              "enum": [
+                "private",
+                "internal",
+                "public"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Who may see the agent in the catalog",
+          "title": "Visibility"
+        }
+      },
+      "title": "_RegistryAgentOverlayConfig",
+      "type": "object"
+    },
+    "_RegistryConfig": {
+      "additionalProperties": false,
+      "description": "Agent registry: where agent descriptors are kept, and the per-agent catalog overlay.\n\nAbsent, or with the default type, descriptors live in the memory of the process that hosts the\nagents. A store-backed type shares them, so a process lists agents another process hosts.\n\nUnknown keys are refused, as they are under an agent: ``agent:`` written for ``agents:`` would\notherwise drop every restriction beneath it without a word. A bring-your-own registry is built with\nno arguments, so nothing else reads a key of its own here.",
+      "properties": {
+        "agents": {
+          "additionalProperties": {
+            "$ref": "#/$defs/_RegistryAgentOverlayConfig"
+          },
+          "description": "Catalog fields set per agent id, over the ones the agent's code declares",
+          "title": "Agents",
+          "type": "object"
+        },
+        "dynamodb": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_RegistryDynamoDBConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "redis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_RegistryRedisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "type": {
+          "default": "in_memory",
+          "description": "Agent registry backend: a built-in short name (in_memory, redis, valkey, dynamodb) or a dotted path to an AgentRegistry subclass",
+          "title": "Type",
+          "type": "string"
+        },
+        "valkey": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_RegistryValkeyConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "_RegistryConfig",
+      "type": "object"
+    },
+    "_RegistryDynamoDBConfig": {
+      "properties": {
+        "table_name": {
+          "default": "ak-agent-registry",
+          "description": "DynamoDB table name for the agent registry. Table should have a partition key named 'agent_id' (S) and no sort key",
+          "title": "Table Name",
+          "type": "string"
+        },
+        "ttl": {
+          "default": 0,
+          "description": "Not supported for the agent registry: descriptors do not expire. Must stay 0",
+          "title": "Ttl",
+          "type": "integer"
+        }
+      },
+      "title": "_RegistryDynamoDBConfig",
+      "type": "object"
+    },
+    "_RegistryRedisConfig": {
+      "properties": {
+        "prefix": {
+          "default": "ak:registry:",
+          "description": "Key prefix for Redis agent registry storage",
+          "title": "Prefix",
+          "type": "string"
+        },
+        "ttl": {
+          "default": 0,
+          "description": "Not supported for the agent registry: descriptors do not expire. Must stay 0",
+          "title": "Ttl",
+          "type": "integer"
+        },
+        "url": {
+          "default": "redis://localhost:6379",
+          "description": "Redis connection URL. Use rediss:// for SSL",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "title": "_RegistryRedisConfig",
+      "type": "object"
+    },
+    "_RegistryValkeyConfig": {
+      "properties": {
+        "prefix": {
+          "default": "ak:registry:",
+          "description": "Key prefix for Valkey agent registry storage",
+          "title": "Prefix",
+          "type": "string"
+        },
+        "ttl": {
+          "default": 0,
+          "description": "Not supported for the agent registry: descriptors do not expire. Must stay 0",
+          "title": "Ttl",
+          "type": "integer"
+        },
+        "url": {
+          "default": "valkey://localhost:6379",
+          "description": "Valkey connection URL. Use valkeys:// for SSL",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "title": "_RegistryValkeyConfig",
+      "type": "object"
+    },
+    "_ResourceMappingConfig": {
+      "additionalProperties": false,
+      "description": "How a policy engine names what is asked about: an agent, and a tag agents carry (#603, spec 10.2a).",
+      "properties": {
+        "agent": {
+          "default": "agent:{id}",
+          "description": "The engine's name for an agent. Placeholder: {id}",
+          "title": "Agent",
+          "type": "string"
+        },
+        "tag": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "tag:{name}",
+          "description": "The engine's name for a tag, asked about for every tag an agent carries. Placeholder: {name}. Null when the engine holds no policy on tags",
+          "title": "Tag"
+        }
+      },
+      "title": "_ResourceMappingConfig",
+      "type": "object"
+    },
+    "_ResponseStoreConfig": {
+      "properties": {
+        "delay": {
+          "default": 5,
+          "description": "Delay in seconds between response store reads retry attempts",
+          "title": "Delay",
+          "type": "number"
+        },
+        "dynamodb": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_ResponseStoreDynamoDBConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "redis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_ResponseStoreRedisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "retry_count": {
+          "default": 5,
+          "description": "Number of retry attempts for response store reads",
+          "title": "Retry Count",
+          "type": "integer"
+        },
+        "type": {
+          "default": null,
+          "description": "Response store backend: a built-in short name (in_memory, redis, valkey, dynamodb) or a dotted path to a ResponseStore subclass",
+          "title": "Type",
+          "type": "string"
+        },
+        "valkey": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_ResponseStoreValkeyConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "_ResponseStoreConfig",
+      "type": "object"
+    },
+    "_ResponseStoreDynamoDBConfig": {
+      "properties": {
+        "table_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "DynamoDB table name for session storage.",
+          "title": "Table Name"
+        },
+        "ttl": {
+          "default": 604800,
+          "description": "DynamoDB item TTL in seconds (0 disables). Used to compute UNIX epoch 'expiry_time' attribute written per item.",
+          "title": "Ttl",
+          "type": "integer"
+        }
+      },
+      "title": "_ResponseStoreDynamoDBConfig",
+      "type": "object"
+    },
+    "_ResponseStoreRedisConfig": {
+      "properties": {
+        "prefix": {
+          "default": "ak:responses:",
+          "description": "Key prefix for Redis response storage",
+          "title": "Prefix",
+          "type": "string"
+        },
+        "ttl": {
+          "default": 604800,
+          "description": "Redis saved value TTL in seconds",
+          "title": "Ttl",
+          "type": "integer"
+        },
+        "url": {
+          "default": "redis://localhost:6379",
+          "description": "Redis connection URL. Use rediss:// for SSL",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "title": "_ResponseStoreRedisConfig",
+      "type": "object"
+    },
+    "_ResponseStoreValkeyConfig": {
+      "properties": {
+        "prefix": {
+          "default": "ak:responses:",
+          "description": "Key prefix for Valkey response storage",
+          "title": "Prefix",
+          "type": "string"
+        },
+        "ttl": {
+          "default": 604800,
+          "description": "Valkey saved value TTL in seconds",
+          "title": "Ttl",
+          "type": "integer"
+        },
+        "url": {
+          "default": "valkey://localhost:6379",
+          "description": "Valkey connection URL. Use valkeys:// for SSL",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "title": "_ResponseStoreValkeyConfig",
+      "type": "object"
+    },
+    "_RoleMapperConfig": {
+      "additionalProperties": true,
+      "description": "How roles are derived from what the provider asserted; absent means no roles.",
+      "properties": {
+        "claims": {
+          "description": "Claim paths whose string or list values are looked up in mapping beside the groups. Only groups are looked up by default, since a user sets many of their own claims (a display name, a username, an email address)",
+          "items": {
+            "type": "string"
+          },
+          "title": "Claims",
+          "type": "array"
+        },
+        "mapping": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "Group name, or a value of a claim listed in claims, -> the Agent Kernel roles it grants",
+          "title": "Mapping",
+          "type": "object"
+        },
+        "pass_through": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Claim path (a claim name, a namespaced name with dots, or dotted segments) whose string or list value becomes roles as it is",
+          "title": "Pass Through"
+        },
+        "type": {
+          "default": "mapping",
+          "description": "Role mapper: mapping, or a dotted path to a RoleMapper subclass",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "_RoleMapperConfig",
+      "type": "object"
+    },
+    "_RoutesConfig": {
+      "properties": {
+        "agents": {
+          "default": true,
+          "description": "Agent interaction routes",
+          "title": "Agents",
+          "type": "boolean"
+        }
+      },
+      "title": "_RoutesConfig",
+      "type": "object"
+    },
+    "_SandboxBedrockAgentCoreConfig": {
+      "properties": {
+        "network_mode": {
+          "default": "sandbox",
+          "description": "AgentCore session network mode (e.g. 'sandbox', 'public')",
+          "title": "Network Mode",
+          "type": "string"
+        },
+        "region": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "AWS region for the Bedrock AgentCore code interpreter; None uses the boto3 default",
+          "title": "Region"
+        }
+      },
+      "title": "_SandboxBedrockAgentCoreConfig",
+      "type": "object"
+    },
+    "_SandboxBoxdConfig": {
+      "properties": {
+        "api_key_env": {
+          "default": "BOXD_API_KEY",
+          "description": "Secret key (an environment-variable-style name) holding the boxd API key, resolved through SecretManager: the environment first, then the configured secret provider",
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Api Key Env",
+          "type": "string"
+        },
+        "create_timeout": {
+          "default": 120.0,
+          "description": "Seconds to wait for a new or started machine to run before failing provisioning",
+          "exclusiveMinimum": 0,
+          "title": "Create Timeout",
+          "type": "number"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Environment variables set for every execution in the machine",
+          "title": "Env",
+          "type": "object"
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Labels set on every machine, for finding them in boxd",
+          "title": "Labels",
+          "type": "object"
+        },
+        "language_runtimes": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "Language -> interpreter argv prefix the image provides; the code is appended as the last argument. The keys are the provider's declared languages; declaring it replaces the default map and must keep a 'python' key",
+          "title": "Language Runtimes",
+          "type": "object"
+        },
+        "name_prefix": {
+          "default": "ak-sandbox-",
+          "description": "Prefix of each machine name; a random suffix makes the name unique",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+          "title": "Name Prefix",
+          "type": "string"
+        },
+        "org": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "boxd organization the machines are created in; None uses the API key's organization",
+          "title": "Org"
+        },
+        "package_installers": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "Ecosystem -> installer argv prefix the machine provides; the keys are the provider's declared ecosystems. Declaring it replaces the default map rather than merging with it",
+          "title": "Package Installers",
+          "type": "object"
+        },
+        "package_rules": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Ecosystem -> dotted path of a PackageSpecRule subclass validating that ecosystem's package specs",
+          "title": "Package Rules",
+          "type": "object"
+        },
+        "region": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "boxd region for the machines (e.g. 'fra', 'nyc'); None uses the SDK default",
+          "title": "Region"
+        },
+        "snapshot": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Named boxd snapshot to create each machine from (a prepared machine); None starts from the default image",
+          "title": "Snapshot"
+        }
+      },
+      "title": "_SandboxBoxdConfig",
+      "type": "object"
+    },
+    "_SandboxConfig": {
+      "properties": {
+        "agents": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent names the sandbox tools and system-prompt guidance attach to; omitted = all agents",
+          "title": "Agents"
+        },
+        "bedrock_agentcore": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_SandboxBedrockAgentCoreConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Single-backend sugar: 'bedrock_agentcore' provider configuration"
+        },
+        "boxd": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_SandboxBoxdConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Single-backend sugar: 'boxd' provider configuration"
+        },
+        "broker": {
+          "$ref": "#/$defs/_ExecutionBrokerConfig",
+          "description": "Sandbox broker configuration"
+        },
+        "daytona": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_SandboxDaytonaConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Single-backend sugar: 'daytona' provider configuration"
+        },
+        "default_profile": {
+          "default": "default",
+          "description": "Profile name used when a caller does not specify one",
+          "title": "Default Profile",
+          "type": "string"
+        },
+        "docker": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_SandboxDockerConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Single-backend sugar: 'docker' provider configuration"
+        },
+        "e2b": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_SandboxE2BConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Single-backend sugar: 'e2b' provider configuration"
+        },
+        "ec2_ssm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_SandboxEC2SSMConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Single-backend sugar: 'ec2_ssm' provider configuration"
+        },
+        "enabled": {
+          "default": false,
+          "description": "Enable the sandbox capability; when False it is inert (no tools, no hook behavior, no provider imports)",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "environment": {
+          "anyOf": [
+            {
+              "pattern": "^(managed|attached)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Single-backend sugar: environment lifecycle for the synthesized default profile",
+          "title": "Environment"
+        },
+        "kubernetes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_SandboxKubernetesConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Single-backend sugar: 'kubernetes' provider configuration"
+        },
+        "local_subprocess": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_SandboxLocalSubprocessConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Single-backend sugar: 'local_subprocess' provider configuration"
+        },
+        "principal_resolver": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Dotted path to a PrincipalResolver mapping the session/agent to a SandboxPrincipal",
+          "title": "Principal Resolver"
+        },
+        "profiles": {
+          "additionalProperties": {
+            "$ref": "#/$defs/_SandboxProfileConfig"
+          },
+          "description": "Named workload profiles, each selecting a provider and its policy/identity",
+          "title": "Profiles",
+          "type": "object"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "pattern": "^(per_call|per_session|per_runtime)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Single-backend sugar: scope for the synthesized default profile",
+          "title": "Scope"
+        },
+        "tool_output_max_chars": {
+          "default": 8000,
+          "description": "Maximum characters of tool output returned to the agent before truncation",
+          "title": "Tool Output Max Chars",
+          "type": "integer"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Single-backend sugar: provider short name or dotted path used to synthesize the default profile",
+          "title": "Type"
+        }
+      },
+      "title": "_SandboxConfig",
+      "type": "object"
+    },
+    "_SandboxDaytonaConfig": {
+      "properties": {
+        "api_key_env": {
+          "default": "DAYTONA_API_KEY",
+          "description": "Secret key (an environment-variable-style name) holding the Daytona API key, resolved through SecretManager: the environment first, then the configured secret provider",
+          "title": "Api Key Env",
+          "type": "string"
+        },
+        "env_vars": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Environment variables set inside the sandbox",
+          "title": "Env Vars",
+          "type": "object"
+        },
+        "image": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Container image for the sandbox (e.g. 'python:3.12-slim' or a registry image). Mutually exclusive with 'snapshot'; when neither is set Daytona uses its default snapshot.",
+          "title": "Image"
+        },
+        "language_runtimes": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "Extra language -> interpreter argv prefix the image/snapshot provides; the code is appended as the last argument and run via process.exec. 'python' is always declared (native code_run), so it needs no entry; one is ignored",
+          "title": "Language Runtimes",
+          "type": "object"
+        },
+        "package_installers": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "Ecosystem -> installer argv prefix the image provides; the keys are the provider's declared ecosystems. Declaring it replaces the default map rather than merging with it",
+          "title": "Package Installers",
+          "type": "object"
+        },
+        "package_rules": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Ecosystem -> dotted path of a PackageSpecRule subclass validating that ecosystem's package specs",
+          "title": "Package Rules",
+          "type": "object"
+        },
+        "snapshot": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Named Daytona snapshot to launch from. Mutually exclusive with 'image'; when neither is set Daytona uses its default snapshot.",
+          "title": "Snapshot"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Daytona target/region; None uses the SDK default",
+          "title": "Target"
+        }
+      },
+      "title": "_SandboxDaytonaConfig",
+      "type": "object"
+    },
+    "_SandboxDockerConfig": {
+      "properties": {
+        "attach_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Existing container id to attach to instead of creating one (mode 3)",
+          "title": "Attach To"
+        },
+        "image": {
+          "default": "python:3.12-slim",
+          "description": "Container image used to create sandboxes",
+          "title": "Image",
+          "type": "string"
+        },
+        "language_runtimes": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "Language -> interpreter argv prefix the image provides; the code is appended as the last argument. The keys are the provider's declared languages; declaring it replaces the default map and must keep a 'python' key",
+          "title": "Language Runtimes",
+          "type": "object"
+        },
+        "package_installers": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "Ecosystem -> installer argv prefix the image provides; the keys are the provider's declared ecosystems. Declaring it replaces the default map rather than merging with it",
+          "title": "Package Installers",
+          "type": "object"
+        },
+        "package_rules": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Ecosystem -> dotted path of a PackageSpecRule subclass validating that ecosystem's package specs",
+          "title": "Package Rules",
+          "type": "object"
+        },
+        "runtime": {
+          "default": "docker",
+          "description": "Container runtime to invoke (e.g. docker, nvidia)",
+          "title": "Runtime",
+          "type": "string"
+        }
+      },
+      "title": "_SandboxDockerConfig",
+      "type": "object"
+    },
+    "_SandboxE2BConfig": {
+      "properties": {
+        "api_key_env": {
+          "default": "E2B_API_KEY",
+          "description": "Secret key (an environment-variable-style name) holding the E2B API key, resolved through SecretManager: the environment first, then the configured secret provider",
+          "title": "Api Key Env",
+          "type": "string"
+        },
+        "languages": {
+          "description": "E2B code-interpreter kernels run_code may use (python, javascript, typescript, r, java, bash); the provider's declared languages. Declaring it replaces the default and must keep 'python'",
+          "items": {
+            "type": "string"
+          },
+          "title": "Languages",
+          "type": "array"
+        },
+        "package_installers": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "Ecosystem -> installer argv prefix the image provides; the keys are the provider's declared ecosystems. Declaring it replaces the default map rather than merging with it",
+          "title": "Package Installers",
+          "type": "object"
+        },
+        "package_rules": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Ecosystem -> dotted path of a PackageSpecRule subclass validating that ecosystem's package specs",
+          "title": "Package Rules",
+          "type": "object"
+        },
+        "template": {
+          "default": "code-interpreter-v1",
+          "description": "E2B sandbox template to launch; must ship the code-interpreter Jupyter server",
+          "title": "Template",
+          "type": "string"
+        }
+      },
+      "title": "_SandboxE2BConfig",
+      "type": "object"
+    },
+    "_SandboxEC2SSMConfig": {
+      "properties": {
+        "attach_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "EC2 instance id to run commands against via SSM (attach-only)",
+          "title": "Attach To"
+        },
+        "language_runtimes": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "Language -> interpreter argv installed on the instance that reads its program from stdin (e.g. python3 -, node -, bash -s); the code is fed on stdin, not appended as an argument. The keys are the provider's declared languages; declaring it replaces the default map and must keep a 'python' key",
+          "title": "Language Runtimes",
+          "type": "object"
+        },
+        "region": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "AWS region for SSM; None uses the boto3 default",
+          "title": "Region"
+        }
+      },
+      "title": "_SandboxEC2SSMConfig",
+      "type": "object"
+    },
+    "_SandboxIdentityConfig": {
+      "properties": {
+        "mode": {
+          "default": "agent",
+          "description": "Execution identity: 'agent' runs under the agent's own credentials, 'user' under the invoking user's resolved identity",
+          "pattern": "^(agent|user)$",
+          "title": "Mode",
+          "type": "string"
+        }
+      },
+      "title": "_SandboxIdentityConfig",
+      "type": "object"
+    },
+    "_SandboxKubernetesConfig": {
+      "properties": {
+        "attach_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Existing '<namespace>/<pod>' to exec into instead of launching a pod (mode 3)",
+          "title": "Attach To"
+        },
+        "container_security_context": {
+          "additionalProperties": true,
+          "description": "Container-level securityContext overlay (over the hardened defaults)",
+          "title": "Container Security Context",
+          "type": "object"
+        },
+        "create_timeout": {
+          "default": 120.0,
+          "description": "Seconds to wait for a sandbox pod to reach Running before failing provisioning",
+          "title": "Create Timeout",
+          "type": "number"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Environment variables set in the sandbox container",
+          "title": "Env",
+          "type": "object"
+        },
+        "image": {
+          "default": "python:3.12-slim",
+          "description": "Container image used for launched sandbox pods",
+          "title": "Image",
+          "type": "string"
+        },
+        "image_pull_secrets": {
+          "description": "imagePullSecrets names for the sandbox pod",
+          "items": {
+            "type": "string"
+          },
+          "title": "Image Pull Secrets",
+          "type": "array"
+        },
+        "kubeconfig": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a kubeconfig file; None uses in-cluster or default configuration",
+          "title": "Kubeconfig"
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Extra labels merged onto sandbox pods",
+          "title": "Labels",
+          "type": "object"
+        },
+        "language_runtimes": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "Language -> interpreter argv prefix the image provides; the code is appended as the last argument. The keys are the provider's declared languages; declaring it replaces the default map and must keep a 'python' key",
+          "title": "Language Runtimes",
+          "type": "object"
+        },
+        "namespace": {
+          "default": "default",
+          "description": "Kubernetes namespace for sandbox pods",
+          "title": "Namespace",
+          "type": "string"
+        },
+        "network_policy": {
+          "default": false,
+          "description": "Create per-pod NetworkPolicies for deny/allowlist egress and declare policy_network; set only when the cluster CNI enforces NetworkPolicy",
+          "title": "Network Policy",
+          "type": "boolean"
+        },
+        "node_selector": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "nodeSelector for sandbox pods",
+          "title": "Node Selector",
+          "type": "object"
+        },
+        "package_installers": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "Ecosystem -> installer argv prefix the image provides; the keys are the provider's declared ecosystems. Declaring it replaces the default map rather than merging with it",
+          "title": "Package Installers",
+          "type": "object"
+        },
+        "package_rules": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Ecosystem -> dotted path of a PackageSpecRule subclass validating that ecosystem's package specs",
+          "title": "Package Rules",
+          "type": "object"
+        },
+        "security_context": {
+          "additionalProperties": true,
+          "description": "Pod-level securityContext overlay",
+          "title": "Security Context",
+          "type": "object"
+        },
+        "service_account": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ServiceAccount assigned to sandbox pods; bind it to the (read-only) RBAC role that is the execution's security boundary",
+          "title": "Service Account"
+        }
+      },
+      "title": "_SandboxKubernetesConfig",
+      "type": "object"
+    },
+    "_SandboxLocalSubprocessConfig": {
+      "properties": {
+        "workdir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Base directory for per-sandbox working directories; None uses the system temp location",
+          "title": "Workdir"
+        }
+      },
+      "title": "_SandboxLocalSubprocessConfig",
+      "type": "object"
+    },
+    "_SandboxPackageInstallConfig": {
+      "properties": {
+        "ecosystems": {
+          "description": "Package ecosystems installs may use (e.g. python, node); each must be declared by the provider's package_installers",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Ecosystems",
+          "type": "array"
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Wall-clock limit in seconds for one install; omitted = policy.timeout",
+          "title": "Timeout"
+        }
+      },
+      "title": "_SandboxPackageInstallConfig",
+      "type": "object"
+    },
+    "_SandboxPolicyConfig": {
+      "properties": {
+        "cpu": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "CPU core limit for the sandbox; None leaves it to the provider default",
+          "title": "Cpu"
+        },
+        "fs_allow_read": {
+          "description": "Filesystem paths the sandbox may read; empty uses the provider default",
+          "items": {
+            "type": "string"
+          },
+          "title": "Fs Allow Read",
+          "type": "array"
+        },
+        "fs_allow_write": {
+          "description": "Filesystem paths the sandbox may write; empty uses the provider default",
+          "items": {
+            "type": "string"
+          },
+          "title": "Fs Allow Write",
+          "type": "array"
+        },
+        "languages": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Languages run_code may use under this profile; omitted = whatever the provider declares; [] = no run_code (command-only profile)",
+          "title": "Languages"
+        },
+        "memory_mb": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Memory limit in megabytes; None leaves it to the provider default",
+          "title": "Memory Mb"
+        },
+        "network_allow": {
+          "description": "Domains and/or CIDRs permitted when network_egress is 'allowlist'",
+          "items": {
+            "type": "string"
+          },
+          "title": "Network Allow",
+          "type": "array"
+        },
+        "network_egress": {
+          "default": "allow",
+          "description": "Network egress policy: 'allow' all, 'deny' all, or 'allowlist' to restrict to network_allow",
+          "pattern": "^(allow|deny|allowlist)$",
+          "title": "Network Egress",
+          "type": "string"
+        },
+        "package_install": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_SandboxPackageInstallConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Permit install_packages under this profile; omitted = installs denied"
+        },
+        "strict": {
+          "default": true,
+          "description": "Fail closed when a policy dimension cannot be enforced by the selected provider",
+          "title": "Strict",
+          "type": "boolean"
+        },
+        "timeout": {
+          "default": 120.0,
+          "description": "Per-execution wall-clock timeout in seconds",
+          "title": "Timeout",
+          "type": "number"
+        }
+      },
+      "title": "_SandboxPolicyConfig",
+      "type": "object"
+    },
+    "_SandboxProfileConfig": {
+      "properties": {
+        "bedrock_agentcore": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_SandboxBedrockAgentCoreConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Configuration for the 'bedrock_agentcore' provider"
+        },
+        "boxd": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_SandboxBoxdConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Configuration for the 'boxd' provider"
+        },
+        "daytona": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_SandboxDaytonaConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Configuration for the 'daytona' provider"
+        },
+        "docker": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_SandboxDockerConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Configuration for the 'docker' provider"
+        },
+        "e2b": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_SandboxE2BConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Configuration for the 'e2b' provider"
+        },
+        "ec2_ssm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_SandboxEC2SSMConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Configuration for the 'ec2_ssm' provider"
+        },
+        "environment": {
+          "default": "managed",
+          "description": "Environment lifecycle: 'managed' (the provider creates and disposes sandboxes) or 'attached' (deliberately connect to an existing environment the framework never owns; requires the provider's attach_to)",
+          "pattern": "^(managed|attached)$",
+          "title": "Environment",
+          "type": "string"
+        },
+        "identity": {
+          "$ref": "#/$defs/_SandboxIdentityConfig",
+          "description": "Execution identity configuration"
+        },
+        "idle_timeout": {
+          "default": 1800,
+          "description": "Seconds of inactivity before a sandbox session is closed on next touch",
+          "title": "Idle Timeout",
+          "type": "integer"
+        },
+        "kubernetes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_SandboxKubernetesConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Configuration for the 'kubernetes' provider"
+        },
+        "local_subprocess": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_SandboxLocalSubprocessConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Configuration for the 'local_subprocess' provider"
+        },
+        "params": {
+          "additionalProperties": true,
+          "description": "Arbitrary parameters passed to a dotted-path provider",
+          "title": "Params",
+          "type": "object"
+        },
+        "policy": {
+          "$ref": "#/$defs/_SandboxPolicyConfig",
+          "description": "Execution policy (network, filesystem, resources, timeout)"
+        },
+        "scope": {
+          "default": "per_session",
+          "description": "Sandbox lifetime: 'per_call' (new per execution), 'per_session' (per AK session), or 'per_runtime' (shared)",
+          "pattern": "^(per_call|per_session|per_runtime)$",
+          "title": "Scope",
+          "type": "string"
+        },
+        "type": {
+          "description": "Provider short name (e.g. 'docker', 'e2b') or a dotted path to a SandboxProvider subclass",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "_SandboxProfileConfig",
+      "type": "object"
+    },
+    "_ScheduleConfig": {
+      "description": "Configuration for the scheduling capability (trigger provider, task store, tool scoping).\nThe presence of the block is the enablement signal; its defaults (local provider,\nin_memory store) make a bare 'schedule:' block work for local development.",
+      "properties": {
+        "agents": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent names the schedule tools and system-prompt guidance attach to; omitted = all agents",
+          "title": "Agents"
+        },
+        "provider": {
+          "$ref": "#/$defs/_ScheduleProviderConfig",
+          "description": "Backend that fires the triggers at their scheduled times"
+        },
+        "store": {
+          "$ref": "#/$defs/_ScheduleStoreConfig",
+          "description": "Backend that persists the scheduled task records"
+        }
+      },
+      "title": "_ScheduleConfig",
+      "type": "object"
+    },
+    "_ScheduleEventBridgeConfig": {
+      "properties": {
+        "group_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "EventBridge Scheduler schedule-group name the schedules are created in",
+          "title": "Group Name"
+        },
+        "queue_arn": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Input queue ARN used as the schedule target",
+          "title": "Queue Arn"
+        },
+        "role_arn": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Execution role ARN EventBridge Scheduler assumes to deliver triggers to the input queue",
+          "title": "Role Arn"
+        }
+      },
+      "title": "_ScheduleEventBridgeConfig",
+      "type": "object"
+    },
+    "_ScheduleProviderConfig": {
+      "properties": {
+        "eventbridge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_ScheduleEventBridgeConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "type": {
+          "default": "local",
+          "description": "Schedule provider: a built-in short name (local, eventbridge) or a dotted path to a ScheduleProvider subclass",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "_ScheduleProviderConfig",
+      "type": "object"
+    },
+    "_ScheduleStoreConfig": {
+      "properties": {
+        "dynamodb": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_ScheduleStoreDynamoDBConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "redis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_ScheduleStoreRedisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "type": {
+          "default": "in_memory",
+          "description": "Scheduled task store backend: a built-in short name (in_memory, redis, valkey, dynamodb) or a dotted path to a ScheduleStore subclass",
+          "title": "Type",
+          "type": "string"
+        },
+        "valkey": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_ScheduleStoreValkeyConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "_ScheduleStoreConfig",
+      "type": "object"
+    },
+    "_ScheduleStoreDynamoDBConfig": {
+      "properties": {
+        "table_name": {
+          "default": "ak-agent-schedules",
+          "description": "DynamoDB table name for scheduled-task storage. Table should have a partition key named 'task_id' (S) and no sort key",
+          "title": "Table Name",
+          "type": "string"
+        },
+        "ttl": {
+          "default": 0,
+          "description": "DynamoDB item TTL in seconds (0 disables)",
+          "title": "Ttl",
+          "type": "integer"
+        }
+      },
+      "title": "_ScheduleStoreDynamoDBConfig",
+      "type": "object"
+    },
+    "_ScheduleStoreRedisConfig": {
+      "properties": {
+        "prefix": {
+          "default": "ak:schedule:",
+          "description": "Key prefix for Redis scheduled-task storage",
+          "title": "Prefix",
+          "type": "string"
+        },
+        "ttl": {
+          "default": 0,
+          "description": "Scheduled task TTL in seconds (0 disables)",
+          "title": "Ttl",
+          "type": "integer"
+        },
+        "url": {
+          "default": "redis://localhost:6379",
+          "description": "Redis connection URL. Use rediss:// for SSL",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "title": "_ScheduleStoreRedisConfig",
+      "type": "object"
+    },
+    "_ScheduleStoreValkeyConfig": {
+      "properties": {
+        "prefix": {
+          "default": "ak:schedule:",
+          "description": "Key prefix for Valkey scheduled-task storage",
+          "title": "Prefix",
+          "type": "string"
+        },
+        "ttl": {
+          "default": 0,
+          "description": "Scheduled task TTL in seconds (0 disables)",
+          "title": "Ttl",
+          "type": "integer"
+        },
+        "url": {
+          "default": "valkey://localhost:6379",
+          "description": "Valkey connection URL. Use valkeys:// for SSL",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "title": "_ScheduleStoreValkeyConfig",
+      "type": "object"
+    },
+    "_SecretConfig": {
+      "description": "Configuration for secret resolution (deployment scope, backend, cache).",
+      "properties": {
+        "cache_ttl": {
+          "default": 300,
+          "description": "Seconds a resolved secret is served from the process cache before it is re-resolved; 0 disables caching",
+          "minimum": 0,
+          "title": "Cache Ttl",
+          "type": "integer"
+        },
+        "prefix": {
+          "default": "",
+          "description": "Deployment scope a provider uses to namespace its secrets, e.g. 'myproduct-dev-agents'. The aws_ssm provider reads OPENAI_API_KEY from the SSM parameter /ak/{prefix}/openai_api_key. Required by aws_ssm; ignored by env and kubernetes",
+          "title": "Prefix",
+          "type": "string"
+        },
+        "provider": {
+          "$ref": "#/$defs/_SecretProviderConfig",
+          "description": "Backend the secret values are read from"
+        }
+      },
+      "title": "_SecretConfig",
+      "type": "object"
+    },
+    "_SecretKubernetesConfig": {
+      "properties": {
+        "mount_path": {
+          "default": "/var/run/secrets/agentkernel",
+          "description": "Absolute directory the Kubernetes Secrets are mounted under, one subdirectory per Secret (<mount_path>/<secret-name>/<KEY>); a key file directly under mount_path is also read. The Helm chart's secretStore mounts under the default, so set this only for Secrets mounted outside the chart, e.g. by the Secrets Store CSI driver or as Docker / Compose secrets (/run/secrets). Read only by the kubernetes provider",
+          "title": "Mount Path",
+          "type": "string"
+        }
+      },
+      "title": "_SecretKubernetesConfig",
+      "type": "object"
+    },
+    "_SecretProviderConfig": {
+      "properties": {
+        "kubernetes": {
+          "$ref": "#/$defs/_SecretKubernetesConfig",
+          "description": "Settings of the kubernetes secret provider"
+        },
+        "type": {
+          "default": "env",
+          "description": "Secret backend: a built-in short name (env, aws_ssm, kubernetes) or a dotted path to a SecretProvider subclass. 'env' reads the environment variable named by the key. 'aws_ssm' is AWS SSM Parameter Store and requires secret.prefix. 'kubernetes' reads one file per key from the Kubernetes Secrets mounted under secret.provider.kubernetes.mount_path. A set, non-empty environment variable named by the key always wins over the provider.",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "_SecretProviderConfig",
+      "type": "object"
+    },
+    "_ServiceBusQueueConfig": {
+      "properties": {
+        "ack_wait": {
+          "default": 300.0,
+          "description": "Seconds a received message's session lock is renewed while the agent works: at least ack_wait, and up to 2 x ack_wait for a message taken on a freshly accepted session. After that the lock lapses and the message is redelivered (within the queue's lock duration). Keep it above your longest agent turn, or a slow turn runs twice.",
+          "title": "Ack Wait",
+          "type": "number"
+        },
+        "connection_string": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Service Bus connection string, for the local emulator and development only. Unset uses Azure managed identity (DefaultAzureCredential) against the namespace in input.url / output.url.",
+          "title": "Connection String"
+        }
+      },
+      "title": "_ServiceBusQueueConfig",
+      "type": "object"
+    },
+    "_SessionCacheConfig": {
+      "properties": {
+        "size": {
+          "default": 256,
+          "description": "Maximum number of sessions to cache in memory",
+          "title": "Size",
+          "type": "integer"
+        }
+      },
+      "title": "_SessionCacheConfig",
+      "type": "object"
+    },
+    "_SessionConnectionStoreConfig": {
+      "properties": {
+        "table_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "DynamoDB only: name of the EXISTING WebSocket connections table (partition key 'user_id', sort key 'connection_id', GSI 'connection_id-index' on connection_id, TTL attribute 'expiry_time'); the store never creates it. Required for WebSocket modes on dynamodb sessions; unused by other backends.",
+          "title": "Table Name"
+        },
+        "ttl": {
+          "default": 86400.0,
+          "description": "Seconds after which a connection mapping expires following its last write: the safety net for gateway pods that die without cleaning up (normal cleanup happens on disconnect and stale pushes).",
+          "title": "Ttl",
+          "type": "number"
+        }
+      },
+      "title": "_SessionConnectionStoreConfig",
+      "type": "object"
+    },
+    "_SessionStoreConfig": {
+      "properties": {
+        "cache": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_SessionCacheConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "connection_store": {
+          "$ref": "#/$defs/_SessionConnectionStoreConfig",
+          "description": "The WebSocket gateway's connection store, provided on this session backend (spec #495 \u00a79)"
+        },
+        "cosmosdb": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_CosmosDBConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "dynamodb": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_DynamoDBConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "firestore": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_FirestoreConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "redis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_RedisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "type": {
+          "default": "in_memory",
+          "description": "Session store backend: a built-in short name (in_memory, redis, valkey, dynamodb, cosmosdb, firestore) or a dotted path to a SessionStore subclass",
+          "title": "Type",
+          "type": "string"
+        },
+        "valkey": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_ValkeyConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "_SessionStoreConfig",
+      "type": "object"
+    },
+    "_SlackConfig": {
+      "properties": {
+        "agent": {
+          "default": "",
+          "description": "Default agent to use for Slack interactions",
+          "title": "Agent",
+          "type": "string"
+        },
+        "agent_acknowledgement": {
+          "default": "",
+          "description": "The message to send as an acknowledgement when a Slack message is received",
+          "title": "Agent Acknowledgement",
+          "type": "string"
+        },
+        "bot_token": {
+          "default": "",
+          "description": "Slack bot token. When empty, resolved through SecretManager under bot_token_key (the environment, then the configured secret provider)",
+          "title": "Bot Token",
+          "type": "string"
+        },
+        "bot_token_key": {
+          "default": "SLACK_BOT_TOKEN",
+          "description": "Secret key (an environment-variable-style name) holding the Slack bot token when bot_token is empty, resolved through SecretManager: the environment first, then the configured secret provider",
+          "title": "Bot Token Key",
+          "type": "string"
+        },
+        "outbound_adapter": {
+          "default": "",
+          "description": "Dotted path to an OutboundAdapter subclass replacing the built-in Slack outbound adapter",
+          "title": "Outbound Adapter",
+          "type": "string"
+        },
+        "signing_secret": {
+          "default": "",
+          "description": "Slack signing secret for request verification. When empty, resolved through SecretManager under signing_secret_key (the environment, then the configured secret provider)",
+          "title": "Signing Secret",
+          "type": "string"
+        },
+        "signing_secret_key": {
+          "default": "SLACK_SIGNING_SECRET",
+          "description": "Secret key (an environment-variable-style name) holding the Slack signing secret when signing_secret is empty, resolved through SecretManager: the environment first, then the configured secret provider",
+          "title": "Signing Secret Key",
+          "type": "string"
+        }
+      },
+      "title": "_SlackConfig",
+      "type": "object"
+    },
+    "_StaticAuthorizerConfig": {
+      "additionalProperties": false,
+      "description": "Settings of the `static` authorizer: its policy, as grants and a per-agent tool policy.",
+      "properties": {
+        "grants": {
+          "description": "Who holds which level on which agents. With none, every agent is denied to every principal",
+          "items": {
+            "$ref": "#/$defs/_GrantConfig"
+          },
+          "title": "Grants",
+          "type": "array"
+        },
+        "tools": {
+          "description": "The tool policy, one entry per agent: tiers, an allow-list and a deny list",
+          "items": {
+            "$ref": "#/$defs/_ToolPolicyConfig"
+          },
+          "title": "Tools",
+          "type": "array"
+        }
+      },
+      "title": "_StaticAuthorizerConfig",
+      "type": "object"
+    },
+    "_StaticPrincipalConfig": {
+      "description": "One principal of the `static` provider: who a credential authenticates as.",
+      "properties": {
+        "claims": {
+          "additionalProperties": true,
+          "description": "Further facts kept on the principal for authorizers and tools",
+          "title": "Claims",
+          "type": "object"
+        },
+        "groups": {
+          "description": "Group memberships the provider asserts",
+          "items": {
+            "type": "string"
+          },
+          "title": "Groups",
+          "type": "array"
+        },
+        "kind": {
+          "default": "user",
+          "description": "What the subject is",
+          "enum": [
+            "user",
+            "agent",
+            "service"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "roles": {
+          "description": "Roles this provider issues directly; a configured role mapper replaces them",
+          "items": {
+            "type": "string"
+          },
+          "title": "Roles",
+          "type": "array"
+        },
+        "subject": {
+          "description": "Stable identifier of the principal",
+          "title": "Subject",
+          "type": "string"
+        }
+      },
+      "required": [
+        "subject"
+      ],
+      "title": "_StaticPrincipalConfig",
+      "type": "object"
+    },
+    "_StaticProviderConfig": {
+      "description": "Settings of the `static` provider: the development, test and CLI provider.",
+      "properties": {
+        "principals": {
+          "additionalProperties": {
+            "$ref": "#/$defs/_StaticPrincipalConfig"
+          },
+          "description": "Credential secret key -> principal. The key names a secret resolved through the secret capability at startup; the credential value itself is never written here",
+          "title": "Principals",
+          "type": "object"
+        }
+      },
+      "title": "_StaticProviderConfig",
+      "type": "object"
+    },
+    "_SubjectMappingConfig": {
+      "additionalProperties": false,
+      "description": "How a policy engine names who is asking: one template per subject form (#603, spec 10.2a).\n\nThe defaults are Open Agent Kernel's own subject forms. Null says the engine has no such subject, and the\nform is never sent. Unknown keys are refused: a misspelt form would keep its default name without a word.",
+      "properties": {
+        "authenticated": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "authenticated",
+          "description": "The engine's name for any caller a provider or a messaging platform identified. Takes no placeholder. Null never sends it",
+          "title": "Authenticated"
+        },
+        "everyone": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "*",
+          "description": "The engine's name for everyone, anonymous callers included. Takes no placeholder. Null never sends it",
+          "title": "Everyone"
+        },
+        "group": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "group:{name}",
+          "description": "The engine's name for a group the caller is in. Placeholder: {name}. Null never sends groups",
+          "title": "Group"
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "provider:{name}",
+          "description": "The engine's name for the identity provider that vouched for the caller. Placeholder: {name}. Null never sends it",
+          "title": "Provider"
+        },
+        "role": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "role:{name}",
+          "description": "The engine's name for a role the caller holds. Placeholder: {name}. Null never sends roles",
+          "title": "Role"
+        },
+        "user": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "user:{subject}",
+          "description": "The engine's name for a user an identity provider authenticated. Placeholders: {subject}, {namespace} and {provider}. Never sent for a messaging or realtime sender. Null never sends it",
+          "title": "User"
+        }
+      },
+      "title": "_SubjectMappingConfig",
+      "type": "object"
+    },
+    "_TeamsConfig": {
+      "properties": {
+        "agent": {
+          "default": "",
+          "description": "Default agent to use for Microsoft Teams interactions",
+          "title": "Agent",
+          "type": "string"
+        },
+        "agent_acknowledgement": {
+          "default": "",
+          "description": "The message to send as an acknowledgement when a Teams message is received",
+          "title": "Agent Acknowledgement",
+          "type": "string"
+        },
+        "app_id": {
+          "default": "",
+          "description": "Azure Bot / Entra ID application (client) ID",
+          "title": "App Id",
+          "type": "string"
+        },
+        "app_password": {
+          "default": "",
+          "description": "Azure Bot / Entra ID application client secret. When empty, resolved through SecretManager under app_password_key (the environment, then the configured secret provider)",
+          "title": "App Password",
+          "type": "string"
+        },
+        "app_password_key": {
+          "default": "AK_TEAMS__APP_PASSWORD",
+          "description": "Secret key (an environment-variable-style name) holding the Azure Bot / Entra ID client secret when app_password is empty, resolved through SecretManager: the environment first, then the configured secret provider",
+          "title": "App Password Key",
+          "type": "string"
+        },
+        "outbound_adapter": {
+          "default": "",
+          "description": "Dotted path to an OutboundAdapter subclass replacing the built-in Microsoft Teams outbound adapter",
+          "title": "Outbound Adapter",
+          "type": "string"
+        },
+        "tenant_id": {
+          "default": "",
+          "description": "Entra ID tenant that owns the bot's app registration. Required only for a single-tenant registration, whose channel tokens must be issued by its own tenant; leave empty for a multi-tenant bot. Also the fallback tenant for the app-only token used to download attachments whose URL is not pre-authenticated, when the incoming activity carries none",
+          "title": "Tenant Id",
+          "type": "string"
+        }
+      },
+      "title": "_TeamsConfig",
+      "type": "object"
+    },
+    "_TelegramConfig": {
+      "properties": {
+        "agent": {
+          "default": "",
+          "description": "Default agent to use for Telegram",
+          "title": "Agent",
+          "type": "string"
+        },
+        "api_version": {
+          "default": "bot",
+          "description": "Telegram Bot API version prefix",
+          "title": "Api Version",
+          "type": "string"
+        },
+        "bot_token": {
+          "default": "",
+          "description": "Telegram bot token from BotFather. When empty, resolved through SecretManager under bot_token_key (the environment, then the configured secret provider)",
+          "title": "Bot Token",
+          "type": "string"
+        },
+        "bot_token_key": {
+          "default": "AK_TELEGRAM__BOT_TOKEN",
+          "description": "Secret key (an environment-variable-style name) holding the Telegram bot token when bot_token is empty, resolved through SecretManager: the environment first, then the configured secret provider",
+          "title": "Bot Token Key",
+          "type": "string"
+        },
+        "outbound_adapter": {
+          "default": "",
+          "description": "Dotted path to an OutboundAdapter subclass replacing the built-in Telegram outbound adapter",
+          "title": "Outbound Adapter",
+          "type": "string"
+        },
+        "webhook_secret": {
+          "default": "",
+          "description": "Optional secret token for webhook security. When empty, resolved through SecretManager under webhook_secret_key (the environment, then the configured secret provider)",
+          "title": "Webhook Secret",
+          "type": "string"
+        },
+        "webhook_secret_key": {
+          "default": "AK_TELEGRAM__WEBHOOK_SECRET",
+          "description": "Secret key (an environment-variable-style name) holding the Telegram webhook secret when webhook_secret is empty, resolved through SecretManager: the environment first, then the configured secret provider",
+          "title": "Webhook Secret Key",
+          "type": "string"
+        }
+      },
+      "title": "_TelegramConfig",
+      "type": "object"
+    },
+    "_ThreadCosmosDBConfig": {
+      "properties": {
+        "connection_string": {
+          "description": "Cosmos DB connection string. Can be found in Azure Portal under Keys section",
+          "title": "Connection String",
+          "type": "string"
+        },
+        "table_name": {
+          "default": "akagentthreads",
+          "description": "Cosmos DB table name for thread storage",
+          "title": "Table Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "connection_string"
+      ],
+      "title": "_ThreadCosmosDBConfig",
+      "type": "object"
+    },
+    "_ThreadDynamoDBConfig": {
+      "properties": {
+        "table_name": {
+          "default": "ak-agent-threads",
+          "description": "DynamoDB table name for thread storage. Table should have a partition key named 'session_id' (S) and a sort key named 'sk' (S)",
+          "title": "Table Name",
+          "type": "string"
+        },
+        "ttl": {
+          "default": 0,
+          "description": "DynamoDB item TTL in seconds (0 disables)",
+          "title": "Ttl",
+          "type": "integer"
+        }
+      },
+      "title": "_ThreadDynamoDBConfig",
+      "type": "object"
+    },
+    "_ThreadFirestoreConfig": {
+      "properties": {
+        "collection_name": {
+          "default": "ak-agent-threads",
+          "description": "Firestore collection name for thread storage. Each document ID is a session_id.",
+          "title": "Collection Name",
+          "type": "string"
+        },
+        "database_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Firestore database ID. If null, defaults to '(default)' database for backward compatibility.",
+          "title": "Database Id"
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "GCP project ID. If null, inferred from Application Default Credentials.",
+          "title": "Project Id"
+        },
+        "ttl": {
+          "default": 0,
+          "description": "Thread TTL in seconds (0 disables)",
+          "title": "Ttl",
+          "type": "integer"
+        }
+      },
+      "title": "_ThreadFirestoreConfig",
+      "type": "object"
+    },
+    "_ThreadNamingConfig": {
+      "properties": {
+        "max_length": {
+          "default": 80,
+          "description": "Maximum length of an auto-generated thread name",
+          "title": "Max Length",
+          "type": "integer"
+        },
+        "model": {
+          "default": "gpt-6-luna",
+          "description": "LiteLLM model used to generate thread names",
+          "title": "Model",
+          "type": "string"
+        }
+      },
+      "title": "_ThreadNamingConfig",
+      "type": "object"
+    },
+    "_ThreadRedisConfig": {
+      "properties": {
+        "prefix": {
+          "default": "ak:thread:",
+          "description": "Key prefix for Redis thread storage",
+          "title": "Prefix",
+          "type": "string"
+        },
+        "ttl": {
+          "default": 2592000,
+          "description": "Thread TTL in seconds (0 disables)",
+          "title": "Ttl",
+          "type": "integer"
+        },
+        "url": {
+          "default": "redis://localhost:6379",
+          "description": "Redis connection URL. Use rediss:// for SSL",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "title": "_ThreadRedisConfig",
+      "type": "object"
+    },
+    "_ThreadStoreConfig": {
+      "description": "Configuration for Conversation Thread Support (store backend, naming). The feature is\nenabled by mounting AgentThreadRequestHandler; this block only parameterizes it.",
+      "properties": {
+        "cosmosdb": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_ThreadCosmosDBConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "dynamodb": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_ThreadDynamoDBConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "firestore": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_ThreadFirestoreConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "naming": {
+          "$ref": "#/$defs/_ThreadNamingConfig",
+          "description": "Auto-naming settings for the built-in naming strategies"
+        },
+        "redis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_ThreadRedisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "type": {
+          "default": "in_memory",
+          "description": "Thread store backend: a built-in short name (in_memory, redis, valkey, dynamodb, cosmosdb, firestore) or a dotted path to a ThreadStore subclass",
+          "title": "Type",
+          "type": "string"
+        },
+        "valkey": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_ThreadValkeyConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "_ThreadStoreConfig",
+      "type": "object"
+    },
+    "_ThreadValkeyConfig": {
+      "properties": {
+        "prefix": {
+          "default": "ak:thread:",
+          "description": "Key prefix for Valkey thread storage",
+          "title": "Prefix",
+          "type": "string"
+        },
+        "ttl": {
+          "default": 2592000,
+          "description": "Thread TTL in seconds (0 disables)",
+          "title": "Ttl",
+          "type": "integer"
+        },
+        "url": {
+          "default": "valkey://localhost:6379",
+          "description": "Valkey connection URL. Use valkeys:// for SSL",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "title": "_ThreadValkeyConfig",
+      "type": "object"
+    },
+    "_ToolMappingConfig": {
+      "additionalProperties": false,
+      "description": "How a policy engine that decides tools itself is asked about one (#603, spec 10.2a).",
+      "properties": {
+        "action": {
+          "default": "call",
+          "description": "The engine's name for calling a tool. Placeholders: {agent} and {tool}",
+          "title": "Action",
+          "type": "string"
+        },
+        "names": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Tool name -> the name the engine knows the tool by, used for {tool}. A tool not listed keeps its own name",
+          "title": "Names",
+          "type": "object"
+        },
+        "resource": {
+          "default": "tool:{agent}/{tool}",
+          "description": "The engine's name for a tool of an agent. Placeholders: {agent} and {tool}",
+          "title": "Resource",
+          "type": "string"
+        }
+      },
+      "title": "_ToolMappingConfig",
+      "type": "object"
+    },
+    "_ToolPolicyConfig": {
+      "additionalProperties": false,
+      "description": "An authorizer's tool policy for one agent: the tier of each tool, and the tools it allows or denies.\n\nUnknown keys are refused: a misspelt ``deny`` or ``tiers`` silently ignored would leave a tool more\nreachable than the configuration reads.",
+      "properties": {
+        "agent": {
+          "description": "The id of the agent the policy applies to",
+          "title": "Agent",
+          "type": "string"
+        },
+        "allow": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When set, the only tools the agent offers, whatever the level; omitted, every tool the level reaches",
+          "title": "Allow"
+        },
+        "deny": {
+          "description": "Tools the agent never offers, at any level; deny wins over allow",
+          "items": {
+            "type": "string"
+          },
+          "title": "Deny",
+          "type": "array"
+        },
+        "tiers": {
+          "additionalProperties": {
+            "$ref": "#/$defs/AccessLevel"
+          },
+          "description": "Tool name -> the lowest level that may call it (read, write or admin). A tool not listed keeps the tier it declares when it is one of Agent Kernel's own tools, and is read otherwise",
+          "title": "Tiers",
+          "type": "object"
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "title": "_ToolPolicyConfig",
+      "type": "object"
+    },
+    "_TraceConfig": {
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "Enable tracing",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "type": {
+          "default": "langfuse",
+          "description": "Tracing backend: a built-in short name (langfuse, openllmetry, logfire, cloudwatch) or a dotted path to a BaseTrace subclass",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "_TraceConfig",
+      "type": "object"
+    },
+    "_ValkeyConfig": {
+      "properties": {
+        "prefix": {
+          "default": "ak:sessions:",
+          "description": "Key prefix for Valkey session storage",
+          "title": "Prefix",
+          "type": "string"
+        },
+        "ttl": {
+          "default": 604800,
+          "description": "Valkey saved value TTL in seconds",
+          "title": "Ttl",
+          "type": "integer"
+        },
+        "url": {
+          "default": "valkey://localhost:6379",
+          "description": "Valkey connection URL. Use valkeys:// for SSL",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "title": "_ValkeyConfig",
+      "type": "object"
+    },
+    "_WebSocketAPIConfig": {
+      "properties": {
+        "chat_route": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "WebSocket chat route",
+          "title": "Chat Route"
+        },
+        "connection_table": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_DynamoDBConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "DynamoDB configuration for storing WebSocket connections"
+        },
+        "endpoint_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "WebSocket API endpoint URL",
+          "title": "Endpoint Url"
+        },
+        "push_auth_token": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Shared secret authenticating pod-to-pod pushes to the pipeline's internal push endpoint (required for WebSocket modes on a broker transport; unused by API-Gateway-based deployments). When unset, resolved through SecretManager as AK_WEBSOCKET_API__PUSH_AUTH_TOKEN (the environment, then the configured secret provider)",
+          "title": "Push Auth Token"
+        },
+        "push_port": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Port other pods push WebSocket deliveries to (defaults to api.port). Only for custom gateways that mount PushEndpointHandler on their own separate listener; the built-in WebSocketGateway serves everything on api.port and rejects a differing value at startup",
+          "title": "Push Port"
+        }
+      },
+      "title": "_WebSocketAPIConfig",
+      "type": "object"
+    },
+    "_WhatsAppConfig": {
+      "properties": {
+        "access_token": {
+          "default": "",
+          "description": "WhatsApp Business API access token. When empty, resolved through SecretManager under access_token_key (the environment, then the configured secret provider)",
+          "title": "Access Token",
+          "type": "string"
+        },
+        "access_token_key": {
+          "default": "AK_WHATSAPP__ACCESS_TOKEN",
+          "description": "Secret key (an environment-variable-style name) holding the WhatsApp Business API access token when access_token is empty, resolved through SecretManager: the environment first, then the configured secret provider",
+          "title": "Access Token Key",
+          "type": "string"
+        },
+        "agent": {
+          "default": "",
+          "description": "Default agent to use for WhatsApp interactions",
+          "title": "Agent",
+          "type": "string"
+        },
+        "agent_acknowledgement": {
+          "default": "",
+          "description": "The message to send as an acknowledgement when a WhatsApp message is received",
+          "title": "Agent Acknowledgement",
+          "type": "string"
+        },
+        "api_version": {
+          "default": "v24.0",
+          "description": "WhatsApp API version",
+          "title": "Api Version",
+          "type": "string"
+        },
+        "app_secret": {
+          "default": "",
+          "description": "WhatsApp app secret for signature verification. When empty, resolved through SecretManager under app_secret_key (the environment, then the configured secret provider)",
+          "title": "App Secret",
+          "type": "string"
+        },
+        "app_secret_key": {
+          "default": "AK_WHATSAPP__APP_SECRET",
+          "description": "Secret key (an environment-variable-style name) holding the WhatsApp app secret when app_secret is empty, resolved through SecretManager: the environment first, then the configured secret provider",
+          "title": "App Secret Key",
+          "type": "string"
+        },
+        "outbound_adapter": {
+          "default": "",
+          "description": "Dotted path to an OutboundAdapter subclass replacing the built-in WhatsApp outbound adapter",
+          "title": "Outbound Adapter",
+          "type": "string"
+        },
+        "phone_number_id": {
+          "default": "",
+          "description": "WhatsApp Business phone number ID",
+          "title": "Phone Number Id",
+          "type": "string"
+        },
+        "verify_token": {
+          "default": "",
+          "description": "WhatsApp webhook verify token. When empty, resolved through SecretManager under verify_token_key (the environment, then the configured secret provider)",
+          "title": "Verify Token",
+          "type": "string"
+        },
+        "verify_token_key": {
+          "default": "AK_WHATSAPP__VERIFY_TOKEN",
+          "description": "Secret key (an environment-variable-style name) holding the WhatsApp webhook verify token when verify_token is empty, resolved through SecretManager: the environment first, then the configured secret provider",
+          "title": "Verify Token Key",
+          "type": "string"
+        }
+      },
+      "title": "_WhatsAppConfig",
+      "type": "object"
+    }
+  },
+  "description": "Root configuration, loaded from config.yaml and `AK_`-prefixed environment variables.",
+  "properties": {
+    "a2a": {
+      "$ref": "#/$defs/_A2AConfig",
+      "description": "Agent to Agent related configurations"
+    },
+    "a2ui": {
+      "$ref": "#/$defs/_A2UIConfig",
+      "description": "A2UI labelling capability configurations"
+    },
+    "agui": {
+      "$ref": "#/$defs/_AGUIConfig",
+      "description": "AG-UI integration configurations"
+    },
+    "api": {
+      "$ref": "#/$defs/_APIConfig",
+      "description": "REST API related configurations"
+    },
+    "authorization": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/_AuthorizationConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Authorization capability configurations (the authorizer that decides who may use which agent and tool, and the settings of each built-in backend). Absent = nothing is restricted."
+    },
+    "execution": {
+      "$ref": "#/$defs/_ExecutionConfig",
+      "description": "Execution mode and queue related configurations"
+    },
+    "gmail": {
+      "$ref": "#/$defs/_GmailConfig",
+      "description": "Gmail related configurations"
+    },
+    "guardrail": {
+      "$ref": "#/$defs/_GuardrailConfig",
+      "description": "Guardrail related configurations"
+    },
+    "identity": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/_IdentityConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Identity capability configurations (the provider that authenticates callers, the role mapper). Absent = every request is the anonymous principal."
+    },
+    "instagram": {
+      "$ref": "#/$defs/_InstagramConfig",
+      "description": "Instagram Business API related configurations"
+    },
+    "library_version": {
+      "description": "Library version",
+      "title": "Library Version",
+      "type": "string"
+    },
+    "livekit": {
+      "$ref": "#/$defs/_LiveKitConfig",
+      "description": "LiveKit related configurations"
+    },
+    "logging": {
+      "$ref": "#/$defs/_LoggingConfig",
+      "description": "Logging related configurations"
+    },
+    "mcp": {
+      "$ref": "#/$defs/_MCPConfig",
+      "description": "Model Context Protocol related configurations"
+    },
+    "messenger": {
+      "$ref": "#/$defs/_MessengerConfig",
+      "description": "Facebook Messenger related configurations"
+    },
+    "multimodal": {
+      "$ref": "#/$defs/_MultimodalConfig",
+      "description": "Multimodal attachment memory configurations"
+    },
+    "okf": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/_OKFConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Open Knowledge Format capability configurations (bundles and the agents that consume, produce, or curate them). Absent = the capability is disabled."
+    },
+    "registry": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/_RegistryConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Agent registry configurations (the backend that keeps agent descriptors, the per-agent catalog overlay). Absent = an in-memory registry with no overlay."
+    },
+    "sandbox": {
+      "$ref": "#/$defs/_SandboxConfig",
+      "description": "Sandbox capability configurations"
+    },
+    "schedule": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/_ScheduleConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Scheduling capability configurations (trigger provider, task store, tool scoping). Absent = the capability is disabled."
+    },
+    "secret": {
+      "$ref": "#/$defs/_SecretConfig",
+      "description": "Secret resolution configurations"
+    },
+    "session": {
+      "$ref": "#/$defs/_SessionStoreConfig",
+      "description": "Agent session / memory related configurations"
+    },
+    "slack": {
+      "$ref": "#/$defs/_SlackConfig",
+      "description": "Slack related configurations"
+    },
+    "teams": {
+      "$ref": "#/$defs/_TeamsConfig",
+      "description": "Microsoft Teams related configurations"
+    },
+    "telegram": {
+      "$ref": "#/$defs/_TelegramConfig",
+      "description": "Telegram Bot related configurations"
+    },
+    "thread": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/_ThreadStoreConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Conversation Thread Support configurations (store backend, naming). The feature is served by mounting AgentThreadRequestHandler; this block only parameterizes it."
+    },
+    "trace": {
+      "$ref": "#/$defs/_TraceConfig",
+      "description": "Tracing related configurations"
+    },
+    "websocket_api": {
+      "$ref": "#/$defs/_WebSocketAPIConfig",
+      "description": "WebSocket API related configurations"
+    },
+    "whatsapp": {
+      "$ref": "#/$defs/_WhatsAppConfig",
+      "description": "WhatsApp related configurations"
+    }
+  },
+  "title": "AKConfig",
+  "type": "object"
+}

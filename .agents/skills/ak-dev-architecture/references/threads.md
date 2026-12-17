@@ -50,7 +50,7 @@ threads (their platforms own the history), and neither do scheduled occurrences.
 | Firestore | `FirestoreThreadStore` | `store/firestore.py` | Serverless/GCP, one document per `session_id` |
 | Cosmos DB | `CosmosDBThreadStore` | `store/cosmosdb.py` | Azure Table API, partitioned by `session_id`, no TTL support |
 
-### Configuration (`_ThreadStoreConfig` in `config.py`)
+### Configuration (`_ThreadStoreConfig` in `core/config/thread.py`)
 
 ```yaml
 thread:

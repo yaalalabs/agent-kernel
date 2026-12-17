@@ -296,7 +296,7 @@ Feature logic is written as classes, not as procedural module-level functions. T
 
 ### Configuration fields
 
-- New knobs go through `AKConfig` (`ak-py/src/agentkernel/core/config.py`); never read `os.environ` or module constants for behavior a user should control.
+- New knobs go through `AKConfig` (`ak-py/src/agentkernel/core/config/`, one module per section); never read `os.environ` or module constants for behavior a user should control.
 - Reuse an existing config model before defining a new one (`_QueuesConfig`, `_ResponseStoreConfig`, the `_RedisConfig`/`_DynamoDBConfig`/... connection models); subclass to change defaults only. Do not add an `enabled` flag or duplicate `type` selector when the presence of already-configured components can enable the feature.
 - Every field has a real `description` (they become user docs) and a default that keeps existing YAML and `AK_*` env vars valid. A field nothing reads is a defect, not future-proofing.
 

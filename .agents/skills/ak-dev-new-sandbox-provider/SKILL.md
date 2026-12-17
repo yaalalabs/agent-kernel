@@ -237,7 +237,7 @@ is missing. A bring-your-own provider needs none of this — a dotted-path `type
 
 ### 5. Add the Config Block
 
-In `ak-py/src/agentkernel/core/config.py`, add a `_Sandbox<Provider>Config` Pydantic model and
+In `ak-py/src/agentkernel/core/config/sandbox.py` (re-export a new model from `core/config/__init__.py`), add a `_Sandbox<Provider>Config` Pydantic model and
 wire it as an `Optional` field on **both** `_SandboxProfileConfig` and `_SandboxConfig` (the
 latter for single-backend sugar), mirroring `_SandboxDockerConfig`:
 
@@ -329,7 +329,7 @@ including a profile that demonstrates enforced policy and sentinel-based determi
 - [ ] If it installs packages: config subclasses `_SandboxProviderPackageConfig`, handle uses `PackageInstaller` and raises for undeclared ecosystems
 - [ ] If it execs an interpreter argv: config subclasses `_SandboxProviderRuntimeConfig`; instance `languages` = `language_runtimes` keys
 - [ ] Factory `if/elif` real-import branch + name in `_BUILTIN_PROVIDER_NAMES` (`factory.py`)
-- [ ] `_Sandbox<Provider>Config` block on `_SandboxProfileConfig` and `_SandboxConfig` (`config.py`)
+- [ ] `_Sandbox<Provider>Config` block on `_SandboxProfileConfig` and `_SandboxConfig` (`core/config/sandbox.py`)
 - [ ] Optional dependency extra in `pyproject.toml` (if the SDK isn't stdlib/boto3)
 - [ ] `SandboxProviderContract` subclass + provider-specific tests in `tests/test_sandbox_providers.py`
 - [ ] Factory resolution test in `tests/test_sandbox.py`

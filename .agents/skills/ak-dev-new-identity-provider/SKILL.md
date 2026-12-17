@@ -121,7 +121,7 @@ constant time (`hmac.compare_digest`), and resolve any secret the provider needs
 
 ### 2. Configuration
 
-In `ak-py/src/agentkernel/core/config.py`:
+In `ak-py/src/agentkernel/core/config/identity.py` (re-export a new model from `core/config/__init__.py`):
 
 - Reuse the shared fields of `_IdentityProviderConfig` (`issuer`, `audience`, `jwks_uri`,
   `algorithms`, `leeway`, `required_claims`, `claims`) before adding any. A provider whose issuer
@@ -252,7 +252,7 @@ pins every dependency with.
 - [ ] An `oidc` configuration ruled out first (documented as a named configuration if it suffices)
 - [ ] `identity/provider/<name>.py`: `name` set, `AuthenticationError` on refusal, no `roles`, `actor` or `credential_ref` written
 - [ ] `from_config` builds from the block; the constructor raises `AKConfigError` on unusable settings
-- [ ] Config: shared fields reused, `_<Name>ProviderConfig` and its field on `_IdentityProviderConfig`, `_check_provider_settings` updated (`core/config.py`)
+- [ ] Config: shared fields reused, `_<Name>ProviderConfig` and its field on `_IdentityProviderConfig`, `_check_provider_settings` updated (`core/config/identity.py`)
 - [ ] Factory branch behind `require_extra("auth", ...)`, name in `_BUILTIN_PROVIDERS`, lazy export in `identity/__init__.py`
 - [ ] `IdentityProviderContract` subclass plus provider-specific tests on a fake transport (`tests/test_identity_oidc.py` or `tests/test_identity_providers.py`)
 - [ ] Factory tests (`TestFactoryBranches` in `test_identity_oidc.py` for a token issuer, `TestIdentityProviderFactory` in `test_identity_providers.py` otherwise)

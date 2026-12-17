@@ -3,7 +3,7 @@ status: Accepted
 date: 2026-09-07
 issue: 882
 source: "`ak-dev-architecture`, *House Patterns for New Features* 2, added by pull request #702; recorded on 2026-12-09"
-applies_to: "`AKConfig` (`ak-py/src/agentkernel/core/config.py`), or a driver, transport or adapter that reads configuration"
+applies_to: "`AKConfig` (`ak-py/src/agentkernel/core/config/`), or a driver, transport or adapter that reads configuration"
 ---
 
 # A feature reuses existing configuration before it adds a field

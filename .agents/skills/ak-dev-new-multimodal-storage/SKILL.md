@@ -148,7 +148,7 @@ class <Backend>AttachmentStore(AttachmentStore):
 
 ### 3. Add Backend-Specific Configuration
 
-Update `ak-py/src/agentkernel/core/config.py`:
+Update `ak-py/src/agentkernel/core/config/multimodal.py` (re-export a new model from `core/config/__init__.py`):
 
 ```python
 class _MultimodalStorage<Backend>Config(BaseModel):
@@ -371,7 +371,7 @@ Grep `docs/src/pages/*.tsx` and the root `README.md` for the existing backend na
 ## Checklist
 
 - [ ] `ak-py/src/agentkernel/core/multimodal/storage/<backend>.py` implementing `AttachmentStore`
-- [ ] Backend-specific config class in `config.py` (e.g., `_MultimodalStorage<Backend>Config`)
+- [ ] Backend-specific config class in `core/config/multimodal.py` (e.g., `_MultimodalStorage<Backend>Config`)
 - [ ] `storage_type` description updated in `_MultimodalConfig` to list the new short name (no `pattern=` regex — the field stays free-form for bring-your-own)
 - [ ] Registration in `AttachmentStorageManager._build_driver()` factory
 - [ ] Optional dependencies in `pyproject.toml`

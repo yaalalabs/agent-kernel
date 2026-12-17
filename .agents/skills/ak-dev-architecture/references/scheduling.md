@@ -51,7 +51,7 @@ occurrence placeholders (`TOKEN_REQUEST_ID`, `TOKEN_OCCURRENCE_TIME` in `model.p
 - `schedule`, `scheduled_task_id` and `scheduled_time` are all in `RequestBuilder`'s `known_fields`, so no
   scheduling field ever reaches an agent as `AgentRequestAny` context.
 
-### Configuration (`_ScheduleConfig` in `config.py`)
+### Configuration (`_ScheduleConfig` in `core/config/schedule.py`)
 
 ```yaml
 schedule:                 # presence enables the capability; a bare block works for local dev

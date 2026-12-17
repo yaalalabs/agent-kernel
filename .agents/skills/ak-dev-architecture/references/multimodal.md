@@ -42,7 +42,7 @@ User sends {text + image/file}
     → Returns analysis text (clean for conversation history)
 ```
 
-### Configuration (`_MultimodalConfig` in `config.py`)
+### Configuration (`_MultimodalConfig` in `core/config/multimodal.py`)
 
 ```yaml
 multimodal:

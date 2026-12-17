@@ -232,11 +232,12 @@ The rubric above routes by surface type; the underlying distinction is **statefu
   through `ChatService` never bypasses `AgentService` semantics. Do not re-implement one in terms of
   `Runtime` to avoid the other.
 
-### AKConfig (`ak-py/src/agentkernel/core/config.py`)
+### AKConfig (`ak-py/src/agentkernel/core/config/`)
 
 Pydantic-based configuration:
 
-- **Auto-initialized** at import time via `AKConfig._set()`
+- **Layout** (#1063): `config/__init__.py` holds `AKConfig` and re-exports every model of every section module, a new one included, so callers keep importing private models such as `_ExecutionConfig` from `agentkernel.core.config`. Each section's models live in one module: `backends.py` (the shared `_RedisConfig`, `_ValkeyConfig`, `_DynamoDBConfig`, `_CosmosDBConfig`, `_FirestoreConfig` that store models subclass), `session.py`, `surfaces.py` (`api`, `websocket_api`, `a2a`, `mcp`, `agui`, `a2ui`), `messaging.py`, `multimodal.py`, `thread.py`, `schedule.py`, `okf.py`, `observability.py` (`trace`, `guardrail`, `logging`), `execution.py` (queues, response store, realtime), `sandbox.py`, `secret.py`, `identity.py`, `authorization.py`, `registry.py`. A module imports only from its sibling modules, never from `__init__.py`. A new section goes in its own module (or the module of its domain), with its field on `AKConfig` and a re-export in `__init__.py`; `tests/test_config_layout.py` checks the schema against `tests/snapshots/akconfig_schema.json` (regenerate it for an intended change)
+- **Loaded lazily** on the first `AKConfig.get()`; `_reset()` clears it
 - **Config sources** (priority order): environment variables (`AK_` prefix) → config file (YAML/JSON, default `config.yaml`) → defaults
 - **Override path**: Set `AK_CONFIG_PATH_OVERRIDE` env var
 - **Key sections**: `session`, `api`, `websocket_api`, `a2a`, `mcp`, `a2ui`, `slack`, `whatsapp`, `messenger`, `instagram`, `telegram`, `teams`, `gmail`, `multimodal`, `thread`, `schedule`, `okf`, `trace`, `guardrail`, `sandbox`, `secret`, `identity`, `authorization`, `registry`, `execution`, `logging`. Every messaging block carries an `outbound_adapter` dotted-path override (#524)

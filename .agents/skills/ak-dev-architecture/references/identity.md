@@ -647,7 +647,7 @@ deleted).
   `CredentialStore`, `CredentialStoreFactory`, `InMemoryCredentialStore`, `CredentialManager`, `CredentialBroker`,
   `TokenExchanger`, `IssuedToken`, `PassthroughTokenExchanger`, `TokenExchangerFactory`.
 
-### Configuration (`_IdentityConfig` in `config.py`)
+### Configuration (`_IdentityConfig` in `core/config/identity.py`)
 
 ```yaml
 identity:                      # optional: absent means every request is anonymous and headers are ignored
