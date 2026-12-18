@@ -60,6 +60,7 @@
     "picomatch": "^2.3.2",
     "postcss": "^8.5.10",
     "webpack-dev-server": "^5.2.4",
+    "websocket-driver": "^0.8.3",
     "webpackbar": "^7.0.0",
     "joi": "^17.13.6",
     "colord": "^2.9.4",

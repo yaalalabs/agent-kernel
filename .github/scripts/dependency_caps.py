@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Dependency update for Agent Kernel, every two weeks (#659, #824). One class per command.
 
-A version line is the major for >= 1.0 and the minor for 0.x. A package never leaves its line, except
-for a security fix or a repo package's declared bound (`Bounds`). Copilot only names the package behind a failure;
-this script holds it back.
+A version line is the major for >= 1.0 and the minor for 0.x. A package never leaves its line, never goes down and
+never lands on a new known vulnerability, counting every version a lock holds (`LockDiff`, `LockGuard`), except for a
+security fix or a repo package's declared bound (`Bounds`). Copilot only names the package behind a failure; this
+script holds it back.
 
 Run with:  uv run --no-project --with packaging python dependency_caps.py <command>
 """
@@ -38,6 +39,7 @@ DEPENDENCY_FILES = re.compile(r"(^|/)(pyproject\.toml|uv\.lock|package\.json|pac
 NOT_DEPENDENCY_FILE = "not_dependency.jsonl"  # Copilot: failures with no dependency cause
 PINS_FILE = "pins.json"  # manifest -> {package: version}: held at its security minimum, not at develop's version
 LIFTS_FILE = "lifted.json"  # manifest -> one outcome per alerted package `LockGuard.lift` tried
+SKIPPED_FILE = "skipped.json"  # manifest -> why its update was put back (it could not keep the lock rules)
 JUDGE_FILE = "judge.jsonl"  # Copilot, after round 2: flaky, dependency or unsure for each unexplained failure
 
 PROMPT = """\
@@ -195,6 +197,71 @@ class VersionLine:
         return f"0.{version.minor + 1}.0" if version.major == 0 else f"{version.major + 1}.0.0"
 
 
+class LockDiff:
+    """What changed between two texts of one uv.lock, with every locked version counted: a marker split locks one
+    package at several versions, and each must keep the rules, not only the highest.
+
+    The rules an update keeps: no package goes down, none moves onto another version line (`VersionLine`), and
+    none lands on a version with a known vulnerability its versions before did not have.
+    """
+
+    ROOT = ({"virtual": "."}, {"editable": "."})  # the lock's own project
+
+    @classmethod
+    def versions(cls, text: str | None) -> dict[str, list[Version]]:
+        """Package -> every locked version, lowest first."""
+        found: dict[str, list[Version]] = {}
+        for package in tomllib.loads(text).get("package", []) if text else []:
+            version = parse_version(package.get("version"))
+            if package.get("name") and version is not None and package.get("source") not in cls.ROOT:
+                found.setdefault(canonicalize_name(package["name"]), []).append(version)
+        return {name: sorted(set(versions)) for name, versions in found.items()}
+
+    @staticmethod
+    def render(versions: list[Version]) -> str:
+        return " / ".join(str(v) for v in versions)
+
+    @classmethod
+    def moves(cls, before: str | None, after: str | None) -> dict[str, str]:
+        """Package -> its change, for each package that went down or onto another version line, at its lowest or its
+        highest version. A package that only comes in or goes out is not a move."""
+        old, new = cls.versions(before), cls.versions(after)
+        found = {}
+        for name in sorted(set(old) & set(new)):
+            was, now = old[name], new[name]
+            if was == now:
+                continue
+            down = now[-1] < was[-1] or now[0] < was[0]
+            crossed = VersionLine.crosses(str(was[0]), str(now[0])) or VersionLine.crosses(str(was[-1]), str(now[-1]))
+            if down or crossed:
+                kind = "down" if down else "onto another version line"
+                found[name] = f"{name} {cls.render(was)} -> {cls.render(now)} ({kind})"
+        return found
+
+    @classmethod
+    def vulnerabilities(cls, before: str | None, after: str | None) -> tuple[dict[str, str], list[str]]:
+        """(package -> the advisories a version new in `after` brings that its versions in `before` did not have,
+        the new versions OSV could not be asked about). An upgrade is checked too: a new release can be affected."""
+        old, new = cls.versions(before), cls.versions(after)
+        found, unknown = {}, []
+        for name in sorted(new):
+            for version in sorted(set(new[name]) - set(old.get(name, []))):
+                ids = Advisories.known(name, str(version))
+                if ids is None:
+                    unknown.append(f"{name} {version}")
+                    continue
+                if not ids:
+                    continue
+                earlier = [Advisories.known(name, str(previous)) for previous in old.get(name, [])]
+                if any(ids_before is None for ids_before in earlier):
+                    unknown.append(f"{name} {version}")
+                    continue
+                known_before = {i for ids_before in earlier for i in ids_before}
+                if added := sorted(set(ids) - known_before):
+                    found[name] = f"{name} {version} ({', '.join(added[:3])}{', ...' if len(added) > 3 else ''})"
+        return found, unknown
+
+
 class Manifest:
     """One pyproject.toml with its uv.lock."""
 
@@ -307,7 +374,7 @@ class State:
     RUN_FILES = (
         "alerts.json", "alerts-error.json", "changes.json", "results.json", "held.json", "holds.json",
         "holds.jsonl", "failures.json", "reverted.json", "npm.json", PINS_FILE, NOT_DEPENDENCY_FILE,
-        "judge.json", JUDGE_FILE, "bounds.json", LIFTS_FILE,
+        "judge.json", JUDGE_FILE, "bounds.json", LIFTS_FILE, SKIPPED_FILE,
     )  # fmt: skip
 
     def __init__(self, directory: Path):
@@ -581,10 +648,50 @@ class Advisories:
         return None
 
 
+class Releases:
+    """Whether a PyPI project has ever published a final release, from PyPI's JSON API. Cached for the run."""
+
+    URL = "https://pypi.org/pypi/{name}/json"
+    TIMEOUT = 20
+    ATTEMPTS = 3
+    _cache: ClassVar[dict[str, bool | None]] = {}
+    _lock = threading.Lock()
+
+    @classmethod
+    def has_final(cls, package: str) -> bool | None:
+        """True when any release is not a pre-release, False when all are, None when PyPI could not be asked."""
+        key = canonicalize_name(package)
+        with cls._lock:
+            if key in cls._cache:
+                return cls._cache[key]
+        found = cls.ask(key)
+        with cls._lock:
+            cls._cache[key] = found
+        return found
+
+    @classmethod
+    def ask(cls, package: str) -> bool | None:
+        for attempt in range(cls.ATTEMPTS):
+            if attempt:
+                time.sleep(5 * attempt)
+            try:
+                with urllib.request.urlopen(cls.URL.format(name=package), timeout=cls.TIMEOUT) as response:
+                    releases = json.load(response).get("releases", {})
+                return any(files and (v := parse_version(r)) and not v.is_prerelease for r, files in releases.items())
+            except (OSError, ValueError, http.client.HTTPException):
+                continue
+        return None
+
+
 class LockGuard:
-    """Updates one lock, keeping every package on its version line (a package's pullers are held with it)."""
+    """Updates one lock and keeps the update rules (`LockDiff`) for every package that is not a security fix: none goes
+    down, none moves onto another version line, none lands on a new known vulnerability. A package that breaks a rule
+    is held; so is what drags a held package along anyway (a package that moved and depends on it, or a dependency of
+    it that moved). A lock that still breaks a rule after MAX_ROUNDS is put back as it was (`skipped`): it gets its
+    security fixes only."""
 
     MAX_ROUNDS = 6
+    STEP = "uv lock (rules)"
 
     def __init__(
         self,
@@ -602,32 +709,111 @@ class LockGuard:
         self.pins = {n: v for n, v in (pins or {}).items() if n in before}
         self.minimums = minimums or {}
         self.lifts: list[dict] = []  # one outcome per alerted package `lift` tried: "lifted" or "blocked"
+        self.skipped: list[str] = []  # why the update was put back, when it could not keep the rules
+        self.dragged: dict[str, str] = {}  # package -> the security fix that alone moves it onto a new line
+
+    def text(self) -> str:
+        return self.manifest.lock.read_text(encoding="utf-8")
+
+    def breaking(self) -> dict[str, str]:
+        """Package -> the rule it breaks in the lock as it is now, measured from the base lock. Security fixes and
+        pinned packages may move; a version OSV could not be asked about counts as unsafe."""
+        text, exempt = self.text(), self.security | set(self.pins)
+        found = {
+            n: m
+            for n, m in LockDiff.moves(self.base_lock, text).items()
+            if n not in exempt and not (n in self.dragged and not m.endswith("(down)"))
+        }
+        unsafe, unknown = LockDiff.vulnerabilities(self.base_lock, text)
+        for name, line in unsafe.items():
+            found.setdefault(name, f"{line}: a known vulnerability the old version did not have")
+        for item in unknown:
+            found.setdefault(
+                canonicalize_name(item.split(" ", 1)[0]), f"{item}: its vulnerabilities could not be checked"
+            )
+        return found
+
+    def moved(self, held: set[str]) -> set[str]:
+        """The held packages whose locked versions are not what they were (or their pin)."""
+        old, new = LockDiff.versions(self.base_lock), LockDiff.versions(self.text())
+        return {
+            n
+            for n in held - set(self.dragged)
+            if new.get(n) != ([Version(self.pins[n])] if n in self.pins else old.get(n))
+        }
+
+    def drag(self, moved: set[str]) -> None:
+        """A held package that moved anyway, and that only security fixes pull, moves for them: like a `lift`, a
+        security fix may take a package onto a new line (never down: `breaking` still counts that)."""
+        for name in sorted(moved):
+            movers = self.pullers({name})
+            if movers and movers <= self.security:
+                self.dragged[name] = sorted(movers)[0]
+
+    def record_drags(self) -> None:
+        """Report each dragged package's move with its security fix, as `lift` reports its own moves."""
+        current = self.manifest.locked()
+        for fix in sorted(set(self.dragged.values())):
+            moves = [
+                f"{n} {self.before[n]} -> {current[n]}"
+                for n, by in sorted(self.dragged.items())
+                if by == fix and n in current and VersionLine.crosses(self.before[n], current[n])
+            ]
+            outcome = next((o for o in self.lifts if o["package"] == fix and o["outcome"] == "lifted"), None)
+            if outcome:
+                outcome["moves"] = sorted(set(outcome["moves"]) | set(moves))
+            elif moves:
+                minimum = self.minimums.get(fix, "")
+                self.lifts.append(
+                    {"package": fix, "minimum": minimum, "outcome": "lifted", "new": current.get(fix), "moves": moves}
+                )
 
     def run(self, log: Path, upgrade: bool, hold: set[str], failed: set[str] | None = None) -> tuple[int, list[dict]]:
         """Return (exit code, one entry per held package that wanted to move). `failed` is the part of `hold` a
         failed check named; only it blocks a lift (a package held for its version line may move for a fix)."""
         if upgrade and (code := CommandRunner.run(["uv", "lock", "--upgrade"], self.manifest.directory, log)):
             return code, []
-        wanted = current = self.manifest.locked()
+        wanted = self.manifest.locked()
         if self.base_lock is None:
             return 0, []
         pending, held = {n for n in hold if n in self.before} | set(self.pins), set()
+        # Judge only a lock made here: a re-check (no upgrade) starts from the last check's lock, which the bounds
+        # pull-back may have moved down on purpose; its first re-lock starts again from the base lock.
+        judged = upgrade
         for _ in range(self.MAX_ROUNDS):
-            crossing = {
-                n
-                for n, v in current.items()
-                if n in self.before and n not in self.security and VersionLine.crosses(self.before[n], v)
-            }
-            moved_anyway = {n for n in held if current.get(n) != self.pins.get(n, self.before[n])}
-            new = (crossing | pending | self.pullers(moved_anyway)) - held
+            if judged:
+                self.drag(self.moved(held))
+            breaking = self.breaking() if judged else {}
+            moved = self.moved(held)
+            newcomers = {n for n in breaking if n not in self.before}  # held through what brought them in
+            new = (
+                (
+                    {n for n in breaking if n in self.before}
+                    | pending
+                    | self.pullers(moved | newcomers)
+                    | self.dependencies(moved)
+                )
+                - held
+                - self.security
+            )  # a security fix is never held: `lift` moves it, and reports what it drags
             if not new:
                 break
             held |= new
             pending = set()
             if code := self.relock(held, log):
                 return code, []
-            current = self.manifest.locked()
+            judged = True
+        breaking, moved = (self.breaking(), self.moved(held)) if judged else ({}, set())
+        if breaking or moved:
+            self.skipped = sorted(breaking.values()) + [
+                f"{n} (held, moved anyway)" for n in sorted(moved - set(breaking))
+            ]
+            self.manifest.lock.write_text(self.base_lock, encoding="utf-8")
+            with log.open("a", encoding="utf-8") as handle:
+                handle.write(f"\nlock rules: update put back, it still breaks them: {'; '.join(self.skipped)}\n")
+            held, self.dragged = set(), {}
         self.lift(log, hold if failed is None else failed)
+        self.record_drags()
         current = self.manifest.locked()
         return 0, [
             {
@@ -639,6 +825,15 @@ class LockGuard:
             }
             for n in sorted(held)
             if wanted.get(n) != self.before[n]
+        ]
+
+    def audit(self) -> list[str]:
+        """The new known vulnerabilities the finished lock has (lifts and pull-backs included), or the versions
+        OSV could not be asked about: either fails the check, so the lock does not ship."""
+        unsafe, unknown = LockDiff.vulnerabilities(self.base_lock, self.text()) if self.base_lock else ({}, [])
+        return [
+            *(f"{line}: a new known vulnerability" for line in unsafe.values()),
+            *(f"{item}: its vulnerabilities could not be checked" for item in unknown),
         ]
 
     def lift(self, log: Path, hold: set[str]) -> None:
@@ -669,10 +864,10 @@ class LockGuard:
                 self.manifest.lock.write_text(text, encoding="utf-8")
                 self.lifts.append({"package": name, "minimum": minimum, "outcome": "blocked", "reason": reason})
                 continue
-            crossing = [
-                f"{n} {old} -> {new}"
+            crossing = [  # moves onto another line, and downgrades: both are reported with the fix that needed them
+                f"{n} {old} -> {new}{' (down)' if self.down(old, new) else ''}"
                 for n, (old, new) in sorted(moved.items())
-                if n != name and VersionLine.crosses(old, new)
+                if n != name and (VersionLine.crosses(old, new) or self.down(old, new))
             ]
             self.lifts.append(
                 {"package": name, "minimum": minimum, "outcome": "lifted", "new": after.get(name), "moves": crossing}
@@ -680,7 +875,8 @@ class LockGuard:
 
     def reconcile(self, final: dict[str, str]) -> None:
         """Report each move where it ended up: a later lift or the bounds pull-back may move it again. A move stays
-        listed while the final version is still on another line than the original."""
+        listed while the final version is still on another line than the original (or, for a downgrade, still
+        below it)."""
         for outcome in self.lifts:
             if outcome["outcome"] != "lifted":
                 continue
@@ -688,9 +884,16 @@ class LockGuard:
             moves = []
             for move in outcome["moves"]:
                 package, old = move.split(" -> ", 1)[0].split(" ", 1)
-                if VersionLine.crosses(old, final.get(package)):
+                if move.endswith(" (down)") and self.down(old, final.get(package)):
+                    moves.append(f"{package} {old} -> {final[package]} (down)")
+                elif not move.endswith(" (down)") and VersionLine.crosses(old, final.get(package)):
                     moves.append(f"{package} {old} -> {final[package]}")
             outcome["moves"] = moves
+
+    @staticmethod
+    def down(old: str | None, new: str | None) -> bool:
+        before, after = parse_version(old), parse_version(new)
+        return before is not None and after is not None and after < before
 
     @staticmethod
     def solver_reason(error: str) -> str:
@@ -722,11 +925,14 @@ class LockGuard:
         if held:
             return f"it would move {', '.join(held)}, which a failed check held back"
         # A package already on a pre-release may move to a newer one.
+        # A package new to the lock that has never had a final release (opentelemetry's contrib packages only ship
+        # betas) may come in on one: a pre-release is its normal release. One PyPI cannot be asked about counts.
         young = sorted(
             n
             for n, now in after_all.items()
             if any((parse_version(v) or Version("0")).is_prerelease for v in set(now) - set(before_all.get(n, [])))
             and not any((parse_version(v) or Version("0")).is_prerelease for v in before_all.get(n, []))
+            and (before_all.get(n) or Releases.has_final(n) is not False)
         )
         if young:
             return f"it needs a pre-release of {', '.join(young)}"
@@ -775,6 +981,18 @@ class LockGuard:
             command += ["--upgrade-package", f"{name}=={self.pins[name]}"]
         return CommandRunner.run(command, self.manifest.directory, log)
 
+    def dependencies(self, targets: set[str]) -> set[str]:
+        """The dependencies of `targets` that moved: one may be pinned by a package that moved, and drag a held
+        package along through it (opentelemetry-sdk pins opentelemetry-semantic-conventions, which each held
+        opentelemetry instrumentation pins too)."""
+        old, new, found = LockDiff.versions(self.base_lock), LockDiff.versions(self.text()), set()
+        for package in read_toml(self.manifest.lock).get("package", []) if targets else []:
+            if canonicalize_name(package.get("name", "")) not in targets:
+                continue
+            groups = [package.get("dependencies", []), *package.get("optional-dependencies", {}).values()]
+            found |= {canonicalize_name(dep.get("name", "")) for group in groups for dep in group}
+        return {n for n in found if n in self.before and old.get(n) != new.get(n)}
+
     def pullers(self, targets: set[str]) -> set[str]:
         """Packages that moved and depend on one of `targets`: they drag the targets along."""
         found = set()
@@ -822,6 +1040,10 @@ class Checker:
             minimums = {n: v for n, v in self.alerts.patched_for(manifest).items() if n not in hold}
             step = Bounds.STEP
             code, bounded = self.bounds.pull_back(manifest, log, minimums)
+        if code == 0 and (unsafe := guard.audit()):
+            step, code = LockGuard.STEP, 1
+            with log.open("a", encoding="utf-8") as handle:
+                handle.write(f"\nError: lock rules: the finished lock is not safe to ship: {'; '.join(unsafe)}\n")
         if code == 0:
             step = "uv sync"
             code = CommandRunner.run(manifest.sync_command(), manifest.directory, log)
@@ -834,6 +1056,7 @@ class Checker:
             "held": list(held.values()),
             "bounds": bounded,
             "lifts": guard.lifts,
+            "skipped": guard.skipped,
         }
 
     def run(self, manifests: list[Manifest], upgrade: bool, holds: dict[str, set[str]]) -> int:
@@ -841,6 +1064,7 @@ class Checker:
         held = self.state.load("held.json", {})
         bounds = self.state.load(Bounds.FILE, {})
         lifts = self.state.load(LIFTS_FILE, {})
+        skipped = self.state.load(SKIPPED_FILE, {})
 
         def one(manifest: Manifest) -> dict:
             previous = held.get(manifest.relative, [])
@@ -853,6 +1077,7 @@ class Checker:
                     held[result["manifest"]] = result.pop("held")
                     bounds[result["manifest"]] = result.pop("bounds")
                     lifts[result["manifest"]] = result.pop("lifts")
+                    skipped[result["manifest"]] = result.pop("skipped")
                     results[result["manifest"]] = result
 
         batch(manifests)
@@ -864,6 +1089,7 @@ class Checker:
         self.state.save("held.json", held)
         self.state.save(Bounds.FILE, bounds)
         self.state.save(LIFTS_FILE, lifts)
+        self.state.save(SKIPPED_FILE, skipped)
         failing = sum(r["status"] == "fail" for r in results.values())
         print(f"checked {len(manifests)} manifests; {failing} failing")
         return 0
@@ -1694,20 +1920,21 @@ class Reporter:
         npm = {r["dir"]: r for r in self.state.load("npm.json", [])}
         fixed, done, still = 0, {}, {}
         for alert in Alerts(self.state).items:
-            path, name, patched = (
-                alert["manifest_path"],
-                canonicalize_name(alert["package"]),
-                parse_version(alert["patched"]),
-            )
+            path, patched = alert["manifest_path"], parse_version(alert["patched"])
+            name = alert["package"] if alert["ecosystem"] == "npm" else canonicalize_name(alert["package"])
             directory = str(Path(path).parent)
             relative = str(Path(directory) / "pyproject.toml")
             reason = None
             if not (self.repo.root / path).exists():
                 reason = "the manifest is no longer in the repo; dismiss this alert on GitHub"
             elif alert["ecosystem"] == "npm":
-                result = npm.get(directory)
-                if not (result and result["status"] == "fixed" and result["remaining"] == 0):
-                    reason = "npm: needs a breaking upgrade, or the fix broke the build"
+                if not self.npm_safe(directory, name, patched):
+                    result = npm.get(directory)
+                    reason = (
+                        "npm: the fix broke the install or the build, so it was put back"
+                        if result and result["status"] == "reverted"
+                        else "npm: needs a breaking upgrade (`npm audit fix` without --force cannot reach it)"
+                    )
             elif alert["ecosystem"] != "pip":
                 reason = f"{alert['ecosystem']}: not handled by this workflow"
             elif patched is None:
@@ -1757,6 +1984,29 @@ class Reporter:
         fixed_lines = [line for _, _, line in sorted(fixed_lines)]
         return fixed, fixed_lines, lines
 
+    @staticmethod
+    def npm_versions(text: str | None) -> dict[str, list[str]]:
+        """Package -> every version a package-lock.json (v2 or v3) installs, nested copies included."""
+        found: dict[str, list[str]] = {}
+        try:
+            packages = json.loads(text).get("packages", {}) if text else {}
+        except ValueError:
+            return {}
+        for path, item in packages.items():
+            if path and "node_modules/" in path and item.get("version"):
+                name = path.rsplit("node_modules/", 1)[1]
+                found.setdefault(name, []).append(str(item["version"]))
+        return {name: sorted(set(v), key=lambda x: parse_version(x) or Version("0")) for name, v in found.items()}
+
+    def npm_safe(self, directory: str, name: str, patched: Version | None) -> bool:
+        """Every copy of `name` the lock installs is patched (no copy left counts as fixed). An alert is counted on its
+        own, not by the folder's `npm audit` total, so one fix still counts while another alert stays open."""
+        lock = self.repo.root / directory / "package-lock.json"
+        if patched is None or not lock.exists():
+            return False
+        versions = [parse_version(v) for v in self.npm_versions(lock.read_text(encoding="utf-8")).get(name, [])]
+        return all(v is not None and v >= patched for v in versions)
+
     def safe(self, relative: str, name: str, patched: Version, declared: bool) -> bool:
         """Locked version (alert on uv.lock) or every declared floor (alert on pyproject.toml) is patched."""
         if not (self.repo.root / relative).exists():
@@ -1799,6 +2049,14 @@ class Reporter:
             for p, i in sorted(line.items())
         ]
         return failed_lines, line_lines
+
+    def skipped_lines(self) -> list[str]:
+        """Locks whose update was put back because it could not keep the lock rules (security fixes still apply)."""
+        grouped: dict[str, set[str]] = {}
+        for relative, reasons in self.state.load(SKIPPED_FILE, {}).items():
+            for reason in [] if relative in self.reverted else reasons:
+                grouped.setdefault(reason, set()).add(relative)
+        return [f"- {reason} ({len(m)} manifest(s))" for reason, m in sorted(grouped.items())]
 
     def lift_lines(self) -> list[str]:
         """Packages that moved to another version line so an alerted package could reach its patched version."""
@@ -1847,20 +2105,50 @@ class Reporter:
             )
         return lines[Bounds.PULLED], lines[Bounds.RELEASE], lines[Bounds.KEPT]
 
+    @staticmethod
+    def mark(before: list[str], after: list[str]) -> str:
+        """' (downgrade)' or ' (new version line)' when either end of the locked versions does that, else ''."""
+        old = [v for v in map(parse_version, before) if v]
+        new = [v for v in map(parse_version, after) if v]
+        if not old or not new:
+            return ""
+        if new[-1] < old[-1] or new[0] < old[0]:
+            return " (downgrade)"
+        if VersionLine.crosses(str(old[0]), str(new[0])) or VersionLine.crosses(str(old[-1]), str(new[-1])):
+            return " (new version line)"
+        return ""
+
     def version_rows(self, changed_dirs: set[str]) -> tuple[list[str], int]:
-        snapshot, rows, indirect = self.state.load("snapshot.json", {}), [], 0
+        """Table rows: each direct dependency that changed, and every downgrade or move to a new version line even of an
+        indirect one (so neither hides in the count), with every copy of a marker split; then each npm lock change."""
+        rows, indirect = [], 0
         for manifest in self.repo.manifests():
             if str(Path(manifest.relative).parent) not in changed_dirs:
                 continue
-            before, direct = snapshot.get(manifest.relative, {}), {name_of(r) for r in manifest.requirements()}
-            for name, version in sorted(manifest.locked().items()):
-                if before.get(name) in (None, version):
+            old = LockDiff.versions(self.repo.show(self.state.commit, manifest.lock_relative))
+            new = LockDiff.versions(manifest.lock.read_text(encoding="utf-8") if manifest.lock.exists() else None)
+            direct = {name_of(r) for r in manifest.requirements()}
+            for name in sorted(set(old) & set(new)):
+                before, after = [str(v) for v in old[name]], [str(v) for v in new[name]]
+                if before == after:
                     continue
-                if name in direct:
-                    down = " (downgrade)" if Version(version) < Version(before[name]) else ""
-                    rows.append(f"| {name} | {manifest.relative} | {before[name]} -> {version}{down} |")
+                mark = self.mark(before, after)
+                if name in direct or mark:
+                    change = f"{LockDiff.render(old[name])} -> {LockDiff.render(new[name])}{mark}"
+                    rows.append(f"| {name} | {manifest.relative} | {change} |")
                 else:
                     indirect += 1
+        for directory in self.repo.npm_dirs():
+            if directory not in changed_dirs:
+                continue
+            relative = f"{directory}/package-lock.json"
+            old = self.npm_versions(self.repo.show(self.state.commit, relative))
+            path = self.repo.root / relative
+            new = self.npm_versions(path.read_text(encoding="utf-8") if path.exists() else None)
+            for name in sorted(set(old) & set(new)):
+                if old[name] != new[name]:
+                    change = f"{' / '.join(old[name])} -> {' / '.join(new[name])}{self.mark(old[name], new[name])}"
+                    rows.append(f"| {name} (npm) | {relative} | {change} |")
         return rows, indirect
 
     def run(self) -> int:
@@ -1895,6 +2183,13 @@ class Reporter:
         fixed, fixed_lines, still_open = self.alert_status()
         held_failed, held_line = self.held_lines()
         put_back = [f"- `{r}`: still failed its checks" for r in sorted(self.reverted)]
+        skipped = self.skipped_lines()
+        moved = [row for row in rows if row.endswith(("(downgrade) |", "(new version line) |"))]
+        lines_kept = (
+            "each on its version line"
+            if not moved
+            else f"each on its version line except {len(moved)} marked in the table (security fixes or bounds, see below)"
+        )
         warning = ""
         if self.state.load(Alerts.ERROR_FILE, None):
             warning = "**Dependabot alerts were not read** (needs 'Dependabot alerts: Read'): no security fixes. "
@@ -1905,7 +2200,8 @@ class Reporter:
         notes = [
             *section("Security fixes (Dependabot alerts fixed, by package)", fixed_lines[:120]),
             *section(
-                "Moved to a new version line for a security fix (each needed by one alert)", self.lift_lines()[:80]
+                "Moved to a new version line, or down, for a security fix (each needed by one alert)",
+                self.lift_lines()[:80],
             ),
             *section("Held back because a check failed", held_failed),
             *section("Security fixes kept at the lowest patched version", pinned),
@@ -1913,13 +2209,20 @@ class Reporter:
             *section("Security fixes waiting for the next release of this repo's package", blocked_release),
             *section("Put back as before", put_back),
             *section(
+                "Locks not updated: no update kept the rules (no downgrade, no new version line, no new known "
+                "vulnerability), so they got their security fixes only",
+                skipped[:80],
+            ),
+            *section(
                 "Locks pulled back inside this repo's declared bounds (the release on PyPI has no such limit yet)",
                 pulled_back,
             ),
             *section("Locks outside this repo's declared bounds until the next release", waiting_release),
             *section("Locks kept outside this repo's declared bounds (pulling them back breaks another rule)", kept),
             *section(
-                "Breaking upgrades held back (new major, or new minor for 0.x; each needs its own PR)", held_line[:80]
+                "Upgrades held back (a new major, or new minor for 0.x, a downgrade or a new known vulnerability; each "
+                "needs its own PR)",
+                held_line[:80],
             ),
             *section("Not covered by this update", self.not_covered()),
             *section("Alerts still open", still_open[:60]),
@@ -1928,7 +2231,7 @@ class Reporter:
             "## Description",
             (
                 f"{warning}Dependency update (every two weeks). {caps} upper limits added, {secured} moved to a patched "
-                f"version, {len(rows)} direct dependencies updated ({indirect} indirect), each on its version line. "
+                f"version, {len(rows)} version changes listed ({indirect} other indirect), {lines_kept}. "
                 f"{fixed} open Dependabot alerts fixed; {len(still_open)} groups still open."
             ),
             "",

@@ -21,7 +21,7 @@ dependencies = [
 ak-bench = "ak_bench.cli:main"
 
 [dependency-groups]
-dev = ["pytest", "pytest-asyncio>=1.2.0,<2.0.0", "ruff==0.17.1"]
+dev = ["pytest<10.0.0", "pytest-asyncio>=1.2.0,<2.0.0", "ruff==0.17.1"]
 
 [tool.uv.sources]
 agentkernel = { path = "../ak-py", editable = true }

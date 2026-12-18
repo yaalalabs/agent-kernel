@@ -10,7 +10,7 @@ dependencies = ["agentkernel==0.10.2"]
 [dependency-groups]
 dev = [
     "agentkernel[api,openai]",
-    "pytest",
+    "pytest<10.0.0",
     "pytest-asyncio>=1.2.0,<2.0.0",
 ]
 

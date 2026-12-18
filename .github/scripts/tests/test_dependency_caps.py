@@ -20,6 +20,7 @@ from dependency_caps import (
     Bounds,
     Checker,
     Holds,
+    LockDiff,
     LockGuard,
     Manifest,
     Repo,
@@ -182,6 +183,10 @@ class BoundsTest(unittest.TestCase):
         advisories = mock.patch.object(dependency_caps.Advisories, "known", return_value=[])
         self.advisories = advisories.start()
         self.addCleanup(advisories.stop)
+        # No test asks PyPI: every package has had a final release unless a test says otherwise.
+        releases = mock.patch.object(dependency_caps.Releases, "has_final", return_value=True)
+        self.releases = releases.start()
+        self.addCleanup(releases.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -559,6 +564,16 @@ class BoundsTest(unittest.TestCase):
         self.assertEqual((outcome["outcome"], outcome["new"]), ("lifted", "2.1"))
         self.assertEqual(outcome["moves"], ["bar 3.2 -> 4.0"])
 
+    def test_a_lift_reports_a_clean_downgrade_it_needs(self):
+        guard = self.lift(FakeUv(also={"baz": {"bar": "3.0"}}))  # bar 3.0 has no known vulnerability
+
+        self.assertEqual(guard.lifts[0]["outcome"], "lifted")
+        self.assertEqual(guard.lifts[0]["moves"], ["bar 3.2 -> 3.0 (down)"])
+        guard.reconcile({"baz": "2.1", "bar": "3.0"})
+        self.assertEqual(guard.lifts[0]["moves"], ["bar 3.2 -> 3.0 (down)"])
+        guard.reconcile({"baz": "2.1", "bar": "3.2"})  # a later step took bar back up
+        self.assertEqual(guard.lifts[0]["moves"], [])
+
     def test_a_package_that_is_already_patched_is_left_alone(self):
         uv = FakeUv()
         guard = self.lift(uv, minimum="1.4")
@@ -597,6 +612,22 @@ class BoundsTest(unittest.TestCase):
 
         self.assertEqual(self.manifest().locked()["baz"], "1.4")
         self.assertIn("below a security fix", next(o for o in guard.lifts if o["package"] == "baz")["reason"])
+
+    def test_a_lift_may_bring_in_a_new_package_that_only_ever_ships_pre_releases(self):
+        self.releases.side_effect = lambda package: package != "otel-contrib"
+        guard = self.lift(FakeUv(also={"baz": {"otel-contrib": "0.67b1"}}))
+
+        self.assertEqual(guard.lifts[0]["outcome"], "lifted")
+        self.releases.assert_called_with("otel-contrib")
+
+    def test_a_lift_that_brings_in_a_pre_release_of_a_new_package_with_final_releases_is_put_back(self):
+        guard = self.lift(FakeUv(also={"baz": {"crewai": "1.16.0a1"}}))  # has_final: True
+        self.assertIn("pre-release of crewai", guard.lifts[0]["reason"])
+
+    def test_a_new_pre_release_pypi_cannot_be_asked_about_is_put_back(self):
+        self.releases.return_value = None
+        guard = self.lift(FakeUv(also={"baz": {"otel-contrib": "0.67b1"}}))
+        self.assertIn("pre-release of otel-contrib", guard.lifts[0]["reason"])
 
     def test_a_lift_may_move_a_package_that_was_on_a_pre_release_already(self):
         self.write(
@@ -785,10 +816,279 @@ class BoundsTest(unittest.TestCase):
         self.assertNotIn("`baz`", code_change)
         self.assertIn("- `baz`: the published `agentkernel` caps it below the fix", body)
 
+    def commit_lock(self, *packages: tuple[str, str]) -> None:
+        """Make `packages` the base lock of examples/bad (the commit the update starts from)."""
+        self.write("examples/bad/uv.lock", _lock(*packages, root="bad", extras=["auth"]))
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "base"], cwd=self.root)
+
     def test_a_downgrade_says_so(self):
-        self.state.save("snapshot.json", {BAD: {"baz": "2.0"}})
+        self.commit_lock(("agentkernel", "0.9.5"), ("foo", "3.0.1"), ("bar", "3.2"), ("baz", "2.0"))
+        self.write(
+            "examples/bad/uv.lock",
+            _lock(
+                ("agentkernel", "0.9.5"), ("foo", "3.0.1"), ("bar", "3.2"), ("baz", "1.4"), root="bad", extras=["auth"]
+            ),
+        )
         rows, _ = Reporter(self.repo, self.state, "1").version_rows({"examples/bad"})
         self.assertIn("| baz | examples/bad/pyproject.toml | 2.0 -> 1.4 (downgrade) |", rows)
+
+
+def _graph_lock(packages: dict[str, tuple[str, list[str]]]) -> str:
+    """A lock of the project `app` with dependency edges: name -> (version, the names it depends on). A version may be
+    "a|b" for a marker split (one package locked twice)."""
+    text = LOCK_HEAD + '\n[[package]]\nname = "app"\nversion = "0.1.0"\nsource = { virtual = "." }\ndependencies = [\n'
+    text += "".join(f'    {{ name = "{name}" }},\n' for name in sorted(packages)) + "]\n"
+    for name, (versions, deps) in sorted(packages.items()):
+        for version in versions.split("|"):
+            text += _package(name, version)
+            if deps:
+                text += "dependencies = [\n" + "".join(f'    {{ name = "{d}" }},\n' for d in deps) + "]\n"
+    return text
+
+
+class Resolver:
+    """`CommandRunner.run` that locks what `solve(held)` returns: `held` is every package the command does not
+    let move (all of them may move on `uv lock --upgrade`; a re-lock lets move each `--upgrade-package`)."""
+
+    def __init__(self, names: set[str], solve):
+        self.names = names
+        self.solve = solve
+        self.locks: list[set[str]] = []
+
+    def __call__(self, command: list[str], cwd: Path, log: Path) -> int:
+        if command[:2] == ["uv", "sync"]:
+            return 0
+        if command[2:3] == ["--upgrade"]:
+            held = set()
+        else:
+            upgraded = {
+                re.match(r"[\w.-]+", a)[0] for i, a in enumerate(command) if command[i - 1] == "--upgrade-package"
+            }
+            held = self.names - upgraded
+        self.locks.append(held)
+        (cwd / "uv.lock").write_text(_graph_lock(self.solve(held)))
+        return 0
+
+
+class LockRulesTest(unittest.TestCase):
+    """`LockGuard` keeps the update rules for every package that is not a security fix: no downgrade, no new version
+    line, no new known vulnerability; and a lock that cannot keep them is put back as it was."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / "app").mkdir()
+        (self.root / "app/pyproject.toml").write_text(_pyproject("app"))
+        self.log = self.root / "log.txt"
+        self.log.write_text("")
+        advisories = mock.patch.object(dependency_caps.Advisories, "known", return_value=[])
+        self.advisories = advisories.start()
+        self.addCleanup(advisories.stop)
+
+    def guard(self, base: dict, solve, security: set | None = None) -> tuple[LockGuard, list[dict], Resolver]:
+        text = _graph_lock(base)
+        manifest = Manifest(self.root, "app/pyproject.toml")
+        manifest.lock.write_text(text)
+        guard = LockGuard(manifest, manifest.locked(), text, security or set())
+        uv = Resolver(set(base), solve)
+        with mock.patch.object(dependency_caps.CommandRunner, "run", side_effect=uv):
+            code, entries = guard.run(self.log, upgrade=True, hold=set())
+        self.assertEqual(code, 0)
+        return guard, entries, uv
+
+    def versions(self) -> dict[str, list[str]]:
+        text = (self.root / "app/uv.lock").read_text()
+        return {n: [str(v) for v in vs] for n, vs in LockDiff.versions(text).items()}
+
+    def test_a_package_pulled_down_holds_what_pulled_it(self):
+        """A new opik caps litellm, and that litellm caps filelock below the version locked: filelock must not go down,
+        so litellm stays where it was, and opik still updates."""
+        base = {"opik": ("2.2", ["litellm"]), "litellm": ("1.103", ["filelock"]), "filelock": ("4.3", [])}
+
+        def solve(held):
+            litellm = "1.103" if "litellm" in held else "1.105"
+            filelock = "3.32" if litellm == "1.105" else ("4.3" if "filelock" in held else "4.4")
+            return {
+                "opik": ("2.2" if "opik" in held else "2.4", ["litellm"]),
+                "litellm": (litellm, ["filelock"]),
+                "filelock": (filelock, []),
+            }
+
+        guard, entries, _ = self.guard(base, solve)
+        self.assertEqual(self.versions(), {"filelock": ["4.3"], "litellm": ["1.103"], "opik": ["2.4"]})
+        self.assertEqual(guard.skipped, [])
+        self.assertIn("filelock", {e["package"] for e in entries})
+
+    def test_a_package_that_goes_down_holds_the_one_that_caps_it(self):
+        """The opik lock: the new opik caps litellm below the version locked."""
+        base = {"opik": ("2.2", ["litellm"]), "litellm": ("1.111", [])}
+
+        def solve(held):
+            opik = "2.2" if "opik" in held else "2.4"
+            litellm = "1.105" if opik == "2.4" else ("1.111" if "litellm" in held else "1.112")
+            return {"opik": (opik, ["litellm"]), "litellm": (litellm, [])}
+
+        guard, _, _ = self.guard(base, solve)
+        self.assertEqual(self.versions(), {"litellm": ["1.111"], "opik": ["2.2"]})
+
+    def test_a_held_package_dragged_by_a_shared_pin_holds_the_one_that_moved_the_pin(self):
+        """The opentelemetry lock: sdk 1.46 pins semantic-conventions 0.67, and each instrumentation pins it too, so
+        holding the instrumentation alone cannot keep it on its line."""
+        base = {"sdk": ("1.45", ["semconv"]), "semconv": ("0.66", []), "instr": ("0.66", ["semconv"])}
+
+        def solve(held):
+            sdk = "1.45" if "sdk" in held else "1.46"
+            pinned = "0.67" if sdk == "1.46" else "0.66"
+            return {"sdk": (sdk, ["semconv"]), "semconv": (pinned, []), "instr": (pinned, ["semconv"])}
+
+        guard, _, _ = self.guard(base, solve)
+        self.assertEqual(self.versions(), {"instr": ["0.66"], "sdk": ["1.45"], "semconv": ["0.66"]})
+        self.assertEqual(guard.skipped, [])
+
+    def test_a_moved_dependency_of_a_held_package_is_held_too(self):
+        """b stays on its line (1.x), but a held package needs its old b, and c's update moves b."""
+        base = {"a": ("0.5", ["b"]), "b": ("1.2", []), "c": ("1.0", ["b"])}
+
+        def solve(held):
+            c = "1.0" if "c" in held else "1.1"
+            b = "1.3" if c == "1.1" or "b" not in held else "1.2"
+            return {"a": ("0.5" if b == "1.2" else "0.6", ["b"]), "b": (b, []), "c": (c, ["b"])}
+
+        guard, _, _ = self.guard(base, solve)
+        self.assertEqual(self.versions(), {"a": ["0.5"], "b": ["1.2"], "c": ["1.0"]})
+
+    def test_a_new_known_vulnerability_is_held_back(self):
+        self.advisories.side_effect = lambda package, version: ["GHSA-1"] if (package, version) == ("x", "2.1") else []
+        base = {"x": ("2.0", [])}
+        guard, _, _ = self.guard(base, lambda held: {"x": ("2.0" if "x" in held else "2.1", [])})
+        self.assertEqual(self.versions(), {"x": ["2.0"]})
+
+    def test_a_version_osv_cannot_be_asked_about_is_held_back(self):
+        self.advisories.return_value = None
+        guard, _, _ = self.guard({"x": ("2.0", [])}, lambda held: {"x": ("2.0" if "x" in held else "2.1", [])})
+        self.assertEqual(self.versions(), {"x": ["2.0"]})
+
+    def test_a_marker_split_counts_every_version(self):
+        """tiktoken 0.12 for old Pythons, 0.14 for new ones: collapsing to 0.14 moves the old copy to a new line."""
+        base = {"tiktoken": ("0.12|0.14", [])}
+        guard, _, _ = self.guard(base, lambda held: {"tiktoken": ("0.12|0.14" if "tiktoken" in held else "0.14", [])})
+        self.assertEqual(self.versions(), {"tiktoken": ["0.12", "0.14"]})
+
+    def test_a_security_fix_may_move_its_package(self):
+        guard, _, _ = self.guard({"x": ("1.2", [])}, lambda held: {"x": ("1.2" if "x" in held else "2.0", [])}, {"x"})
+        self.assertEqual(self.versions(), {"x": ["2.0"]})
+
+    def test_a_security_fix_may_drag_a_package_onto_a_new_line_and_the_rest_still_updates(self):
+        """s must reach its fix, which needs g on a new line (pydantic-ai-slim 2.53 needs genai-prices 0.3): s is
+        never held as g's puller, g moves for it and is reported with the fix, and o still updates."""
+        base = {"s": ("2.13", ["g"]), "g": ("0.1", []), "o": ("1.0", [])}
+
+        def solve(held):
+            s = "2.13" if "s" in held else "2.53"
+            return {"s": (s, ["g"]), "g": ("0.3" if s == "2.53" else "0.1", []),
+                    "o": ("1.0" if "o" in held else "1.1", [])}  # fmt: skip
+
+        guard, _, uv = self.guard(base, solve, security={"s"})
+        guard.minimums = {"s": "2.53"}
+        guard.record_drags()
+
+        self.assertTrue(all("s" not in held for held in uv.locks), uv.locks)
+        self.assertEqual(guard.skipped, [])
+        self.assertEqual(self.versions(), {"g": ["0.3"], "o": ["1.1"], "s": ["2.53"]})
+        self.assertIn("g 0.1 -> 0.3", next(o for o in guard.lifts if o["package"] == "s")["moves"])
+
+    def test_a_package_another_update_also_pulls_is_not_excused_by_a_security_fix(self):
+        """g is pulled by the security fix s and by u, a normal update: u is held, so g keeps its line."""
+        base = {"s": ("2.13", ["g"]), "u": ("1.0", ["g"]), "g": ("0.1", [])}
+
+        def solve(held):
+            s = "2.13" if "s" in held else "2.14"  # the fix allows the old g
+            u = "1.0" if "u" in held else "1.1"
+            return {"s": (s, ["g"]), "u": (u, ["g"]), "g": ("0.3" if u == "1.1" else "0.1", [])}
+
+        guard, _, _ = self.guard(base, solve, security={"s"})
+        self.assertEqual(self.versions(), {"g": ["0.1"], "s": ["2.14"], "u": ["1.0"]})
+        self.assertEqual(guard.dragged, {})
+
+    def test_a_lock_that_cannot_keep_the_rules_is_put_back_as_it_was(self):
+        base = {"y": ("1.0", ["z"]), "z": ("4.3", [])}
+        text = _graph_lock(base)
+        guard, entries, uv = self.guard(base, lambda held: {"y": ("1.0", ["z"]), "z": ("3.0", [])})  # z always drops
+
+        self.assertEqual((self.root / "app/uv.lock").read_text(), text)
+        self.assertEqual(entries, [])
+        self.assertTrue(any("z 4.3 -> 3.0 (down)" in line for line in guard.skipped), guard.skipped)
+        self.assertLessEqual(len(uv.locks), LockGuard.MAX_ROUNDS + 1)
+        self.assertIn("lock rules", self.log.read_text())
+
+    def test_the_audit_names_a_new_vulnerability_or_one_that_cannot_be_checked(self):
+        base = {"x": ("2.0", [])}
+        text = _graph_lock(base)
+        manifest = Manifest(self.root, "app/pyproject.toml")
+        manifest.lock.write_text(_graph_lock({"x": ("2.1", [])}))
+        guard = LockGuard(manifest, {"x": "2.0"}, text, set())
+
+        self.assertEqual(guard.audit(), [])
+        self.advisories.side_effect = lambda package, version: ["GHSA-1"] if version == "2.1" else []
+        self.assertEqual(guard.audit(), ["x 2.1 (GHSA-1): a new known vulnerability"])
+        self.advisories.side_effect = lambda package, version: ["GHSA-1"]  # 2.0 had it already
+        self.assertEqual(guard.audit(), [])
+        self.advisories.side_effect = None
+        self.advisories.return_value = None
+        self.assertEqual(guard.audit(), ["x 2.1: its vulnerabilities could not be checked"])
+
+
+class NpmReportTest(unittest.TestCase):
+    """Each npm alert is judged on its own, from the versions package-lock.json installs."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.lock = self.root / "docs/package-lock.json"
+        self.lock.parent.mkdir()
+        (self.root / "docs/package.json").write_text('{"name": "docs"}')
+        self.write({"ws": "8.21.0", "websocket-driver": "0.7.5", "a/node_modules/ws": "8.21.0"})
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@e"]
+        subprocess.run([*git, "init", "-q"], cwd=self.root, check=True)
+        subprocess.run([*git, "add", "."], cwd=self.root, check=True)
+        subprocess.run([*git, "commit", "-qm", "base"], cwd=self.root, check=True)
+        self.state = State(self.root / "state")
+        self.state.save("snapshot-meta.json", {"commit": "HEAD"})
+        alerts = [
+            {"package": "ws", "ecosystem": "npm", "manifest_path": "docs/package-lock.json", "patched": "8.22.0",
+             "severity": "high"},
+            {"package": "websocket-driver", "ecosystem": "npm", "manifest_path": "docs/package-lock.json",
+             "patched": "0.8.0", "severity": "critical"},
+        ]  # fmt: skip
+        self.state.save("alerts.json", alerts)
+        self.state.save("npm.json", [{"dir": "docs", "status": "fixed", "remaining": 8}])
+
+    def write(self, versions: dict[str, str]) -> None:
+        packages = {"": {"name": "docs"}}
+        packages |= {f"node_modules/{name}": {"version": version} for name, version in versions.items()}
+        self.lock.write_text(json.dumps({"lockfileVersion": 3, "packages": packages}))
+
+    def test_a_fixed_alert_counts_while_another_in_the_folder_stays_open(self):
+        self.write({"ws": "8.23.1", "websocket-driver": "0.7.5", "a/node_modules/ws": "8.23.1"})
+        fixed, fixed_lines, still = Reporter(Repo(self.root), self.state, "1").alert_status()
+
+        self.assertEqual(fixed, 1)
+        self.assertIn("`ws` (high)", fixed_lines[0])
+        self.assertEqual(len(still), 1)
+        self.assertIn("`websocket-driver` (critical): npm: needs a breaking upgrade", still[0])
+
+    def test_a_nested_copy_below_the_fix_keeps_the_alert_open(self):
+        self.write({"ws": "8.23.1", "websocket-driver": "0.7.5", "a/node_modules/ws": "8.21.0"})
+        fixed, _, _ = Reporter(Repo(self.root), self.state, "1").alert_status()
+        self.assertEqual(fixed, 0)
+
+    def test_the_table_lists_each_npm_change(self):
+        self.write({"ws": "8.23.1", "websocket-driver": "0.7.5", "a/node_modules/ws": "8.23.1"})
+        rows, _ = Reporter(Repo(self.root), self.state, "1").version_rows({"docs"})
+        self.assertEqual(rows, ["| ws (npm) | docs/package-lock.json | 8.21.0 -> 8.23.1 |"])
 
 
 class AdvisoriesTest(unittest.TestCase):
