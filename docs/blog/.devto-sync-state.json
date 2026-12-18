@@ -88,5 +88,10 @@
     "content_hash": "16ff7ec657bcfe552b127cf700a89845dff9b46066a6e912f2d21b20263e2227",
     "devto_article_id": 5092752,
     "devto_url": "https://dev.to/open-agent-kernel/production-ready-voice-agents-many-specialists-one-conversation-1ic2"
+  },
+  "2026-12-14-oak-moves-home.md": {
+    "content_hash": "cb8c04b239a815b13a1fd2966674bf1b4075ff3002f695fbd78add66303124f5",
+    "devto_article_id": 5270411,
+    "devto_url": "https://dev.to/open-agent-kernel/agent-kernel-is-now-open-agent-kernel-21hb"
   }
 }
