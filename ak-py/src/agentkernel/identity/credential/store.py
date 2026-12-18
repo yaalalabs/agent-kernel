@@ -57,27 +57,36 @@ class CredentialCipher:
         :raises AKConfigError: If the secret is missing, the name is not a secret key, or the value is not a
             base64url-encoded 32-byte key. The value never appears in the message.
         """
-        name = config.encryption_key
+        return cls.from_secret(config.encryption_key, _ENCRYPTION_KEY_FIELD)
+
+    @classmethod
+    def from_secret(cls, name: str | None, field: str) -> "CredentialCipher | None":
+        """
+        Builds the cipher from the secret ``name``, read through the secret capability and base64url-decoded.
+
+        :param name: The secret holding the key, or None for no cipher.
+        :param field: The configuration field that named the secret, quoted in the errors.
+        :return: The cipher, or None when ``name`` is None.
+        :raises AKConfigError: As ``from_config``, naming ``field``.
+        """
         if name is None:
             return None
         try:
             encoded = SecretManager.current().get(name)
         except SecretNotFoundError as exc:
-            raise AKConfigError(f"{_ENCRYPTION_KEY_FIELD}: secret '{name}' not found: {exc}") from exc
+            raise AKConfigError(f"{field}: secret '{name}' not found: {exc}") from exc
         except ValueError as exc:
-            raise AKConfigError(f"{_ENCRYPTION_KEY_FIELD}: '{name}' is not a secret key: {exc}") from exc
+            raise AKConfigError(f"{field}: '{name}' is not a secret key: {exc}") from exc
         if encoded is None:  # not reached: with no default, a miss raises SecretNotFoundError
-            raise AKConfigError(f"{_ENCRYPTION_KEY_FIELD}: secret '{name}' not found")
+            raise AKConfigError(f"{field}: secret '{name}' not found")
         try:
             key = base64.b64decode(encoded + "=" * (-len(encoded) % 4), altchars=b"-_", validate=True)
         except (binascii.Error, ValueError):
             # Not chained: the decoder's message can quote the value.
-            raise AKConfigError(
-                f"{_ENCRYPTION_KEY_FIELD}: the secret '{name}' is not base64url; it must hold a base64url-encoded {cls.KEY_BYTES}-byte key"
-            ) from None
+            raise AKConfigError(f"{field}: the secret '{name}' is not base64url; it must hold a base64url-encoded {cls.KEY_BYTES}-byte key") from None
         if len(key) != cls.KEY_BYTES:
             raise AKConfigError(
-                f"{_ENCRYPTION_KEY_FIELD}: the secret '{name}' decodes to {len(key)} bytes; it must be {cls.KEY_BYTES} "
+                f"{field}: the secret '{name}' decodes to {len(key)} bytes; it must be {cls.KEY_BYTES} "
                 f'(for example: python -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())")'
             )
         return cls(key)
