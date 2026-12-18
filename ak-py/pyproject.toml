@@ -223,6 +223,11 @@ multimodal = [
     "litellm>=1.100.3,<2.0.0",
     "python-multipart>=0.0.12,<0.1.0",
 ]
+cost = [
+    "httpx>=0.27.0,<0.29.0",
+    "litellm>=1.100.3,<2.0.0",
+    "cryptography>=42.0,<51.0.0",
+]
 sandbox-docker = [
     "docker>=7.0.0,<8.0.0",
 ]

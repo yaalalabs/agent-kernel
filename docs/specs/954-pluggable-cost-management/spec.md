@@ -17,10 +17,10 @@ Line numbers below are from `feature/954-pluggable-cost-management-2` at `ab6842
 `ak-py/src/agentkernel/` unless stated. LiteLLM paths are under `ak-py/.venv/lib/python3.13/site-packages/litellm/`
 (SDK 1.105.7). Agentgateway paths are under `crates/agentgateway/src/` at tag `v1.8.1` (`b22a72a0`).
 
-**Not yet verified against a running gateway** (design.md, LLM gateway): four Agentgateway answers and two LiteLLM
-answers (forwarding, and a re-sent custom key). They are marked **[verify]** where they are used. plan.md's first
-iteration settles them before any adapter or key-manager code depends on them. Until it does, the key provisioning
-below (User keys, and the adapters' `create_user_key` rows) is provisional.
+**Verified against running gateways** (plan.md iteration 1.1, [research/gateway-verification.md](research/gateway-verification.md)): LiteLLM 1.105.7 and Agentgateway v1.8.1.
+One answer contradicted the first draft: Agentgateway's collection `PUT` creates a new record every time. Its
+`create_user_key` is therefore made idempotent by listing and converging (`AgentgatewayGateway` below), as decided on
+review.
 
 ## Design
 
@@ -267,6 +267,7 @@ class LLMGateway(ABC):
     def alias_for(self, user_id: str) -> str: ...               # concrete, shared
     def validate_duration(self, duration: str) -> None: ...      # raises ValueError
     def create_user_key(self, user_id: str, budget: Budget | None, key: str) -> UserKey: raise UnsupportedCapabilityError   # idempotent for the same key
+    def converge_user_key(self, user_id: str, key: str) -> None: ...   # default no-op; removes duplicate records of an active key
     def update_budget(self, user_id: str, budget: Budget, key: str) -> Budget: raise UnsupportedCapabilityError
     def current_budget(self, user_id: str, key: str) -> Budget | None: return None
     def revoke_user_key(self, user_id: str) -> None: raise UnsupportedCapabilityError
@@ -286,7 +287,7 @@ class LLMGateway(ABC):
     `_raise_for_status` on the base. The detail is read from `{"error": {"message": ...}}`, `{"error": "..."}` or
     `{"detail": ...}`, else the HTTP reason phrase.
   - The admin key and any user key are redacted from the detail.
-  - An adapter may handle an expected answer itself, such as LiteLLM's 400 "already exists".
+  - An adapter may handle an expected answer itself, such as LiteLLM's 409 "already exists".
   - **Logging:** the component that gives up on the error logs it once at ERROR: `UserKeyManager` for provisioning,
     `CostManager` for budget changes and usage. It logs the operation, the status, the detail and the user id.
     `_raise_for_status` does not log, so an answer the adapter handles is never logged as an error.
@@ -310,21 +311,22 @@ capabilities = GatewayCapabilities(user_keys=True, user_budgets=True,
 | Operation | Call | Source |
 |---|---|---|
 | `route(model)` | `("litellm_proxy/" + model, base_url)` | LiteLLM's proxy provider |
-| `create_user_key` | `POST /user/new` `{user_id, auto_create_key: false, max_budget?, budget_duration?}`; a 400 `User with id <id> already exists` is accepted. Then `POST /key/generate` `{user_id, key_alias, key}` | `proxy/_types.py:1939`, `:1299`, `:1341`; `internal_user_endpoints.py:220-223`, `:290`, `:309`; `key_management_endpoints.py:1489-1502` |
-| re-sent key | a failed `/key/generate` (alias taken `:7802`, or the token primary key on a concurrent insert **[verify]**) → `GET /key/info?key=<value>`. `info.status == "active"` and `info.user_id == user_id` is success; anything else re-raises the original error | `key_management_endpoints.py:4346`, `:4456`; `proxy/schema.prisma:487` |
+| `create_user_key` | `POST /user/new` `{user_id, auto_create_key: false, max_budget?, budget_duration?}`; a 409 `User with id <id> already exists` is accepted (`internal_user_endpoints.py:288-291`). Then `POST /key/generate` `{user_id, key_alias, key}` | `proxy/_types.py:1939`, `:1299`, `:1341`; `internal_user_endpoints.py:220-223`, `:290`, `:309`; `key_management_endpoints.py:1489-1502` |
+| re-sent key | the key row is an upsert with an empty `update` (`proxy/utils.py:5666-5674`), so a re-send never fails on the token: it answers 200 (a no-op, also when concurrent senders pass the alias check together) or 400 alias taken (`:7802`). On the 400 → `GET /key/info?key=<sha256 hex of the value>` (the hash keeps the key out of URLs and logs, `:4352`). `info.status == "active"` (one of `active`, `revoked`, `expired`, `deleted`, `:4456`, `:6476-6483`) and `info.user_id == user_id` is success; anything else re-raises the original error. Verified ([research/gateway-verification.md](research/gateway-verification.md) 4–6) | `key_management_endpoints.py:4346`, `:4456`; `proxy/schema.prisma:487` |
 | custom keys disabled | a 403 `Custom API key values are disabled ...` → `GatewayAdminError` whose logged detail names `general_settings.disable_custom_api_keys` | `key_management_endpoints.py:490-503` |
 | `update_budget` | `POST /user/update` `{user_id, max_budget, budget_duration}` | `internal_user_endpoints.py:1667`; `proxy/_types.py:2007` |
 | `current_budget` | `GET /user/info?user_id=` → `user_info.max_budget`, `budget_duration` | `internal_user_endpoints.py:928` |
 | `revoke_user_key` | `POST /key/delete` `{key_aliases: [alias]}` | `proxy/_types.py:1514` |
 | `fetch_usage` | `GET /spend/logs/v2?user_id=&session_id=&start_date=&end_date=&page=&page_size=<limit>&sort_by=startTime&sort_order=asc`. Dates `YYYY-MM-DD HH:MM:SS` UTC. One page per call: `page` is `int(position)`, 1 when `None`; the next position is `str(page + 1)` while `page < total_pages`, else `None`. Offset paging over batched spend-log writes, so page sums are best effort (design.md) | `spend_management_endpoints.py:2459`, `:2514`, `:2548-2556`, `:2661-2668`, `:3059` |
 | `attribution_headers` | `x-litellm-session-id: <session>`, `x-litellm-spend-logs-metadata: {"ak_agent_id","ak_request_id"}` (JSON) | `litellm_pre_call_utils.py:84`, `:1322-1330` |
-| `attribution_body` | `{"metadata": {"session_id": <session>}}`, so the session also counts under `missing_session_id: omit` **[verify]** | `spend_tracking_utils.py:889` |
+| `attribution_body` | not overridden (`{}`). The `x-litellm-session-id` header alone sets the session under both `missing_session_id` values. The SDK's `metadata=` kwarg never reaches the proxy ([research/gateway-verification.md](research/gateway-verification.md) 1–3) | |
 | `error_from` | `error.response.json()["error"]["message"]` when `error` carries an `httpx.Response` from the gateway, else `error.message`; the status from `error.status_code` | the OpenAI error envelope, `proxy_server.py:1919-1927` |
 | `validate_duration` | `^\d+(s\|m\|h\|d\|w\|mo)$` | LiteLLM's `duration_parser` |
 
 - **Row mapping:**
   - `user` → `user_id`, `session_id` → `session_id`
-  - `metadata.ak_agent_id` / `ak_request_id` → `agent_id` / `request_id`
+  - `metadata.spend_logs_metadata.ak_agent_id` / `.ak_request_id` → `agent_id` / `request_id` (where the verification
+    run found them, [research/gateway-verification.md](research/gateway-verification.md) 1–3)
   - `model_group or model` → `model`
   - `prompt_tokens` / `completion_tokens` → `input_tokens` / `output_tokens`
   - `cached_input_tokens` is `None`
@@ -332,8 +334,8 @@ capabilities = GatewayCapabilities(user_keys=True, user_budgets=True,
   - `startTime` → `timestamp`
   - Columns: `proxy/schema.prisma:703-731`.
 - **Request filter:** a `request_id` in the query raises `UnsupportedCapabilityError` before any call (decision 3).
-- **Forwarding [verify]:** LiteLLM forwards `extra_headers` and `metadata` to the proxy for the `litellm_proxy/`
-  provider.
+- **Forwarding (verified):** LiteLLM forwards `extra_headers` to the proxy for the `litellm_proxy/` provider. It does
+  not forward the `metadata=` kwarg, so nothing relies on it.
 
 #### `AgentgatewayGateway` (`cost/gateway/agentgateway.py`)
 
@@ -345,13 +347,14 @@ capabilities = GatewayCapabilities(user_keys=True, user_budgets=True,
 | Operation | Call | Source |
 |---|---|---|
 | `route(model)` | `("openai/" + model, base_url.rstrip("/") + "/v1")` | OpenAI-compatible LLM listener |
-| `create_user_key` | `PUT /api/config/resources/llm.apiKey` `{"resources":[{"value":{"key", "metadata":{"name": alias, "user": user_id}, "budgets":[...]?}}]}` (an upsert) **[verify: `budgets` in `value`; what the upsert matches on]** | `ui.rs:106-116`; `research/agentgateway-runtime-keys.md` |
+| `create_user_key` | `PUT /api/config/resources/llm.apiKey` `{"resources":[{"value":{"key", "metadata":{"name": alias, "user": user_id}, "budgets":[...]?}}]}` Made idempotent here, because the collection `PUT` matches on nothing: every call creates a new record, even with the same key, the same `metadata.name` or a sent `id`, and duplicate records split the budget counter. 1) `GET` the collection; if a record with `metadata.name == alias` exists, skip the create. 2) Else `PUT` the collection. 3) Always (also when step 1 skipped the create), `converge_user_key`. `budgets` in `value` is accepted and enforced ([research/gateway-verification.md](research/gateway-verification.md) 7–8) | `ui.rs:106-116`; `research/agentgateway-runtime-keys.md` |
+| `converge_user_key` | `GET` the collection and `DELETE .../{id}` every record for the alias except the oldest (`createdAt`, then `id`), so concurrent senders converge on one. A `DELETE` answered 404 is success: two senders may delete the same duplicate. If the kept record's key differs from `key`, raise `GatewayAdminError`. Deleting a duplicate of the same value is not a revoke: the key stays live | `ui.rs:108-116` |
 | `update_budget` | find the id by listing `GET /api/config/resources/llm.apiKey` and matching `metadata.name == alias`, then `PUT .../llm.apiKey/{id}` with the whole record (key value, metadata, one budget named `ak-budget`) | `ui.rs:108-116` |
 | `current_budget` | `GET /api/budgets/status?apiKeyName=<alias>` → `limit.amount`, window | `ui.rs:124` |
 | `revoke_user_key` | list, match by alias, `DELETE .../llm.apiKey/{id}` | `ui.rs:112` |
-| `fetch_usage` | `POST /api/logs/search` `{"timeRange":{"from","to"}, "filters":{"attributes":{...}}, "includeAttributes": true, "limit": <limit>, "cursor": <position>}`. One page per call; the gateway's `nextCursor` is the next position | `ui.rs:118`; `telemetry/log_store.rs:442-505`, `:617-622` |
+| `fetch_usage` | `POST /api/logs/search` `{"timeRange":{"from","to"}` (RFC 3339 strings), "filters":{"attributes":{...}}, "includeAttributes": true, "limit": <limit>, "cursor": <position>}`. One page per call; the gateway's `nextCursor` is the next position | `ui.rs:118`; `telemetry/log_store.rs:442-505`, `:617-622` |
 | `attribution_headers` | `x-ak-session-id`, `x-ak-agent-id`, `x-ak-request-id` (each only when set) | operator mapping, design.md |
-| `error_from` | `error.response` JSON body text when JSON, else the body text, else `error.message`; the status from `error.status_code` **[verify: the 429 body]** | |
+| `error_from` | `error.response.json()["error"]["message"]` when the body is the OpenAI envelope, else the body text, else `error.message`; the status from `error.status_code`. A budget refusal is `429 {"error":{"message":"budget exceeded","type":"rate_limit_error","code":"budget_exceeded"}}`, the OpenAI envelope (verified) | |
 | `validate_duration` | `^\d+(s\|m\|h\|d)$`, sent as `{"rolling": duration}` | per-key budgets |
 | `startup_check` | see below | |
 
@@ -376,7 +379,7 @@ capabilities = GatewayCapabilities(user_keys=True, user_budgets=True,
 - **First-call 401:** `GatewayLiteLLM` retries a call once after 2 s when the gateway answers 401 and
   `UserKeyManager.created_within(user_id, seconds=10)` is true. Writes apply asynchronously. Nothing else retries.
 - **Version pin:** the logs API is undocumented. A new minor version is added after the contract suite passes against
-  it. A 400 naming an unknown field (the request types are `deny_unknown_fields`, `log_store.rs:470`) is a
+  it. A 422 naming an unknown field (the request types are `deny_unknown_fields`, `log_store.rs:470`) is a
   `UsageRetrievalError` naming the gateway version.
 
 ### User keys (`cost/keys/`)
@@ -431,9 +434,22 @@ class UserKeyManager:
   3. If the stored value differs, use it and stop: another process owns the create.
   4. Else `create_user_key(..., key=value)`, then `mark_active`.
   - A record read back with `active=False` is sent again (`create_user_key` with its value), then marked active,
-    before use. `create_user_key` is idempotent for the same value, so this never adds a second key.
+    before use. `create_user_key` is idempotent for the same value on LiteLLM, so this never adds a second key there.
+    On Agentgateway, the adapter lists by alias, creates only when there is none, and converges on the oldest
+    record (see `AgentgatewayGateway`).
+  - **A duplicate made after the key went active:** two senders can both list an empty collection, one creates,
+    converges and marks the record active, and the other creates afterwards and dies before it converges. Nothing
+    pending is left to send again. So `key_for` calls `gateway.converge_user_key(user_id, key)` once per user per
+    process, on the first cache miss that reads an **active** record. The duplicate is removed the next time a process
+    without the key cached serves that user. The cost is one admin `GET` per user per process, on Agentgateway only;
+    LiteLLM keeps the no-op, because its key insert never duplicates. **Remaining gap:** a process that already cached
+    the key does not look again, so the duplicate lasts until a process without the cache serves that user.
   - Provisioning never revokes. A value reaches the gateway only after the store holds it.
 - **`forget`:** `store.delete`, then `gateway.revoke_user_key`, then drop the cache entry.
+  - **Open (iteration 3.3):** if the revoke fails after the store delete, the old key stays at the gateway under the
+    alias. The next provisioning then finds a different key (Agentgateway) or a taken alias whose `/key/info` lookup
+    of the new value is a 404 (LiteLLM), and raises `GatewayAdminError` on every call, so that user is locked out.
+    3.3 settles the order or a recovery.
 - **Thread safety:** the per-user lock settles races within a process. The store's put-if-absent settles them
   between processes.
 
@@ -767,9 +783,9 @@ New files:
 | `tests/test_cost_attribution.py` | `issuer\|subject`; `anonymous`; explicit wins; the session, agent and request id read from context; fail-closed |
 | `tests/test_cost_gateway_base.py` | `LLMGatewayContract` over an in-test fake gateway; `LLMGatewayFactory` built-ins, dotted path, `require_extra` and `AKConfigError`; the construction checks (no `user_keys`, `budget.default` without `user_budgets`, a bad `duration`, the plain-HTTP admin warning); `_raise_for_status` turning a non-2xx answer into `GatewayAdminError` with keys redacted from the detail |
 | `tests/test_cost_gateway_litellm.py` | `LLMGatewayContract` over an `httpx.MockTransport` replaying the 1.105.7 shapes: `/user/new` with `auto_create_key: false` and an existing user accepted, `/key/generate` with `key`, a re-sent key resolved through `/key/info` (alias taken, and a concurrent insert), a `revoked` or another user's key re-raising, the `disable_custom_api_keys` 403 as a `GatewayAdminError` whose detail names the setting, `/user/update`, `/key/delete` by alias, `/spend/logs/v2` one page per call with `page_size` = limit and the cursor round-trip, the date format, the row mapping, a request filter raising before any call, `error_from` on the OpenAI error envelope, `validate_duration` |
-| `tests/test_cost_gateway_agentgateway.py` | `LLMGatewayContract` over a mock of the v1.8.1 routes: upsert, update by id, revoke by alias, `/api/logs/search` filters, one page per call with `nextCursor` passed through, row mapping, the `startup_check` 409 and log-store narrowing, an unknown-field 400 as `UsageRetrievalError`, the first-call 401 retry happening once |
+| `tests/test_cost_gateway_agentgateway.py` | `LLMGatewayContract` over a mock of the v1.8.1 routes: create skipped when the alias exists, `converge_user_key` on its own (duplicates converged on the oldest, a 404 on delete as success, a different kept key raising), `error_from` reading `error.message` from the 429 envelope, update by id, revoke by alias, `/api/logs/search` filters, one page per call with `nextCursor` passed through, row mapping, the `startup_check` 409 and log-store narrowing, an unknown-field 422 as `UsageRetrievalError`, the first-call 401 retry happening once |
 | `tests/test_cost_key_store.py` | `UserKeyStoreContract` over in-memory, Redis/Valkey (a fake client at `store._driver._client`) and DynamoDB (a fake driver with conditional put): `get` after `put_if_absent` returning the same key value (never the `SecretStr` mask), the stored bytes not containing the key, put-if-absent wins once, encryption bound to the user, a tampered value raising `CredentialError`, a shared store refusing a missing key; `DynamoDBDriver.put_if_absent` |
-| `tests/test_cost_key_manager.py` | two workers racing (one value stored, one gateway create); a pending record sent again and marked active; a gateway failure leaving the record pending; no revoke on any provisioning path; `forget`; the cache; `created_within` |
+| `tests/test_cost_key_manager.py` | two workers racing (one value stored, one gateway create); a pending record sent again and marked active; `converge_user_key` called once per user per process, only for an active record read on a cache miss; a gateway failure leaving the record pending; no revoke on any provisioning path; `forget`; the cache; `created_within` |
 | `tests/test_cost_client.py` | `call_kwargs` per call from context; two concurrent runs never sharing a key; Agent Kernel's headers winning; a caller passing its own `api_key`, `base_url` and `metadata.session_id` still sending the user's key, the gateway's `api_base` and Agent Kernel's session; `include_usage`; `litellm` module globals untouched; `GatewayError` raised with the key redacted |
 | `tests/test_cost_errors.py` | a `GatewayError` wrapped by each framework's own exception type (openai-agents, crewai, langchain shapes) reaching `process_chat_request` as the gateway status and `{"error": msg}`, through a real adapter `run` over a fake model raising; SSE and stream chunks carrying the message; AG-UI's `RunErrorEvent`; thread recording nothing on it; a `GatewayAdminError` reaching REST, SSE, AG-UI and the queue as 500 `Internal server error`, with the detail only in the log; a framework-wrapped `GatewayAdminError` on the stream path whose detail is in neither the chunk nor `repr` of the wrapper; without cost `user_facing_error_message` unchanged (`test_error_util.py` stays green unchanged) |
 | `tests/test_cost_routes.py` | through `RESTAPI.build_app` with `static_identity`: budgets 400/401/403 (no authorizer, a denying one, a raising one)/404/500, provisioning on first change, the key never in a response; usage scoped to the caller, 403 for another user, another user's session yielding nothing, 400 for `request_id` on LiteLLM, the default window, `limit` clamped, a malformed cursor 400, `next_cursor` round-trip with the user filter re-applied and the first page's window kept when `start`/`end` change, 404 and 500; every 500 body exactly `{"error": "Internal server error"}` |

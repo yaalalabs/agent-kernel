@@ -47,3 +47,8 @@ def test_the_a2a_extra_ships_the_server_it_is_served_by():
 def test_the_pubsub_extra_ships_the_pubsub_client():
     """#886: the pubsub transport imports google-cloud-pubsub, and nothing else installs it."""
     assert "google-cloud-pubsub" in _requirement_names("pubsub")
+
+
+def test_the_cost_extra_ships_the_gateway_client_litellm_and_the_cipher():
+    """#954: the admin API client, the model-call client and the user-key cipher."""
+    assert {"httpx", "litellm", "cryptography"} <= _requirement_names("cost")
